@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using DXVision;
+using HarmonyLib;
+using TABMP.Game;
+
+namespace TABMP.Sim;
+
+public static class TilePhase
+{
+	public sealed class Tile
+	{
+		public int Key;
+
+		public int Rank;
+
+		public int Start;
+
+		public int Count;
+
+		public int Ids;
+
+		public long LastId;
+
+		public readonly List<Action> Ops = new List<Action>();
+	}
+
+	[ThreadStatic]
+	private static Tile _cur;
+
+	private static long _base;
+
+	private static int _t;
+
+	public static long OpsCaptured;
+
+	public static long ColoursRun;
+
+	public static long TilesRun;
+
+	public static long ParallelColours;
+
+	private static Thread[] _workers = new Thread[0];
+
+	private static readonly object _gate = new object();
+
+	private static int _pending;
+
+	private static int _next;
+
+	private static Tile[] _run;
+
+	private static int[] _runOrder;
+
+	private static DXEntity[] _ents;
+
+	private static Action<DXEntity> _update;
+
+	private static Action<int> _job;
+
+	private static int _jobCount;
+
+	private static volatile Exception _failure;
+
+	private static int _gen;
+
+	private static int _sleepers;
+
+	private static long _spinTicks = Stopwatch.Frequency / 2000;
+
+	private static readonly Action<int> _tileJob = delegate(int i)
+	{
+		RunTile(_run[_runOrder[i]]);
+	};
+
+	public static bool InTile => _cur != null;
+
+	public static int Threads { get; private set; }
+
+	public static bool TryNextSimId(out long n)
+	{
+		Tile cur = _cur;
+		if (cur == null)
+		{
+			n = 0L;
+			return false;
+		}
+		n = _base + (long)cur.Ids * (long)_t + cur.Rank + 1;
+		cur.Ids++;
+		cur.LastId = n;
+		return true;
+	}
+
+	public static bool TryGiveBack(long low, out bool handled)
+	{
+		Tile cur = _cur;
+		handled = cur != null;
+		if (cur == null || low != cur.LastId || cur.Ids == 0)
+		{
+			return false;
+		}
+		cur.Ids--;
+		cur.LastId = ((cur.Ids > 0) ? (_base + (long)(cur.Ids - 1) * (long)_t + cur.Rank + 1) : 0);
+		return true;
+	}
+
+	public static bool Capture(Action op)
+	{
+		Tile cur = _cur;
+		if (cur == null)
+		{
+			return false;
+		}
+		cur.Ops.Add(op);
+		Interlocked.Increment(ref OpsCaptured);
+		return true;
+	}
+
+	public static void Patch(Harmony h)
+	{
+		h.Patch(AccessTools.Method(typeof(DXPhysicWorld), "Invoke", new Type[1] { typeof(Action) }), new HarmonyMethod(typeof(TilePhase), "PhysicsInvoke_Prefix"));
+	}
+
+	public static bool PhysicsInvoke_Prefix(Action action)
+	{
+		return !Capture(delegate
+		{
+			DXPhysicWorld.Invoke(action);
+		});
+	}
+
+	private static void EnsureWorkers(int n)
+	{
+		if (_workers.Length == n)
+		{
+			return;
+		}
+		if (_workers.Length != 0)
+		{
+			throw new InvalidOperationException("the worker count can't change in a session");
+		}
+		_workers = new Thread[n];
+		for (int i = 0; i < n; i++)
+		{
+			int me = i;
+			Thread thread = new Thread((ThreadStart)delegate
+			{
+				WorkerLoop(me);
+			}, 4194304)
+			{
+				IsBackground = true,
+				Name = "TABMP sim worker " + i,
+				Priority = ThreadPriority.AboveNormal
+			};
+			_workers[i] = thread;
+			thread.Start();
+		}
+		Threads = n;
+		Log.Info(string.Format("Tile updates: {0} worker thread{1} ({2} cores)", n, (n == 1) ? "" : "s", Environment.ProcessorCount));
+	}
+
+	private static void WorkerLoop(int me)
+	{
+		SimContext.Enter();
+		int num = 0;
+		while (true)
+		{
+			if (Volatile.Read(ref _gen) == num)
+			{
+				long num2 = Stopwatch.GetTimestamp() + _spinTicks;
+				int num3 = 0;
+				while (Volatile.Read(ref _gen) == num && Stopwatch.GetTimestamp() < num2)
+				{
+					Thread.SpinWait(30);
+					if ((++num3 & 0x3F) == 0)
+					{
+						Thread.Yield();
+					}
+				}
+				if (Volatile.Read(ref _gen) == num)
+				{
+					lock (_gate)
+					{
+						Interlocked.Increment(ref _sleepers);
+						while (Volatile.Read(ref _gen) == num)
+						{
+							Monitor.Wait(_gate);
+						}
+						Interlocked.Decrement(ref _sleepers);
+					}
+				}
+			}
+			num = Volatile.Read(ref _gen);
+			try
+			{
+				while (true)
+				{
+					int num4 = Interlocked.Increment(ref _next) - 1;
+					if (num4 < _jobCount)
+					{
+						_job(num4);
+						continue;
+					}
+					break;
+				}
+			}
+			catch (Exception failure)
+			{
+				_failure = failure;
+			}
+			Interlocked.Decrement(ref _pending);
+		}
+	}
+
+	private static void RunTile(Tile t)
+	{
+		_cur = t;
+		try
+		{
+			for (int i = t.Start; i < t.Start + t.Count; i++)
+			{
+				DXEntity dXEntity = _ents[i];
+				if (!dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
+				{
+					_update(dXEntity);
+				}
+			}
+		}
+		finally
+		{
+			_cur = null;
+		}
+		Interlocked.Increment(ref TilesRun);
+	}
+
+	public static void ParallelFor(int count, Action<int> body, int threads)
+	{
+		if (count <= 0)
+		{
+			return;
+		}
+		EnsureWorkers(Math.Max(1, threads));
+		_job = body;
+		_jobCount = count;
+		_failure = null;
+		_next = 0;
+		Volatile.Write(ref _pending, _workers.Length);
+		Interlocked.Increment(ref _gen);
+		if (Volatile.Read(ref _sleepers) > 0)
+		{
+			lock (_gate)
+			{
+				Monitor.PulseAll(_gate);
+			}
+		}
+		int num = 0;
+		while (Volatile.Read(ref _pending) > 0)
+		{
+			Thread.SpinWait(20);
+			if ((++num & 0xFF) == 0)
+			{
+				Thread.Yield();
+			}
+		}
+		_job = null;
+		if (_failure == null)
+		{
+			return;
+		}
+		throw new InvalidOperationException("work on a sim worker thread failed", _failure);
+	}
+
+	public static void RunColour(Tile[] tiles, int count, int[] runOrder, DXEntity[] ents, Action<DXEntity> update, int threads)
+	{
+		if (count == 0)
+		{
+			return;
+		}
+		EnsureWorkers(Math.Max(1, threads));
+		_base = SimContext.NextId;
+		_t = count;
+		for (int i = 0; i < count; i++)
+		{
+			tiles[i].Rank = i;
+			tiles[i].Ids = 0;
+			tiles[i].LastId = 0L;
+			tiles[i].Ops.Clear();
+		}
+		_run = tiles;
+		_runOrder = runOrder;
+		_ents = ents;
+		_update = update;
+		int num = Math.Min(_workers.Length, count);
+		ParallelFor(count, _tileJob, threads);
+		ColoursRun++;
+		if (num > 1)
+		{
+			ParallelColours++;
+		}
+		int num2 = 0;
+		for (int j = 0; j < count; j++)
+		{
+			if (tiles[j].Ids > num2)
+			{
+				num2 = tiles[j].Ids;
+			}
+		}
+		if (num2 > 0)
+		{
+			SimContext.NextId = _base + (long)num2 * (long)count;
+		}
+		for (int k = 0; k < count; k++)
+		{
+			List<Action> ops = tiles[k].Ops;
+			for (int l = 0; l < ops.Count; l++)
+			{
+				try
+				{
+					ops[l]();
+				}
+				catch (Exception e)
+				{
+					Log.Error("Tile update: a deferred write failed", e);
+				}
+			}
+			ops.Clear();
+		}
+	}
+}

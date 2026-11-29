@@ -1,0 +1,1588 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
+using System.Threading;
+using DXVision;
+using DXVision.GUI;
+using DXVision.Serialization;
+using HarmonyLib;
+using TABMP.Game;
+using TABMP.MP;
+using TABMP.Net;
+using TABMP.Sim;
+
+namespace TABMP;
+
+public static class Patches
+{
+	private static Harmony _h;
+
+	public static readonly DXRandom BehaviourRandom = new DXRandom(24301);
+
+	public static readonly DXRandom HelperRandom = new DXRandom(24302);
+
+	[ThreadStatic]
+	private static bool _inIdPostfix;
+
+	private static FieldInfo _idField;
+
+	private static object _guidRandom;
+
+	private static readonly FieldInfo _selectorField = null;
+
+	private static byte[] _lastCapture;
+
+	private static double _lastCaptureAt;
+
+	public static long BuildModeReadsInSim;
+
+	public static long PausedEnergyChecksSkipped;
+
+	private static FieldInfo _visibleCells;
+
+	private static int _gateSites;
+
+	public static readonly List<string> GateMethods = new List<string>();
+
+	public static long GatesOpened;
+
+	[ThreadStatic]
+	private static int _gateDepth;
+
+	[ThreadStatic]
+	private static ulong _gateOpen;
+
+	private static FieldInfo _hudCommand;
+
+	private static MethodInfo _buildCommand;
+
+	private static object _buildCommandObj;
+
+	private static int _placementSites;
+
+	public static long PlacementHudReads;
+
+	public static long PlacementHudReadsInBuild;
+
+	public static long LocalSceneryIgnored;
+
+	private static readonly MethodInfo _entitiesAtCell = AccessTools.Method(typeof(DXWorldGrid), "EntitiesAtCell", new Type[3]
+	{
+		typeof(int),
+		typeof(int),
+		typeof(uint)
+	});
+
+	public static long SupplyRecomputesSkipped;
+
+	private static readonly MethodInfo _renderIter = AccessTools.PropertyGetter(typeof(DXScene), "Render_Iteration");
+
+	internal static bool MP => Session.Instance != null;
+
+	public static void Install()
+	{
+		_h = new Harmony("tabmp.coop");
+		int ok = 0;
+		int fail = 0;
+		Config current = Config.Current;
+		bool hooks = (current == null || !current.HarmonyEngine) && EngineHooks.TryInstall();
+		int skipped = 0;
+		Log.Info(hooks ? $"Engine fixes: DXSim hooks (engine hook API v{EngineHooks.ApiVersion})" : (EngineHooks.EngineHasHooks ? "Engine fixes: Harmony patches (harmony_engine=1 - the engine's DXSim hooks are left unused)" : "Engine fixes: Harmony patches (this engine has no DXSim hooks)"));
+		E("UpdateGameLogic", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "UpdateGameLogic"), Pre("UpdateGameLogic_Prefix"));
+		});
+		E("LoadPhysics", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "LoadPhysics"), Pre("LoadPhysics_Prefix"));
+		});
+		P("Run (window override)", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "Run"), Pre("Run_Prefix"));
+		});
+		P("SetScreenParameters (window override)", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "SetScreenParameters"), Pre("SetScreenParameters_Prefix"));
+		});
+		E("Paused", delegate
+		{
+			_h.Patch(AccessTools.PropertySetter(typeof(DXGame), "Paused"), null, Pre("Paused_Postfix"));
+		});
+		E("genrand_uint32", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXRandom), "genrand_uint32"), Pre("Genrand_Prefix"));
+		});
+		E("DXRandom()", delegate
+		{
+			_h.Patch(AccessTools.Constructor(typeof(DXRandom), Type.EmptyTypes), null, Pre("RandomCtor_Postfix"));
+		});
+		E("Keyboard in simulation", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Keyboard), "IsKeyPressed", new Type[2]
+			{
+				typeof(DXKeys),
+				typeof(bool)
+			}), Pre("KeyPressed_Prefix"));
+		});
+		P("CSprite pull (moved into the tick)", delegate
+		{
+			_h.Patch(SpritePull.PullMethod, Pre("SpritePull_Prefix"));
+		});
+		P("Sound manager in visual scope", delegate
+		{
+			Type type5 = G.T("Class51");
+			int num7 = 0;
+			int num8 = 0;
+			MethodInfo[] methods3 = type5.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo methodInfo4 in methods3)
+			{
+				if (!methodInfo4.IsAbstract && !methodInfo4.ContainsGenericParameters && methodInfo4.GetMethodBody() != null)
+				{
+					try
+					{
+						_h.Patch(methodInfo4, Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+						num7++;
+					}
+					catch
+					{
+						num8++;
+					}
+				}
+			}
+			Log.Info($"Sound manager: {num7} methods run in visual scope ({num8} couldn't be patched)");
+		});
+		E("DXImage ids are local", delegate
+		{
+			_h.Patch(AccessTools.Constructor(typeof(DXImage), Type.EmptyTypes), Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+		});
+		P("Map events are visual", delegate
+		{
+			_h.Patch(G.M("Class55::method_6"), Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+			Type type4 = G.T("ZX.Systems.ZXMapEvent");
+			foreach (ConstructorInfo declaredConstructor in AccessTools.GetDeclaredConstructors(type4))
+			{
+				_h.Patch(declaredConstructor, Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+			}
+			_h.Patch(AccessTools.Method(type4, "OnPoolNew"), Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+			foreach (ConstructorInfo declaredConstructor2 in AccessTools.GetDeclaredConstructors(G.T("ZX.GUI.OMessageQueue")))
+			{
+				_h.Patch(declaredConstructor2, Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+			}
+		});
+		E("Effect ids out of the sim band", delegate
+		{
+			_h.Patch(AccessTools.PropertySetter(typeof(DXEntity), "ID"), null, Pre("EntityId_Postfix"));
+		});
+		E("DXHelper_Random.Random (thread-static)", delegate
+		{
+			_h.Patch(AccessTools.PropertyGetter(typeof(DXHelper_Random), "Random"), Pre("HelperRandom_Prefix"));
+		});
+		E("DXRandom(int)", delegate
+		{
+			_h.Patch(AccessTools.Constructor(typeof(DXRandom), new Type[1] { typeof(int) }), null, Pre("RandomSeededCtor_Postfix"));
+		});
+		E("DXRandom(int[])", delegate
+		{
+			_h.Patch(AccessTools.Constructor(typeof(DXRandom), new Type[1] { typeof(int[]) }), null, Pre("RandomSeededCtor_Postfix"));
+		});
+		E("DXGuid random", delegate
+		{
+			_guidRandom = AccessTools.Field(typeof(DXGuid), "_WindowsRandom").GetValue(null);
+			_h.Patch(AccessTools.Method(typeof(Random), "Next", Type.EmptyTypes), Pre("RandomNext_Prefix"));
+		});
+		E("Task.For1", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "For", new Type[5]
+			{
+				typeof(int),
+				typeof(int),
+				typeof(Action<int>),
+				typeof(int),
+				typeof(int)
+			}), Pre("For1_Prefix"));
+		});
+		E("Task.For2", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "For", new Type[5]
+			{
+				typeof(int),
+				typeof(int),
+				typeof(Action<int, int>),
+				typeof(int),
+				typeof(int)
+			}), Pre("For2_Prefix"));
+		});
+		E("Task.For3", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "For", new Type[5]
+			{
+				typeof(int),
+				typeof(int),
+				typeof(Action<int, int, int>),
+				typeof(int),
+				typeof(int)
+			}), Pre("For3_Prefix"));
+		});
+		E("InvokeOnStartFrame", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "InvokeOnStartFrame"), Pre("Defer_Prefix"));
+		});
+		E("InvokeOnFinishFrame", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "InvokeOnFinishFrame"), Pre("Defer_Prefix"));
+		});
+		E("InvokeOnSafeLogicAndDrawing", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "InvokeOnSafeLogicAndDrawing"), Pre("Defer_Prefix"));
+		});
+		E("PostMethodManager.Invoke", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXPostMethodManager), "Invoke"), Pre("PostInvoke_Prefix"));
+		});
+		E("FindPathConcurrent", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "FindPathConcurrent"), Pre("FindPathConcurrent_Prefix"));
+		});
+		E("FindPathConcurrentHigh", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "FindPathConcurrentWithHighPriority"), Pre("FindPathConcurrentHigh_Prefix"));
+		});
+		E("ExecuteWithDelay", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "ExecuteWithDelay", new Type[2]
+			{
+				typeof(int),
+				typeof(Action)
+			}), Pre("Delay_Prefix"));
+		});
+		E("ExecuteWithDelayId", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "ExecuteWithDelay", new Type[3]
+			{
+				typeof(string),
+				typeof(int),
+				typeof(Action)
+			}), Pre("DelayId_Prefix"));
+		});
+		E("ResetPathsCached", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "ResetPathsCached"), null, Pre("PathCacheResetAll_Postfix"));
+		});
+		E("ResetPathsCachedWithMask", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "ResetPathsCachedWithMask"), null, Pre("PathCacheResetMask_Postfix"));
+		});
+		E("CancelPathFindingFor", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "CancelPathFindingFor"), null, Pre("CancelPath_Postfix"));
+		});
+		P("ShowScene", delegate
+		{
+			_h.Patch(G.M("Class54::vmethod_0"), null, Pre("ShowScene_Postfix"));
+		});
+		P("MenuShown", delegate
+		{
+			_h.Patch(G.M("Class49::vmethod_0"), null, Pre("MenuShown_Postfix"));
+		});
+		Config current2 = Config.Current;
+		if (current2 == null || current2.SeamlessReload)
+		{
+			P("Seamless reload", delegate
+			{
+				SeamlessReload.Patch(_h);
+			});
+		}
+		Config current3 = Config.Current;
+		if (current3 == null || current3.SaveFilter)
+		{
+			P("Save filter", delegate
+			{
+				SaveFilter.Patch(_h);
+			});
+		}
+		P("Ping keeps flat mode", delegate
+		{
+			_h.Patch(G.M("Class54::OnMouseDown"), Pre("HudMouseDown_Prefix"));
+		});
+		P("TABMP keys only", delegate
+		{
+			_h.Patch(G.M("Class54::OnKeyDown"), Pre("HudKeyDown_Prefix"));
+		});
+		P("Main menu: no campaign / challenge", delegate
+		{
+			_h.Patch(G.M("Class49::OnLoad"), null, Pre("MenuLoad_Postfix"));
+		});
+		P("LevelSetup", delegate
+		{
+			_h.Patch(G.M("Class54::method_5"), Pre("LevelSetup_Prefix"), Pre("LevelSetup_Postfix"));
+		});
+		P("ChangeScene", delegate
+		{
+			_h.Patch(G.M("Class39::method_33"), Pre("LevelSetup_Prefix"));
+		});
+		E("ZipSerializer.Read", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(ZipSerializer), "Read"), Pre("Deserialize_Prefix"), null, null, Pre("Deserialize_Finalizer"));
+		});
+		P("HUD.method_60", delegate
+		{
+			_h.Patch(Hud.ExecuteCommand, Pre("HudExecute_Prefix"));
+		});
+		P("HUD.method_12 (repair all)", delegate
+		{
+			_h.Patch(Hud.RepairAll, Pre("RepairAll_Prefix"));
+		});
+		P("HUD.method_40", delegate
+		{
+			_h.Patch(Hud.RightClick, Pre("HudRightClick_Prefix"));
+		});
+		string[] array = new string[3] { "method_56", "method_59", "method_66" };
+		foreach (string k in array)
+		{
+			P("HUD." + k, delegate
+			{
+				_h.Patch(G.M("Class54::" + k), Pre("SuppressInReplay_Prefix"));
+			});
+		}
+		P("HUD.method_63", delegate
+		{
+			_h.Patch(G.M("Class54::method_63"), Pre("SuppressForRemote_Prefix"));
+		});
+		P("Sound.method_14", delegate
+		{
+			_h.Patch(G.M("Class51::method_14"), Pre("VoiceForRemote_Prefix"));
+		});
+		P("Sound.method_12", delegate
+		{
+			_h.Patch(G.M("Class51::method_12"), Pre("VoiceForRemote_Prefix"));
+		});
+		P("Mayors", delegate
+		{
+			Mayors.Patch(_h);
+		});
+		P("End of the game", delegate
+		{
+			EndGame.Patch(_h);
+		});
+		P("Queue cancels", delegate
+		{
+			Queue.Patch(_h);
+		});
+		P("Builds", delegate
+		{
+			Builds.Patch(_h);
+		});
+		P("LevelStats", delegate
+		{
+			LevelStats.Patch(_h);
+		});
+		P("SpriteAnim", delegate
+		{
+			SpriteAnim.Patch(_h);
+		});
+		P("Enhancers", delegate
+		{
+			Enhancers.Patch(_h);
+		});
+		P("Terrain resource map synced and frozen", delegate
+		{
+			GridSync.Patch(_h);
+		});
+		P("Order-free updates", delegate
+		{
+			OrderFree.Patch(_h);
+		});
+		P("Tile updates: physics actions in tile order", delegate
+		{
+			TilePhase.Patch(_h);
+		});
+		P("Smooth movement between ticks", delegate
+		{
+			Smooth.Patch(_h);
+		});
+		P("Resource cells ignore local scenery", delegate
+		{
+			_h.Patch(G.M("Class53::method_2"), null, null, Pre("SimCells_Transpiler"));
+		});
+		P("Build mode not seen by the simulation", delegate
+		{
+			_h.Patch(G.M("Class54::get_IsInBuildingMode"), Pre("BuildModeInSim_Prefix"));
+			_h.Patch(G.M("Class54::get_InBuildingModeExtraEnergyEnabled"), Pre("BuildModeInSim_Prefix"));
+		});
+		P("Placement check doesn't read the HUD's command", delegate
+		{
+			_hudCommand = G.F("Class54::zxcommand_0");
+			Type type3 = G.T("ZX.Commands.Build");
+			_buildCommand = G.M("ZX.Commands.ZXCommand::smethod_2").MakeGenericMethod(type3);
+			List<string> list = new List<string>();
+			foreach (MethodInfo item in new MethodInfo[1] { G.M("ZX.Entities.ZXEntity::vmethod_8") }.Concat(Overrides(G.M("ZX.Entities.ZXEntity::vmethod_8"))))
+			{
+				if (item.GetMethodBody().ExceptionHandlingClauses.Any((ExceptionHandlingClause c) => c.Flags == ExceptionHandlingClauseOptions.Filter))
+				{
+					list.Add((G.ReadableTypeName(item.DeclaringType) ?? item.DeclaringType.Name) + "." + G.ReadableMethodName(item));
+				}
+				else
+				{
+					_h.Patch(item, null, null, Pre("PlacementHud_Transpiler"));
+				}
+			}
+			if (list.Count > 0)
+			{
+				Log.Info("Placement check: skipped (exception filters): " + string.Join(", ", list));
+			}
+			Log.Info($"Placement check: {_placementSites} reads of the HUD's command replaced");
+		});
+		P("Paused energy check only in the tick", delegate
+		{
+			_h.Patch(G.M("ZX.Entities.SystemForBuildings::DXVision.IDXSystem.System_OnStartFrame"), Pre("PausedEnergyCheck_Prefix"));
+		});
+		P("On-screen effects in visual scope", delegate
+		{
+			int num2 = 0;
+			MethodInfo[] methods2 = G.T("Class47").GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo methodInfo2 in methods2)
+			{
+				if (!methodInfo2.IsAbstract && !methodInfo2.ContainsGenericParameters && methodInfo2.GetMethodBody() != null)
+				{
+					try
+					{
+						_h.Patch(methodInfo2, Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
+						num2++;
+					}
+					catch
+					{
+					}
+				}
+			}
+			_visibleCells = AccessTools.Field(typeof(DXWorldGrid), "VisibleCells");
+			int num3 = 0;
+			Type[] array2;
+			try
+			{
+				array2 = G.Asm.GetTypes();
+			}
+			catch (ReflectionTypeLoadException ex)
+			{
+				array2 = ex.Types.Where((Type t) => t != null).ToArray();
+			}
+			int metadataToken = _visibleCells.MetadataToken;
+			Type[] array3 = array2;
+			foreach (Type type2 in array3)
+			{
+				string text = G.ReadableTypeName(type2) ?? "";
+				if (!(text == "Class47") && !(text == "Class54") && !text.StartsWith("ZX.GUI"))
+				{
+					methods2 = type2.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+					foreach (MethodInfo methodInfo3 in methods2)
+					{
+						byte[] array4;
+						try
+						{
+							if (!methodInfo3.IsAbstract && !methodInfo3.ContainsGenericParameters)
+							{
+								array4 = methodInfo3.GetMethodBody()?.GetILAsByteArray();
+								goto IL_0180;
+							}
+						}
+						catch
+						{
+						}
+						continue;
+						IL_0180:
+						if (array4 != null)
+						{
+							bool flag = false;
+							for (int num5 = 0; num5 + 4 < array4.Length; num5++)
+							{
+								if (flag)
+								{
+									break;
+								}
+								if (array4[num5] == 126)
+								{
+									int num6 = BitConverter.ToInt32(array4, num5 + 1);
+									try
+									{
+										flag = num6 == metadataToken || methodInfo3.Module.ResolveField(num6) == _visibleCells;
+									}
+									catch
+									{
+									}
+								}
+							}
+							if (flag)
+							{
+								try
+								{
+									if (methodInfo3.GetMethodBody().ExceptionHandlingClauses.Any((ExceptionHandlingClause c) => c.Flags == ExceptionHandlingClauseOptions.Filter))
+									{
+										GateMethods.Add(text + "." + G.ReadableMethodName(methodInfo3) + " (filter: skipped)");
+										continue;
+									}
+								}
+								catch
+								{
+								}
+								int gateSites = _gateSites;
+								try
+								{
+									_h.Patch(methodInfo3, Pre("Gate_Prefix"), null, Pre("VisibleGate_Transpiler"), Pre("Gate_Finalizer"));
+								}
+								catch (Exception ex2)
+								{
+									Log.Warn("Visible-cells gate: can't patch " + text + "." + G.ReadableMethodName(methodInfo3) + ": " + ex2.Message);
+									continue;
+								}
+								if (_gateSites > gateSites)
+								{
+									num3++;
+									GateMethods.Add(text + "." + G.ReadableMethodName(methodInfo3));
+								}
+							}
+						}
+					}
+				}
+			}
+			Log.Info(string.Format("On-screen effects: {0} Class47 methods in visual scope; visible-cells checks gated in {1} methods ({2} sites): {3}", num2, num3, _gateSites, string.Join(", ", GateMethods)));
+		});
+		P("Hit effects without the camera", delegate
+		{
+			HitEffects.Patch(_h);
+		});
+		if (Config.Current.Watch && ModInfo.Build.IsSteam)
+		{
+			Log.Warn("--watch works with the GOG build only (its method list is in GOG tokens)");
+		}
+		else if (Config.Current.Watch)
+		{
+			P("Runtime watch", delegate
+			{
+				Watch.Patch(_h);
+			});
+		}
+		P("Bonus creation log", delegate
+		{
+			_h.Patch(G.M("ZX.Commands.EntityBonusCreation::vmethod_13"), Pre("BonusExecute_Prefix"), null, null, Pre("BonusExecute_Finalizer"));
+		});
+		P("Building supply only from the simulation", delegate
+		{
+			_h.Patch(G.M("ZX.Entities.Building::method_47"), Pre("SupplyRecompute_Prefix"));
+		});
+		array = new string[2] { "Class54::OnStartUpdate", "Class39::method_31" };
+		foreach (string j in array)
+		{
+			P("IsInModal " + j, delegate
+			{
+				_h.Patch(G.M(j), null, null, Pre("IsInModal_Transpiler"));
+			});
+		}
+		P("Render_Iteration in Building", delegate
+		{
+			Type type = G.T("ZX.Entities.Building");
+			int num = 0;
+			MethodInfo[] methods = type.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo methodInfo in methods)
+			{
+				if (!methodInfo.IsAbstract && methodInfo.GetMethodBody() != null && PatchProcessor.GetOriginalInstructions(methodInfo).Any((CodeInstruction i) => i.Calls(_renderIter)))
+				{
+					_h.Patch(methodInfo, null, null, Pre("RenderIteration_Transpiler"));
+					num++;
+				}
+			}
+			Log.Info("Render_Iteration transpiled in " + num + " Building methods");
+		});
+		Log.Info($"Patches installed: {ok} ok, {fail} failed" + (hooks ? $", {skipped} engine patches replaced by DXSim hooks" : ""));
+		void E(string what, Action a)
+		{
+			if (hooks)
+			{
+				skipped++;
+			}
+			else
+			{
+				P(what, a);
+			}
+		}
+		void P(string what, Action a)
+		{
+			try
+			{
+				a();
+				ok++;
+			}
+			catch (Exception e)
+			{
+				fail++;
+				Log.Error("Patch failed: " + what, e);
+			}
+		}
+		static HarmonyMethod Pre(string name)
+		{
+			return new HarmonyMethod(typeof(Patches).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
+		}
+	}
+
+	internal static bool UpdateGameLogic_Prefix(DXGame __instance)
+	{
+		if (!MP)
+		{
+			return true;
+		}
+		Smooth.End();
+		try
+		{
+			Driver.OnFrame(__instance);
+			Overlay.Update(__instance);
+		}
+		catch (Exception e)
+		{
+			Log.Error("Driver.OnFrame", e);
+		}
+		return false;
+	}
+
+	internal static bool LoadPhysics_Prefix(DXGame __instance)
+	{
+		if (!MP)
+		{
+			return true;
+		}
+		Log.Info("Physics thread disabled (lockstep drives physics)");
+		return false;
+	}
+
+	private static void SetScreenParameters_Prefix(ref DXScreenParameters parameters)
+	{
+		Config current = Config.Current;
+		if (current == null || string.IsNullOrEmpty(current.Window))
+		{
+			return;
+		}
+		try
+		{
+			parameters = new DXScreenParameters_Window(WindowRect(current))
+			{
+				NScreen = Math.Max(0, current.Monitor)
+			};
+			Log.Info("Kept window override on SetScreenParameters");
+		}
+		catch
+		{
+		}
+	}
+
+	private static Rectangle WindowRect(Config c)
+	{
+		string[] array = c.Window.ToLowerInvariant().Split('x');
+		int result = 0;
+		int result2 = 0;
+		if (!string.IsNullOrEmpty(c.WindowPos))
+		{
+			string[] array2 = c.WindowPos.Split(',');
+			if (array2.Length == 2)
+			{
+				int.TryParse(array2[0].Trim(), out result);
+				int.TryParse(array2[1].Trim(), out result2);
+			}
+		}
+		return new Rectangle(result, result2, int.Parse(array[0]), int.Parse(array[1]));
+	}
+
+	private static void Run_Prefix(ref DXScreenParameters screenParametes)
+	{
+		Config current = Config.Current;
+		if (current == null || string.IsNullOrEmpty(current.Window))
+		{
+			return;
+		}
+		try
+		{
+			screenParametes = new DXScreenParameters_Window(WindowRect(current))
+			{
+				NScreen = Math.Max(0, current.Monitor)
+			};
+			Log.Info(string.Format("Window override: {0}{1} on monitor {2}", current.Window, string.IsNullOrEmpty(current.WindowPos) ? "" : (" at " + current.WindowPos), Math.Max(0, current.Monitor)));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Window override failed: " + ex.Message);
+		}
+	}
+
+	internal static void Paused_Postfix(bool value)
+	{
+		Session instance = Session.Instance;
+		if (Session.LockstepRunning)
+		{
+			Log.Info(string.Format("Pause {0} at tick {1}{2}", value ? "on" : "off", SimContext.Tick, Driver.InTick ? " (a tick was running)" : ""));
+		}
+		if (instance != null && !instance.ApplyingRemotePause && Session.LockstepRunning)
+		{
+			if (Mayors.SuppressPauseBroadcast)
+			{
+				Log.Info("  (the mayor window's own pause: not sent to the other player)");
+			}
+			else if (EndGame.Active)
+			{
+				Log.Info("  (after the end of the game: not sent to the other player)");
+			}
+			else
+			{
+				instance.OnLocalPauseChanged(value);
+			}
+		}
+	}
+
+	private static bool Genrand_Prefix(DXRandom __instance, ref uint __result)
+	{
+		return !SimContext.TryNext(__instance, out __result);
+	}
+
+	internal static void RandomCtor_Postfix(DXRandom __instance)
+	{
+		if (SimContext.InSim && SimContext.Active)
+		{
+			int seed = SimContext.NextSeed();
+			__instance.Initialize(seed);
+			SimContext.MarkNative(__instance, seed);
+		}
+	}
+
+	internal static bool KeyPressed_Prefix(DXKeys key, ref bool __result)
+	{
+		if (!SimContext.InSim || !SimContext.Active || Replay.ReadingRealKeys)
+		{
+			return true;
+		}
+		__result = Replay.SimKey(key);
+		return false;
+	}
+
+	private static bool SpritePull_Prefix()
+	{
+		if (MP)
+		{
+			return SimContext.InSim;
+		}
+		return true;
+	}
+
+	private static void RandomSeededCtor_Postfix(DXRandom __instance, object[] __args)
+	{
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			return;
+		}
+		int num = 0;
+		if (__args.Length != 0 && __args[0] is int num2)
+		{
+			num = num2;
+		}
+		else if (__args.Length != 0 && __args[0] is int[] array)
+		{
+			int[] array2 = array;
+			foreach (int num3 in array2)
+			{
+				num = num * 31 + num3;
+			}
+		}
+		SimContext.MarkNative(__instance, num);
+	}
+
+	private static bool HelperRandom_Prefix(ref DXRandom __result)
+	{
+		__result = HelperRandom;
+		return false;
+	}
+
+	internal static void EntityId_Postfix(DXEntity __instance, ulong value)
+	{
+		if (!_inIdPostfix && SimContext.InSim && SimContext.Active && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.TryRebandEffectId(value, out var local, out var rolledBack))
+		{
+			_inIdPostfix = true;
+			try
+			{
+				__instance.ID = local;
+			}
+			finally
+			{
+				_inIdPostfix = false;
+			}
+			long num = Interlocked.Increment(ref SimContext.EffectIdsRebanded);
+			if (!rolledBack)
+			{
+				Interlocked.Increment(ref SimContext.EffectIdsNotRolledBack);
+			}
+			if (num <= 5 || num % 1000 == 0L)
+			{
+				Log.Info($"Effect id moved out of the sim band: {__instance.GetType().Name} {value:X} -> {local:X} ({num} so far, {SimContext.EffectIdsNotRolledBack} without rollback)");
+			}
+		}
+	}
+
+	private static void Visual_Prefix()
+	{
+		SimContext.EnterVisual();
+	}
+
+	private static Exception Visual_Finalizer(Exception __exception)
+	{
+		SimContext.ExitVisual();
+		return __exception;
+	}
+
+	private static bool RandomNext_Prefix(object __instance, ref int __result)
+	{
+		if (__instance != _guidRandom || !MP)
+		{
+			return true;
+		}
+		__result = SimContext.NextGuidPart();
+		return false;
+	}
+
+	internal static bool Defer_Prefix(Action a)
+	{
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			return true;
+		}
+		Deferred.Add(a, SimContext.Tick + 1);
+		return false;
+	}
+
+	private static bool PostInvoke_Prefix(DXPostMethodManager __instance, Action method)
+	{
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			return true;
+		}
+		DXGame current = DXGame.Current;
+		if (current == null)
+		{
+			return true;
+		}
+		if (__instance == current.PostMethods_OnStartFrame || __instance == current.PostMethods_OnFinishFrame || __instance == current.PostMethods_OnSafeLogicAndDrawing)
+		{
+			Deferred.Add(method, SimContext.Tick + 1);
+			return false;
+		}
+		return true;
+	}
+
+	internal static bool FindPathConcurrent_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
+	{
+		pfr = null;
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			Interlocked.Increment(ref Paths.OutsideRequests);
+			return true;
+		}
+		pfr = new DXWorldGrid.PathFindingRequest(cellSize, p1, p2, mask, nearPath, onPathFound, userData, maxNodes, useCache);
+		Paths.Enqueue(pfr, high: false);
+		return false;
+	}
+
+	private static bool FindPathConcurrentHigh_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
+	{
+		pfr = null;
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			Interlocked.Increment(ref Paths.OutsideRequests);
+			return true;
+		}
+		pfr = new DXWorldGrid.PathFindingRequest(cellSize, p1, p2, mask, nearPath, onPathFound, userData, maxNodes, useCache);
+		Paths.Enqueue(pfr, high: true);
+		return false;
+	}
+
+	private static bool For1_Prefix(int startInclusive, int endExlusive, Action<int> action)
+	{
+		if (!SimContext.InSim)
+		{
+			return true;
+		}
+		for (int i = startInclusive; i < endExlusive; i++)
+		{
+			action(i);
+		}
+		return false;
+	}
+
+	private static bool For2_Prefix(int startInclusive, int endExlusive, Action<int, int> action)
+	{
+		if (!SimContext.InSim)
+		{
+			return true;
+		}
+		action(startInclusive, endExlusive);
+		return false;
+	}
+
+	private static bool For3_Prefix(int startInclusive, int endExlusive, Action<int, int, int> action)
+	{
+		if (!SimContext.InSim)
+		{
+			return true;
+		}
+		action(startInclusive, endExlusive, 0);
+		return false;
+	}
+
+	internal static bool Delay_Prefix(int delayMs, Action action)
+	{
+		if (!SimContext.InSim || !SimContext.Active || EndGame.Active)
+		{
+			return true;
+		}
+		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / 33.333333333333336)));
+		return false;
+	}
+
+	private static bool DelayId_Prefix(string id, int delayMs, Action action)
+	{
+		if (!SimContext.InSim || !SimContext.Active || EndGame.Active)
+		{
+			return true;
+		}
+		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / 33.333333333333336)));
+		return false;
+	}
+
+	private static void CancelPath_Postfix(object userData)
+	{
+		Paths.Cancel(userData);
+	}
+
+	private static void PathCacheResetAll_Postfix()
+	{
+		Paths.OnCacheReset(0u, all: true);
+	}
+
+	private static void PathCacheResetMask_Postfix(uint mask)
+	{
+		Paths.OnCacheReset(mask, all: false);
+	}
+
+	private static void MenuLoad_Postfix(object __instance)
+	{
+		(string, string)[] array = new(string, string)[2]
+		{
+			("Class49::zxbuttonLink_4", "Campaign"),
+			("Class49::zxbuttonLink_1", "Challenge of the week")
+		};
+		for (int i = 0; i < array.Length; i++)
+		{
+			var (spec, text) = array[i];
+			try
+			{
+				object value = G.F(spec).GetValue(__instance);
+				if (value != null)
+				{
+					PropertyInfo propertyInfo = null;
+					Type type = value.GetType();
+					while (type != null && propertyInfo == null)
+					{
+						propertyInfo = type.GetProperty("Enabled", BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+						type = type.BaseType;
+					}
+					if (propertyInfo == null)
+					{
+						throw new MissingMemberException("no Enabled property");
+					}
+					propertyInfo.SetValue(value, false);
+					Log.Info("Main menu: \"" + text + "\" disabled (not supported by TABMP)");
+				}
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Main menu: couldn't disable \"" + text + "\": " + ex.Message);
+			}
+		}
+	}
+
+	private static bool HudMouseDown_Prefix(DXMouseState.TButton __0, ref bool __result)
+	{
+		if (__0 == DXMouseState.TButton.Middle && Replay.IsRealKeyDown(DXKeys.ShiftKey))
+		{
+			__result = false;
+			return false;
+		}
+		return true;
+	}
+
+	private static bool HudKeyDown_Prefix(ref bool __result)
+	{
+		if (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey))
+		{
+			__result = true;
+			return false;
+		}
+		return true;
+	}
+
+	private static void MenuShown_Postfix()
+	{
+		Session.MenuShown = true;
+		Log.Info("Main menu shown");
+	}
+
+	private static void LevelSetup_Prefix()
+	{
+		Session.LevelSetupDone = false;
+	}
+
+	private static void LevelSetup_Postfix()
+	{
+		Session.LevelSetupDone = true;
+		Log.Info("Level setup finished");
+	}
+
+	private static void Deserialize_Prefix()
+	{
+		SimContext.BeginDeserialize();
+	}
+
+	private static Exception Deserialize_Finalizer(Exception __exception)
+	{
+		SimContext.EndDeserialize();
+		return __exception;
+	}
+
+	private static void ShowScene_Postfix()
+	{
+		try
+		{
+			Session.Instance?.OnLevelShown();
+		}
+		catch (Exception e)
+		{
+			Log.Error("OnLevelShown", e);
+		}
+	}
+
+	private static bool HudExecute_Prefix(object __instance, bool __0)
+	{
+		if (!Session.LockstepRunning || Replay.Active)
+		{
+			return true;
+		}
+		try
+		{
+			object value = Hud.F_Command.GetValue(__instance);
+			List<DXEntity> list = Hud.SelectedEntities();
+			if (value == null || list.Count == 0)
+			{
+				if (value != null)
+				{
+					Log.Info("HudExecute not captured: " + value.GetType().Name + SlotText(value) + " with nothing selected");
+				}
+				return true;
+			}
+			if (__0 && NeedsConfirmation(value, list))
+			{
+				Log.Info("HudExecute: " + value.GetType().Name + " asks for confirmation first");
+				return true;
+			}
+			HudSnapshot hudSnapshot = HudSnapshot.Capture(__instance);
+			hudSnapshot.Flag = false;
+			byte[] array = hudSnapshot.Serialize();
+			double now = Session.Instance.Now;
+			bool flag = Hud.IsPlacement(value);
+			byte[] array2 = (flag ? Encoding.ASCII.GetBytes(string.Format("B|{0}|{1}|{2}|{3}", hudSnapshot.CommandId, hudSnapshot.Target.Pos, hudSnapshot.Target.Entity, string.Join(",", hudSnapshot.Selection))) : array);
+			bool flag2 = MouseHeld();
+			if (_lastCapture != null && now - _lastCaptureAt < 1000.0 && array2.SequenceEqual(_lastCapture) && (flag || flag2))
+			{
+				if (!flag)
+				{
+					_lastCaptureAt = now;
+				}
+				LocalCommandUiTail(__instance, value);
+				return false;
+			}
+			_lastCapture = array2;
+			_lastCaptureAt = now;
+			if (Feedback.OnCommand(__instance, value, hudSnapshot))
+			{
+				hudSnapshot.Extra |= 256;
+				array = hudSnapshot.Serialize();
+			}
+			Session.Instance.QueueCommand(CmdKind.HudExecute, array);
+			Log.Debug("Captured HudExecute " + hudSnapshot);
+			if (Hud.SlotOf(value) >= 0)
+			{
+				Log.Info($"Captured {value.GetType().Name}{SlotText(value)} on {list[0].GetType().Name} -> {hudSnapshot.Target.Pos}");
+			}
+			LocalCommandUiTail(__instance, value);
+		}
+		catch (Exception e)
+		{
+			Log.Error("HudExecute capture failed", e);
+			return true;
+		}
+		return false;
+	}
+
+	private static bool MouseHeld()
+	{
+		try
+		{
+			DXMouseState current = DXMouseState.Current;
+			DXMouseState last = DXMouseState.Last;
+			return current != null && last != null && current.Buttons.Contains(DXMouseState.TButton.Left) && last.Buttons.Contains(DXMouseState.TButton.Left);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static bool RepairAll_Prefix()
+	{
+		if (!Session.LockstepRunning || Replay.Active)
+		{
+			return true;
+		}
+		try
+		{
+			Session.Instance.QueueCommand(CmdKind.RepairAll, new byte[0]);
+			Log.Info("Captured RepairAll");
+		}
+		catch (Exception e)
+		{
+			Log.Error("RepairAll capture failed", e);
+			return true;
+		}
+		return false;
+	}
+
+	private static string SlotText(object cmd)
+	{
+		int num = Hud.SlotOf(cmd);
+		if (num < 0)
+		{
+			return "";
+		}
+		string arg = "";
+		try
+		{
+			object obj = cmd.GetType().GetProperty("EntityTemplate")?.GetValue(cmd);
+			if (obj != null)
+			{
+				arg = " " + obj.GetType().GetProperty("Name")?.GetValue(obj);
+			}
+		}
+		catch
+		{
+		}
+		return $" (slot {num}{arg})";
+	}
+
+	private static void BonusExecute_Prefix(object __instance, object __0)
+	{
+		Log.Info($"Bonus creation executing{SlotText(__instance)} by {__0?.GetType().Name}; in simulation: {SimContext.InSim && SimContext.Active}, replay: {Replay.Active}");
+	}
+
+	private static Exception BonusExecute_Finalizer(Exception __exception)
+	{
+		if (__exception != null)
+		{
+			Log.Error("Bonus creation failed", __exception);
+		}
+		return __exception;
+	}
+
+	private static bool NeedsConfirmation(object cmd, List<DXEntity> sel)
+	{
+		if (!(bool)AccessTools.Property(cmd.GetType(), "AlertWhenExecutedWithManyTargets").GetValue(cmd))
+		{
+			return false;
+		}
+		DXEntity dXEntity = sel[0];
+		int num = DXGame.Current.EntitiesOfType(dXEntity.GetType()).Count();
+		object obj = AccessTools.Method(Hud.ZXEntityType, G.OrigMethodName("ZX.Entities.ZXEntity", "method_22")).Invoke(dXEntity, null);
+		int num2 = (int)AccessTools.Property(obj.GetType(), "MaxInstances").GetValue(obj);
+		if (sel.Count <= 1 || sel.Count != num)
+		{
+			return num2 == 1;
+		}
+		return true;
+	}
+
+	private static void LocalCommandUiTail(object hud, object cmd)
+	{
+		Type type = cmd.GetType();
+		bool flag = (bool)AccessTools.Property(type, "MultipleUses").GetValue(cmd);
+		bool flag2 = (bool)AccessTools.Property(type, "KeepTargetingWhileKeyPressed").GetValue(cmd);
+		object value = AccessTools.Property(type, "KeyboardCommand").GetValue(cmd);
+		bool flag3 = (bool)G.M("Class36::smethod_11").Invoke(null, new object[1] { value });
+		Hud.F_Bool4.SetValue(hud, true);
+		if (!flag && (!flag2 || (!flag3 && !DXInputState.Current.IsKeyPressed(DXKeys.Shift))))
+		{
+			G.M("Class54::method_59").Invoke(hud, null);
+			G.M("Class54::method_56").Invoke(hud, null);
+		}
+	}
+
+	private static bool HudRightClick_Prefix(object __instance)
+	{
+		if (!Session.LockstepRunning || Replay.Active)
+		{
+			return true;
+		}
+		try
+		{
+			if (Hud.F_Command.GetValue(__instance) != null)
+			{
+				return true;
+			}
+			if (Hud.SelectedEntities().Count == 0)
+			{
+				return true;
+			}
+			HudSnapshot hudSnapshot = HudSnapshot.Capture(__instance);
+			if (Feedback.OnRightClick(__instance, hudSnapshot))
+			{
+				hudSnapshot.Extra |= 256;
+			}
+			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
+			Log.Debug("Captured HudRightClick " + hudSnapshot);
+			(AccessTools.Field(Hud.HudType, G.OrigFieldName("Class54", "dxselectorByArea_0")).GetValue(__instance) as DXSelectorByArea)?.Hide();
+		}
+		catch (Exception e)
+		{
+			Log.Error("HudRightClick capture failed", e);
+			return true;
+		}
+		return false;
+	}
+
+	private static bool SuppressInReplay_Prefix()
+	{
+		return !Replay.Active;
+	}
+
+	private static void Gate_Prefix()
+	{
+		_gateDepth++;
+		if (_gateDepth <= 64)
+		{
+			_gateOpen &= (ulong)(~(1L << _gateDepth - 1));
+		}
+	}
+
+	private static Exception Gate_Finalizer(Exception __exception)
+	{
+		if (_gateDepth > 0)
+		{
+			if (_gateDepth <= 64)
+			{
+				ulong num = (ulong)(1L << _gateDepth - 1);
+				if ((_gateOpen & num) != 0L)
+				{
+					SimContext.ExitVisual();
+					_gateOpen &= ~num;
+				}
+			}
+			_gateDepth--;
+		}
+		return __exception;
+	}
+
+	public static bool VisibleGate(bool visible)
+	{
+		if (!visible || !MP || !SimContext.InSim || _gateDepth <= 0 || _gateDepth > 64)
+		{
+			return visible;
+		}
+		ulong num = (ulong)(1L << _gateDepth - 1);
+		if ((_gateOpen & num) != 0L)
+		{
+			return visible;
+		}
+		SimContext.EnterVisual();
+		_gateOpen |= num;
+		GatesOpened++;
+		return visible;
+	}
+
+	public static void VisibleGateEnd()
+	{
+		if (_gateDepth > 0 && _gateDepth <= 64)
+		{
+			ulong num = (ulong)(1L << _gateDepth - 1);
+			if ((_gateOpen & num) != 0L)
+			{
+				SimContext.ExitVisual();
+				_gateOpen &= ~num;
+			}
+		}
+	}
+
+	private static IEnumerable<CodeInstruction> VisibleGate_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		List<CodeInstruction> list = instructions.ToList();
+		MethodInfo operand = AccessTools.Method(typeof(Patches), "VisibleGate");
+		MethodInfo operand2 = AccessTools.Method(typeof(Patches), "VisibleGateEnd");
+		for (int i = 0; i < list.Count; i++)
+		{
+			if (!(list[i].opcode == OpCodes.Ldsfld) || !object.Equals(list[i].operand, _visibleCells))
+			{
+				continue;
+			}
+			int num = -1;
+			for (int j = i + 1; j < Math.Min(list.Count, i + 12); j++)
+			{
+				if ((list[j].opcode == OpCodes.Call || list[j].opcode == OpCodes.Callvirt) && list[j].operand is MethodInfo { Name: "Get" } methodInfo && methodInfo.DeclaringType == typeof(bool[,]))
+				{
+					num = j;
+					break;
+				}
+			}
+			if (num < 0 || num + 1 >= list.Count)
+			{
+				continue;
+			}
+			CodeInstruction codeInstruction = list[num + 1];
+			if (!(codeInstruction.opcode == OpCodes.Brfalse) && !(codeInstruction.opcode == OpCodes.Brfalse_S))
+			{
+				continue;
+			}
+			object operand3 = codeInstruction.operand;
+			if (!(operand3 is Label))
+			{
+				continue;
+			}
+			Label target = (Label)operand3;
+			int num2 = list.FindIndex((CodeInstruction x) => x.labels.Contains(target));
+			if (num2 >= 0)
+			{
+				list.Insert(num + 1, new CodeInstruction(OpCodes.Call, operand));
+				if (num2 > num)
+				{
+					num2++;
+				}
+				CodeInstruction codeInstruction2 = new CodeInstruction(OpCodes.Call, operand2);
+				list[num2].MoveLabelsTo(codeInstruction2);
+				list[num2].MoveBlocksTo(codeInstruction2);
+				list.Insert(num2, codeInstruction2);
+				_gateSites++;
+				i = num + 1;
+			}
+		}
+		return list;
+	}
+
+	private static bool PausedEnergyCheck_Prefix()
+	{
+		if (!MP || !SimContext.Active)
+		{
+			return true;
+		}
+		PausedEnergyChecksSkipped++;
+		return false;
+	}
+
+	private static IEnumerable<MethodInfo> Overrides(MethodInfo baseMethod)
+	{
+		Type[] array;
+		try
+		{
+			array = G.Asm.GetTypes();
+		}
+		catch (ReflectionTypeLoadException ex)
+		{
+			array = ex.Types.Where((Type t) => t != null).ToArray();
+		}
+		Type[] array2 = array;
+		foreach (Type type in array2)
+		{
+			if (type == baseMethod.DeclaringType || !baseMethod.DeclaringType.IsAssignableFrom(type))
+			{
+				continue;
+			}
+			MethodInfo[] methods = type.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo methodInfo in methods)
+			{
+				if (methodInfo.GetBaseDefinition() == baseMethod.GetBaseDefinition() && methodInfo.GetMethodBody() != null)
+				{
+					yield return methodInfo;
+				}
+			}
+		}
+	}
+
+	private static IEnumerable<CodeInstruction> PlacementHud_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo repl = AccessTools.Method(typeof(Patches), "HudCommandForPlacement");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.opcode == OpCodes.Ldfld && object.Equals(instruction.operand, _hudCommand))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = repl;
+				_placementSites++;
+			}
+			yield return instruction;
+		}
+	}
+
+	public static object HudCommandForPlacement(object hud)
+	{
+		if (!MP || !SimContext.InSim || SimContext.InVisual)
+		{
+			if (hud != null)
+			{
+				return _hudCommand.GetValue(hud);
+			}
+			return null;
+		}
+		PlacementHudReads++;
+		if (!Builds.InPlace)
+		{
+			return null;
+		}
+		PlacementHudReadsInBuild++;
+		return _buildCommandObj ?? (_buildCommandObj = _buildCommand.Invoke(null, null));
+	}
+
+	private static bool BuildModeInSim_Prefix(ref bool __result)
+	{
+		if (!MP || !SimContext.InSim || SimContext.InVisual)
+		{
+			return true;
+		}
+		__result = false;
+		Interlocked.Increment(ref BuildModeReadsInSim);
+		return false;
+	}
+
+	private static IEnumerable<CodeInstruction> SimCells_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo repl = AccessTools.Method(typeof(Patches), "SimEntitiesAtCell");
+		int i = 0;
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.Calls(_entitiesAtCell))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = repl;
+				i++;
+			}
+			yield return instruction;
+		}
+		Log.Info("Resource cells: EntitiesAtCell call sites replaced: " + i);
+	}
+
+	public static List<DXEntity> SimEntitiesAtCell(int x, int y, uint mask)
+	{
+		List<DXEntity> list = DXWorldGrid.EntitiesAtCell(x, y, mask);
+		if (list == null || list.Count == 0 || !Session.LockstepRunning)
+		{
+			return list;
+		}
+		bool flag = false;
+		foreach (DXEntity item in list)
+		{
+			if (item != null && SimContext.IsPrivate(item.ID))
+			{
+				flag = true;
+				break;
+			}
+		}
+		if (!flag)
+		{
+			return list;
+		}
+		List<DXEntity> list2 = new List<DXEntity>(list.Count);
+		foreach (DXEntity item2 in list)
+		{
+			if (item2 != null && !SimContext.IsPrivate(item2.ID))
+			{
+				list2.Add(item2);
+			}
+		}
+		Interlocked.Increment(ref LocalSceneryIgnored);
+		return list2;
+	}
+
+	private static bool SupplyRecompute_Prefix()
+	{
+		if (!Session.LockstepRunning || (SimContext.InSim && SimContext.Active))
+		{
+			return true;
+		}
+		SupplyRecomputesSkipped++;
+		return false;
+	}
+
+	private static bool SuppressForRemote_Prefix()
+	{
+		if (Replay.Active)
+		{
+			if (Replay.IsOwn)
+			{
+				return !Feedback.Quiet;
+			}
+			return false;
+		}
+		return true;
+	}
+
+	private static bool VoiceForRemote_Prefix(ref int __result)
+	{
+		if (Replay.Active && (!Replay.IsOwn || Feedback.Quiet))
+		{
+			__result = -1;
+			return false;
+		}
+		return true;
+	}
+
+	private static IEnumerable<CodeInstruction> RenderIteration_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo repl = AccessTools.Method(typeof(SimContext), "RenderIterationFor");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.Calls(_renderIter))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = repl;
+			}
+			yield return instruction;
+		}
+	}
+
+	public static bool IsInModalForSim()
+	{
+		if (!SimContext.InSim || !SimContext.Active)
+		{
+			return DXModalScreen.IsInModal;
+		}
+		return false;
+	}
+
+	private static IEnumerable<CodeInstruction> IsInModal_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo getter = AccessTools.PropertyGetter(typeof(DXModalScreen), "IsInModal");
+		MethodInfo repl = AccessTools.Method(typeof(Patches), "IsInModalForSim");
+		int i = 0;
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.Calls(getter))
+			{
+				instruction.operand = repl;
+				i++;
+			}
+			yield return instruction;
+		}
+		if (i == 0)
+		{
+			Log.Warn("IsInModal transpiler: no call sites found");
+		}
+	}
+}

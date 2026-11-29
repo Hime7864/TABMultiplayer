@@ -1,0 +1,192 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace TABMP.Launcher;
+
+internal static class Theme
+{
+	private sealed class CardBox : Panel
+	{
+		public CardBox()
+		{
+			DoubleBuffered = true;
+		}
+
+		protected override void OnPaint(PaintEventArgs e)
+		{
+			base.OnPaint(e);
+			using Pen pen = new Pen(Border);
+			e.Graphics.DrawRectangle(pen, 0, 0, base.Width - 1, base.Height - 1);
+		}
+	}
+
+	public static readonly Color Bg = Color.FromArgb(23, 24, 28);
+
+	public static readonly Color Nav = Color.FromArgb(18, 19, 22);
+
+	public static readonly Color Card = Color.FromArgb(34, 36, 42);
+
+	public static readonly Color Field = Color.FromArgb(44, 47, 54);
+
+	public static readonly Color Border = Color.FromArgb(58, 61, 70);
+
+	public static readonly Color Text = Color.FromArgb(232, 232, 236);
+
+	public static readonly Color Sub = Color.FromArgb(150, 156, 166);
+
+	public static readonly Color Accent = Color.FromArgb(232, 163, 60);
+
+	public static readonly Color AccentDark = Color.FromArgb(180, 120, 35);
+
+	public static readonly Color Good = Color.FromArgb(76, 195, 138);
+
+	public static readonly Color Bad = Color.FromArgb(229, 83, 75);
+
+	public static readonly Color Warn = Color.FromArgb(227, 179, 65);
+
+	public static readonly Font Body = new Font("Segoe UI", 9.75f);
+
+	public static readonly Font Small = new Font("Segoe UI", 8.75f);
+
+	public static readonly Font Bold = new Font("Segoe UI Semibold", 10f);
+
+	public static readonly Font H1 = new Font("Segoe UI Semibold", 17f);
+
+	public static readonly Font H2 = new Font("Segoe UI Semibold", 11.5f);
+
+	public static readonly Font Big = new Font("Segoe UI Semibold", 12.5f);
+
+	public static readonly ToolTip Tip = new ToolTip
+	{
+		AutoPopDelay = 15000,
+		InitialDelay = 400,
+		ReshowDelay = 100,
+		ShowAlways = true
+	};
+
+	public static Label L(string t, int x, int y, Font f = null, Color? c = null, int w = 0)
+	{
+		Label label = new Label
+		{
+			Text = t,
+			Location = new Point(x, y),
+			Font = (f ?? Body),
+			ForeColor = (c ?? Text),
+			BackColor = Color.Transparent
+		};
+		label.AutoSize = true;
+		if (w > 0)
+		{
+			label.MaximumSize = new Size(w, 0);
+		}
+		return label;
+	}
+
+	public static Button Btn(string t, int x, int y, int w, int h = 32, bool primary = false)
+	{
+		Button button = new Button();
+		button.Text = t;
+		button.Location = new Point(x, y);
+		button.Size = new Size(w, h);
+		button.FlatStyle = FlatStyle.Flat;
+		button.Cursor = Cursors.Hand;
+		button.BackColor = (primary ? Accent : Field);
+		button.ForeColor = (primary ? Color.FromArgb(20, 20, 20) : Text);
+		button.Font = (primary ? Big : Body);
+		button.UseVisualStyleBackColor = false;
+		button.TabStop = true;
+		button.FlatAppearance.BorderColor = (primary ? Accent : Border);
+		button.FlatAppearance.MouseOverBackColor = (primary ? Color.FromArgb(245, 180, 80) : Color.FromArgb(56, 60, 68));
+		button.FlatAppearance.MouseDownBackColor = (primary ? AccentDark : Color.FromArgb(66, 70, 80));
+		return button;
+	}
+
+	public static TextBox Box(string t, int x, int y, int w)
+	{
+		return new TextBox
+		{
+			Text = t,
+			Location = new Point(x, y),
+			Width = w,
+			BackColor = Field,
+			ForeColor = Text,
+			BorderStyle = BorderStyle.FixedSingle,
+			Font = Body
+		};
+	}
+
+	public static NumericUpDown Num(int v, int min, int max, int x, int y, int w = 90)
+	{
+		return new NumericUpDown
+		{
+			Minimum = min,
+			Maximum = max,
+			Value = Math.Max(min, Math.Min(max, v)),
+			Location = new Point(x, y),
+			Width = w,
+			BackColor = Field,
+			ForeColor = Text,
+			BorderStyle = BorderStyle.FixedSingle,
+			Font = Body
+		};
+	}
+
+	public static ComboBox Combo(int x, int y, int w, bool editable = false)
+	{
+		return new ComboBox
+		{
+			Location = new Point(x, y),
+			Width = w,
+			DropDownStyle = (editable ? ComboBoxStyle.DropDown : ComboBoxStyle.DropDownList),
+			FlatStyle = FlatStyle.Flat,
+			BackColor = Field,
+			ForeColor = Text,
+			Font = Body
+		};
+	}
+
+	public static DarkCheck Check(string t, bool v, int x, int y, int maxWidth = 660)
+	{
+		return new DarkCheck(t, v, maxWidth)
+		{
+			Location = new Point(x, y),
+			Font = Body,
+			ForeColor = Text
+		};
+	}
+
+	public static Panel CardPanel(string title, int x, int y, int w, int h)
+	{
+		CardBox cardBox = new CardBox
+		{
+			Location = new Point(x, y),
+			Size = new Size(w, h),
+			BackColor = Card
+		};
+		if (title != null)
+		{
+			cardBox.Controls.Add(L(title, 16, 12, H2));
+		}
+		return cardBox;
+	}
+
+	[DllImport("dwmapi.dll")]
+	private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+
+	public static void DarkTitleBar(IntPtr h)
+	{
+		try
+		{
+			int val = 1;
+			if (DwmSetWindowAttribute(h, 20, ref val, 4) != 0)
+			{
+				DwmSetWindowAttribute(h, 19, ref val, 4);
+			}
+		}
+		catch
+		{
+		}
+	}
+}

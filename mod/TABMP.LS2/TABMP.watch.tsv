@@ -1,0 +1,303 @@
+0600003A	Class12::smethod_2	shared	ns0.Aa::int_0; ns0.Aa::int_1
+0600003B	Class12::smethod_3	shared	ns0.Aa::int_0; ns0.Aa::int_1
+0600008F	Class26+ll111ll111111ll11::method_1	shared	Class26+ll111ll111111ll11::int_0; Class26+ll111ll111111ll11::int_1
+060000BF	Class36::smethod_1	shared	Class36::zxkeyboardLayoutType_0
+060000C1	Class36::smethod_3	shared	Class36+<>c__DisplayClass9_0::dictionary_0
+060000C2	Class36::smethod_4	shared	Class36+<>c__DisplayClass10_0::dictionary_0
+060000C3	Class36::smethod_5	render	Class36::dictionary_1
+060000C6	Class36::smethod_8	shared	Class36::dictionary_0; Class36::dictionary_1; Class36::dictionary_2; Class36+<>c::func_0
+0600042F	Class39::get_GameAccount	shared	Class39::zxgameAccount_0
+0600040E	Class39::method_2	shared	Class39+<>c__DisplayClass123_0::type_0
+0600040F	Class39::method_2	shared	Class39+<>c__DisplayClass124_0::string_0
+06000441	Class39::method_25	shared	Class39+<>c__DisplayClass200_0::class39_0; Class39+<>c__DisplayClass200_0::string_0; Class39+<>c__DisplayClass200_0::action_0; Class39+<>c__DisplayClass200_1::<>c__DisplayClass200_0_0; +6
+06000450	Class39::method_34	shared	Class39::int_4
+06000451	Class39::method_35	shared	Class39::int_4
+06000452	Class39::method_36	shared	Class39::ofakeMeter_0; Class39+<>c__DisplayClass224_0::list_0; Class39+<>c__DisplayClass224_0::dxobject_ProjectClip_0; Class39+<>c__DisplayClass224_1::<>c__DisplayClass224_0_0; +1
+06000453	Class39::method_37	shared	Class39::ofakeMeter_0
+06000455	Class39::method_39	shared	Class39+<>c__DisplayClass227_0::class39_0; Class39+<>c__DisplayClass227_0::action_0
+06000457	Class39::method_41	shared	Class39+<>c__DisplayClass229_0::action_0; Class39+<>c__DisplayClass229_0::class39_0
+06000403	Class39::set_CurrentGameSystem	shared	Class39::class48_0
+06000423	Class39::smethod_26	shared	Class39::dxtableManager_3; Class39::dxtable_1
+060004A0	Class39+<>c__DisplayClass200_2::method_0	shared	Class39+<>c__DisplayClass200_2::action_2
+060004A1	Class39+<>c__DisplayClass200_2::method_1	shared	Class39+<>c__DisplayClass200_2::action_1
+060004A2	Class39+<>c__DisplayClass200_2::method_2	shared	Class39+<>c__DisplayClass200_2::action_0
+060004A5	Class39+<>c__DisplayClass200_3::method_0	shared	Class39+<>c__DisplayClass200_1::action_0
+060004BB	Class39+<>c__DisplayClass218_0::method_0	shared	Class39+<>c__DisplayClass218_0::action_7; Class39+<>c__DisplayClass218_0::action_8
+060004BC	Class39+<>c__DisplayClass218_0::method_1	shared	Class39+<>c__DisplayClass218_0::action_6
+060004BD	Class39+<>c__DisplayClass218_0::method_2	shared	Class39+<>c__DisplayClass218_0::action_5; Class39+<>c__DisplayClass218_1::exception_0
+060004BE	Class39+<>c__DisplayClass218_0::method_3	shared	Class39+<>c__DisplayClass218_0::action_4
+060004BF	Class39+<>c__DisplayClass218_0::method_4	shared	Class39+<>c__DisplayClass218_0::action_3
+060004C0	Class39+<>c__DisplayClass218_0::method_5	shared	Class39+<>c__DisplayClass218_0::action_2
+060004C1	Class39+<>c__DisplayClass218_0::method_6	shared	Class39::ofakeMeter_0; Class39::bool_8
+060004C2	Class39+<>c__DisplayClass218_0::method_7	shared	Class39::bool_8
+060004C7	Class39+<>c__DisplayClass224_1::method_0	shared	Class39+<>c__DisplayClass224_1::action_0
+0600057A	Class45::smethod_0	shared	Class45::class97_0
+0600057C	Class45::smethod_2	shared	Class45::stream_0
+06000758	Class47::smethod_2	shared	Class47+<>c__DisplayClass3_0::pointF_0; Class47+<>c__DisplayClass3_0::dxentity_0
+0600075B	Class47::smethod_5	shared	Class47::int_0
+0600018C	Class50::method_2	shared	Class50+<>c::delegate_OnAnimationFinished_0
+06000196	Class50+<>c::method_5	shared	Class50+<>c::action_0
+06000197	Class50+<>c::method_6	shared	Class39::int_1
+06000571	Class53::method_2	shared	Class53+<>c::func_0; Class53+<>c::func_1
+0600059A	Class54::method_10	shared	Class54+<>c::func_47; Class54+<>c::func_48
+0600059B	Class54::method_11	shared	Class54+<>c__DisplayClass132_0::repair_0
+060005C1	Class54::method_33	shared	Class54::zxcommandCategory_0
+060005C3	Class54::method_35	render	Class54+<>c::<>c_0
+060005C4	Class54::method_36	render	Class54+<>c::<>c_0
+060005D1	Class54::method_49	render	ZX.Commands.ZXCommandTarget::dxentityRef_0; ZX.Commands.ZXCommandTarget::pointF_0; Class54::zxcommandTarget_0
+060005D8	Class54::method_56	shared	Class54::list_0; Class54::zxcommandCategory_0; Class54+<>c__DisplayClass224_0::class54_0; Class54+<>c__DisplayClass224_0::zxcommand_0; +4
+060005D9	Class54::method_57	render	Class54::zxcommand_0; Class54::zxcommandCategory_0; Class54::zxcommandTarget_0
+060005DB	Class54::method_59	shared	Class54::zxcommand_0
+060005E1	Class54::method_65	shared	Class54::dxtextObject_1
+060005E3	Class54::method_67	shared	Class54+<>c__DisplayClass239_0::string_0; Class54+<>c__DisplayClass239_0::action_0; Class54+<>c::action_22; Class54+<>c::action_23
+060005E4	Class54::method_67	shared	Class54+<>c__DisplayClass240_0::class54_0; Class54+<>c__DisplayClass240_0::nullable_0
+060005E7	Class54::method_71	shared	Class54+<>c__DisplayClass243_0::string_0
+060006AB	Class54+<>c__DisplayClass140_0::method_0	shared	Class54+<>c__DisplayClass140_0::action_0
+060006C6	Class54+<>c__DisplayClass223_0::method_1	shared	Class54+<>c__DisplayClass223_1::type_0
+060006D2	Class54+<>c__DisplayClass234_0::method_0	shared	Class54+<>c__DisplayClass234_2::pointF_0
+060006D4	Class54+<>c__DisplayClass234_1::method_0	shared	Class54+<>c__DisplayClass234_0::pointF_0
+060006DD	Class54+<>c__DisplayClass240_0::method_0	shared	Class54+<>c__DisplayClass240_0::nullable_0
+060006DF	Class54+<>c__DisplayClass241_0::method_0	shared	Class54+<>c__DisplayClass241_0::action_0
+06001E84	Class56::method_15	render	Class56+<>c::<>c_0
+060007D0	Class58::smethod_10	shared	Class58+<>c__DisplayClass13_0::action_0; Class58+<>c__DisplayClass13_0::action_1; Class58+<>c__DisplayClass13_0::zxwindow_0; Class58+<>c__DisplayClass13_0::dxlistView_0
+060007D2	Class58::smethod_12	shared	Class58+<>c__DisplayClass15_0::action_0; Class58+<>c__DisplayClass15_0::zxwindow_0
+060007C8	Class58::smethod_2	shared	Class58::ofakeMeter_0
+060007C9	Class58::smethod_3	shared	Class58::ofakeMeter_0; Class58+<>c__DisplayClass6_0::action_0
+060007CA	Class58::smethod_4	shared	Class58+<>c__DisplayClass7_0::action_0; Class58+<>c__DisplayClass7_0::zxwindow_0
+060007CC	Class58::smethod_6	shared	Class58+<>c__DisplayClass9_0::action_0; Class58+<>c__DisplayClass9_0::action_1; Class58+<>c__DisplayClass9_0::zxwindow_0
+060007E3	Class58+<>c__DisplayClass13_0::method_0	shared	Class58+<>c__DisplayClass13_0::action_2
+060007E6	Class58+<>c__DisplayClass13_0::method_3	shared	Class58+<>c__DisplayClass13_0::action_3
+06001F74	GClass148::smethod_2	shared	GClass148+<>c__DisplayClass3_0::zxcommandCategory_0; GClass148+<>c__DisplayClass3_0::zxhelpPlace_0
+06001F87	GClass148::smethod_21	shared	GClass148::int_0; GClass148::int_1
+06002A22	ZX.Commands.Build::smethod_5	shared	ZX.Commands.Build+<>c__DisplayClass0_0::type_0
+06002A24	ZX.Commands.Build::vmethod_0	shared	ZX.Commands.Build::string_2
+06002A2C	ZX.Commands.Build::vmethod_10	shared	ZX.Commands.ZXCommandTarget::dxentityRef_0
+06002A30	ZX.Commands.Build::vmethod_17	shared	ZX.Commands.ZXCommand::string_1; ZX.Commands.Build+<>c::func_0
+06002A7A	ZX.Commands.CommandCategoryEmpire::vmethod_18	shared	ZX.Commands.CustomCommandCategory::customCommandCategory_0
+06002A8A	ZX.Commands.ContractEmpireArmy::smethod_5	shared	ZX.Commands.ContractEmpireArmy::list_3; ZX.Commands.ContractEmpireArmy+<>c::func_0; ZX.Commands.ContractEmpireArmy+<>c::func_1; ZX.Commands.ContractEmpireArmy+<>c::func_2
+06002A95	ZX.Commands.ContractEmpireDefense::smethod_5	shared	ZX.Commands.ContractEmpireDefense::list_3; ZX.Commands.ContractEmpireDefense+<>c::func_0; ZX.Commands.ContractEmpireDefense+<>c::func_1; ZX.Commands.ContractEmpireDefense+<>c::func_2
+06002AA1	ZX.Commands.ContractEmpireResource::set_NSlot	shared	ZX.Commands.ContractEmpireResource::int_1
+06002AAA	ZX.Commands.ContractEmpireResource::vmethod_18	shared	ZX.Commands.CustomCommandCategory::customCommandCategory_0
+06002AB9	ZX.Commands.ContractMercenary::set_NSlot	shared	ZX.Commands.ContractMercenary::int_1
+06002AC5	ZX.Commands.ContractMercenary::vmethod_13	shared	ZX.Components.CCommandable::zxcommandTarget_0; ZX.Commands.ZXCommandTarget::pointF_0
+06002ACB	ZX.Commands.CreateEntityCommand::get_Entity	shared	ZX.Commands.CreateEntityCommand::zxentity_0
+06002AD4	ZX.Commands.CustomCategoryBack::vmethod_13	shared	ZX.Commands.CustomCommandCategory::customCommandCategory_0
+06002ADF	ZX.Commands.CustomCommandCategory::vmethod_13	shared	ZX.Commands.CustomCommandCategory::customCommandCategory_0
+06002AE4	ZX.Commands.DelayActivation::set_Delay	shared	ZX.Commands.DelayActivation::int_1
+06002AE2	ZX.Commands.DelayActivation::smethod_5	shared	ZX.Commands.DelayActivation::delayActivation_0
+06002AF1	ZX.Commands.Destroy::vmethod_13	shared	ZX.Commands.Destroy+<>c::action_0
+06002AEF	ZX.Commands.Destroy::vmethod_17	shared	ZX.Commands.ZXCommand::string_1; ZX.Commands.Destroy+<>c__DisplayClass5_0::zxentity_0
+06002B02	ZX.Commands.EntityBonusCreation::set_NSlot	shared	ZX.Commands.EntityBonusCreation::int_1
+06002B1A	ZX.Commands.ExtractAllUnitsFromHolder::vmethod_13	shared	ZX.Components.CCommandable::zxcommandTarget_0; ZX.Commands.ZXCommandTarget::dxentityRef_0
+06002B1B	ZX.Commands.ExtractAllUnitsFromHolder::vmethod_17	shared	ZX.Commands.ZXCommand::string_1
+06002B2B	ZX.Commands.ExtractFromUnitHolderSlot::smethod_5	shared	ZX.Components.CCommandable::zxcommandTarget_0; ZX.Commands.ZXCommandTarget::dxentityRef_0
+06002B64	ZX.Commands.Patrol::vmethod_13	shared	ZX.Components.CCommandable::zxcommandTarget_0
+06002B86	ZX.Commands.Repair::vmethod_17	shared	ZX.Commands.ZXCommand::string_1
+06002C2D	ZX.Commands.Technology::vmethod_18	shared	ZX.Commands.Technology+<>c::func_0; ZX.Commands.Technology+<>c::func_1
+06002C11	ZX.Commands.TechTheGreatTelescope::vmethod_18	shared	ZX.Commands.TechTheGreatTelescope+<>c::func_0
+06002C41	ZX.Commands.Train::smethod_5	shared	ZX.Commands.Train+<>c__DisplayClass0_0::type_0
+06002C42	ZX.Commands.Train::vmethod_0	shared	ZX.Commands.Train::string_2
+06002C7D	ZX.Commands.Upgrade::smethod_5	shared	ZX.Commands.Upgrade+<>c__DisplayClass0_0::type_0
+06002C7F	ZX.Commands.Upgrade::vmethod_0	shared	ZX.Commands.Upgrade::string_2
+06002C8E	ZX.Commands.Upgrade::vmethod_17	shared	ZX.Commands.ZXCommand::string_1
+06002CFB	ZX.Commands.ZXCommand::get_EntitiesProvided	shared	ZX.Commands.ZXCommand::list_1; ZX.Commands.ZXCommand::list_2; ZX.Commands.ZXCommand::string_0; ZX.Commands.ZXCommand+<>c::func_1; +1
+06002CC4	ZX.Commands.ZXCommand::method_14	shared	ZX.Commands.ZXCommand::string_1
+06002CCD	ZX.Commands.ZXCommand::method_16	shared	ZX.Commands.ZXCommand::zxcommandDefaultParams_0
+06002CFA	ZX.Commands.ZXCommand::method_29	shared	ZX.Commands.ZXCommand::bool_0; ZX.Commands.ZXCommand::zxresourcesCost_0
+06002CBF	ZX.Commands.ZXCommand::set_ID	shared	ZX.Commands.ZXCommand::int_0
+06002CC2	ZX.Commands.ZXCommand::smethod_3	shared	ZX.Commands.ZXCommand+<>c__DisplayClass37_0::int_0
+06002CC3	ZX.Commands.ZXCommand::smethod_4	shared	ZX.Commands.ZXCommand+<>c__DisplayClass38_0::string_0
+06002CF1	ZX.Commands.ZXCommand::vmethod_17	shared	ZX.Commands.ZXCommand::string_1; ZX.Commands.ZXCommand+<>c::func_0
+06002CF2	ZX.Commands.ZXCommand::vmethod_18	shared	ZX.Commands.ZXCommand::string_1
+06002CF8	ZX.Commands.ZXCommand::vmethod_20	shared	ZX.Commands.ZXCommand::list_1
+06002CFE	ZX.Commands.ZXCommand::vmethod_22	shared	ZX.Commands.ZXCommand::list_1
+06002D23	ZX.Commands.ZXCommandTarget::method_1	render	ZX.Commands.ZXCommandTarget::pointF_0; ZX.Commands.ZXCommandTarget::sizeF_0
+06002D25	ZX.Commands.ZXCommandTarget::method_3	render	ZX.Commands.ZXCommandTarget::pointF_0
+06002D2A	ZX.Commands.ZXCommandTarget::method_8	shared	ZX.Commands.ZXCommandTarget::dxentityRef_0
+06002D2F	ZX.Commands.ZXCustomCommand::set_Info	shared	ZX.Commands.ZXCustomCommand::zxcustomCommandInfo_0
+06002D35	ZX.Commands.ZXCustomCommand::vmethod_17	shared	ZX.Commands.ZXCommand::string_1
+06002D51	ZX.Commands.ZXOrder::set_IDCommand	shared	ZX.Commands.ZXOrder::int_0
+06002D4F	ZX.Commands.ZXOrder::set_Target	shared	ZX.Commands.ZXOrder::zxcommandTarget_0
+06002DE9	ZX.Components.CBuildable::method_2	shared	ZX.Components.CBuildable::bool_1; ZX.Components.CBuildable+<>c__DisplayClass34_0::cbuildable_0; ZX.Components.CBuildable+<>c__DisplayClass34_0::dxentity_0
+06002DDD	ZX.Components.CBuildable::set_BuildingFactor	shared	ZX.Components.CBuildable::float_0
+06002DD9	ZX.Components.CBuildable::set_BuildMode	shared	ZX.Components.CBuildable::zxbuildMode_0
+06002DFC	ZX.Components.CBuilder::set_BuildingFactor	shared	ZX.Components.CBuilder::float_0
+06002DFA	ZX.Components.CBuilder::set_LifeRepaired	shared	ZX.Components.CBuilder::int_1
+06002E49	ZX.Components.CCommandable::method_1	shared	ZX.Components.CCommandable::bool_0; ZX.Components.CCommandable::zxcommand_0
+06002E4F	ZX.Components.CCommandable::method_2	shared	ZX.Components.CCommandable::zxcommandTarget_0
+06002E51	ZX.Components.CCommandable::method_4	render	ZX.Commands.ZXCommandTarget::dxentityRef_0
+06002E4B	ZX.Components.CCommandable::set_Target	shared	ZX.Components.CCommandable::zxcommandTarget_0
+06002E53	ZX.Components.CCommandable::smethod_2	shared	Class39::list_0; ZX.Components.CCommandable::dictionary_0; ZX.Components.CCommandable+<>c__DisplayClass31_0::int_0; ZX.Components.CCommandable+<>c::func_0; +2
+06002E80	ZX.Components.CDebugWorkLoad::method_5	shared	ZX.Components.CDebugWorkLoad::float_0
+06002FF1	ZX.Components.CLife::method_6	shared	ZX.Components.CLife::int_2
+06002FDB	ZX.Components.CLife::set_LastDamageType	shared	ZX.Components.CLife::zxdamageType_0
+06002FDE	ZX.Components.CLife::set_Life	shared	ZX.Components.CLife::int_0
+0600306C	ZX.Components.CMovable::method_3	render	ZX.Components.CMovable::float_1
+0600306B	ZX.Components.CMovable::set_MovementMode	render	ZX.Components.CMovable::tmovementMode_0
+06003133	ZX.Components.CRallyPoint::set_Mode	shared	ZX.Components.CRallyPoint::tmode_0
+0600315D	ZX.Components.CResourceGenerator::set_Counter	shared	ZX.Components.CResourceGenerator::double_0
+060031F2	ZX.Components.CSelectable::method_4	shared	ZX.Components.CSelectable::bool_4
+060031F4	ZX.Components.CSelectable::method_6	shared	ZX.Components.CSelectable::bool_3
+060031EA	ZX.Components.CSelectable::set_Enabled	shared	ZX.Components.CSelectable::bool_5
+060031E5	ZX.Components.CSelectable::smethod_4	shared	ZX.Components.CSelectable::bool_0
+060031E6	ZX.Components.CSelectable::smethod_5	shared	ZX.Components.CSelectable::bool_1
+0600320F	ZX.Components.CShadow::method_1	shared	ZX.Components.CShadow::dxobject_1
+06003244	ZX.Components.CShotEffect::method_5	render	ZX.Components.CShotEffect::dxobject_0
+06003254	ZX.Components.CSprite::method_1	render	ZX.Components.CSprite::spriteAnimation_0
+06003263	ZX.Components.CSprite::method_5	render	ZX.Components.CSprite::spriteAnimation_0; ZX.Components.CSprite::float_0
+06003265	ZX.Components.CSprite::method_7	shared	ZX.Components.CSprite::spriteAnimation_0
+0600325D	ZX.Components.CSprite::set_TimeAnimationStart	shared	ZX.Components.CSprite::int_1
+060032A4	ZX.Components.CSwitchableLight::set_ShowTrap	shared	ZX.Components.CSwitchableLight::bool_2
+0600334F	ZX.Components.CUnitsHolder::get_UnitsInside	shared	ZX.Components.CUnitsHolder::dxentityRef_0
+06003361	ZX.Components.CUnitsHolder+<>c__DisplayClass27_0::method_1	shared	ZX.Components.CUnitsHolder+<>c__DisplayClass27_0::dxentity_0
+060033CE	ZX.Components.SpriteAnimation::set_Action	shared	ZX.Components.SpriteAnimation::zxanimationType_0
+060033D2	ZX.Components.SpriteAnimation::set_Duration	shared	ZX.Components.SpriteAnimation::int_0
+060033D8	ZX.Components.SpriteAnimation::set_Loop	shared	ZX.Components.SpriteAnimation::bool_2
+060037D1	ZX.Entities.Building::get_TotalEnergySupply	shared	ZX.Entities.Building::zxresourcesCost_0
+060037CF	ZX.Entities.Building::get_TotalFoodSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_0
+060037D6	ZX.Entities.Building::get_TotalGoldSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_5; ZX.Entities.Building+<>c::func_6
+060037D4	ZX.Entities.Building::get_TotalIronSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_3
+060037D5	ZX.Entities.Building::get_TotalOilSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_4
+060037D3	ZX.Entities.Building::get_TotalStoneSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_2
+060037D2	ZX.Entities.Building::get_TotalWoodSupply	shared	ZX.Entities.Building::zxresourcesCost_0; ZX.Entities.Building+<>c::func_1
+060037D0	ZX.Entities.Building::get_TotalWorkersSupply	shared	ZX.Entities.Building::zxresourcesCost_0
+060037C8	ZX.Entities.Building::get_UnderEnhancerBuilding	shared	ZX.Entities.Building::int_2; ZX.Entities.Building::list_4
+060037D8	ZX.Entities.Building::method_47	shared	ZX.Entities.Building::zxresourcesCost_0
+060037EA	ZX.Entities.Building::method_52	shared	ZX.Entities.Building::list_2
+060037EB	ZX.Entities.Building::method_53	shared	ZX.Entities.Building::list_2; ZX.Entities.Building+<>c__DisplayClass84_0::dxentityRef_0
+060037C5	ZX.Entities.Building::set_DisabledManually	shared	ZX.Entities.Building::bool_9
+060037C1	ZX.Entities.Building::set_OnlyOnceCommandsExecuted	shared	ZX.Entities.Building::list_3
+060037FB	ZX.Entities.Building+<>c__DisplayClass84_0::method_0	shared	ZX.Entities.Building+<>c__DisplayClass84_0::dxentityRef_0
+060037FF	ZX.Entities.Colonist::set_RefBuildingOwner	shared	ZX.Entities.Colonist::dxentityRef_0
+060038A2	ZX.Entities.Gate::set_Open	shared	ZX.Entities.Gate::bool_6
+06003928	ZX.Entities.Locomotive::smethod_2	shared	ZX.Entities.Locomotive+<>c::func_0
+06003AA7	ZX.Entities.Structure::method_40	shared	ZX.Entities.Structure+<>c__DisplayClass28_0::rectangle_0; ZX.Entities.Structure+<>c__DisplayClass28_0::list_0; ZX.Entities.Structure+<>c::func_6
+06003AB1	ZX.Entities.Structure::method_43	shared	ZX.Entities.Structure+<>c::func_1
+06003A98	ZX.Entities.Structure::set_IsBeingBuilt	shared	ZX.Entities.Structure::bool_2
+06003A9A	ZX.Entities.Structure::set_IsBeingRepaired	shared	ZX.Entities.Structure::bool_3
+06003AAC	ZX.Entities.Structure::vmethod_0	shared	ZX.Entities.Structure::dxprojectImage_0
+06003ACC	ZX.Entities.Structure+<>c__DisplayClass28_0::method_0	shared	ZX.Entities.Structure+<>c__DisplayClass28_1::building_0
+06003AF0	ZX.Entities.TheInn::set_GameTimeBuilt	shared	ZX.Entities.TheInn::int_3
+06003B55	ZX.Entities.TransportableItem::get_Description	shared	ZX.Entities.TransportableItem::string_1; ZX.Entities.TransportableItem+<>c::func_1
+06003B54	ZX.Entities.TransportableItem::smethod_4	shared	ZX.Entities.TransportableItem::list_0; ZX.Entities.TransportableItem+<>c::func_0
+06003B63	ZX.Entities.TrapDelayable::set_Delay	shared	ZX.Entities.TrapDelayable::int_2
+06003BAD	ZX.Entities.Wonder::set_WonderWindowShown	shared	ZX.Entities.Wonder::bool_11
+06003C49	ZX.Entities.Zombie::get_UseFastSerializing	shared	ZX.Behaviours.BData::dxentityRef_0; ZX.Entities.Zombie+<>c::func_0
+06003C14	ZX.Entities.ZXEntity::get_FeaturesDescription	shared	ZX.Entities.ZXEntity+<>c::func_6
+06003BF2	ZX.Entities.ZXEntity::method_26	shared	ZX.Entities.ZXEntity::zxentityDefaultParams_0
+06003BE6	ZX.Entities.ZXEntity::set_Enabled	shared	ZX.Entities.ZXEntity::bool_0
+06003BFD	ZX.Entities.ZXEntity::set_RangeBonus	shared	ZX.Entities.ZXEntity::int_1
+06003BE3	ZX.Entities.ZXEntity::set_TargetPriority	shared	ZX.Entities.ZXEntity::zxtargetPriorityType_0
+06003BD8	ZX.Entities.ZXEntity::set_Team	shared	ZX.Entities.ZXEntity::zxteamType_0
+06003BE8	ZX.Entities.ZXEntity::vmethod_0	shared	ZX.Entities.ZXEntity+<>c::func_1
+06003C07	ZX.Entities.ZXEntity::vmethod_5	shared	ZX.Entities.ZXEntity::nullable_0; ZX.Entities.ZXEntity+<>c__DisplayClass138_0::zxentity_0; ZX.Entities.ZXEntity+<>c__DisplayClass138_0::uint_0
+06003C12	ZX.Entities.ZXEntity::vmethod_8	shared	ZX.Entities.ZXEntity+<>c::func_5
+06003EE9	ZX.GameSystems.ZXLevelEvent::get_Finished	shared	ZX.GameSystems.ZXLevelEvent+<>c::func_1
+06003E82	ZX.GameSystems.ZXLevelEvent::set_GameTimeH	shared	ZX.GameSystems.ZXLevelEvent::int_2
+06003EB8	ZX.GameSystems.ZXLevelEvent::set_GenerationSpeed	shared	ZX.GameSystems.ZXLevelEvent::int_12
+06003E86	ZX.GameSystems.ZXLevelEvent::set_MaxTimeH	shared	ZX.GameSystems.ZXLevelEvent::int_4
+06003E84	ZX.GameSystems.ZXLevelEvent::set_RepeatTimeH	shared	ZX.GameSystems.ZXLevelEvent::int_3
+06003E80	ZX.GameSystems.ZXLevelEvent::set_StartTimeH	shared	ZX.GameSystems.ZXLevelEvent::int_1
+06003FC3	ZX.GameSystems.ZXMapTheme::set_CliffPiecesBase	shared	ZX.GameSystems.ZXMapTheme::dictionary_1
+06003FBF	ZX.GameSystems.ZXMapTheme::smethod_2	shared	ZX.GameSystems.ZXMapTheme::dictionary_0
+060041A3	ZX.ZXCampaign::get_EntitiesAvailable	shared	ZX.ZXCampaign::list_2; ZX.ZXCampaign+<>c::func_5; ZX.ZXCampaign+<>c::func_6
+060041AA	ZX.ZXCampaign::method_1	shared	ZX.ZXCampaign+<>c__DisplayClass62_0::string_0
+06004190	ZX.ZXCampaign::smethod_5	shared	ZX.ZXCampaign+<>c__DisplayClass8_0::string_0
+0600429D	ZX.ZXCampaignState::method_12	shared	ZX.ZXCampaignState::hashSet_0
+060042A7	ZX.ZXCampaignState::method_14	shared	ZX.ZXCampaignState::hashSet_1; ZX.ZXCampaignState+<>c::func_12; ZX.ZXCampaignState+<>c__DisplayClass129_0::list_0; ZX.ZXCampaignState+<>c__DisplayClass129_1::<>c__DisplayClass129_0_0; +1
+060042AC	ZX.ZXCampaignState::method_19	shared	ZX.ZXCampaignState+<>c::func_13
+060042B6	ZX.ZXCampaignState::method_22	render	ZX.ZXResearch::dictionary_0
+06004294	ZX.ZXCampaignState::method_6	shared	ZX.ZXCampaignState::zxcampaign_0
+06004296	ZX.ZXCampaignState::method_8	render	ZX.ZXCampaignState::zxmission_0
+0600426D	ZX.ZXCampaignState::set_DefaultDifficultyType	render	ZX.ZXCampaignState::zxcampaignDifficultyType_0
+06004291	ZX.ZXCampaignState::set_EmpirePoints	shared	ZX.ZXCampaignState::int_1
+06004284	ZX.ZXCampaignState::set_HeroPerksAvailable	shared	ZX.ZXCampaignState::int_0
+06004274	ZX.ZXCampaignState::set_IDCurrentMission	shared	ZX.ZXCampaignState::string_4; ZX.ZXCampaignState::zxmission_0
+06004272	ZX.ZXCampaignState::set_IDHero	render	ZX.ZXCampaignState::string_3
+0600427D	ZX.ZXCampaignState::set_ReplayingMissionState	shared	ZX.ZXCampaignState::zxmissionState_0
+060042AE	ZX.ZXCampaignState::set_ResearchPoints	shared	ZX.ZXCampaignState::int_3
+060042CE	ZX.ZXCampaignState+<>c__DisplayClass129_1::method_1	shared	ZX.ZXCampaignState+<>c__DisplayClass129_2::<>c__DisplayClass129_1_0; ZX.ZXCampaignState+<>c__DisplayClass129_2::zxmission_0
+060042F7	ZX.ZXCommandDefaultParams::get_CommandRequisite	shared	ZX.ZXCommandDefaultParams::type_0
+0600435F	ZX.ZXDefaultParams::smethod_6	shared	ZX.ZXDefaultParams+<>c__DisplayClass14_0::type_0; ZX.ZXDefaultParams+<>c__DisplayClass14_0::func_0
+0600438A	ZX.ZXEntityDefaultParams::get_CommandRequisite	shared	ZX.ZXEntityDefaultParams::type_1
+06004379	ZX.ZXEntityDefaultParams::set_Description	shared	ZX.ZXEntityDefaultParams::string_2
+06004377	ZX.ZXEntityDefaultParams::set_Name	shared	ZX.ZXEntityDefaultParams::string_1
+06004537	ZX.ZXGameConfiguration::method_1	shared	ZX.ZXGameConfiguration::dictionary_0
+06004516	ZX.ZXGameConfiguration::set_BlindnessMode	render	ZX.ZXGameConfiguration::bool_0
+06004533	ZX.ZXGameConfiguration::set_DisplayAlertsVisibleOnScreen	render	ZX.ZXGameConfiguration::bool_3
+06004535	ZX.ZXGameConfiguration::set_KeyboardLayout	render	ZX.ZXGameConfiguration::zxkeyboardLayoutType_0
+06004520	ZX.ZXGameConfiguration::set_VolumeAmbient	render	ZX.ZXGameConfiguration::float_4
+06004526	ZX.ZXGameConfiguration::set_VolumeCinematics	render	ZX.ZXGameConfiguration::float_7
+0600451E	ZX.ZXGameConfiguration::set_VolumeEffects	render	ZX.ZXGameConfiguration::float_3
+06004518	ZX.ZXGameConfiguration::set_VolumeGlobal	render	ZX.ZXGameConfiguration::float_0
+0600451C	ZX.ZXGameConfiguration::set_VolumeInterface	render	ZX.ZXGameConfiguration::float_2
+0600451A	ZX.ZXGameConfiguration::set_VolumeMusic	render	ZX.ZXGameConfiguration::float_1
+06004524	ZX.ZXGameConfiguration::set_VolumeNotifications	render	ZX.ZXGameConfiguration::float_6
+06004522	ZX.ZXGameConfiguration::set_VolumeUnitVoices	render	ZX.ZXGameConfiguration::float_5
+06004547	ZX.ZXGameState::set_GameMode	shared	ZX.ZXGameState::zxgameModeType_0
+0600454B	ZX.ZXGameState::set_LevelState	shared	ZX.ZXGameState::zxlevelState_0
+06004541	ZX.ZXGameState::smethod_1	shared	ZX.ZXGameState::zxgameState_0
+06004584	ZX.ZXHelp::set_ExtraDescription	shared	ZX.ZXHelp::string_3
+06004611	ZX.ZXLevelState::get_AllUnitsVeteran	shared	ZX.ZXLevelState+<>c::func_9
+060045FE	ZX.ZXLevelState::get_CurrentCommandCenter	shared	ZX.ZXLevelState::commandCenter_0
+060045E5	ZX.ZXLevelState::get_Mayors	shared	ZX.ZXLevelState+<>c::func_6
+060045D9	ZX.ZXLevelState::method_2	shared	ZX.ZXLevelState::list_2; ZX.ZXLevelState::list_3; ZX.ZXLevelState+<>c::func_3
+06004684	ZX.ZXLevelState::method_56	shared	ZX.ZXLevelState::int_13; ZX.ZXLevelState::int_14; ZX.ZXLevelState::int_15
+0600468A	ZX.ZXLevelState::method_62	shared	ZX.ZXLevelState::int_13
+0600468B	ZX.ZXLevelState::method_63	shared	ZX.ZXLevelState::int_15
+0600468C	ZX.ZXLevelState::method_64	shared	ZX.ZXLevelState::int_14
+06004605	ZX.ZXLevelState::set_CurrentGeneratedLevel	shared	ZX.ZXLevelState::dxlevel_0
+0600461F	ZX.ZXLevelState::set_EnergyReserved	shared	ZX.ZXLevelState::int_22
+0600461B	ZX.ZXLevelState::set_FoodReserved	shared	ZX.ZXLevelState::int_20
+06004641	ZX.ZXLevelState::set_Gold	shared	ZX.ZXLevelState::int_6
+060045C4	ZX.ZXLevelState::set_InCampaignSwarmMissionDeploymentMode	shared	ZX.ZXLevelState::bool_1
+0600463D	ZX.ZXLevelState::set_Iron	shared	ZX.ZXLevelState::int_4
+06004647	ZX.ZXLevelState::set_IronProduction	shared	ZX.ZXLevelState::int_36
+06004625	ZX.ZXLevelState::set_IronProductionReserved	shared	ZX.ZXLevelState::int_25
+060045E9	ZX.ZXLevelState::set_LevelCameraArea	shared	ZX.ZXLevelState::nullable_0
+0600463F	ZX.ZXLevelState::set_Oil	shared	ZX.ZXLevelState::int_5
+0600464B	ZX.ZXLevelState::set_OilProduction	shared	ZX.ZXLevelState::int_38
+06004627	ZX.ZXLevelState::set_OilProductionReserved	shared	ZX.ZXLevelState::int_26
+0600463B	ZX.ZXLevelState::set_Stone	shared	ZX.ZXLevelState::int_3
+06004649	ZX.ZXLevelState::set_StoneProduction	shared	ZX.ZXLevelState::int_37
+06004623	ZX.ZXLevelState::set_StoneProductionReserved	shared	ZX.ZXLevelState::int_24
+06004639	ZX.ZXLevelState::set_Wood	shared	ZX.ZXLevelState::int_2
+06004643	ZX.ZXLevelState::set_WoodProduction	shared	ZX.ZXLevelState::int_34
+06004621	ZX.ZXLevelState::set_WoodProductionReserved	shared	ZX.ZXLevelState::int_23
+0600461D	ZX.ZXLevelState::set_WorkersReserved	shared	ZX.ZXLevelState::int_21
+0600467C	ZX.ZXLevelState::vmethod_0	shared	ZX.ZXLevelState+<>c::predicate_0; ZX.ZXLevelState+<>c::<>c_0; ZX.ZXLevelState+<>c::func_11; ZX.ZXLevelState+<>c::func_12; +6
+060046B2	ZX.ZXLevelState+<>c::method_2	shared	ZX.ZXLevelState+<>c::func_2
+060046E8	ZX.ZXMapCondition::set_ID	shared	ZX.ZXMapCondition::string_0
+060046EC	ZX.ZXMapCondition::set_Mods	shared	ZX.ZXMapCondition::list_0
+060046E4	ZX.ZXMapCondition::smethod_1	shared	ZX.ZXMapCondition::dictionary_0
+0600471C	ZX.ZXMayor::get_Image	shared	ZX.ZXMayor+<>c::func_0; ZX.ZXMayor+<>c__DisplayClass75_0::list_0
+060047CB	ZX.ZXMission::get_CompletedGoalAllInfectedKilled	shared	ZX.ZXMission+<>c::func_8
+060047CD	ZX.ZXMission::get_CompletedGoalDoomVillagesDestroyed	shared	ZX.ZXMission+<>c::func_10
+060047CC	ZX.ZXMission::get_CompletedGoalResistAllSwarms	shared	ZX.ZXMission+<>c::func_9
+060047B7	ZX.ZXMission::get_GoalEntities	shared	ZX.ZXMission::dictionary_2; ZX.ZXMission+<>c::func_3
+060047C1	ZX.ZXMission::smethod_4	shared	ZX.ZXMission+<>c::func_6
+060047F3	ZX.ZXMissionState::set_Completed	shared	ZX.ZXMissionState::bool_0
+06004822	ZX.ZXMissionState::set_DifficultyType	shared	ZX.ZXMissionState::zxcampaignDifficultyType_0
+06004811	ZX.ZXMissionState::set_EmpirePointsTaken	shared	ZX.ZXMissionState::int_6
+06004813	ZX.ZXMissionState::set_EmpirePointsUsed	shared	ZX.ZXMissionState::int_7
+060047F1	ZX.ZXMissionState::set_IDMission	shared	ZX.ZXMissionState::string_0
+06004819	ZX.ZXMissionState::set_NMediKits	shared	ZX.ZXMissionState::int_8
+060047F5	ZX.ZXMissionState::set_NTimesPlayed	shared	ZX.ZXMissionState::int_0
+0600480F	ZX.ZXMissionState::set_ResearchPointsTaken	shared	ZX.ZXMissionState::int_5
+06004878	ZX.ZXParameterModificator::set_Operator	shared	ZX.ZXParameterModificator::zxparameterOperator_0
+06004876	ZX.ZXParameterModificator::set_Parameter	shared	ZX.ZXParameterModificator::string_1
+0600486E	ZX.ZXParameterModificator::set_ParametersType	shared	ZX.ZXParameterModificator::zxparametersType_0
+06004870	ZX.ZXParameterModificator::set_Property	shared	ZX.ZXParameterModificator::propertyInfo_0
+06004872	ZX.ZXParameterModificator::set_TemplateName	shared	ZX.ZXParameterModificator::string_0
+06004874	ZX.ZXParameterModificator::set_TemplateType	shared	ZX.ZXParameterModificator::type_0
+0600487A	ZX.ZXParameterModificator::set_Value	shared	ZX.ZXParameterModificator::string_2
+060048B9	ZX.ZXResearch::get_Entities	shared	ZX.ZXResearch::list_3; ZX.ZXResearch+<>c::func_2
+060048B5	ZX.ZXResearch::get_Requisites	shared	ZX.ZXResearch::list_2; ZX.ZXResearch+<>c::func_1; ZX.ZXResearch+<>c::predicate_0; ZX.ZXResearch+<>c::<>c_0
+060048D8	ZX.ZXResourcesCost::set_Energy	shared	ZX.ZXResourcesCost::int_2
+060048D6	ZX.ZXResourcesCost::set_Food	shared	ZX.ZXResourcesCost::int_1
+060048E2	ZX.ZXResourcesCost::set_Gold	shared	ZX.ZXResourcesCost::int_7
+060048DE	ZX.ZXResourcesCost::set_Iron	shared	ZX.ZXResourcesCost::int_5
+060048E0	ZX.ZXResourcesCost::set_Oil	shared	ZX.ZXResourcesCost::int_6
+060048DC	ZX.ZXResourcesCost::set_Stone	shared	ZX.ZXResourcesCost::int_4
+060048DA	ZX.ZXResourcesCost::set_Wood	shared	ZX.ZXResourcesCost::int_3
+060048D4	ZX.ZXResourcesCost::set_Workers	shared	ZX.ZXResourcesCost::int_0

@@ -1,0 +1,248 @@
+THEY ARE BILLIONS MULTIPLAYER (TABMP) - COMMAND-LINE OPTIONS
+==========================================================
+
+Everything a player needs is in the launcher. The options below are for testing and diagnostics. They replace
+the old "TABMP NN ..." bat files (the end of this file lists every bat and its command line).
+
+HOW TO RUN
+  Open a command prompt in the TABMP folder (in Explorer: click the address bar, type cmd, press Enter), then:
+
+      "They Are Billions Multiplayer.exe" --record --quick-start --auto
+
+  - Add --auto to skip the launcher window and start straight away with the options given. Without --auto the
+    launcher window opens, and its Play / Record buttons use the window's settings instead.
+  - The compare / hunt / autotest commands (--compare..., --hunt, --autotest) don't open the game or the launcher
+    window; they run, write a report to logs\ and show the result.
+  - To start a command and wait for it to finish (for example two replays one after the other, then a compare),
+    use start "" /wait "They Are Billions Multiplayer.exe" ... in a .bat file, or just run them one by one.
+  - Options are not case-sensitive.
+  - With --auto, a run does exactly what its options say: everything about the run itself (mode, quick start,
+    field dumps, profile, players, end-test keys, ...) starts from the defaults, whatever the launcher used last.
+    Only your own settings come from TABMP.ini: player name, game options (markers, pings, info text), window
+    size and monitor, port, input delay and engine. Give an option to override any of them.
+  - Command-line runs always have the full diagnostic logging on (the launcher's Play turns it off).
+
+WHERE THINGS GO
+  logs\                 every log and report (TABMP_<mode>_<engine>[_<instance>].log, ZXLog_*.txt,
+                        TABMP_compare.txt, TABMP_hunt.txt, TABMP_coop_compare.txt, TABMP_autotest.txt,
+                        TABMP_crash.txt; the previous run's log is kept as .prev.log)
+  runs\rec-YYYYMMDD-HHMMSS\           a recording (also a co-op host's game: both players' commands)
+  runs\rec-...\replay-...\            a replay of that recording (profile.txt, watch.txt etc. go here too)
+  runs\coop-rec-...\                  a co-op client's copy of the host's game
+  TABMP.ini, TABMP_launcher.ini       settings;  TABMP_gamedir.txt  the game folder
+
+RECORDING NAMES
+  Wherever a recording is asked for: latest (the newest runs\rec-*), a folder name (rec-20261107-161836), or a
+  full path. --compare also takes latest:N = the Nth newest replay of the latest recording (latest:1 = newest).
+
+
+1. WHAT TO START
+--------------------------------------------------------------------------------------------------------------
+  (none)                     Plain single player with the mod's engine, no recording (the "smoke test").
+  --smoke                    The same, explicitly.
+  --record                   Play a solo game and record it (start a new game or load a save).
+  --replay [recording]       Replay a recording (default: latest) and check every tick against it.
+  --host [port]              Host a co-op game (default port 27077 - the only port; the lobby asks on it too).
+  --join address[:port]      Join a co-op game, e.g. --join 192.168.1.20 or --join 192.168.1.20:27077
+  --port N                   The co-op port (host: listen on it; join: connect to it).
+  --continue <run folder>    Internal: the second process of a two-process recording (see --two-process).
+
+2. GAME FOLDER, ENGINE, WINDOW
+--------------------------------------------------------------------------------------------------------------
+  --game-dir "<folder>"      Use this They Are Billions folder for this run (otherwise TABMP_gamedir.txt).
+  --rebuilt                  The mod's deterministic engine (default; needed for co-op and replays).
+  --original                 The game's own engine (to check whether a problem is the mod's).
+  --woven                    0.10.0: the game's own engine with the mod's hooks woven in on this PC - an
+                             alternative to --rebuilt that ships none of the game's code. Built (about a second)
+                             the first time and cached as engine\DXVision.TABMP.dll; rebuilt automatically when the
+                             game or the mod changes. In co-op every player must use the same engine.
+  --engine rebuilt|woven|original  The same as the three above.
+  --window WxH               Windowed, this size, e.g. --window 1280x720 (default: the game's own setting).
+  --window-pos X,Y           The window's top-left corner, e.g. --window-pos 960,30 (with --window).
+  --monitor N                The monitor to open on (0 = the main one).
+  --instance NAME            A tag for this run: its log name and its replay folder name (needed when two
+                             copies run at once, or to tell replays apart, e.g. --instance A).
+  --affinity HEX             CPU cores to use, as a hex mask (1 = one core, 3 = two cores, 0 = all).
+
+3. CO-OP
+--------------------------------------------------------------------------------------------------------------
+  --players N                Host: 2 = the 2-player mode (default), 3 to 8 = the 3+ player mode.
+  --delay N                  A fixed input delay in ticks (3 = LAN, 6 = internet, 9 = long distance; 30 ticks = 1 s).
+                             Without it (and in the launcher's "Automatic"), the host's co-op games adjust it.
+  --menu                     Start the game with the in-game Multiplayer menu (New Game > Multiplayer), no launcher.
+  --menu-restart             With --menu: every Multiplayer choice restarts the game in the role (the 0.10.23 way)
+                             instead of hosting / joining in the running game.
+  --from-menu ACTION ...     Used by that menu (host-new / host-load / join / launcher): starts the game again in
+                             the chosen role with the launcher's settings.
+  --auto-delay               Automatic input delay (the default since 0.10.21; after --delay N it starts at N ticks):
+                             each PC sets its own from the measured round trip, in 1-tick (33 ms) steps, 2..12 ticks.
+  --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else and early waves (testing).
+                             Works with --record and --host.
+  --password TEXT            The game password: a host lets in only players who know it; a joiner proves it.
+  --upnp                     Host: ask the router to forward the port (UPnP) while hosting.
+  --no-save-filter           A co-op client loads the host's save without the type allow-list (A/B, not advised).
+  --no-auto-resync           Don't resync by itself after a desync (Ctrl+Shift+R still works).
+  --no-order-markers         Don't show the other players' order and building markers.
+  --end-test                 Ctrl+Shift+F11 wins / Ctrl+Shift+F12 loses the game at once (tests the end screens).
+  --new-game                 Host: create a new survival game by itself once the game has started (otherwise
+                             the host starts or loads one in the game's menu). With:
+      --map N                  the map theme: 1 = BR, 2 = TM, 3 = AL, 4 = DS, 5 = FA, 6 = VO (the game's theme
+                               codes; their names are in TABMP_gameinfo.txt once the game has run)
+      --days 150|120|100|80    the duration
+      --infected N|name        0-5 or Very easy, Easy, Accessible, Challenging, Brutal, Nightmare
+      --seed S                 the map seed (a whole number; default: random)
+      --game-name NAME         the save's name (4-16 letters, digits or spaces)
+  --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
+
+4. RECORD / REPLAY DETAIL (slower; for finding a desync)
+--------------------------------------------------------------------------------------------------------------
+  --draw-trace               Write every random-number draw per tick (draws.bin; cheap, used by the hunt).
+  --no-draw-trace            Turn it off again.
+  --verbose                  Also hash positions, angles, animation and random draws per tick.
+  --fields                   Dump every field of every unit each tick (very slow on big maps; implies --verbose).
+  --fields-player            Field dump of the player's own units and buildings only (implies --verbose).
+  --fields-active            Like --fields-player plus every entity that moved since the last tick.
+  --fields-every N           Detail / field dump only every Nth tick (keeps a big map playable).
+  --detail-window A B        Detail only for ticks A to B (-1 = no limit).
+  --watch                    Runtime watch of the methods that write simulation state (watch.txt).
+  --profile                  Time each part of every tick (profile.txt in the replay folder).
+  --no-fast-paths            Use reflection instead of the compiled fast paths (A/B for --profile).
+
+5. REPLAY CONTROL
+--------------------------------------------------------------------------------------------------------------
+  --unattended               No result message box at the end (for scripted runs).
+  --no-quit                  Stay in the game when the replay ends.
+  --slow                     Replay at the normal 30 ticks/s instead of as fast as possible.
+  --ticks-per-frame N        A fast replay runs N ticks per drawn frame.
+  --frames-per-tick N        A replay draws N frames per tick.
+  --camera-jitter S          Move the camera to a random spot every S seconds (the camera must not matter).
+  --camera-base              Don't follow the recorded camera.
+  --no-grid-fix              Don't load the recording's world grid at the start (A/B).
+  --preload N                Load and leave the start state N times before the real load (A/B).
+  --update-order ORDER       Test: update the units in another order within each tick: reverse, or shuffle:N (a new
+                             order every tick from seed N). A replay that still matches shows the updates don't
+                             depend on their order (needed before they can run on several cores).
+  --order-test [recording]   Runs the whole order test by itself: a replay in the tile order (--update-order tiles:
+                             the map in 32-cell tiles of 4 colours, colour by colour), then three that run each
+                             colour's tiles in another order (tiles:rev, tiles:1, tiles:2), compared against it
+                             -> logs\TABMP_ordertest.txt. 0.10.12: then also with --parallel 2 and --parallel (all
+                             cores), compared against the one-thread tile run.
+  --parallel [N]             Test: update the units tile by tile on N worker threads (default: cores - 2); implies
+                             --update-order tiles. Changes the simulation (new unit ids are given by tile), so compare
+                             with other tile runs, not with a recording made without it.
+  --multicore                Host / record: the multi-core simulation (launcher: Game options > Performance). The
+                             co-op client and replays follow the recording's choice by themselves.
+  --no-smooth                Frames show units and animations in the 30-a-second tick steps (before 0.10.16), instead of
+                             where they are between ticks (launcher: Game options > Performance). Only the drawing changes.
+  --no-instant-feedback       Test (A/B): your orders' marker and unit voice play when the order runs (a few ticks after
+                             the click, as before 0.10.20) instead of at the click. Only the presentation changes.
+  --test-desync N             Test (0.11.1): the joining player's game moves one zombie a little after tick N, so the
+                              two games go out of step - to check the automatic desync report (desync-report-*.txt in
+                              the host's recording folder).
+  --uneven-physics            Test (A/B): the smooth drawing uses the actual times of the physics steps (before 0.10.18),
+                             which fall alternately 67 and 100 ms apart in co-op. Only the drawing changes.
+  --threads N                This PC's worker threads for the multi-core simulation (default: 4, at most cores - 2).
+  --tiles CELLSxK            Test: the tile layout: tiles of CELLS cells in a K x K colouring (default 16x3; 0.10.10 to
+                             0.10.12 used 32x2). Tiles of one colour are (K-1) x CELLS cells apart.
+  --order-free               Test: the order-independent updates (work in progress). Changes the simulation slightly,
+                             so compare such replays with each other (--reference), not with an older recording.
+  --reference NAME|folder    Compare this replay against another replay of the same recording (its --instance name
+                             or its folder) instead of against the recording. With --no-stop the replay runs on
+                             after a difference.
+  --keep-pools / --clear-pools   Keep / empty the game's object pools at the start (A/B; default: empty).
+  --frame-stats              Colony stats recomputed every frame as in the original game, not once per tick (A/B).
+  --no-between-flush         Don't run the deferred work of a between-ticks event right after it (A/B).
+  --serialize-ticks / --overlap  The drawing waits for each tick / not (A/B; default: overlap).
+  --two-process / --same-process A recording reloads its start state in a new process / in the same one (A/B).
+  --harmony-engine           The old Harmony engine patches instead of the engine hooks (retired A/B).
+  --menu-reload              A recording / co-op host reloads its start save through the main menu, as before
+                             0.9.6, instead of straight from the level (A/B).
+
+6. COMPARE, HUNT, AUTOTEST (no game window; results in logs\)
+--------------------------------------------------------------------------------------------------------------
+  --compare-all [recording]  Every replay of the recording (default: latest) against the recording, and the
+                             replays against each other -> logs\TABMP_compare.txt.
+  --compare A B              Two runs against each other, e.g. --compare latest:2 latest:1 (the two newest
+                             replays of the latest recording) or two folder paths.
+  --hunt [recording]         Finds the first tick and value where a replay differs, zooming in with more and
+                             more detail (several unattended replays) -> logs\TABMP_hunt.txt.
+  --compare-coop             After a co-op session on one PC: the host's and the client's recordings against
+                             each other -> logs\TABMP_coop_compare.txt.
+  --autotest [recording]     Live-like replays without playing (synthetic mouse activity) ->
+                             logs\TABMP_autotest.txt. With --runs N (default 3), --max-ticks N (default 6000),
+                             --reference <run folder> (compare against that run instead of the recording),
+                             --no-stop (run on after a difference), --live-input.
+
+
+RECIPES (what the old bat files did)
+==========================================================
+  Prefix every line with "They Are Billions Multiplayer.exe". Lines marked /wait must finish before the next
+  one starts (use start "" /wait ... in a .bat).
+
+  Smoke test, mod engine          --rebuilt --auto
+  Smoke test, game's engine       --original --auto
+  Smoke test, woven engine        --woven --auto
+  Record                          --record --auto
+  Record, verbose                 --record --verbose --auto
+  Record with field dump          --record --fields-player --auto
+  Record, quick start             --record --quick-start --draw-trace --auto
+  Record, quick start + dump      --record --quick-start --fields-active --auto
+  Record, quick start, light dump --record --quick-start --fields-active --fields-every 30 --auto
+  Record with the runtime watch   --record --quick-start --draw-trace --watch --auto
+  Replay latest                   --replay latest --auto
+  Replay latest, verbose          --replay latest --verbose --auto
+  Replay, jitter, 1 core          --replay latest --camera-jitter 3 --affinity 1 --window 1280x720 --instance cam1core --auto
+  Compare the last two replays    --compare latest:2 latest:1
+  Hunt the first difference       --hunt
+  Autotest                        --autotest latest --runs 3 --max-ticks 6000
+
+  Replay detail vs recording
+    /wait  --replay latest --unattended --auto --ticks-per-frame 4 --fields-player --instance detail
+           --compare-all
+
+  Profile (2 replays)
+    /wait  --replay latest --unattended --auto --profile --draw-trace --instance prof
+    /wait  --replay latest --unattended --auto --profile --no-fast-paths --draw-trace --instance profold
+           --compare-all
+
+  Diagnose (4 replays)
+    /wait  --replay latest --unattended --auto --ticks-per-frame 4 --instance A
+    /wait  --replay latest --unattended --auto --ticks-per-frame 4 --instance B
+    /wait  --replay latest --unattended --auto --slow --instance slow
+    /wait  --replay latest --unattended --auto --ticks-per-frame 4 --camera-jitter 3 --affinity 1 --window 1280x720 --instance cam1core
+           --compare-all
+
+  Diagnose detail (3 verbose replays)
+    /wait  --replay latest --unattended --auto --verbose --fields --instance A
+    /wait  --replay latest --unattended --auto --verbose --fields --instance B
+    /wait  --replay latest --unattended --auto --verbose --fields --no-grid-fix --instance C
+           --compare-all
+
+  Camera test (recorded camera vs base camera); add --fields to both replays for the detailed version
+    /wait  --replay latest --unattended --auto --instance follow
+    /wait  --replay latest --unattended --auto --camera-base --instance base
+           --compare-all
+
+  Jitter detail
+    /wait  --replay latest --unattended --auto --fields --instance follow
+    /wait  --replay latest --unattended --auto --fields --camera-jitter 3 --affinity 1 --window 1280x720 --instance jitter
+           --compare-all
+
+  Co-op test, host and client on this PC (start both, no /wait)
+           --host --quick-start --draw-trace --end-test --auto --window 960x540 --window-pos 0,30
+           --join 127.0.0.1 --draw-trace --end-test --auto --window 960x540 --window-pos 960,30
+    then, after the game:  --compare-coop
+
+  Co-op test with the multi-core simulation, on this PC (start both, no /wait)
+           --host --multicore --quick-start --draw-trace --end-test --auto --window 960x540 --window-pos 0,30
+           --join 127.0.0.1 --draw-trace --end-test --auto --window 960x540 --window-pos 960,30
+    then, after the game:  --compare-coop
+
+  Co-op 3-player test on this PC (host + one client; a third copy needs --instance p3)
+           --host --players 3 --quick-start --draw-trace --end-test --auto --window 960x540 --window-pos 0,30
+           --join 127.0.0.1 --draw-trace --end-test --auto --window 960x540 --window-pos 960,30 --instance p2
+    Ctrl+Shift+Enter on the host starts with the players connected so far.
+
+  Co-op over the LAN with test settings
+    host:  --host --quick-start --draw-trace --end-test --auto --window 1280x720       (add --players N for 3+)
+    join:  --join <host address> --draw-trace --end-test --auto --window 1280x720

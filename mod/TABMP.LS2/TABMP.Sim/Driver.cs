@@ -1,0 +1,1186 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading.Tasks;
+using DXVision;
+using HarmonyLib;
+using TABMP.Game;
+using TABMP.MP;
+using TABMP.Net;
+
+namespace TABMP.Sim;
+
+public static class Driver
+{
+	public const double TickMs = 33.333333333333336;
+
+	public const double PhysicsMs = 83.33333333333333;
+
+	private static double _baseGameTime;
+
+	private static readonly Stopwatch _wall = Stopwatch.StartNew();
+
+	public static double VisualWallMs;
+
+	private static double _accumulatorStart = -1.0;
+
+	private static long _ticksSinceAnchor;
+
+	public static long TicksRun;
+
+	public static double LastTickMs;
+
+	public static double AvgTickMs;
+
+	public static double MaxTickMs;
+
+	public static double LockWaitMs;
+
+	public static double TickMsSum;
+
+	public static double ChecksumMsSum;
+
+	public static long TicksTimed;
+
+	public static int LastEntityCount;
+
+	public static bool Stalled;
+
+	public static long DeferredRanFor = -1L;
+
+	public static long StallFrames;
+
+	private static long _frameNo;
+
+	private static readonly Dictionary<ulong, PointF> _lastPos = new Dictionary<ulong, PointF>();
+
+	private static volatile bool _detail;
+
+	private static readonly ConcurrentQueue<(long, ulong)> _traceOut = new ConcurrentQueue<(long, ulong)>();
+
+	private static readonly List<DXEntity> _shared = new List<DXEntity>();
+
+	private static readonly Comparison<DXEntity> _byId = (DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID);
+
+	private static readonly Dictionary<Type, string> _sysNames = new Dictionary<Type, string>();
+
+	public static volatile bool InTick;
+
+	private static int[] _perm = new int[0];
+
+	private static int _orderMode = -1;
+
+	private static ulong _orderSeed;
+
+	public static int TileCells = 16;
+
+	public static int TileK = 3;
+
+	private static bool _tileRev;
+
+	public static int TilesUsed;
+
+	public static int TileMax;
+
+	private static int[] _tileOf = new int[0];
+
+	private static DXEntity[] _tileEnts = new DXEntity[0];
+
+	private static readonly int[] _tileCount = new int[4096];
+
+	private static readonly int[] _tileFill = new int[4096];
+
+	private static TilePhase.Tile[][] _colourTiles = new TilePhase.Tile[0][];
+
+	private static int[] _colourCount = new int[0];
+
+	private static TilePhase.Tile[] _allTiles = new TilePhase.Tile[0];
+
+	private static int _allCount;
+
+	private static int[] _runOrder = new int[0];
+
+	private static readonly TilePhase.Tile[][] _groupTiles = new TilePhase.Tile[4][]
+	{
+		new TilePhase.Tile[0],
+		new TilePhase.Tile[0],
+		new TilePhase.Tile[0],
+		new TilePhase.Tile[0]
+	};
+
+	private static readonly int[] _groupCount = new int[4];
+
+	private static readonly TilePhase.Tile[] _keyTile = new TilePhase.Tile[4096];
+
+	private static int _tilesEnts;
+
+	private static long _tilesTick = -1L;
+
+	private static readonly Action<DXEntity> _tileUpdate = delegate(DXEntity e)
+	{
+		try
+		{
+			Engine.EntityUpdate(e);
+		}
+		catch (Exception e2)
+		{
+			if (TicksRun % 300 == 0L)
+			{
+				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+	};
+
+	private static readonly Action<DXEntity> _tileInterp = InterpolateOne;
+
+	private static readonly Comparer<DXEntity> _byIdCmp = Comparer<DXEntity>.Create((DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID));
+
+	private static readonly Action<int> _sortTile = delegate(int i)
+	{
+		TilePhase.Tile tile = _allTiles[i];
+		if (tile.Count > 1)
+		{
+			Array.Sort(_tileEnts, tile.Start, tile.Count, _byIdCmp);
+		}
+	};
+
+	private const int Chunk = 2048;
+
+	private static DXEntity[][] _chunkShared = new DXEntity[0][];
+
+	private static DXEntity[][] _chunkLocal = new DXEntity[0][];
+
+	private static int[] _chunkSharedN = new int[0];
+
+	private static int[] _chunkLocalN = new int[0];
+
+	private static List<DXEntity> _classifyList;
+
+	private static int _classifyCount;
+
+	private static readonly Action<int> _classify = delegate(int ci)
+	{
+		int num = ci * 2048;
+		int num2 = Math.Min(_classifyCount, num + 2048);
+		DXEntity[] array = _chunkShared[ci] ?? (_chunkShared[ci] = new DXEntity[2048]);
+		DXEntity[] array2 = _chunkLocal[ci] ?? (_chunkLocal[ci] = new DXEntity[2048]);
+		int num3 = 0;
+		int num4 = 0;
+		List<DXEntity> classifyList = _classifyList;
+		for (int j = num; j < num2 && j < classifyList.Count; j++)
+		{
+			DXEntity dXEntity = classifyList[j];
+			if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
+			{
+				if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
+				{
+					array[num3++] = dXEntity;
+				}
+				else if (!Engine.TryPlainUpdate(dXEntity))
+				{
+					array2[num4++] = dXEntity;
+				}
+			}
+		}
+		_chunkSharedN[ci] = num3;
+		_chunkLocalN[ci] = num4;
+	};
+
+	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
+
+	private static int ThreadsWanted
+	{
+		get
+		{
+			if (Config.Current.Parallel <= 0)
+			{
+				return Config.AutoThreads;
+			}
+			return Config.Current.Parallel;
+		}
+	}
+
+	public static void Begin(DXGame g)
+	{
+		Engine.WaitForGameLogic.Invoke(g, null);
+		_baseGameTime = g.GameTime;
+		DXGame.LastGameTimeIAUpdate = g.GameTime;
+		DXPhysicWorld.LastGameTimeUpdatePhysics = g.GameTime;
+		SimContext.Tick = 0L;
+		SimContext.Active = true;
+		Log.Info($"AI iteration was {g.IAIterationInt}; resetting to 0");
+		g.IAIteration = 0L;
+		g.IAIterationInt = 0;
+		_accumulatorStart = -1.0;
+		TicksRun = 0L;
+		RegisterSharedRandoms();
+		Canonical.Apply(g);
+		Trace.Enabled = Config.Current.Verbose || Config.Current.DrawTrace;
+		RenderCheck.Every = (Config.Current.Verbose ? 15 : 0);
+		Trace.Clear();
+		FieldTrace.Clear();
+		if (Config.Current.Verbose)
+		{
+			List<DXEntity> list = new List<DXEntity>();
+			foreach (DXEntity item in Engine.Entities(g))
+			{
+				if (item != null && !item.Disposed && !SimContext.IsPrivate(item.ID) && Hud.ZXEntityType.IsInstanceOfType(item))
+				{
+					list.Add(item);
+				}
+			}
+			list.Sort(_byId);
+			FieldTrace.Record(-1L, list);
+		}
+		(long, ulong) result;
+		while (_traceOut.TryDequeue(out result))
+		{
+		}
+		Log.Info($"Driver begin at GameTime {g.GameTime:0.###}");
+		LevelStats.Begin();
+		SimContext.ResetIdTrace();
+	}
+
+	private static void RegisterSharedRandoms()
+	{
+		List<DXRandom> list = new List<DXRandom>();
+		try
+		{
+			Type type = G.T("ZX.Behaviours.BData");
+			Add(typeof(DXBehaviour<>).MakeGenericType(type).GetProperty("GlobalRandom").GetValue(null));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Behaviour random: " + ex.Message);
+		}
+		Add(DXScene.GlobalRandom);
+		Add(AccessTools.Field(typeof(DXHelper_Random), "_Random")?.GetValue(null));
+		Add(Patches.BehaviourRandom);
+		Add(Patches.HelperRandom);
+		Add(DXHelper_Random.Random);
+		Add(AccessTools.Field(typeof(DXGuid), "_Random")?.GetValue(null));
+		Add(DXLevel.Current?.Random);
+		try
+		{
+			object obj = G.M("ZX.ZXGameState::smethod_0").Invoke(null, null);
+			Add(obj?.GetType().GetProperty("Random")?.GetValue(obj));
+		}
+		catch
+		{
+		}
+		SimContext.SetShared(list);
+		Log.Info("Deterministic shared randoms: " + list.Count);
+		void Add(object o)
+		{
+			if (o is DXRandom item)
+			{
+				list.Add(item);
+			}
+		}
+	}
+
+	public static void OnFrame(DXGame g)
+	{
+		Session instance = Session.Instance;
+		instance.Pump();
+		instance.LateUpdate();
+		ILockstep @lock = instance.Lock;
+		if (!Session.LockstepRunning || @lock == null)
+		{
+			_accumulatorStart = -1.0;
+		}
+		else
+		{
+			if (!(DXScene.Current?.RootObject is DXIsometricGridObject))
+			{
+				return;
+			}
+			if (instance.Replaying && Config.Current.LiveInput)
+			{
+				LiveInput.Frame();
+			}
+			int framesPerTick = Config.Current.FramesPerTick;
+			if (instance.Unpaced && framesPerTick > 1 && ++_frameNo % framesPerTick != 0L)
+			{
+				return;
+			}
+			int num = ((!instance.Unpaced) ? 1 : Math.Max(1, Config.Current.TicksPerFrame));
+			for (int i = 0; i < num; i++)
+			{
+				if (i > 0)
+				{
+					Engine.WaitForGameLogic.Invoke(g, null);
+					if (!Session.LockstepRunning || instance.Lock == null)
+					{
+						break;
+					}
+				}
+				if (!Step(g, instance, @lock))
+				{
+					break;
+				}
+			}
+		}
+	}
+
+	private static HashSet<ulong> PlayerScope(DXGame g)
+	{
+		bool fieldsActive = Config.Current.FieldsActive;
+		HashSet<ulong> hashSet = new HashSet<ulong>();
+		bool flag = fieldsActive && _lastPos.Count == 0;
+		foreach (DXEntity item in Engine.Entities(g))
+		{
+			if (item == null || item.Disposed)
+			{
+				continue;
+			}
+			if (Trace.IsPlayerEntity(item))
+			{
+				hashSet.Add(item.ID);
+			}
+			else
+			{
+				if (!fieldsActive || !Hud.ZXEntityType.IsInstanceOfType(item) || SimContext.IsPrivate(item.ID))
+				{
+					continue;
+				}
+				PointF position = item.Position;
+				if (!_lastPos.TryGetValue(item.ID, out var value) || value != position)
+				{
+					if (!flag)
+					{
+						hashSet.Add(item.ID);
+					}
+					_lastPos[item.ID] = position;
+				}
+			}
+		}
+		return hashSet;
+	}
+
+	private static bool Step(DXGame g, Session s, ILockstep ls)
+	{
+		(long, ulong) result;
+		while (_traceOut.TryDequeue(out result))
+		{
+			s.OnTraceHash(result.Item1, result.Item2);
+		}
+		long i = ls.NextTick;
+		long since = (Profiler.On ? Profiler.T : 0);
+		s.BetweenTicks(i, 1);
+		if (Profiler.On)
+		{
+			Profiler.Add(17, since);
+			since = Profiler.T;
+		}
+		Deferred.RunDue(i);
+		if (Profiler.On)
+		{
+			Profiler.Add(16, since);
+		}
+		DeferredRanFor = i;
+		if (g.Paused)
+		{
+			_accumulatorStart = -1.0;
+			Stalled = false;
+			return false;
+		}
+		if (!s.Unpaced)
+		{
+			double totalMilliseconds = _wall.Elapsed.TotalMilliseconds;
+			if (_accumulatorStart < 0.0)
+			{
+				_accumulatorStart = totalMilliseconds;
+				_ticksSinceAnchor = 0L;
+			}
+			double num = (totalMilliseconds - _accumulatorStart) / 33.333333333333336;
+			if ((double)_ticksSinceAnchor >= num)
+			{
+				return false;
+			}
+			if (num - (double)_ticksSinceAnchor > 6.0)
+			{
+				_accumulatorStart = totalMilliseconds - 33.333333333333336;
+				_ticksSinceAnchor = 0L;
+			}
+		}
+		if (!ls.CanRun(i))
+		{
+			Stalled = true;
+			StallFrames++;
+			return false;
+		}
+		if (!s.IsHost && ls.Has(i, 4) && !s.HasTickState(i))
+		{
+			Stalled = true;
+			StallFrames++;
+			return false;
+		}
+		Stalled = false;
+		since = (Profiler.On ? Profiler.T : 0);
+		s.BetweenTicks(i, 2);
+		if (Profiler.On)
+		{
+			Profiler.Add(17, since);
+			since = Profiler.T;
+		}
+		LevelStats.Tick();
+		if (Profiler.On)
+		{
+			Profiler.Add(15, since);
+		}
+		Config current = Config.Current;
+		bool flag = current.Verbose && current.InDetailWindow(i);
+		if (flag != _detail && current.FieldsEvery <= 1)
+		{
+			Log.Info(string.Format("Verbose detail {0} from tick {1}", flag ? "on" : "off", i));
+		}
+		_detail = flag;
+		Trace.Enabled = flag || current.DrawTrace;
+		Trace.DrawSites = flag;
+		RenderCheck.Every = (flag ? 15 : 0);
+		HashSet<ulong> hashSet = ((current.Verbose && current.FieldsPlayer && (flag || current.FieldsActive)) ? PlayerScope(g) : null);
+		Trace.PlayerScope = ((flag && current.FieldsPlayer) ? hashSet : null);
+		RenderCheck.BeforeTick(i);
+		SimContext.Tick = i;
+		Trace.BeginTick(i);
+		double num2 = _baseGameTime + (double)i * 33.333333333333336;
+		g.GameTime = num2;
+		DXGame.LastGameTimeIAUpdate = num2;
+		VisualWallMs = _wall.Elapsed.TotalMilliseconds;
+		since = (Profiler.On ? Profiler.T : 0);
+		List<NetCommand> list = ls.Take(i);
+		s.OnTickCommands(i, list);
+		(long, List<NetCommand>) tuple = ls.CommitFor(i);
+		if (tuple.Item1 >= 0)
+		{
+			s.SendCommit(tuple.Item1, tuple.Item2);
+		}
+		foreach (NetCommand item in list)
+		{
+			using (SimContext.Enter())
+			{
+				SimContext.Reseed(3235774464uL + (ulong)item.Seq, item.Player);
+				try
+				{
+					Replay.Execute(item, s.Me);
+				}
+				catch (Exception e)
+				{
+					Log.Error("Command execution failed", e);
+				}
+			}
+			Deferred.RunDue(i);
+		}
+		if (Profiler.On)
+		{
+			Profiler.Add(14, since);
+		}
+		_ticksSinceAnchor++;
+		Task task = Task.Factory.StartNew(delegate
+		{
+			RunTick(g, i);
+		});
+		Engine.TaskLogic(g) = task;
+		if (Config.Current.SerializeTicks)
+		{
+			Engine.WaitForGameLogic.Invoke(g, null);
+		}
+		return true;
+	}
+
+	private static void InterpolatePositions(List<DXEntity> shared)
+	{
+		for (int i = 0; i < shared.Count; i++)
+		{
+			InterpolateOne(shared[i]);
+		}
+	}
+
+	private static void InterpolateOne(DXEntity e)
+	{
+		try
+		{
+			if (!e.Disposed && e.PhysicalType == DXBodyType.Dynamic)
+			{
+				DXPhysicBody body = e.Body;
+				if (body != null && !(body.Handle == IntPtr.Zero))
+				{
+					e.Position = body.InterpolatedPosition;
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static string SysName(object sys)
+	{
+		Type type = sys.GetType();
+		if (!_sysNames.TryGetValue(type, out var value))
+		{
+			Dictionary<Type, string> sysNames = _sysNames;
+			string obj = G.ReadableTypeName(type) ?? type.FullName;
+			value = obj;
+			sysNames[type] = obj;
+		}
+		return value;
+	}
+
+	private static void Update(DXEntity e, bool shared = false)
+	{
+		try
+		{
+			if (Profiler.Sample)
+			{
+				Engine.EntityUpdateProfiled(e, shared);
+			}
+			else
+			{
+				Engine.EntityUpdate(e);
+			}
+		}
+		catch (Exception e2)
+		{
+			if (TicksRun % 300 == 0L)
+			{
+				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+	}
+
+	private static int[] OrderFor(long tick, int count)
+	{
+		if (_orderMode < 0)
+		{
+			string text = Config.Current.UpdateOrder ?? "";
+			_orderMode = ((text == "reverse") ? 1 : (text.StartsWith("shuffle") ? 2 : (text.StartsWith("tiles") ? 3 : 0)));
+			if (_orderMode == 2)
+			{
+				int num = text.IndexOf(':');
+				ulong.TryParse((num > 0) ? text.Substring(num + 1) : "1", out _orderSeed);
+			}
+			if (_orderMode == 3)
+			{
+				if (Config.Current.TileCells > 0)
+				{
+					TileCells = Config.Current.TileCells;
+				}
+				if (Config.Current.TileColours > 1)
+				{
+					TileK = Config.Current.TileColours;
+				}
+				Log.Info($"Tile updates: {TileCells}-cell tiles, {TileK}x{TileK} colours (tiles of one colour {(TileK - 1) * TileCells} cells apart)");
+				int num2 = text.IndexOf(':');
+				string text2 = ((num2 > 0) ? text.Substring(num2 + 1) : "");
+				_tileRev = text2 == "rev";
+				_orderSeed = 0uL;
+				if (!_tileRev && text2 != "")
+				{
+					ulong.TryParse(text2, out _orderSeed);
+				}
+			}
+			if (_orderMode != 0)
+			{
+				Log.Info("TEST: shared entities are updated in order '" + text + "' (not by id)");
+			}
+		}
+		if (_orderMode == 0)
+		{
+			return null;
+		}
+		if (_perm.Length < count)
+		{
+			_perm = new int[count + 1024];
+		}
+		if (_orderMode == 3)
+		{
+			return null;
+		}
+		if (_orderMode == 1)
+		{
+			for (int i = 0; i < count; i++)
+			{
+				_perm[i] = count - 1 - i;
+			}
+			return _perm;
+		}
+		for (int j = 0; j < count; j++)
+		{
+			_perm[j] = j;
+		}
+		ulong num3 = (ulong)((long)_orderSeed * -7046029254386353131L + tick * -4658895280553007687L + 1);
+		for (int num4 = count - 1; num4 > 0; num4--)
+		{
+			num3 += 11400714819323198485uL;
+			ulong num5 = num3;
+			long num6 = (long)(num5 ^ (num5 >> 30)) * -4658895280553007687L;
+			long num7 = (num6 ^ (num6 >>> 27)) * -7723592293110705685L;
+			int num8 = (int)((ulong)(num7 ^ (num7 >>> 31)) % (ulong)(num4 + 1));
+			int num9 = _perm[num4];
+			_perm[num4] = _perm[num8];
+			_perm[num8] = num9;
+		}
+		return _perm;
+	}
+
+	public static void ResetOrder()
+	{
+		_orderMode = -1;
+		TileCells = 16;
+		TileK = 3;
+		_tileRev = false;
+		_orderSeed = 0uL;
+		TileMax = 0;
+	}
+
+	private static void BuildTiles(long tick)
+	{
+		int num = TileK * TileK;
+		if (_colourTiles.Length != num)
+		{
+			_colourTiles = new TilePhase.Tile[num][];
+			for (int i = 0; i < num; i++)
+			{
+				_colourTiles[i] = new TilePhase.Tile[0];
+			}
+			_colourCount = new int[num];
+		}
+		int count = _shared.Count;
+		if (_tileOf.Length < count)
+		{
+			_tileOf = new int[count + 1024];
+		}
+		if (_tileEnts.Length < count)
+		{
+			_tileEnts = new DXEntity[count + 1024];
+		}
+		Array.Clear(_tileCount, 0, _tileCount.Length);
+		int num2 = 0;
+		for (int j = 0; j < count; j++)
+		{
+			Point cell = _shared[j].Cell;
+			int num3 = Math.Max(0, cell.X) / TileCells;
+			int num4 = Math.Max(0, cell.Y) / TileCells;
+			if (num3 > 62)
+			{
+				num3 = 62;
+			}
+			if (num4 > 62)
+			{
+				num4 = 62;
+			}
+			int num5 = num3 | (num4 << 6);
+			_tileOf[j] = num5;
+			_tileCount[num5]++;
+			if (num3 >= num2)
+			{
+				num2 = num3 + 1;
+			}
+			if (num4 >= num2)
+			{
+				num2 = num4 + 1;
+			}
+		}
+		int num6 = 0;
+		_allCount = 0;
+		for (int k = 0; k < num; k++)
+		{
+			int num7 = 0;
+			int num8 = k % TileK;
+			for (int l = k / TileK; l < num2; l += TileK)
+			{
+				for (int m = num8; m < num2; m += TileK)
+				{
+					int num9 = m | (l << 6);
+					int num10 = _tileCount[num9];
+					if (num10 != 0)
+					{
+						TilePhase.Tile[] array = _colourTiles[k];
+						if (num7 == array.Length)
+						{
+							Array.Resize(ref array, Math.Max(16, array.Length * 2));
+							_colourTiles[k] = array;
+						}
+						TilePhase.Tile tile = array[num7] ?? (array[num7] = new TilePhase.Tile());
+						tile.Key = num9;
+						tile.Start = num6;
+						tile.Count = num10;
+						_tileFill[num9] = num6;
+						num6 += num10;
+						num7++;
+						_keyTile[num9] = tile;
+						if (num10 > TileMax)
+						{
+							TileMax = num10;
+						}
+						if (_allCount == _allTiles.Length)
+						{
+							Array.Resize(ref _allTiles, Math.Max(64, _allTiles.Length * 2));
+						}
+						_allTiles[_allCount++] = tile;
+					}
+				}
+			}
+			_colourCount[k] = num7;
+		}
+		TilesUsed = _allCount;
+		Array.Clear(_groupCount, 0, 4);
+		for (int n = 0; n < num2; n++)
+		{
+			for (int num11 = 0; num11 < num2; num11++)
+			{
+				int num12 = num11 | (n << 6);
+				if (_tileCount[num12] != 0)
+				{
+					int num13 = (num11 & 1) | ((n & 1) << 1);
+					int num14 = _groupCount[num13];
+					TilePhase.Tile[] array2 = _groupTiles[num13];
+					if (num14 == array2.Length)
+					{
+						Array.Resize(ref array2, Math.Max(16, array2.Length * 2));
+						_groupTiles[num13] = array2;
+					}
+					array2[num14] = _keyTile[num12];
+					_groupCount[num13] = num14 + 1;
+				}
+			}
+		}
+		for (int num15 = 0; num15 < count; num15++)
+		{
+			_tileEnts[_tileFill[_tileOf[num15]]++] = _shared[num15];
+		}
+		TilePhase.ParallelFor(_allCount, _sortTile, ThreadsWanted);
+		_tilesEnts = count;
+		_tilesTick = tick;
+	}
+
+	private static void RunPass(long tick, Action<DXEntity> body, bool near = false)
+	{
+		TilePhase.Tile[][] array = (near ? _groupTiles : _colourTiles);
+		int[] array2 = (near ? _groupCount : _colourCount);
+		for (int i = 0; i < array2.Length; i++)
+		{
+			int num = array2[i];
+			if (num == 0)
+			{
+				continue;
+			}
+			if (_runOrder.Length < num)
+			{
+				_runOrder = new int[num + 64];
+			}
+			for (int j = 0; j < num; j++)
+			{
+				_runOrder[j] = j;
+			}
+			if (_tileRev)
+			{
+				Array.Reverse(_runOrder, 0, num);
+			}
+			else if (_orderSeed != 0L)
+			{
+				ulong num2 = (ulong)((long)_orderSeed * -7046029254386353131L + tick * -4658895280553007687L + i + 1);
+				for (int num3 = num - 1; num3 > 0; num3--)
+				{
+					num2 += 11400714819323198485uL;
+					ulong num4 = num2;
+					long num5 = (long)(num4 ^ (num4 >> 30)) * -4658895280553007687L;
+					long num6 = (num5 ^ (num5 >>> 27)) * -7723592293110705685L;
+					int num7 = (int)((ulong)(num6 ^ (num6 >>> 31)) % (ulong)(num3 + 1));
+					int num8 = _runOrder[num3];
+					_runOrder[num3] = _runOrder[num7];
+					_runOrder[num7] = num8;
+				}
+			}
+			TilePhase.RunColour(array[i], num, _runOrder, _tileEnts, body, ThreadsWanted);
+		}
+	}
+
+	private static void ClearTiles()
+	{
+		if (_tilesEnts > 0)
+		{
+			Array.Clear(_tileEnts, 0, _tilesEnts);
+		}
+		_tilesEnts = 0;
+	}
+
+	private static void LocalPassParallel(List<DXEntity> ents, int count)
+	{
+		int num = (count + 2048 - 1) / 2048;
+		if (_chunkShared.Length < num)
+		{
+			Array.Resize(ref _chunkShared, num);
+			Array.Resize(ref _chunkLocal, num);
+			Array.Resize(ref _chunkSharedN, num);
+			Array.Resize(ref _chunkLocalN, num);
+		}
+		_classifyList = ents;
+		_classifyCount = count;
+		TilePhase.ParallelFor(num, _classify, ThreadsWanted);
+		_classifyList = null;
+		for (int i = 0; i < num; i++)
+		{
+			DXEntity[] array = _chunkShared[i];
+			int num2 = _chunkSharedN[i];
+			for (int j = 0; j < num2; j++)
+			{
+				_shared.Add(array[j]);
+				array[j] = null;
+			}
+		}
+		for (int k = 0; k < num; k++)
+		{
+			DXEntity[] array2 = _chunkLocal[k];
+			int num3 = _chunkLocalN[k];
+			for (int l = 0; l < num3; l++)
+			{
+				DXEntity dXEntity = array2[l];
+				array2[l] = null;
+				if (!dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
+				{
+					Update(dXEntity);
+				}
+			}
+		}
+	}
+
+	private static void RunTick(DXGame g, long n)
+	{
+		InTick = true;
+		try
+		{
+			RunTickBody(g, n);
+		}
+		finally
+		{
+			InTick = false;
+		}
+	}
+
+	private static void RunTickBody(DXGame g, long n)
+	{
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		bool on = Profiler.On;
+		Profiler.BeginTick(n);
+		long num = (on ? Profiler.T : 0);
+		long since = num;
+		lock (DXGame.SyncLogic)
+		{
+			LockWaitMs += stopwatch.Elapsed.TotalMilliseconds;
+			using (SimContext.Enter())
+			{
+				Engine.SetUpdatingGameLogic(v: true);
+				try
+				{
+					if (n == 0L)
+					{
+						PhysicsRebuild.Run();
+					}
+					while (g.GameTime - DXPhysicWorld.LastGameTimeUpdatePhysics >= 83.33323333333333)
+					{
+						DXPhysicWorld.LastGameTimeUpdatePhysics += 83.33333333333333;
+						SimContext.Reseed(85262336uL, 0uL);
+						DXPhysicWorld.UpdateDefaultTime();
+						if (on)
+						{
+							Profiler.Physics_Steps++;
+						}
+					}
+					if (on)
+					{
+						Profiler.Add(0, since);
+						since = Profiler.T;
+					}
+					List<DXSystem> list = Engine.Systems(g);
+					for (int i = 0; i < list.Count; i++)
+					{
+						DXSystem dXSystem = list[i];
+						if (dXSystem != null && dXSystem.Enabled)
+						{
+							SimContext.Reseed(1515192320uL + (ulong)i, 0uL);
+							long since2 = (on ? Profiler.T : 0);
+							try
+							{
+								dXSystem.OnStartUpdate();
+							}
+							catch (Exception e)
+							{
+								Log.Error("System.OnStartUpdate " + dXSystem.GetType().Name, e);
+							}
+							if (on)
+							{
+								Profiler.System(SysName(dXSystem), start: true, since2);
+							}
+						}
+					}
+					if (on)
+					{
+						Profiler.Add(1, since);
+						since = Profiler.T;
+					}
+					List<DXEntity> list2 = Engine.Entities(g);
+					int num2 = (LastEntityCount = list2.Count);
+					Engine.FastTick(n, num2);
+					_shared.Clear();
+					if (_orderMode < 0)
+					{
+						OrderFor(n, 0);
+					}
+					bool flag = _orderMode == 3;
+					if (flag && Engine.Fast && !Profiler.Sample)
+					{
+						LocalPassParallel(list2, num2);
+					}
+					else
+					{
+						for (int j = 0; j < num2 && j < list2.Count; j++)
+						{
+							DXEntity dXEntity = list2[j];
+							if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
+							{
+								if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
+								{
+									_shared.Add(dXEntity);
+								}
+								else
+								{
+									Update(dXEntity);
+								}
+							}
+						}
+					}
+					if (on)
+					{
+						Profiler.Add(2, since);
+						since = Profiler.T;
+					}
+					if (flag)
+					{
+						BuildTiles(n);
+					}
+					else
+					{
+						_shared.Sort(_byId);
+					}
+					if (on)
+					{
+						Profiler.Add(4, since);
+						since = Profiler.T;
+					}
+					int[] array = OrderFor(n, _shared.Count);
+					bool on2 = OrderFree.On;
+					if (on2)
+					{
+						OrderFree.BeginPhase();
+					}
+					if (flag)
+					{
+						RunPass(n, _tileUpdate);
+					}
+					else
+					{
+						for (int k = 0; k < _shared.Count; k++)
+						{
+							DXEntity dXEntity2 = _shared[(array == null) ? k : array[k]];
+							if (dXEntity2.Disposed || Engine.FreeingToPool(dXEntity2))
+							{
+								continue;
+							}
+							if (on2)
+							{
+								OrderFree.Fresh f = OrderFree.BeginEntity(dXEntity2);
+								try
+								{
+									Update(dXEntity2, shared: true);
+								}
+								finally
+								{
+									OrderFree.EndEntity(f);
+								}
+							}
+							else
+							{
+								Update(dXEntity2, shared: true);
+							}
+						}
+					}
+					if (on2)
+					{
+						OrderFree.EndPhase();
+					}
+					if (on)
+					{
+						Profiler.Add(3, since);
+						since = Profiler.T;
+					}
+					if (flag)
+					{
+						RunPass(n, SpritePull.OneAction, near: true);
+					}
+					else
+					{
+						SpritePull.Run(_shared);
+					}
+					if (on)
+					{
+						Profiler.Add(5, since);
+						since = Profiler.T;
+					}
+					SimContext.Reseed(3890675712uL, 0uL);
+					try
+					{
+						Engine.RaiseOnUpdate(g);
+					}
+					catch (Exception e2)
+					{
+						Log.Error("EventOnUpdate", e2);
+					}
+					if (on)
+					{
+						Profiler.Add(6, since);
+						since = Profiler.T;
+					}
+					for (int l = 0; l < list.Count; l++)
+					{
+						DXSystem dXSystem2 = list[l];
+						if (dXSystem2 != null && dXSystem2.Enabled)
+						{
+							SimContext.Reseed(1515257856uL + (ulong)l, 0uL);
+							long since3 = (on ? Profiler.T : 0);
+							try
+							{
+								dXSystem2.OnFinishUpdate();
+							}
+							catch (Exception e3)
+							{
+								Log.Error("System.OnFinishUpdate " + dXSystem2.GetType().Name, e3);
+							}
+							if (on)
+							{
+								Profiler.System(SysName(dXSystem2), start: false, since3);
+							}
+						}
+					}
+					if (on)
+					{
+						Profiler.Add(7, since);
+						since = Profiler.T;
+					}
+					g.IAIteration++;
+					g.IAIterationInt++;
+					Paths.Process();
+					if (on)
+					{
+						Profiler.Add(8, since);
+						since = Profiler.T;
+					}
+					if (flag)
+					{
+						RunPass(n, _tileInterp, near: true);
+					}
+					else
+					{
+						InterpolatePositions(_shared);
+					}
+					if (on)
+					{
+						Profiler.Add(9, since);
+						since = Profiler.T;
+					}
+					if (flag)
+					{
+						ClearTiles();
+						if (Trace.Enabled)
+						{
+							_shared.Sort(_byId);
+						}
+					}
+					RenderCheck.AfterTick(n, _shared);
+					if (on)
+					{
+						Profiler.Add(10, since);
+						since = Profiler.T;
+					}
+					if (Trace.Enabled)
+					{
+						if (_detail)
+						{
+							Trace.EndTick(_shared);
+							TraceDump.Tick(n, _shared);
+							if (DrawTrace.On)
+							{
+								DrawTrace.Tick(n, Trace.Get(n), _shared);
+							}
+						}
+						else
+						{
+							Trace.TickTrace t = Trace.EndDraws();
+							if (DrawTrace.On)
+							{
+								DrawTrace.Tick(n, t, _shared);
+							}
+						}
+					}
+					if (on)
+					{
+						Profiler.Add(11, since);
+						since = Profiler.T;
+					}
+					_shared.Clear();
+				}
+				finally
+				{
+					Engine.SetUpdatingGameLogic(v: false);
+					Engine.SetLastTimeIAUpdate(DXHelper_Environment.Ticks);
+				}
+			}
+			TicksRun++;
+			if (Trace.Enabled && _detail)
+			{
+				Trace.TickTrace tickTrace = Trace.Get(n);
+				if (tickTrace != null)
+				{
+					_traceOut.Enqueue((n, tickTrace.Hash));
+				}
+			}
+			int checksumInterval = Config.Current.ChecksumInterval;
+			if (n % checksumInterval == 0L)
+			{
+				if (on)
+				{
+					since = Profiler.T;
+				}
+				double totalMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
+				Checksum.Snapshot snapshot = Checksum.Take(n);
+				ChecksumMsSum += stopwatch.Elapsed.TotalMilliseconds - totalMilliseconds;
+				if (on)
+				{
+					Profiler.Add(12, since);
+				}
+				ulong h = snapshot.Hash;
+				Deferred.Add(delegate
+				{
+					Session.Instance?.OnChecksum(n, h);
+				}, n + 1);
+			}
+		}
+		if (on)
+		{
+			Profiler.TickDone(num);
+		}
+		LastTickMs = stopwatch.Elapsed.TotalMilliseconds;
+		AvgTickMs = AvgTickMs * 0.95 + LastTickMs * 0.05;
+		if (LastTickMs > MaxTickMs)
+		{
+			MaxTickMs = LastTickMs;
+		}
+		TickMsSum += LastTickMs;
+		TicksTimed++;
+		Engine.TotalTimeInLogic(g) += LastTickMs;
+	}
+}

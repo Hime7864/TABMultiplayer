@@ -1,0 +1,421 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using DXVision;
+using HarmonyLib;
+using TABMP.Sim;
+
+namespace TABMP.Game;
+
+public static class Engine
+{
+	private sealed class TInfo
+	{
+		public bool IsZX;
+
+		public bool Plain;
+	}
+
+	private sealed class RefEq : IEqualityComparer<DXEntity>
+	{
+		public bool Equals(DXEntity a, DXEntity b)
+		{
+			return a == b;
+		}
+
+		public int GetHashCode(DXEntity o)
+		{
+			return RuntimeHelpers.GetHashCode(o);
+		}
+	}
+
+	private sealed class HEntry
+	{
+		public Action Ev;
+
+		public Action[] List;
+
+		public ulong[] Keys;
+	}
+
+	public static AccessTools.FieldRef<DXGame, List<DXEntity>> Entities = AccessTools.FieldRefAccess<DXGame, List<DXEntity>>("_Entities");
+
+	public static AccessTools.FieldRef<DXGame, List<DXSystem>> Systems = AccessTools.FieldRefAccess<DXGame, List<DXSystem>>("_Systems");
+
+	public static AccessTools.FieldRef<DXGame, Task> TaskLogic = AccessTools.FieldRefAccess<DXGame, Task>("_TaskLogic");
+
+	public static AccessTools.FieldRef<DXGame, double> TotalTimeInLogic = AccessTools.FieldRefAccess<DXGame, double>("_TotalTimeInLogic");
+
+	private static readonly FieldInfo _eventOnUpdate = AccessTools.Field(typeof(DXGame), "EventOnUpdate");
+
+	private static readonly FieldInfo _updatingGameLogic = AccessTools.Field(typeof(DXGame), "UpdatingGameLogic");
+
+	private static readonly MethodInfo _setLastTimeIA = AccessTools.PropertySetter(typeof(DXGame), "LastTimeIAUpdate");
+
+	private static readonly Action<DXEntity> _onUpdate = AccessTools.MethodDelegate<Action<DXEntity>>(AccessTools.Method(typeof(DXEntity), "OnUpdate"));
+
+	private static readonly AccessTools.FieldRef<DXEntity, Action> _eventOnUpdateEnt = AccessTools.FieldRefAccess<DXEntity, Action>("EventOnUpdate");
+
+	private static readonly AccessTools.FieldRef<DXEntity, float> _h = AccessTools.FieldRefAccess<DXEntity, float>("_H");
+
+	private static MethodInfo _getSprite;
+
+	private static MethodInfo _animProgress;
+
+	private static MethodInfo _timeStart;
+
+	private static FieldInfo _spriteAnim;
+
+	private static FieldInfo _spriteProgress;
+
+	private static bool _progressBroken;
+
+	private static readonly object _spriteInit = new object();
+
+	private static Action<DXEntity, int> _fastSprite;
+
+	public static bool Fast = true;
+
+	private static readonly ConcurrentDictionary<Type, TInfo> _tinfo = new ConcurrentDictionary<Type, TInfo>();
+
+	[ThreadStatic]
+	private static Type _lastT;
+
+	[ThreadStatic]
+	private static TInfo _lastI;
+
+	private static readonly ConcurrentDictionary<DXEntity, HEntry> _handlers = new ConcurrentDictionary<DXEntity, HEntry>(new RefEq());
+
+	public static long HandlerListsBuilt;
+
+	public static long PlainSkipped;
+
+	private static readonly Func<DXEntity, bool> _freeing = AccessTools.MethodDelegate<Func<DXEntity, bool>>(AccessTools.PropertyGetter(typeof(DXEntity), "FreeingToPool"));
+
+	public static readonly MethodInfo WaitForGameLogic = AccessTools.Method(typeof(DXGame), "WaitForGameLogic");
+
+	private static void SpriteProgress(DXEntity e)
+	{
+		if (!_progressBroken && Hud.ZXEntityType.IsInstanceOfType(e))
+		{
+			SpriteProgressZX(e);
+		}
+	}
+
+	private static void SpriteProgressZX(DXEntity e)
+	{
+		if (_progressBroken)
+		{
+			return;
+		}
+		try
+		{
+			if (_getSprite == null || (Config.Current.FastPaths && _fastSprite == null))
+			{
+				lock (_spriteInit)
+				{
+					if (_getSprite == null || (Config.Current.FastPaths && _fastSprite == null))
+					{
+						MethodInfo getSprite = G.M("ZX.Entities.ZXEntity::method_4");
+						_spriteAnim = G.F("ZX.Components.CSprite::spriteAnimation_0");
+						_spriteProgress = G.F("ZX.Components.CSprite::float_0");
+						_animProgress = G.M("ZX.Components.SpriteAnimation::method_0");
+						_timeStart = G.T("ZX.Components.CSprite").GetProperty("TimeAnimationStart", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetGetMethod(nonPublic: true);
+						_getSprite = getSprite;
+						if (Config.Current.FastPaths)
+						{
+							_fastSprite = BuildFastSprite();
+						}
+					}
+				}
+			}
+			if (Config.Current.FastPaths)
+			{
+				if (_fastSprite == null)
+				{
+					_fastSprite = BuildFastSprite();
+				}
+				_fastSprite(e, DXGame.Current.GameTimeInt);
+				return;
+			}
+			object obj = _getSprite.Invoke(e, null);
+			if (obj != null)
+			{
+				object value = _spriteAnim.GetValue(obj);
+				int num = (int)_timeStart.Invoke(obj, null);
+				object value2 = _animProgress.Invoke(value, new object[1] { DXGame.Current.GameTimeInt - num });
+				_spriteProgress.SetValue(obj, value2);
+			}
+		}
+		catch (Exception ex)
+		{
+			_progressBroken = true;
+			Log.Error("Sprite progress in tick disabled", ex.InnerException ?? ex);
+		}
+	}
+
+	private static Action<DXEntity, int> BuildFastSprite()
+	{
+		ParameterExpression parameterExpression = Expression.Parameter(typeof(DXEntity), "e");
+		ParameterExpression parameterExpression2 = Expression.Parameter(typeof(int), "t");
+		ParameterExpression parameterExpression3 = Expression.Variable(_getSprite.ReturnType, "sp");
+		UnaryExpression expression = Expression.Convert(parameterExpression3, _spriteProgress.DeclaringType);
+		UnaryExpression instance = Expression.Convert(Expression.Field(Expression.Convert(parameterExpression3, _spriteAnim.DeclaringType), _spriteAnim), _animProgress.DeclaringType);
+		UnaryExpression right = Expression.Convert(Expression.Call(Expression.Convert(parameterExpression3, _timeStart.DeclaringType), _timeStart), typeof(int));
+		UnaryExpression unaryExpression = Expression.Convert(Expression.Subtract(parameterExpression2, right), _animProgress.GetParameters()[0].ParameterType);
+		UnaryExpression right2 = Expression.Convert(Expression.Call(instance, _animProgress, unaryExpression), _spriteProgress.FieldType);
+		BlockExpression body = Expression.Block(new ParameterExpression[1] { parameterExpression3 }, Expression.Assign(parameterExpression3, Expression.Call(Expression.Convert(parameterExpression, _getSprite.DeclaringType), _getSprite)), Expression.IfThen(Expression.NotEqual(parameterExpression3, Expression.Constant(null, parameterExpression3.Type)), Expression.Assign(Expression.Field(expression, _spriteProgress), right2)));
+		Log.Info("Sprite progress: compiled accessor");
+		return Expression.Lambda<Action<DXEntity, int>>(body, new ParameterExpression[2] { parameterExpression, parameterExpression2 }).Compile();
+	}
+
+	private static TInfo Info(Type t)
+	{
+		if ((object)t == _lastT)
+		{
+			return _lastI;
+		}
+		if (!_tinfo.TryGetValue(t, out var value))
+		{
+			MethodInfo method = t.GetMethod("OnUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+			value = new TInfo
+			{
+				IsZX = Hud.ZXEntityType.IsAssignableFrom(t)
+			};
+			value.Plain = !value.IsZX && method != null && method.DeclaringType == typeof(DXEntity);
+			_tinfo.TryAdd(t, value);
+		}
+		_lastT = t;
+		_lastI = value;
+		return value;
+	}
+
+	public static void FastTick(long n, int entities)
+	{
+		if (_handlers.Count > 2 * entities + 4096 || n % 1800 == 0L)
+		{
+			_handlers.Clear();
+		}
+	}
+
+	private static HEntry Handlers(DXEntity e, Action ev)
+	{
+		if (_handlers.TryGetValue(e, out var value) && (object)value.Ev == ev)
+		{
+			return value;
+		}
+		Delegate[] invocationList = ev.GetInvocationList();
+		Action[] array = new Action[invocationList.Length];
+		ulong[] array2 = new ulong[invocationList.Length];
+		for (int i = 0; i < invocationList.Length; i++)
+		{
+			int metadataToken = invocationList[i].Method.MetadataToken;
+			int num = 0;
+			for (int j = 0; j < i; j++)
+			{
+				if (invocationList[j].Method.MetadataToken == metadataToken)
+				{
+					num++;
+				}
+			}
+			array2[i] = (ulong)((long)(uint)metadataToken * 31L + num + 1);
+			array[i] = (Action)invocationList[i];
+		}
+		value = new HEntry
+		{
+			Ev = ev,
+			List = array,
+			Keys = array2
+		};
+		_handlers[e] = value;
+		HandlerListsBuilt++;
+		return value;
+	}
+
+	public static bool TryPlainUpdate(DXEntity e)
+	{
+		if (!Info(e.GetType()).Plain || _eventOnUpdateEnt(e) != null)
+		{
+			return false;
+		}
+		e.LastH = _h(e);
+		return true;
+	}
+
+	public static void EntityUpdateFast(DXEntity e)
+	{
+		TInfo tInfo = Info(e.GetType());
+		Action action = _eventOnUpdateEnt(e);
+		if (tInfo.Plain && action == null)
+		{
+			e.LastH = _h(e);
+			PlainSkipped++;
+			return;
+		}
+		if (tInfo.IsZX)
+		{
+			SpriteProgressZX(e);
+		}
+		SimContext.Reseed(e.ID, 0uL);
+		_onUpdate(e);
+		if (action != null)
+		{
+			HEntry hEntry = Handlers(e, action);
+			Action[] list = hEntry.List;
+			ulong[] keys = hEntry.Keys;
+			for (int i = 0; i < list.Length; i++)
+			{
+				SimContext.Reseed(e.ID, keys[i]);
+				list[i]();
+			}
+		}
+		e.LastH = _h(e);
+	}
+
+	public static void EntityUpdateProfiled(DXEntity e, bool shared)
+	{
+		long t = Profiler.T;
+		long num = 0L;
+		long num2 = 0L;
+		int nHandlers = 0;
+		long onUpd;
+		if (Fast)
+		{
+			TInfo tInfo = Info(e.GetType());
+			Action action = _eventOnUpdateEnt(e);
+			if (tInfo.Plain && action == null)
+			{
+				e.LastH = _h(e);
+				Profiler.Entity(e, shared, Profiler.T - t, 0L, 0L, 0L, 0);
+				return;
+			}
+			if (tInfo.IsZX)
+			{
+				SpriteProgressZX(e);
+			}
+			num = Profiler.T - t;
+			SimContext.Reseed(e.ID, 0uL);
+			long t2 = Profiler.T;
+			_onUpdate(e);
+			onUpd = Profiler.T - t2;
+			if (action != null)
+			{
+				HEntry hEntry = Handlers(e, action);
+				nHandlers = hEntry.List.Length;
+				for (int i = 0; i < hEntry.List.Length; i++)
+				{
+					SimContext.Reseed(e.ID, hEntry.Keys[i]);
+					long t3 = Profiler.T;
+					hEntry.List[i]();
+					num2 += Profiler.T - t3;
+				}
+			}
+		}
+		else
+		{
+			SpriteProgress(e);
+			num = Profiler.T - t;
+			SimContext.Reseed(e.ID, 0uL);
+			long t4 = Profiler.T;
+			_onUpdate(e);
+			onUpd = Profiler.T - t4;
+			Action action2 = _eventOnUpdateEnt(e);
+			if (action2 != null)
+			{
+				Delegate[] invocationList = action2.GetInvocationList();
+				nHandlers = invocationList.Length;
+				for (int j = 0; j < invocationList.Length; j++)
+				{
+					Delegate @delegate = invocationList[j];
+					int metadataToken = @delegate.Method.MetadataToken;
+					int num3 = 0;
+					for (int k = 0; k < j; k++)
+					{
+						if (invocationList[k].Method.MetadataToken == metadataToken)
+						{
+							num3++;
+						}
+					}
+					SimContext.Reseed(e.ID, (ulong)((long)(uint)metadataToken * 31L + num3 + 1));
+					long t5 = Profiler.T;
+					((Action)@delegate)();
+					num2 += Profiler.T - t5;
+				}
+			}
+		}
+		e.LastH = _h(e);
+		Profiler.Entity(e, shared, Profiler.T - t, num, onUpd, num2, nHandlers);
+	}
+
+	public static void EntityUpdate(DXEntity e)
+	{
+		if (Fast)
+		{
+			EntityUpdateFast(e);
+			return;
+		}
+		SpriteProgress(e);
+		SimContext.Reseed(e.ID, 0uL);
+		_onUpdate(e);
+		Action action = _eventOnUpdateEnt(e);
+		if (action != null)
+		{
+			Delegate[] invocationList = action.GetInvocationList();
+			for (int i = 0; i < invocationList.Length; i++)
+			{
+				Delegate @delegate = invocationList[i];
+				int metadataToken = @delegate.Method.MetadataToken;
+				int num = 0;
+				for (int j = 0; j < i; j++)
+				{
+					if (invocationList[j].Method.MetadataToken == metadataToken)
+					{
+						num++;
+					}
+				}
+				SimContext.Reseed(e.ID, (ulong)((long)(uint)metadataToken * 31L + num + 1));
+				((Action)@delegate)();
+			}
+		}
+		e.LastH = _h(e);
+	}
+
+	public static bool FreeingToPool(DXEntity e)
+	{
+		return _freeing(e);
+	}
+
+	public static void RaiseOnUpdate(DXGame g)
+	{
+		(_eventOnUpdate?.GetValue(g) as Delegate)?.DynamicInvoke();
+	}
+
+	public static void SetUpdatingGameLogic(bool v)
+	{
+		_updatingGameLogic?.SetValue(null, v);
+	}
+
+	public static void SetLastTimeIAUpdate(double v)
+	{
+		_setLastTimeIA?.Invoke(null, new object[1] { v });
+	}
+
+	public static DXPostMethodManager StartFrameQueue(DXGame g)
+	{
+		return g.PostMethods_OnStartFrame;
+	}
+
+	public static DXPostMethodManager FinishFrameQueue(DXGame g)
+	{
+		return g.PostMethods_OnFinishFrame;
+	}
+
+	public static DXPostMethodManager SafeQueue(DXGame g)
+	{
+		return g.PostMethods_OnSafeLogicAndDrawing;
+	}
+}

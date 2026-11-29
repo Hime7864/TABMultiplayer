@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+
+namespace TABMP;
+
+public static class RunFiles
+{
+	public struct HashRow
+	{
+		public long Tick;
+
+		public ulong Hash;
+
+		public ulong[] Buckets;
+	}
+
+	public struct SnapRow
+	{
+		public ulong Id;
+
+		public int Type;
+
+		public uint X;
+
+		public uint Y;
+	}
+
+	public sealed class Snap
+	{
+		public long Tick;
+
+		public ulong Hash;
+
+		public long[] Globals;
+
+		public SnapRow[] Rows;
+	}
+
+	public const int Buckets = 64;
+
+	public const int SnapEvery = 30;
+
+	public const string SaveName = "TABMP_Rec";
+
+	public static Dictionary<string, string> ReadHeader(string dir)
+	{
+		Dictionary<string, string> dictionary = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		string path = Path.Combine(dir, "header.txt");
+		if (!File.Exists(path))
+		{
+			return dictionary;
+		}
+		string[] array = File.ReadAllLines(path);
+		foreach (string text in array)
+		{
+			int num = text.IndexOf('=');
+			if (num > 0)
+			{
+				dictionary[text.Substring(0, num).Trim()] = text.Substring(num + 1).Trim();
+			}
+		}
+		return dictionary;
+	}
+
+	public static void WriteHeader(string dir, IEnumerable<KeyValuePair<string, string>> kv)
+	{
+		File.WriteAllLines(Path.Combine(dir, "header.txt"), kv.Select((KeyValuePair<string, string> k) => k.Key + "=" + k.Value));
+	}
+
+	public static Dictionary<long, HashRow> ReadHashes(string dir)
+	{
+		Dictionary<long, HashRow> dictionary = new Dictionary<long, HashRow>();
+		string path = Path.Combine(dir, "hashes.bin");
+		if (!File.Exists(path))
+		{
+			return dictionary;
+		}
+		using BinaryReader binaryReader = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+		long length = binaryReader.BaseStream.Length;
+		long num = 528L;
+		while (binaryReader.BaseStream.Position + num <= length)
+		{
+			HashRow hashRow = default(HashRow);
+			hashRow.Tick = binaryReader.ReadInt64();
+			hashRow.Hash = binaryReader.ReadUInt64();
+			hashRow.Buckets = new ulong[64];
+			HashRow value = hashRow;
+			for (int i = 0; i < 64; i++)
+			{
+				value.Buckets[i] = binaryReader.ReadUInt64();
+			}
+			dictionary[value.Tick] = value;
+		}
+		return dictionary;
+	}
+
+	public static Dictionary<long, ulong> ReadTraces(string dir)
+	{
+		Dictionary<long, ulong> dictionary = new Dictionary<long, ulong>();
+		string path = Path.Combine(dir, "traces.bin");
+		if (!File.Exists(path))
+		{
+			return dictionary;
+		}
+		using BinaryReader binaryReader = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+		while (binaryReader.BaseStream.Position + 16 <= binaryReader.BaseStream.Length)
+		{
+			dictionary[binaryReader.ReadInt64()] = binaryReader.ReadUInt64();
+		}
+		return dictionary;
+	}
+
+	public static byte[] Deflate(byte[] b)
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using (DeflateStream deflateStream = new DeflateStream(memoryStream, CompressionLevel.Fastest, leaveOpen: true))
+		{
+			deflateStream.Write(b, 0, b.Length);
+		}
+		return memoryStream.ToArray();
+	}
+
+	public static byte[] Inflate(byte[] b)
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using DeflateStream deflateStream = new DeflateStream(new MemoryStream(b), CompressionMode.Decompress);
+		deflateStream.CopyTo(memoryStream);
+		return memoryStream.ToArray();
+	}
+
+	public static Snap ParseSnap(byte[] raw)
+	{
+		BinaryReader binaryReader = new BinaryReader(new MemoryStream(raw));
+		Snap snap = new Snap
+		{
+			Tick = binaryReader.ReadInt64(),
+			Hash = binaryReader.ReadUInt64()
+		};
+		snap.Globals = new long[binaryReader.ReadInt32()];
+		for (int i = 0; i < snap.Globals.Length; i++)
+		{
+			snap.Globals[i] = binaryReader.ReadInt64();
+		}
+		snap.Rows = new SnapRow[binaryReader.ReadInt32()];
+		for (int j = 0; j < snap.Rows.Length; j++)
+		{
+			snap.Rows[j] = new SnapRow
+			{
+				Id = binaryReader.ReadUInt64(),
+				Type = binaryReader.ReadInt32(),
+				X = binaryReader.ReadUInt32(),
+				Y = binaryReader.ReadUInt32()
+			};
+		}
+		return snap;
+	}
+
+	public static Dictionary<long, byte[]> ReadSnaps(string dir)
+	{
+		Dictionary<long, byte[]> dictionary = new Dictionary<long, byte[]>();
+		string path = Path.Combine(dir, "snaps.bin");
+		if (!File.Exists(path))
+		{
+			return dictionary;
+		}
+		using (BinaryReader binaryReader = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+		{
+			while (binaryReader.BaseStream.Position + 12 <= binaryReader.BaseStream.Length)
+			{
+				long key = binaryReader.ReadInt64();
+				int num = binaryReader.ReadInt32();
+				if (binaryReader.BaseStream.Position + num > binaryReader.BaseStream.Length)
+				{
+					break;
+				}
+				dictionary[key] = binaryReader.ReadBytes(num);
+			}
+		}
+		return dictionary;
+	}
+
+	public static Dictionary<int, string> ReadTypes(string dir)
+	{
+		Dictionary<int, string> dictionary = new Dictionary<int, string>();
+		string path = Path.Combine(dir, "types.txt");
+		if (!File.Exists(path))
+		{
+			return dictionary;
+		}
+		string[] array = File.ReadAllLines(path);
+		for (int i = 0; i < array.Length; i++)
+		{
+			string[] array2 = array[i].Split('\t');
+			if (array2.Length == 2 && int.TryParse(array2[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var result))
+			{
+				dictionary[result] = array2[1];
+			}
+		}
+		return dictionary;
+	}
+
+	private static float F(uint bits)
+	{
+		return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
+	}
+
+	public static string DiffSnaps(Snap a, Snap b, Dictionary<int, string> types, string nameA, string nameB, int max = 40, string[] globalNames = null)
+	{
+		StringBuilder stringBuilder = new StringBuilder();
+		stringBuilder.AppendLine($"Snapshot at tick {a.Tick}: {nameA} {a.Rows.Length} entities (hash {a.Hash:X16}), {nameB} {b.Rows.Length} entities (hash {b.Hash:X16})");
+		string text = string.Join(",", a.Globals);
+		string text2 = string.Join(",", b.Globals);
+		if (text == text2)
+		{
+			stringBuilder.AppendLine((a.Globals.Length > 12) ? $"  globals equal ({a.Globals.Length} values)" : ("  globals (next id, resources) equal: " + text));
+		}
+		else
+		{
+			List<string> list = new List<string>();
+			for (int i = 0; i < Math.Max(a.Globals.Length, b.Globals.Length); i++)
+			{
+				long num = ((i < a.Globals.Length) ? a.Globals[i] : long.MinValue);
+				long num2 = ((i < b.Globals.Length) ? b.Globals[i] : long.MinValue);
+				if (num != num2)
+				{
+					list.Add(string.Format("{0}: {1} {2}, {3} {4}", (globalNames != null && i < globalNames.Length) ? globalNames[i] : ("#" + i), nameA, num, nameB, num2));
+				}
+			}
+			stringBuilder.AppendLine("  globals differ: " + string.Join("; ", list));
+		}
+		Dictionary<ulong, SnapRow> dictionary = a.Rows.ToDictionary((SnapRow r) => r.Id);
+		Dictionary<ulong, SnapRow> dictionary2 = b.Rows.ToDictionary((SnapRow r) => r.Id);
+		Dictionary<string, int> counts = new Dictionary<string, int>();
+		int num3 = 0;
+		SnapRow[] rows = a.Rows;
+		for (int j = 0; j < rows.Length; j++)
+		{
+			SnapRow snapRow = rows[j];
+			if (!dictionary2.TryGetValue(snapRow.Id, out var value))
+			{
+				C("only in " + nameA + ": " + T(snapRow.Type));
+				if (num3++ < max)
+				{
+					stringBuilder.AppendLine($"  only in {nameA}: {snapRow.Id:X16} {T(snapRow.Type)} ({F(snapRow.X):0.###}, {F(snapRow.Y):0.###})");
+				}
+			}
+			else if (value.X != snapRow.X || value.Y != snapRow.Y || value.Type != snapRow.Type)
+			{
+				C("position differs: " + T(snapRow.Type));
+				if (num3++ < max)
+				{
+					double num4 = F(value.X) - F(snapRow.X);
+					double num5 = F(value.Y) - F(snapRow.Y);
+					stringBuilder.AppendLine($"  differs: {snapRow.Id:X16} {T(snapRow.Type)} {nameA} ({F(snapRow.X):0.###}, {F(snapRow.Y):0.###}) {nameB} ({F(value.X):0.###}, {F(value.Y):0.###}) dist {Math.Sqrt(num4 * num4 + num5 * num5):0.####}");
+				}
+			}
+		}
+		rows = b.Rows;
+		for (int j = 0; j < rows.Length; j++)
+		{
+			SnapRow snapRow2 = rows[j];
+			if (!dictionary.ContainsKey(snapRow2.Id))
+			{
+				C("only in " + nameB + ": " + T(snapRow2.Type));
+				if (num3++ < max)
+				{
+					stringBuilder.AppendLine($"  only in {nameB}: {snapRow2.Id:X16} {T(snapRow2.Type)} ({F(snapRow2.X):0.###}, {F(snapRow2.Y):0.###})");
+				}
+			}
+		}
+		stringBuilder.AppendLine((counts.Count == 0) ? "  no entity differences (only globals or non-position state differ)" : ("  summary: " + string.Join("; ", from k in counts
+			orderby k.Value descending
+			select k.Key + " x" + k.Value)));
+		return stringBuilder.ToString();
+		void C(string k)
+		{
+			counts.TryGetValue(k, out var value2);
+			counts[k] = value2 + 1;
+		}
+		string T(int h)
+		{
+			if (types == null || !types.TryGetValue(h, out var value3))
+			{
+				return h.ToString("X8");
+			}
+			return value3;
+		}
+	}
+
+	public static string Compare(string dirA, string dirB, out long firstDiff, out long common)
+	{
+		string fileName = Path.GetFileName(dirA.TrimEnd('\\', '/'));
+		string fileName2 = Path.GetFileName(dirB.TrimEnd('\\', '/'));
+		Dictionary<long, HashRow> ha = ReadHashes(dirA);
+		Dictionary<long, HashRow> hb = ReadHashes(dirB);
+		StringBuilder stringBuilder = new StringBuilder();
+		stringBuilder.AppendLine($"Compare {fileName} ({ha.Count} ticks) with {fileName2} ({hb.Count} ticks)");
+		List<long> list = (from t in ha.Keys.Where(hb.ContainsKey)
+			orderby t
+			select t).ToList();
+		common = list.Count;
+		long fd = -1L;
+		foreach (long item in list)
+		{
+			if (ha[item].Hash != hb[item].Hash)
+			{
+				fd = item;
+				break;
+			}
+		}
+		firstDiff = fd;
+		Dictionary<long, ulong> dictionary = ReadTraces(dirA);
+		Dictionary<long, ulong> dictionary2 = ReadTraces(dirB);
+		long num = -1L;
+		foreach (long item2 in from x in dictionary.Keys.Where(dictionary2.ContainsKey)
+			orderby x
+			select x)
+		{
+			if (dictionary[item2] != dictionary2[item2])
+			{
+				num = item2;
+				break;
+			}
+		}
+		if (num >= 0)
+		{
+			stringBuilder.AppendLine($"Trace hashes (positions, angles, animation, random draws) first differ at tick {num}");
+		}
+		else if (dictionary.Count > 0 && dictionary2.Count > 0)
+		{
+			stringBuilder.AppendLine("Trace hashes agree on every common tick");
+		}
+		if (firstDiff < 0)
+		{
+			stringBuilder.AppendLine((common == 0L) ? "No common ticks." : $"MATCH: the state checksums agree on all {common} common ticks ({list.First()}..{list.Last()}).");
+			return stringBuilder.ToString();
+		}
+		List<int> values = (from i in Enumerable.Range(0, 64)
+			where ha[fd].Buckets[i] != hb[fd].Buckets[i]
+			select i).ToList();
+		stringBuilder.AppendLine(string.Format("DIVERGED: first differing tick {0} (agreed on {1} ticks before it). Differing id buckets: {2} (globals only if none)", fd, list.Count((long t) => t < fd), string.Join(",", values)));
+		Dictionary<long, long[]> dictionary3 = RunWriter.ReadGlobals(dirA);
+		Dictionary<long, long[]> dictionary4 = RunWriter.ReadGlobals(dirB);
+		string[] names = null;
+		if (ReadHeader(dirA).TryGetValue("globals", out var value) || ReadHeader(dirB).TryGetValue("globals", out value))
+		{
+			names = value.Split(',');
+		}
+		if (dictionary3.TryGetValue(fd, out var value2) && dictionary4.TryGetValue(fd, out var value3))
+		{
+			stringBuilder.AppendLine("  at that tick: " + RunWriter.DiffGlobals(value2, value3, names, fileName, fileName2));
+		}
+		long num2 = (from t in dictionary3.Keys.Where(dictionary4.ContainsKey)
+			where t > fd
+			orderby t
+			where ha.ContainsKey(t) && hb.ContainsKey(t) && ha[t].Hash == hb[t].Hash
+			select t).DefaultIfEmpty(-1L).First();
+		if (num2 > 0)
+		{
+			stringBuilder.AppendLine($"  (the checksums agree again from tick {num2}: a transient difference)");
+		}
+		Dictionary<long, byte[]> dictionary5 = ReadSnaps(dirA);
+		Dictionary<long, byte[]> dictionary6 = ReadSnaps(dirB);
+		Dictionary<int, string> dictionary7 = ReadTypes(dirA);
+		foreach (KeyValuePair<int, string> item3 in ReadTypes(dirB))
+		{
+			dictionary7[item3.Key] = item3.Value;
+		}
+		int num3 = 0;
+		string[] globalNames = null;
+		if (ReadHeader(dirA).TryGetValue("globals", out var value4) || ReadHeader(dirB).TryGetValue("globals", out value4))
+		{
+			globalNames = value4.Split(',');
+		}
+		foreach (long item4 in from t in dictionary5.Keys.Where(dictionary6.ContainsKey)
+			where t >= fd
+			orderby t
+			select t)
+		{
+			stringBuilder.Append(DiffSnaps(ParseSnap(Inflate(dictionary5[item4])), ParseSnap(Inflate(dictionary6[item4])), dictionary7, fileName, fileName2, 40, globalNames));
+			if (++num3 >= 2)
+			{
+				break;
+			}
+		}
+		if (num3 == 0)
+		{
+			stringBuilder.AppendLine("(no snapshot at or after the divergence in both runs)");
+		}
+		if (File.Exists(Path.Combine(dirA, "tracedetail.bin")) && File.Exists(Path.Combine(dirB, "tracedetail.bin")))
+		{
+			stringBuilder.Append(DetailCompare.Compare(dirA, dirB, fileName, fileName2));
+		}
+		return stringBuilder.ToString();
+	}
+}

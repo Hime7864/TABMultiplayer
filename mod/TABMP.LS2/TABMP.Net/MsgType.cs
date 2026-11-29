@@ -1,0 +1,38 @@
+namespace TABMP.Net;
+
+public enum MsgType : byte
+{
+	Hello = 1,
+	Welcome = 2,
+	Ping = 3,
+	Pong = 4,
+	SyncStart = 10,
+	SyncChunk = 11,
+	SyncEnd = 12,
+	Loaded = 13,
+	Begin = 14,
+	StartState = 15,
+	TickState = 16,
+	DiagNote = 17,
+	Input = 20,
+	PauseState = 21,
+	Checksum = 22,
+	DesyncDump = 23,
+	Resync = 24,
+	DeepDump = 25,
+	TraceHash = 26,
+	TraceDump = 27,
+	TraceFieldsReq = 28,
+	TraceFields = 29,
+	Chat = 30,
+	Bye = 31,
+	Between = 32,
+	MapPing = 35,
+	InputN = 37,
+	Roster = 38,
+	Drop = 39,
+	MayorVote = 34,
+	File = 33,
+	SyncRest = 40,
+	Ghost = 41
+}

@@ -1,0 +1,542 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Security;
+using DXVision;
+using TABMP.Game;
+
+namespace TABMP.Sim;
+
+public static class PhysicsRebuild
+{
+	private struct Key : IComparable<Key>
+	{
+		public int Group;
+
+		public ulong Id;
+
+		public string Type;
+
+		public float X;
+
+		public float Y;
+
+		public float W;
+
+		public float H;
+
+		public int Shape;
+
+		public int CompareTo(Key o)
+		{
+			int num = Group.CompareTo(o.Group);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = Id.CompareTo(o.Id);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = string.CompareOrdinal(Type, o.Type);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = Shape.CompareTo(o.Shape);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = X.CompareTo(o.X);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = Y.CompareTo(o.Y);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = W.CompareTo(o.W);
+			if (num != 0)
+			{
+				return num;
+			}
+			return H.CompareTo(o.H);
+		}
+	}
+
+	private sealed class Rec
+	{
+		public DXPhysicBody B;
+
+		public IntPtr Handle;
+
+		public IntPtr UserData;
+
+		public PointF Pos;
+
+		public PointF Vel;
+
+		public PointF Force;
+
+		public SizeF Size;
+
+		public float Mass;
+
+		public float Angle;
+
+		public DXBodyType Type;
+
+		public uint Cat;
+
+		public uint Col;
+
+		public Key K;
+	}
+
+	public struct StaticRect
+	{
+		public float X;
+
+		public float Y;
+
+		public float W;
+
+		public float H;
+
+		public float Mass;
+
+		public uint Cat;
+
+		public uint Col;
+	}
+
+	private static readonly Type N = typeof(DXGame).Assembly.GetType("DXVision.DXPhysicsNative");
+
+	private static readonly Dictionary<DXPhysicalShape, Func<SizeF, float>> _radius = new Dictionary<DXPhysicalShape, Func<SizeF, float>>();
+
+	private static readonly List<(DXPhysicBody, IntPtr)> _undo = new List<(DXPhysicBody, IntPtr)>();
+
+	private static MethodInfo M(string n)
+	{
+		return N.GetMethod(n, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+	}
+
+	private static object Call(string n, params object[] a)
+	{
+		return M(n).Invoke(null, a);
+	}
+
+	[HandleProcessCorruptedStateExceptions]
+	[SecurityCritical]
+	private static bool TryRead(DXPhysicBody b, out Rec r)
+	{
+		r = null;
+		try
+		{
+			IntPtr handle = b.Handle;
+			Rec rec = new Rec
+			{
+				B = b,
+				Handle = handle
+			};
+			rec.Pos = b.PhysicPosition;
+			rec.Size = b.PhysicSize;
+			rec.Mass = b.PhysicMass;
+			if (float.IsInfinity(rec.Mass) || float.IsNaN(rec.Mass) || rec.Mass <= 0f)
+			{
+				rec.Mass = 1f;
+			}
+			rec.Type = b.BodyType;
+			rec.Cat = b.CategoryMask;
+			rec.Col = b.CollisionMask;
+			rec.UserData = (IntPtr)Call("Body_GetUserData", handle);
+			rec.Angle = b.PhysicAngle;
+			rec.Vel = b.PhysicVelocity;
+			rec.Force = b.PhysicForce;
+			r = rec;
+			return true;
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+
+	private static Key KeyOf(Rec r)
+	{
+		DXPhysicBody b = r.B;
+		PointF pos = r.Pos;
+		SizeF size = r.Size;
+		DXEntity gameEntity = b.GameEntity;
+		Key key = default(Key);
+		key.X = pos.X;
+		key.Y = pos.Y;
+		key.W = size.Width;
+		key.H = size.Height;
+		key.Shape = (int)b.Shape;
+		key.Type = "";
+		Key result = key;
+		if (gameEntity != null)
+		{
+			result.Type = gameEntity.GetType().FullName;
+			bool flag = gameEntity.Body == b;
+			bool flag2 = Hud.ZXEntityType.IsInstanceOfType(gameEntity) && !SimContext.IsPrivate(gameEntity.ID);
+			result.Group = (flag ? ((!flag2) ? 1 : 0) : 2);
+			if (flag2)
+			{
+				result.Id = gameEntity.ID;
+			}
+		}
+		else
+		{
+			result.Group = 3;
+		}
+		return result;
+	}
+
+	private static void LearnRadius(List<Rec> recs)
+	{
+		DXPhysicalShape[] array = new DXPhysicalShape[2]
+		{
+			DXPhysicalShape.Circle,
+			DXPhysicalShape.None
+		};
+		foreach (DXPhysicalShape dXPhysicalShape in array)
+		{
+			int num = 0;
+			int num2 = 0;
+			int num3 = 0;
+			foreach (Rec rec in recs)
+			{
+				DXPhysicBody b = rec.B;
+				DXEntity gameEntity = b.GameEntity;
+				if (gameEntity == null || gameEntity.Body != b || b.Shape != dXPhysicalShape || gameEntity.PhysicalType == DXBodyType.Static)
+				{
+					continue;
+				}
+				float num4 = gameEntity.Size.Width / 2f;
+				float width = rec.Size.Width;
+				if (!(num4 <= 0f))
+				{
+					if (Math.Abs(width - num4) < 0.0001f)
+					{
+						num++;
+					}
+					else if (Math.Abs(width - 2f * num4) < 0.0001f)
+					{
+						num2++;
+					}
+					else
+					{
+						num3++;
+					}
+					if (num + num2 + num3 >= 50)
+					{
+						break;
+					}
+				}
+			}
+			if (num > 0 && num2 == 0)
+			{
+				_radius[dXPhysicalShape] = (SizeF s) => s.Width;
+			}
+			else if (num2 > 0 && num == 0)
+			{
+				_radius[dXPhysicalShape] = (SizeF s) => s.Width / 2f;
+			}
+			Log.Info($"Physics: {dXPhysicalShape} bodies - size is radius {num}, diameter {num2}, neither {num3}");
+		}
+		if (!_radius.ContainsKey(DXPhysicalShape.None) && _radius.TryGetValue(DXPhysicalShape.Circle, out var value))
+		{
+			_radius[DXPhysicalShape.None] = value;
+		}
+		if (!_radius.ContainsKey(DXPhysicalShape.Circle) && _radius.TryGetValue(DXPhysicalShape.None, out var value2))
+		{
+			_radius[DXPhysicalShape.Circle] = value2;
+		}
+	}
+
+	public static void RunQueue(string where)
+	{
+		lock (DXPhysicWorld.Sync)
+		{
+			DXPostMethodManager obj = typeof(DXPhysicWorld).GetField("PostMethods", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) as DXPostMethodManager;
+			ConcurrentQueue<Action> concurrentQueue = typeof(DXPostMethodManager).GetField("_PendingMethods", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj) as ConcurrentQueue<Action>;
+			int num = 0;
+			Action result;
+			while (concurrentQueue != null && num < 100000 && concurrentQueue.TryDequeue(out result))
+			{
+				result();
+				num++;
+			}
+			Log.Info($"Physics: ran {num} queued physics actions ({where})");
+		}
+	}
+
+	public static List<StaticRect> StaticWalls()
+	{
+		List<StaticRect> list = new List<StaticRect>();
+		lock (DXPhysicWorld.Sync)
+		{
+			foreach (DXPhysicBody body in DXPhysicWorld.Bodies)
+			{
+				if (body != null && !(body.Handle == IntPtr.Zero) && body.GameEntity == null && body.Shape == DXPhysicalShape.Rectangle && TryRead(body, out var r) && r.Type == DXBodyType.Static)
+				{
+					list.Add(new StaticRect
+					{
+						X = r.Pos.X,
+						Y = r.Pos.Y,
+						W = Math.Abs(r.Size.Width),
+						H = Math.Abs(r.Size.Height),
+						Mass = r.Mass,
+						Cat = r.Cat,
+						Col = r.Col
+					});
+				}
+			}
+		}
+		list.Sort(delegate(StaticRect a, StaticRect c)
+		{
+			int num = a.X.CompareTo(c.X);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = a.Y.CompareTo(c.Y);
+			if (num != 0)
+			{
+				return num;
+			}
+			num = a.W.CompareTo(c.W);
+			return (num == 0) ? a.H.CompareTo(c.H) : num;
+		});
+		return list;
+	}
+
+	public static void ReconcileWalls(List<StaticRect> host)
+	{
+		lock (DXPhysicWorld.Sync)
+		{
+			List<(DXPhysicBody, StaticRect)> list = new List<(DXPhysicBody, StaticRect)>();
+			foreach (DXPhysicBody item2 in DXPhysicWorld.Bodies.ToList())
+			{
+				if (item2 != null && !(item2.Handle == IntPtr.Zero) && item2.GameEntity == null && item2.Shape == DXPhysicalShape.Rectangle && TryRead(item2, out var r2) && r2.Type == DXBodyType.Static)
+				{
+					list.Add((item2, new StaticRect
+					{
+						X = r2.Pos.X,
+						Y = r2.Pos.Y,
+						W = Math.Abs(r2.Size.Width),
+						H = Math.Abs(r2.Size.Height),
+						Mass = r2.Mass,
+						Cat = r2.Cat,
+						Col = r2.Col
+					}));
+				}
+			}
+			Dictionary<string, int> dictionary = new Dictionary<string, int>();
+			foreach (StaticRect item3 in host)
+			{
+				dictionary.TryGetValue(K(item3), out var value);
+				dictionary[K(item3)] = value + 1;
+			}
+			int num = 0;
+			int num2 = 0;
+			foreach (var item4 in list)
+			{
+				DXPhysicBody item = item4.Item1;
+				string key = K(item4.Item2);
+				if (dictionary.TryGetValue(key, out var value2) && value2 > 0)
+				{
+					dictionary[key] = value2 - 1;
+					continue;
+				}
+				item.Dispose();
+				num++;
+			}
+			foreach (StaticRect item5 in host)
+			{
+				string key2 = K(item5);
+				if (dictionary.TryGetValue(key2, out var value3) && value3 > 0)
+				{
+					dictionary[key2] = value3 - 1;
+					DXPhysicBody dXPhysicBody = DXPhysicBody.CreateRectangle(item5.Mass, new RectangleF(item5.X - item5.W / 2f, item5.Y - item5.H / 2f, item5.W, item5.H), DXBodyType.Static);
+					if (dXPhysicBody != null && dXPhysicBody.Handle != IntPtr.Zero)
+					{
+						dXPhysicBody.CategoryMask = item5.Cat;
+						dXPhysicBody.CollisionMask = item5.Col;
+						num2++;
+					}
+				}
+			}
+			Log.Info($"Physics walls: host {host.Count}, here {list.Count}; removed {num}, added {num2}");
+		}
+		static string K(StaticRect r)
+		{
+			return $"{r.X:R},{r.Y:R},{r.W:R},{r.H:R},{r.Cat},{r.Col}";
+		}
+	}
+
+	[HandleProcessCorruptedStateExceptions]
+	[SecurityCritical]
+	public static void Run()
+	{
+		string text = "start";
+		_undo.Clear();
+		bool flag = false;
+		try
+		{
+			lock (DXPhysicWorld.Sync)
+			{
+				DXPostMethodManager obj = typeof(DXPhysicWorld).GetField("PostMethods", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) as DXPostMethodManager;
+				ConcurrentQueue<Action> concurrentQueue = typeof(DXPostMethodManager).GetField("_PendingMethods", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj) as ConcurrentQueue<Action>;
+				Log.Info($"Physics: running {concurrentQueue?.Count ?? (-1)} queued physics actions");
+				int num = 0;
+				Action result;
+				while (concurrentQueue != null && num < 100000 && concurrentQueue.TryDequeue(out result))
+				{
+					result();
+					num++;
+				}
+				Log.Info($"Physics: ran {num} queued actions, {concurrentQueue?.Count ?? (-1)} left");
+				text = "listing bodies";
+				List<DXPhysicBody> list = DXPhysicWorld.Bodies.Where((DXPhysicBody b) => b != null && b.Handle != IntPtr.Zero).ToList();
+				List<Rec> list2 = new List<Rec>(list.Count);
+				Dictionary<string, int> dictionary = new Dictionary<string, int>();
+				foreach (DXPhysicBody item4 in list)
+				{
+					if (TryRead(item4, out var r2))
+					{
+						list2.Add(r2);
+						continue;
+					}
+					string key = item4.GameEntity?.GetType().Name ?? "no entity";
+					dictionary.TryGetValue(key, out var value);
+					dictionary[key] = value + 1;
+				}
+				Log.Info($"Physics: {list.Count} bodies with a native handle, {list2.Count} readable" + ((dictionary.Count > 0) ? ("; unreadable: " + string.Join(", ", dictionary.Select((KeyValuePair<string, int> x) => x.Key + " x" + x.Value))) : ""));
+				Log.Info("Physics bodies: " + string.Join(", ", from x in list2
+					group x by string.Format("{0}/{1}/{2}", x.B.Shape, x.Type, (x.B.GameEntity == null) ? "no entity" : ((x.B.GameEntity.Body == x.B) ? "main" : "extra")) into g
+					select g.Key + " x" + g.Count()));
+				text = "learning sizes";
+				LearnRadius(list2);
+				List<DXPhysicalShape> list3 = (from x in list2
+					where x.B.Shape != DXPhysicalShape.Rectangle && !_radius.ContainsKey(x.B.Shape)
+					select x.B.Shape).Distinct().ToList();
+				if (list3.Count > 0)
+				{
+					Log.Warn("Physics rebuild skipped (unknown size semantics for " + string.Join(",", list3) + ")");
+					return;
+				}
+				text = "sorting";
+				foreach (Rec item5 in list2)
+				{
+					item5.K = KeyOf(item5);
+				}
+				list2.Sort((Rec a, Rec c) => a.K.CompareTo(c.K));
+				text = "creating space";
+				IntPtr intPtr = (IntPtr)Call("Space_Create", 0f, 0f, 10);
+				object value2 = typeof(DXPhysicWorld).GetField("CollisionCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+				object value3 = typeof(DXPhysicWorld).GetField("SeparationCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+				Call("Space_SetCollisionCallback", intPtr, value2);
+				Call("Space_SetSeparationCallback", intPtr, value3);
+				int num2 = 0;
+				int num3 = 0;
+				int num4 = 0;
+				text = "recreating bodies";
+				foreach (Rec item6 in list2)
+				{
+					DXPhysicBody b2 = item6.B;
+					if (num2 % 1000 == 0)
+					{
+						text = string.Format("recreating body {0} ({1}, {2})", num2, b2.Shape, b2.GameEntity?.GetType().Name ?? "no entity");
+					}
+					IntPtr intPtr2 = b2.Shape switch
+					{
+						DXPhysicalShape.Circle => (IntPtr)Call("Body_CreateCircle", intPtr, item6.Mass, item6.Pos.X, item6.Pos.Y, _radius[b2.Shape](item6.Size)), 
+						DXPhysicalShape.Rectangle => (IntPtr)Call("Body_CreateRectangle", intPtr, item6.Mass, item6.Pos.X, item6.Pos.Y, Math.Abs(item6.Size.Width), Math.Abs(item6.Size.Height)), 
+						_ => (IntPtr)Call("Body_Create", intPtr, item6.Mass, item6.Pos.X, item6.Pos.Y, _radius[b2.Shape](item6.Size)), 
+					};
+					if (intPtr2 == IntPtr.Zero)
+					{
+						num3++;
+						continue;
+					}
+					_undo.Add((b2, item6.Handle));
+					b2.Handle = intPtr2;
+					Call("Body_SetUserData", intPtr2, item6.UserData);
+					b2.BodyType = item6.Type;
+					b2.CategoryMask = item6.Cat;
+					b2.CollisionMask = item6.Col;
+					if (b2.GameEntity != null && b2.GameEntity.BodyCollisionCallbackActive)
+					{
+						Call("Body_SetCollisionCallbackType", intPtr2, 1u);
+					}
+					b2.PhysicAngle = item6.Angle;
+					b2.PhysicVelocity = item6.Vel;
+					b2.PhysicForce = item6.Force;
+					if (b2.PhysicPosition != item6.Pos)
+					{
+						b2.PhysicPosition = item6.Pos;
+					}
+					if (b2.PhysicSize != item6.Size)
+					{
+						num4++;
+						if (num4 <= 5)
+						{
+							Log.Warn($"Physics: size changed on rebuild {item6.Size} -> {b2.PhysicSize} ({b2.Shape})");
+						}
+					}
+					num2++;
+				}
+				List<(DXPhysicBody, Key)> list4 = list2.Select((Rec r) => (b: r.B, k: r.K)).ToList();
+				text = "switching space";
+				DXPhysicWorld.Handle = intPtr;
+				flag = true;
+				text = "reordering list";
+				FieldInfo field = typeof(DXPhysicBody).GetField("_Index", BindingFlags.Instance | BindingFlags.NonPublic);
+				List<DXPhysicBody> bodies = DXPhysicWorld.Bodies;
+				HashSet<DXPhysicBody> moved = new HashSet<DXPhysicBody>(list4.Select<(DXPhysicBody, Key), DXPhysicBody>(((DXPhysicBody b, Key k) k) => k.b));
+				List<DXPhysicBody> list5 = bodies.Where((DXPhysicBody b) => b == null || !moved.Contains(b)).ToList();
+				bodies.Clear();
+				foreach (var item7 in list4)
+				{
+					DXPhysicBody item = item7.Item1;
+					bodies.Add(item);
+				}
+				bodies.AddRange(list5);
+				for (int i = 0; i < bodies.Count; i++)
+				{
+					if (bodies[i] != null)
+					{
+						field.SetValue(bodies[i], i);
+					}
+				}
+				Log.Info($"Physics space rebuilt: {num2} bodies in canonical order ({num3} failed, {num4} changed size, {list5.Count} without native body)");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Physics rebuild failed while " + text, ex.InnerException ?? ex);
+			if (!flag && _undo.Count > 0)
+			{
+				foreach (var item8 in _undo)
+				{
+					DXPhysicBody item2 = item8.Item1;
+					IntPtr item3 = item8.Item2;
+					item2.Handle = item3;
+				}
+				Log.Warn($"Physics rebuild undone ({_undo.Count} bodies back on their original handles)");
+			}
+		}
+		_undo.Clear();
+	}
+}

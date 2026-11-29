@@ -1,0 +1,205 @@
+using System;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Text;
+using DXVision;
+using TABMP.MP;
+using TABMP.Sim;
+
+namespace TABMP;
+
+public static class Overlay
+{
+	private static DXTextObject _info;
+
+	private static DXTextObject _notice;
+
+	private static DXTextObject _list;
+
+	private static string _lastInfo;
+
+	private static string _lastNotice;
+
+	private static string _lastList;
+
+	private static int _frame;
+
+	private static float _infoW;
+
+	private static float _noticeW;
+
+	private static float _scale = 1f;
+
+	private static bool? _shown;
+
+	private static bool _keyDown;
+
+	private static bool _listShown;
+
+	public static bool Shown => _shown ?? Session.Instance?.Cfg?.ShowInfo ?? true;
+
+	private static DXTextObject Make(float px, FontStyle style, Color color, float border, ContentAlignment align, float width, float opacity)
+	{
+		DXTextObject dXTextObject = new DXTextObject();
+		try
+		{
+			dXTextObject.TextRenderer.Font = new Font("Arial", px, style, GraphicsUnit.Pixel);
+		}
+		catch
+		{
+			dXTextObject.TextRenderer.Font = DXTextRenderer.DefaultFont;
+		}
+		dXTextObject.TextRenderer.BorderWidth = border;
+		dXTextObject.TextRenderer.ColorBorder = Color.Black;
+		dXTextObject.TextRenderer.ColorText = color;
+		dXTextObject.TextRenderer.TextAlign = align;
+		dXTextObject.TextRenderer.Renderer = TextRenderingHint.AntiAliasGridFit;
+		dXTextObject.ImageFilter = DXObject.TImageFilter.Point;
+		dXTextObject.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
+		dXTextObject.PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible;
+		dXTextObject.Width = width;
+		dXTextObject.Opacity = opacity;
+		dXTextObject.Z = int.MaxValue;
+		return dXTextObject;
+	}
+
+	private static void Create()
+	{
+		_scale = Math.Max(1f, (float)DXScene.ScreenArea.Height / 1080f);
+		_infoW = 560f * _scale;
+		_noticeW = 900f * _scale;
+		_info = Make(11f * _scale, FontStyle.Regular, Color.FromArgb(196, 202, 212), 1.5f * _scale, ContentAlignment.TopLeft, _infoW, 0.75f);
+		_notice = Make(13f * _scale, FontStyle.Bold, Color.Gold, 2f * _scale, ContentAlignment.TopCenter, _noticeW, 1f);
+		_list = Make(13f * _scale, FontStyle.Bold, Color.FromArgb(235, 238, 245), 2f * _scale, ContentAlignment.TopLeft, 520f * _scale, 0.95f);
+	}
+
+	public static string BuildText()
+	{
+		Session instance = Session.Instance;
+		if (instance == null)
+		{
+			return "";
+		}
+		StringBuilder stringBuilder = new StringBuilder();
+		string value = (instance.Coop ? ("TABMP co-op " + instance.CoopRole.ToLowerInvariant()) : (instance.Recording ? "TABMP recording" : "TABMP replay"));
+		if (instance.State == SessionState.Running)
+		{
+			stringBuilder.Append(value).Append("  ·  tick ").Append(instance.Lock.NextTick);
+			if (Driver.AvgTickMs > 0.0)
+			{
+				stringBuilder.Append("  ·  ").Append(Driver.AvgTickMs.ToString("0.0")).Append(" ms");
+			}
+			if (instance.Coop)
+			{
+				stringBuilder.Append('\n').Append(instance.CoopStatus().Replace(" | ", "  ·  "));
+			}
+			if (instance.Replaying)
+			{
+				stringBuilder.Append('\n').Append(instance.ReplayStatus);
+			}
+		}
+		else
+		{
+			stringBuilder.Append(value).Append('\n').Append(instance.Status);
+		}
+		return stringBuilder.ToString();
+	}
+
+	private static string NoticeText()
+	{
+		Session instance = Session.Instance;
+		if (instance == null || instance.Notice == null || !(DateTime.UtcNow < instance.NoticeUntil))
+		{
+			return "";
+		}
+		return instance.Notice;
+	}
+
+	private static void Put(DXGame g, DXTextObject o, ref string last, string text, float width, float x, float y, bool visible)
+	{
+		if (!visible)
+		{
+			text = "";
+		}
+		if (text != last)
+		{
+			last = text;
+			o.Text = (string.IsNullOrEmpty(text) ? " " : text);
+			o.Image = null;
+			o.Create(width);
+		}
+		o.X = x;
+		o.Y = y;
+		if (o.Scene != g.Scene)
+		{
+			o.RemoveFromParent();
+			g.Scene.AddObjectSafe(o);
+		}
+	}
+
+	public static void Update(DXGame g)
+	{
+		if (g?.Scene == null)
+		{
+			return;
+		}
+		try
+		{
+			int num;
+			if (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey))
+			{
+				num = (Replay.IsRealKeyDown(DXKeys.I) ? 1 : 0);
+				if (num != 0 && !_keyDown)
+				{
+					_shown = !Shown;
+					_frame = 9;
+					Log.Info("Info text " + ((_shown == true) ? "shown" : "hidden") + " (Ctrl+Shift+I)");
+				}
+			}
+			else
+			{
+				num = 0;
+			}
+			_keyDown = (byte)num != 0;
+		}
+		catch
+		{
+		}
+		bool flag = false;
+		try
+		{
+			flag = Replay.IsRealKeyDown(DXKeys.Oemtilde);
+		}
+		catch
+		{
+		}
+		if (flag != _listShown)
+		{
+			_listShown = flag;
+			_frame = 9;
+		}
+		if (++_frame % 10 != 0)
+		{
+			return;
+		}
+		try
+		{
+			if (_info == null)
+			{
+				Create();
+			}
+			Put(g, _info, ref _lastInfo, BuildText(), _infoW, 8f * _scale, 6f * _scale, Shown);
+			Put(g, _notice, ref _lastNotice, NoticeText(), _noticeW, ((float)DXScene.ScreenArea.Width - _noticeW) / 2f, 4f * _scale, visible: true);
+			Session instance = Session.Instance;
+			string text = ((_listShown && instance != null && instance.Coop) ? instance.PlayerListText() : "");
+			Put(g, _list, ref _lastList, text, 520f * _scale, ((float)DXScene.ScreenArea.Width - 520f * _scale) / 2f, 70f * _scale, text != "");
+		}
+		catch (Exception ex)
+		{
+			if (_frame % 600 == 0)
+			{
+				Log.Warn("Overlay: " + ex.Message);
+			}
+		}
+	}
+}

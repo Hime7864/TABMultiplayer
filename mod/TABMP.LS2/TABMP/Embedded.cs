@@ -1,0 +1,258 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using Mono.Cecil;
+using TABMP.Weaving;
+
+namespace TABMP;
+
+public static class Embedded
+{
+	private static Assembly _game;
+
+	private static string _rebuiltPath;
+
+	private static string _engine;
+
+	private static string _modDir;
+
+	private static MethodInfo _decrypt;
+
+	private static readonly Dictionary<string, Assembly> _loaded = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+
+	private static (string name, string resource)[] Items => ModInfo.Build.Assemblies;
+
+	public static string DXVisionSource { get; private set; }
+
+	public static string DXVisionMd5 { get; private set; }
+
+	public static Assembly DXVision { get; private set; }
+
+	public static void Install(Assembly game, string engine, string modDir)
+	{
+		_game = game;
+		_engine = engine;
+		_modDir = modDir;
+		_rebuiltPath = ((engine == "rebuilt") ? Path.Combine(modDir, "DXVision.Rebuilt.dll") : null);
+		AppDomain.CurrentDomain.AssemblyResolve += OnResolve;
+		Log.Info("Engine loader installed; DXVision will come from " + ((engine == "woven") ? "the game exe, with the mod's hooks woven in" : (_rebuiltPath ?? "the game exe (original)")));
+	}
+
+	public static string WovenPath(string modDir)
+	{
+		return Path.Combine(modDir, "engine", "DXVision.TABMP.dll");
+	}
+
+	private static byte[] Woven(byte[] original)
+	{
+		byte[] array;
+		using (Stream stream = typeof(Embedded).Assembly.GetManifestResourceStream("TABMP.SimShim.dll"))
+		{
+			if (stream == null)
+			{
+				Log.Warn("the mod has no TABMP.SimShim.dll resource - can't build the woven engine");
+				return null;
+			}
+			array = new byte[stream.Length];
+			int num;
+			for (int i = 0; i < array.Length; i += num)
+			{
+				num = stream.Read(array, i, array.Length - i);
+				if (num <= 0)
+				{
+					break;
+				}
+			}
+		}
+		string text = $"original {Diag.Md5(original)}; shim {Diag.Md5(array)}; weaver {2}; cecil {typeof(AssemblyDefinition).Assembly.GetName().Version}";
+		string text2 = WovenPath(_modDir);
+		string path = Path.ChangeExtension(text2, ".txt");
+		try
+		{
+			if (File.Exists(text2) && File.Exists(path))
+			{
+				string[] array2 = File.ReadAllLines(path);
+				byte[] array3 = File.ReadAllBytes(text2);
+				if (array2.Length >= 2 && array2[0] == text && array2[1] == "woven " + Diag.Md5(array3))
+				{
+					Log.Info("Woven engine from the cache: " + text2);
+					return array3;
+				}
+				Log.Info("The cached woven engine is out of date or damaged - weaving again");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Couldn't read the cached woven engine (" + ex.Message + ") - weaving again");
+		}
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		byte[] array4;
+		try
+		{
+			array4 = Weaver.Weave(original, array, Path.GetDirectoryName(typeof(object).Assembly.Location), out var report);
+			Log.Info("Wove the engine in " + stopwatch.ElapsedMilliseconds + " ms: " + report.Replace("\n", "\n    "));
+		}
+		catch (Exception e)
+		{
+			Log.Error("Weaving the engine failed", e);
+			return null;
+		}
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(text2));
+			File.WriteAllBytes(text2, array4);
+			File.WriteAllLines(path, new string[3]
+			{
+				text,
+				"woven " + Diag.Md5(array4),
+				"; TABMP builds this from your game's own engine (TheyAreBillions.exe) when the engine option is 'woven'. Safe to delete: it is made again."
+			});
+			Log.Info("Cached the woven engine: " + text2);
+		}
+		catch (Exception ex2)
+		{
+			Log.Warn("Couldn't cache the woven engine (" + ex2.Message + "); it will be woven again next time");
+		}
+		return array4;
+	}
+
+	private static string Esc(string n)
+	{
+		StringBuilder stringBuilder = new StringBuilder();
+		foreach (char value in n)
+		{
+			if (",+&*[]\\".IndexOf(value) >= 0)
+			{
+				stringBuilder.Append('\\');
+			}
+			stringBuilder.Append(value);
+		}
+		return stringBuilder.ToString();
+	}
+
+	private static MethodInfo Decryptor()
+	{
+		if (_decrypt != null)
+		{
+			return _decrypt;
+		}
+		_decrypt = _game.GetType(Esc(ModInfo.Build.LoaderType), throwOnError: true).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Single((MethodInfo m) => m.Name == ModInfo.Build.DecryptMethod && m.GetParameters().Length == 1 && m.ReturnType == typeof(byte[]));
+		return _decrypt;
+	}
+
+	public static byte[] Extract(string resource)
+	{
+		byte[] array;
+		using (Stream stream = _game.GetManifestResourceStream(resource))
+		{
+			array = new byte[stream.Length];
+			int num;
+			for (int i = 0; i < array.Length; i += num)
+			{
+				num = stream.Read(array, i, array.Length - i);
+				if (num <= 0)
+				{
+					break;
+				}
+			}
+		}
+		array = (byte[])Decryptor().Invoke(null, new object[1] { array });
+		int num2 = (array[4] << 24) | (array[5] << 8) | array[6] | (array[7] << 16);
+		int num3 = (array[4] << 24) | (array[5] << 16) | (array[6] << 8) | array[7];
+		byte[] array2;
+		using (DeflateStream deflateStream = new DeflateStream(new MemoryStream(array, 8, array.Length - 8), CompressionMode.Decompress))
+		{
+			using MemoryStream memoryStream = new MemoryStream(Math.Max(Math.Min(Math.Max(num2, num3), 67108864), 65536));
+			deflateStream.CopyTo(memoryStream);
+			array2 = memoryStream.ToArray();
+		}
+		if (array2.Length != num2 && array2.Length != num3)
+		{
+			throw new InvalidDataException($"Embedded assembly {resource}: {array2.Length} bytes, header says {num2} / {num3}");
+		}
+		return array2;
+	}
+
+	private static Assembly OnResolve(object sender, ResolveEventArgs args)
+	{
+		string text = new AssemblyName(args.Name).Name.ToUpperInvariant();
+		(string, string)[] items = Items;
+		for (int i = 0; i < items.Length; i++)
+		{
+			var (text2, resource) = items[i];
+			if (text2 != text)
+			{
+				continue;
+			}
+			lock (_loaded)
+			{
+				if (_loaded.TryGetValue(text2, out var value))
+				{
+					return value;
+				}
+				try
+				{
+					string text3 = "embedded";
+					byte[] array2;
+					if (text2 == "DXVISION")
+					{
+						byte[] array = Extract(resource);
+						Log.Info("Original (embedded) DXVision md5 " + Diag.Md5(array) + ", " + array.Length + " bytes");
+						array2 = array;
+						if (_engine == "woven")
+						{
+							byte[] array3 = Woven(array);
+							if (array3 != null)
+							{
+								array2 = array3;
+								text3 = "woven";
+							}
+							else
+							{
+								Log.Warn("FALLING BACK to the original engine (no co-op hooks)");
+							}
+						}
+						else if (_rebuiltPath != null)
+						{
+							if (File.Exists(_rebuiltPath))
+							{
+								array2 = File.ReadAllBytes(_rebuiltPath);
+								text3 = "rebuilt";
+							}
+							else
+							{
+								Log.Warn("DXVision.Rebuilt.dll not found at " + _rebuiltPath + " - FALLING BACK to the original engine");
+							}
+						}
+					}
+					else
+					{
+						array2 = Extract(resource);
+					}
+					value = Assembly.Load(array2);
+					_loaded[text2] = value;
+					string text4 = Diag.Md5(array2);
+					if (text2 == "DXVISION")
+					{
+						DXVision = value;
+						DXVisionSource = text3;
+						DXVisionMd5 = text4;
+					}
+					Log.Info(string.Format("Loaded {0} {1}, md5 {2}, {3} bytes (requested by: {4})", text3, value.FullName, text4, array2.Length, args.RequestingAssembly?.GetName().Name ?? "?"));
+					return value;
+				}
+				catch (Exception e)
+				{
+					Log.Error("Failed to load " + text2, e);
+					return null;
+				}
+			}
+		}
+		return null;
+	}
+}

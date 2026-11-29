@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using DXVision;
+using HarmonyLib;
+using TABMP.Game;
+
+namespace TABMP.Sim;
+
+public static class GridSync
+{
+	private const int ResourceMagic = 826495572;
+
+	private static Type _cls53;
+
+	public static volatile bool ResourcesFrozen;
+
+	public static long ResourceWritesBlocked;
+
+	private static Array ResourceCells()
+	{
+		if (_cls53 == null)
+		{
+			_cls53 = G.T("Class53");
+		}
+		object obj = G.M("Class53::smethod_1").Invoke(null, null);
+		if (obj != null)
+		{
+			return _cls53.GetProperty("TerrainResourceCells").GetValue(obj) as Array;
+		}
+		return null;
+	}
+
+	public static void Patch(Harmony h)
+	{
+		h.Patch(G.M("ZX.Components.CTerrainResource::method_2"), new HarmonyMethod(typeof(GridSync), "ResourceWrite_Prefix"));
+		h.Patch(G.M("Class53::method_0"), null, new HarmonyMethod(typeof(GridSync), "ResourceInit_Postfix"));
+	}
+
+	private static bool ResourceWrite_Prefix()
+	{
+		if (!ResourcesFrozen)
+		{
+			return true;
+		}
+		Interlocked.Increment(ref ResourceWritesBlocked);
+		return false;
+	}
+
+	private static void ResourceInit_Postfix()
+	{
+		if (ResourcesFrozen || ResourceWritesBlocked > 0)
+		{
+			Log.Info($"Terrain resource map: a new level - unfrozen ({ResourceWritesBlocked} writes from the visuals blocked while frozen)");
+		}
+		ResourcesFrozen = false;
+		ResourceWritesBlocked = 0L;
+	}
+
+	public static void FreezeResources(string why)
+	{
+		ResourcesFrozen = true;
+		Log.Info("Terrain resource map frozen (" + why + ")");
+	}
+
+	public static ulong ResourceHash()
+	{
+		ulong num = 1469598103934665603uL;
+		Array array = ResourceCells();
+		if (array == null)
+		{
+			return 0uL;
+		}
+		foreach (object item in array)
+		{
+			num = (num ^ (ulong)Convert.ToInt32(item)) * 1099511628211L;
+		}
+		return num;
+	}
+
+	private static Dictionary<int, uint[,]> Grids()
+	{
+		return (Dictionary<int, uint[,]>)typeof(DXWorldGrid).GetField("Grids", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+	}
+
+	public static byte[] Capture()
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
+		Dictionary<int, uint[,]> dictionary = Grids();
+		binaryWriter.Write(dictionary.Count);
+		foreach (KeyValuePair<int, uint[,]> item in dictionary.OrderBy((KeyValuePair<int, uint[,]> k) => k.Key))
+		{
+			uint[,] value = item.Value;
+			int length = value.GetLength(0);
+			int length2 = value.GetLength(1);
+			binaryWriter.Write(item.Key);
+			binaryWriter.Write(length);
+			binaryWriter.Write(length2);
+			for (int i = 0; i < length; i++)
+			{
+				for (int j = 0; j < length2; j++)
+				{
+					binaryWriter.Write(value[i, j]);
+				}
+			}
+		}
+		Array array = ResourceCells();
+		if (array != null && array.Rank == 2)
+		{
+			int length3 = array.GetLength(0);
+			int length4 = array.GetLength(1);
+			binaryWriter.Write(826495572);
+			binaryWriter.Write(length3);
+			binaryWriter.Write(length4);
+			for (int l = 0; l < length3; l++)
+			{
+				for (int m = 0; m < length4; m++)
+				{
+					binaryWriter.Write((byte)Convert.ToInt32(array.GetValue(l, m)));
+				}
+			}
+		}
+		binaryWriter.Flush();
+		return RunFiles.Deflate(memoryStream.ToArray());
+	}
+
+	private static Dictionary<int, uint[,]> Parse(byte[] z)
+	{
+		byte[,] resources;
+		return Parse(z, out resources);
+	}
+
+	private static Dictionary<int, uint[,]> Parse(byte[] z, out byte[,] resources)
+	{
+		resources = null;
+		BinaryReader binaryReader = new BinaryReader(new MemoryStream(RunFiles.Inflate(z)));
+		Dictionary<int, uint[,]> dictionary = new Dictionary<int, uint[,]>();
+		int num = binaryReader.ReadInt32();
+		for (int i = 0; i < num; i++)
+		{
+			int key = binaryReader.ReadInt32();
+			int num2 = binaryReader.ReadInt32();
+			int num3 = binaryReader.ReadInt32();
+			uint[,] array = new uint[num2, num3];
+			for (int j = 0; j < num2; j++)
+			{
+				for (int k = 0; k < num3; k++)
+				{
+					array[j, k] = binaryReader.ReadUInt32();
+				}
+			}
+			dictionary[key] = array;
+		}
+		if (binaryReader.BaseStream.Length - binaryReader.BaseStream.Position >= 12 && binaryReader.ReadInt32() == 826495572)
+		{
+			int num4 = binaryReader.ReadInt32();
+			int num5 = binaryReader.ReadInt32();
+			resources = new byte[num4, num5];
+			for (int l = 0; l < num4; l++)
+			{
+				for (int m = 0; m < num5; m++)
+				{
+					resources[l, m] = binaryReader.ReadByte();
+				}
+			}
+		}
+		return dictionary;
+	}
+
+	public static ulong Hash()
+	{
+		ulong num = 1469598103934665603uL;
+		foreach (KeyValuePair<int, uint[,]> item in from k in Grids()
+			orderby k.Key
+			select k)
+		{
+			num = (num ^ (ulong)item.Key) * 1099511628211L;
+			uint[,] value = item.Value;
+			foreach (uint num2 in value)
+			{
+				num = (num ^ num2) * 1099511628211L;
+			}
+		}
+		return num;
+	}
+
+	public static string CompareAndApply(byte[] recorded, bool apply)
+	{
+		byte[,] resources;
+		Dictionary<int, uint[,]> source = Parse(recorded, out resources);
+		Dictionary<int, uint[,]> dictionary = Grids();
+		StringBuilder stringBuilder = new StringBuilder();
+		int num = 0;
+		foreach (KeyValuePair<int, uint[,]> item in source.OrderBy((KeyValuePair<int, uint[,]> k) => k.Key))
+		{
+			if (!dictionary.TryGetValue(item.Key, out var value) || value.GetLength(0) != item.Value.GetLength(0) || value.GetLength(1) != item.Value.GetLength(1))
+			{
+				stringBuilder.Append($"grid {item.Key}: missing or different size here; ");
+				continue;
+			}
+			uint[,] value2 = item.Value;
+			int num2 = 0;
+			uint num3 = 0u;
+			uint num4 = 0u;
+			List<string> list = new List<string>();
+			for (int i = 0; i < value.GetLength(0); i++)
+			{
+				for (int j = 0; j < value.GetLength(1); j++)
+				{
+					if (value[i, j] != value2[i, j])
+					{
+						num2++;
+						num3 |= value2[i, j] & ~value[i, j];
+						num4 |= value[i, j] & ~value2[i, j];
+						if (list.Count < 6)
+						{
+							list.Add($"({i},{j}) rec {value2[i, j]:X} here {value[i, j]:X}");
+						}
+					}
+				}
+			}
+			num += num2;
+			stringBuilder.Append($"grid {item.Key} ({value.GetLength(0)}x{value.GetLength(1)}): {num2} cells differ");
+			if (num2 > 0)
+			{
+				stringBuilder.Append(string.Format(" [mask bits only in the recording {0:X}, only here {1:X}; e.g. {2}]", num3, num4, string.Join(", ", list)));
+			}
+			stringBuilder.Append("; ");
+			if (apply && num2 > 0)
+			{
+				Array.Copy(value2, value, value2.Length);
+			}
+		}
+		string text = "";
+		if (resources != null)
+		{
+			Array array = ResourceCells();
+			if (array == null || array.GetLength(0) != resources.GetLength(0) || array.GetLength(1) != resources.GetLength(1))
+			{
+				text = "; terrain resource map: missing or a different size here";
+			}
+			else
+			{
+				Type elementType = array.GetType().GetElementType();
+				int num5 = 0;
+				List<string> list2 = new List<string>();
+				for (int l = 0; l < resources.GetLength(0); l++)
+				{
+					for (int m = 0; m < resources.GetLength(1); m++)
+					{
+						int num6 = Convert.ToInt32(array.GetValue(l, m));
+						if (num6 != resources[l, m])
+						{
+							num5++;
+							if (list2.Count < 6)
+							{
+								list2.Add($"({l},{m}) rec {resources[l, m]} here {num6}");
+							}
+							if (apply)
+							{
+								array.SetValue(Enum.ToObject(elementType, (int)resources[l, m]), l, m);
+							}
+						}
+					}
+				}
+				text = ((num5 == 0) ? "; terrain resource map identical" : string.Format("; terrain resource map: {0} cells differed{1} (e.g. {2})", num5, apply ? " - replaced with the recording's" : " (not fixed)", string.Join(", ", list2)));
+				if (apply)
+				{
+					FreezeResources("copied from the recording");
+				}
+			}
+		}
+		else
+		{
+			text = "; the recording has no terrain resource map (TABMP before 0.10.3)";
+		}
+		return ((num == 0) ? "identical: " : (apply ? $"{num} cells differed - replaced with the recording's: " : $"{num} cells differ (not fixed): ")) + stringBuilder.ToString().TrimEnd(' ', ';') + text;
+	}
+}

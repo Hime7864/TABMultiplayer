@@ -1,0 +1,4714 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using DXVision;
+using TABMP.Game;
+using TABMP.Net;
+using TABMP.Sim;
+
+namespace TABMP.MP;
+
+public sealed class Session
+{
+	private sealed class PartyPeer
+	{
+		public Peer P;
+
+		public int Slot = -1;
+
+		public bool Welcomed;
+
+		public bool Sent;
+
+		public bool Loaded;
+
+		public bool InGame;
+
+		public Peer Early;
+
+		public string Name = "?";
+
+		public string Version = "";
+
+		public double Rtt = -1.0;
+
+		public double LastPing;
+
+		public readonly Dictionary<long, ulong> Hashes = new Dictionary<long, ulong>();
+
+		public long Compared;
+
+		public long FirstDesync = -1L;
+
+		public string Label
+		{
+			get
+			{
+				if (Slot < 0)
+				{
+					return "a player";
+				}
+				return Pings.NameOf(Slot);
+			}
+		}
+	}
+
+	private Peer _peer;
+
+	private bool _helloDone;
+
+	private bool _coopFilesReady;
+
+	private bool _coopEarly;
+
+	private bool _coopRestReady;
+
+	private bool _receivingRest;
+
+	private bool _beginPending;
+
+	private Peer _earlyPeer;
+
+	private static readonly HashSet<string> StartFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" };
+
+	private int _coopWait;
+
+	private ulong _cSeed;
+
+	private long _cNextId;
+
+	private int _cDelay;
+
+	private readonly Dictionary<long, ulong> _myHashes = new Dictionary<long, ulong>();
+
+	private readonly Dictionary<long, ulong> _theirHashes = new Dictionary<long, ulong>();
+
+	private readonly Dictionary<long, ulong[]> _myBuckets = new Dictionary<long, ulong[]>();
+
+	public long CoopFirstDesync = -1L;
+
+	public long CoopCompared;
+
+	private readonly List<string> _coopLog = new List<string>();
+
+	private double _lastPing;
+
+	private double _rttMs = -1.0;
+
+	private AutoDelay _auto;
+
+	private int _waitEpisodes;
+
+	private double _waitStart = -1.0;
+
+	private string _peerVersion = "";
+
+	private long _coopStalls;
+
+	private static bool _upnpStarted;
+
+	private bool _upnpAnnounced;
+
+	private string _lastAuthError;
+
+	private bool _sentHello;
+
+	private bool _announcedConnect;
+
+	private int _coopOutFrames;
+
+	private double _nextMenuHint;
+
+	private double _resyncAt;
+
+	private bool _resyncKey;
+
+	private bool _incomingResync;
+
+	public int Resyncs;
+
+	private const int DumpLag = 45;
+
+	private const double ReportWaitMs = 8000.0;
+
+	private const byte DumpSnap = 1;
+
+	private const byte DumpDeep = 2;
+
+	private long _dumpTick = -1L;
+
+	private long _desyncTick = -1L;
+
+	private byte[] _mySnapD;
+
+	private byte[] _theirSnapD;
+
+	private Dictionary<ulong, string> _myDeep;
+
+	private byte[] _theirDeep;
+
+	private long _theirDeepTick = -1L;
+
+	private long _theirSnapTick = -1L;
+
+	private bool _reportDone;
+
+	private long _myDeepTick = -1L;
+
+	private bool _infoWritten;
+
+	private bool _autoDone;
+
+	private int _autoSettle;
+
+	private SeedEntry _lobbyMap;
+
+	private double _lobbyMapAt = -1.0;
+
+	private PeerListener _pl;
+
+	private readonly Dictionary<int, string> _names = new Dictionary<int, string>();
+
+	private readonly List<PartyPeer> _pp = new List<PartyPeer>();
+
+	private int[] _roster = new int[2] { 0, 1 };
+
+	private bool _clientParty;
+
+	private int _slot = 1;
+
+	private bool _startKey;
+
+	private double _statusAt;
+
+	private static string _gameMd5;
+
+	public static Session Instance;
+
+	public static volatile bool LevelSetupDone;
+
+	public static volatile bool MenuShown;
+
+	public readonly Config Cfg;
+
+	public string Status = "";
+
+	public string Notice;
+
+	public DateTime NoticeUntil;
+
+	public bool ApplyingRemotePause;
+
+	private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+	private RunWriter _w;
+
+	private string _runDir;
+
+	private uint _betweenSeq;
+
+	private bool _levelShownPending;
+
+	private bool _expectingLoad;
+
+	private bool _resync;
+
+	private bool _startIsResync;
+
+	private int _framesSinceShown;
+
+	private string _recDir;
+
+	private Dictionary<string, string> _ref;
+
+	private bool _traceCmp;
+
+	private long _firstPrivDiff = -1L;
+
+	private Dictionary<long, RunFiles.HashRow> _refHashes;
+
+	private Dictionary<long, ulong> _refTraces;
+
+	private Dictionary<long, byte[]> _refSnaps;
+
+	private Dictionary<long, List<NetCommand>[]> _refCmds;
+
+	private long _lastTick = -1L;
+
+	private long _firstDiff = -1L;
+
+	private long _firstTraceDiff = -1L;
+
+	private long _stopAt = long.MaxValue;
+
+	private long _compared;
+
+	private long _betweenDone = -1L;
+
+	private int _betweenPhaseDone;
+
+	private int _snapReports;
+
+	private bool _replayLoadStarted;
+
+	private readonly StringBuilder _report = new StringBuilder();
+
+	private double _nextCamera;
+
+	private readonly Random _camRng = new Random(1234);
+
+	private RectangleF? _camSet;
+
+	private int _camMoves;
+
+	private long _ticksAtStart;
+
+	private double _startedAt;
+
+	private static FieldInfo _changingScene;
+
+	private int _lastEntityCount;
+
+	private int _stableFrames;
+
+	private static FieldInfo _introFlag;
+
+	private ulong _loadHash;
+
+	private ulong _census;
+
+	private string _censusText = "";
+
+	private long _loadIds;
+
+	private int _preloadsLeft;
+
+	private double _loadRequestedAt = -1.0;
+
+	private int _loadRetries;
+
+	private string _gridLoaded = "";
+
+	private string _pendingLoad;
+
+	private int _menuFrames;
+
+	private double _pendingSince = -1.0;
+
+	private double _pendingLastLog;
+
+	private double _gpuLastLog;
+
+	private long _renderErrPrev;
+
+	private double _renderErrAt;
+
+	private double _gpuWaitSince = -1.0;
+
+	private double _gpuLastKick;
+
+	private bool _renderOk = true;
+
+	private string _waitIntroFor;
+
+	private int _waitIntroFrames;
+
+	private bool _seamless;
+
+	private string _orderExplicit = "";
+
+	private int _tileCellsExplicit;
+
+	private int _tileColoursExplicit;
+
+	private Dictionary<long, float[]> _refCamera;
+
+	private Dictionary<long, long[]> _refGlobals;
+
+	private long _camTickDone = -1L;
+
+	private int _camFollowed;
+
+	private int _camOverridden;
+
+	public long StallFramesCoop => _coopStalls;
+
+	public string CoopRole
+	{
+		get
+		{
+			if (!HostMode)
+			{
+				return "CLIENT";
+			}
+			return "HOST";
+		}
+	}
+
+	public string MyName
+	{
+		get
+		{
+			if (!string.IsNullOrWhiteSpace(Cfg.PlayerName))
+			{
+				return Cfg.PlayerName.Trim();
+			}
+			return Environment.MachineName;
+		}
+	}
+
+	public bool Party
+	{
+		get
+		{
+			if (!HostMode)
+			{
+				if (IsClient)
+				{
+					return _clientParty;
+				}
+				return false;
+			}
+			return Cfg.Players >= 3;
+		}
+	}
+
+	public int PlayerCount
+	{
+		get
+		{
+			if (!Party)
+			{
+				return 2;
+			}
+			LockstepN obj = Lock as LockstepN;
+			if (obj == null)
+			{
+				return _roster.Length;
+			}
+			return obj.Players.Length;
+		}
+	}
+
+	private IEnumerable<PartyPeer> InGame => _pp.Where((PartyPeer p) => p.InGame && p.P.Connected);
+
+	public static bool LockstepRunning
+	{
+		get
+		{
+			if (Instance != null && Instance.State == SessionState.Running)
+			{
+				return Instance.Lock != null;
+			}
+			return false;
+		}
+	}
+
+	public bool IsHost => Cfg.Mode != Mode.Join;
+
+	public int Me
+	{
+		get
+		{
+			if (!IsClient)
+			{
+				return 0;
+			}
+			if (!_clientParty)
+			{
+				return 1;
+			}
+			return _slot;
+		}
+	}
+
+	public bool Recording
+	{
+		get
+		{
+			if (Cfg.Mode != Mode.Record)
+			{
+				return Cfg.Mode == Mode.Host;
+			}
+			return true;
+		}
+	}
+
+	public bool HostMode => Cfg.Mode == Mode.Host;
+
+	public bool IsClient => Cfg.Mode == Mode.Join;
+
+	public bool Coop
+	{
+		get
+		{
+			if (!HostMode)
+			{
+				return IsClient;
+			}
+			return true;
+		}
+	}
+
+	public bool Replaying => Cfg.Mode == Mode.Replay;
+
+	public bool Unpaced
+	{
+		get
+		{
+			if (Replaying)
+			{
+				return Cfg.Fast;
+			}
+			return false;
+		}
+	}
+
+	public SessionState State { get; private set; }
+
+	public ILockstep Lock { get; private set; }
+
+	public double Now => _clock.Elapsed.TotalMilliseconds;
+
+	public string ReplayStatus
+	{
+		get
+		{
+			if (_firstDiff >= 0)
+			{
+				return $"DIVERGED at tick {_firstDiff}";
+			}
+			return $"matching ({_compared} of {_lastTick + 1} ticks)";
+		}
+	}
+
+	private bool CameraFollow
+	{
+		get
+		{
+			if (Cfg.CameraFollow && Cfg.CameraJitter <= 0.0 && _refCamera != null)
+			{
+				return _refCamera.Count > 0;
+			}
+			return false;
+		}
+	}
+
+	private static string PlayerName(string s)
+	{
+		if (s.Length <= 24)
+		{
+			return s;
+		}
+		return s.Substring(0, 24);
+	}
+
+	private void CoopInit()
+	{
+		Secure.Password = Cfg.Password ?? "";
+		if (HostMode && Cfg.Upnp && !_upnpStarted)
+		{
+			_upnpStarted = true;
+			Upnp.OpenAsync(Cfg.Port);
+		}
+		if (HostMode)
+		{
+			StatusServer.Start(Cfg.Port);
+		}
+		if (HostMode && Cfg.Players >= 3)
+		{
+			PartyInit();
+			return;
+		}
+		if (Cfg.InputDelay < 3)
+		{
+			Cfg.InputDelay = 3;
+		}
+		try
+		{
+			if (HostMode)
+			{
+				_peer = Peer.Listen(Cfg.Port);
+				Status = $"Co-op host on port {Cfg.Port}: start a new game (or load one) - the other player joins when it's ready";
+			}
+			else
+			{
+				_peer = Peer.Connect(Cfg.JoinAddress, Cfg.Port);
+				Status = $"Co-op client: connecting to {Cfg.JoinAddress}:{Cfg.Port}...";
+			}
+			Log.Info("Co-op " + CoopRole + ": " + Status);
+		}
+		catch (Exception ex)
+		{
+			Status = "Co-op: network start failed: " + ex.Message;
+			Log.Error("Co-op network start failed", ex);
+		}
+	}
+
+	private void HostResync(string why)
+	{
+		if (!HostMode || !InLevel() || EndGame.Active)
+		{
+			return;
+		}
+		if (State == SessionState.Saving || State == SessionState.Loading)
+		{
+			Log.Info("Co-op: resync (" + why + ") ignored: a start state is already being prepared");
+			return;
+		}
+		Resyncs++;
+		Log.Info($"Co-op: RESYNC #{Resyncs} ({why})");
+		CoopNote("resync (" + why + "): the host's game is sent to the other player again");
+		ShowNotice("CO-OP RESYNC: " + why + " - sending the current game to the other player...", 15000);
+		SetLocalPaused(paused: true);
+		if (_peer != null && _peer.Connected)
+		{
+			_peer.Send(MsgType.Resync, delegate(BinaryWriter w)
+			{
+				w.Write(why);
+			});
+		}
+		if (Party)
+		{
+			PartyBroadcast(MsgType.Resync, delegate(BinaryWriter w)
+			{
+				w.Write(why);
+			}, null, welcomedToo: true);
+		}
+		if (State == SessionState.Running)
+		{
+			End("resync: " + why);
+		}
+		_resync = true;
+		StartRecordingSave();
+	}
+
+	private void CoopResetForNextGame()
+	{
+		_coopWait = 0;
+		_coopFilesReady = false;
+		_coopOutFrames = 0;
+		_resyncAt = 0.0;
+		DesyncReset();
+		_coopEarly = false;
+		_coopRestReady = false;
+		_receivingRest = false;
+		_beginPending = false;
+		_earlyPeer = null;
+		EndGame.Reset();
+		Mayors.Reset();
+		if (IsClient)
+		{
+			_replayLoadStarted = false;
+			_recDir = null;
+		}
+		if (_peer != null && _peer.Connected)
+		{
+			Status = (IsClient ? "Connected to the host: waiting for the host to start the next game" : "Co-op host: start a new game (or load one) - the other player joins it");
+		}
+	}
+
+	private void CoopAbort(string why, bool tell = false)
+	{
+		if (State == SessionState.Idle)
+		{
+			CoopResetForNextGame();
+			return;
+		}
+		Log.Info("Co-op: the game " + ((State == SessionState.Running) ? "in progress" : "being set up") + " ended (" + why + ")");
+		if (tell && State != SessionState.Running && _peer != null && _peer.Connected)
+		{
+			_peer.Send(MsgType.Bye, delegate(BinaryWriter w)
+			{
+				w.Write(why);
+			});
+		}
+		End(why);
+	}
+
+	private void CoopRestartNetwork()
+	{
+		try
+		{
+			_peer?.Dispose();
+		}
+		catch
+		{
+		}
+		_peer = null;
+		_helloDone = false;
+		_sentHello = false;
+		_announcedConnect = false;
+		_peerVersion = "";
+		CoopInit();
+	}
+
+	private void CoopPump()
+	{
+		if (HostMode && Now - _statusAt > 1000.0)
+		{
+			_statusAt = Now;
+			StatusServer.Text = StatusText();
+		}
+		if (HostMode && Upnp.Done && _upnpStarted && !_upnpAnnounced)
+		{
+			_upnpAnnounced = true;
+			ShowNotice("CO-OP HOST - " + Upnp.Status, Upnp.Ok ? 8000 : 20000);
+		}
+		if (HostMode && Party)
+		{
+			PartyPump();
+		}
+		else
+		{
+			if (_peer == null)
+			{
+				return;
+			}
+			if (_peer.Connected && !_announcedConnect)
+			{
+				_announcedConnect = true;
+				Log.Info("Co-op: connected to " + _peer.Remote);
+				if (IsClient)
+				{
+					ShowNotice("Connected to the host (" + _peer.Remote + ")", 5000);
+				}
+				else
+				{
+					ShowNotice("The other player connected (" + _peer.Remote + ")", 5000);
+				}
+			}
+			if (HostMode && _peer.Connected)
+			{
+				if (_peer.ReplaceRequested)
+				{
+					_peer.ReplaceRequested = false;
+					Log.Warn($"Co-op: {_peer.ReplacedBy} is connecting again (or the current connection has been silent {(double)_peer.SilentMs / 1000.0:0.0} s) - dropping the old connection ({_peer.Remote}) so it can join");
+					_peer.Drop("replaced by a new connection from the other player");
+				}
+				else if (!_helloDone && Environment.TickCount - _peer.AttachedAt > 15000)
+				{
+					Log.Warn("Co-op: " + _peer.Remote + " connected but sent no hello in 15 s - dropping it");
+					_peer.Drop("no hello from the other player in 15 s");
+				}
+			}
+			if (IsClient && !_peer.Connected && _peer.AuthError != null && _peer.AuthError != _lastAuthError)
+			{
+				_lastAuthError = _peer.AuthError;
+				Status = "Can't join: " + _peer.AuthError + (_peer.WrongPassword ? " - check the game password in the launcher" : "");
+				ShowNotice("CO-OP: " + Status, 15000);
+			}
+			if (IsClient && _peer.Connected && !_sentHello)
+			{
+				_sentHello = true;
+				_peer.Send(MsgType.Hello, delegate(BinaryWriter w)
+				{
+					w.Write(10);
+					w.Write("0.11.1");
+					w.Write(Embedded.DXVisionMd5 ?? "");
+					w.Write(MyName);
+				});
+			}
+			MsgType type;
+			byte[] data;
+			while (_peer.TryReceive(out type, out data))
+			{
+				try
+				{
+					CoopHandle(type, new BinaryReader(new MemoryStream(data)));
+				}
+				catch (Exception e)
+				{
+					Log.Error($"Co-op message {type} failed", e);
+				}
+			}
+			if (_peer.Lost)
+			{
+				_peer.Lost = false;
+				string text = "the connection to the other player was lost" + ((_peer.Error != null) ? (" (" + _peer.Error + ")") : "");
+				Log.Warn("Co-op: " + text);
+				ShowNotice("CO-OP: " + text + (IsClient ? " - reconnecting..." : " - waiting for it to reconnect"), 20000);
+				bool flag = State == SessionState.Running;
+				Log.Info($"Graphics device when the connection dropped: {GpuState()} (rendering errors so far {Diag.RenderErrors})");
+				if (flag)
+				{
+					SetLocalPaused(paused: true);
+				}
+				bool flag2 = HostMode && _coopWait > 0 && InLevel();
+				if (flag)
+				{
+					End(text);
+				}
+				else if (flag2)
+				{
+					_coopWait = 1;
+					Status = $"Waiting for the other player to connect again (port {Cfg.Port})...";
+					Log.Info("Co-op: keeping the start state for when the other player is back");
+				}
+				else
+				{
+					CoopAbort(text);
+				}
+				CoopRestartNetwork();
+				if (flag2)
+				{
+					Status = $"Waiting for the other player to connect again (port {Cfg.Port})...";
+				}
+				if (HostMode && flag && InLevel() && !EndGame.Active)
+				{
+					HostResync("the other player disconnected");
+				}
+				else if (IsClient && flag)
+				{
+					ShowNotice("CO-OP: the connection to the host was lost - reconnecting. The host's game loads by itself when it's back.", 30000);
+				}
+				return;
+			}
+			if (HostMode && _resyncAt > 0.0 && Now >= _resyncAt && !DesyncReportPending(_resyncAt))
+			{
+				_resyncAt = 0.0;
+				HostResync($"the states differed from tick {CoopFirstDesync}");
+			}
+			if (State == SessionState.Running && !EndGame.Active)
+			{
+				bool flag3 = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.R);
+				if (flag3 && !_resyncKey)
+				{
+					if (HostMode)
+					{
+						HostResync("requested (Ctrl+Shift+R)");
+					}
+					else if (_peer.Connected)
+					{
+						_peer.Send(MsgType.Resync, delegate(BinaryWriter w)
+						{
+							w.Write("requested by the other player (Ctrl+Shift+R)");
+						});
+						ShowNotice("CO-OP: asked the host to resync", 5000);
+					}
+				}
+				_resyncKey = flag3;
+			}
+			if (_coopWait > 0 && !InLevel())
+			{
+				if (++_coopOutFrames > 60)
+				{
+					CoopAbort("left the level before the game started", tell: true);
+				}
+			}
+			else
+			{
+				_coopOutFrames = 0;
+			}
+			if (IsClient && _coopFilesReady && !_incomingResync && State == SessionState.Idle && !MenuShown && Now > _nextMenuHint)
+			{
+				_nextMenuHint = Now + 15000.0;
+				ShowNotice("CO-OP: the host started a new game - return to the main menu to join it", 14000);
+			}
+			if ((_coopWait > 0 || _beginPending) && DXGame.Current != null && !DXGame.Current.Paused && InLevel())
+			{
+				SetLocalPaused(paused: true);
+			}
+			if (HostMode && _coopWait == 1 && _helloDone)
+			{
+				CoopSendStartState();
+			}
+			if (IsClient && State == SessionState.Idle && !_replayLoadStarted && _coopFilesReady && (MenuShown || (_incomingResync && InLevel())))
+			{
+				StartReplayLoad();
+			}
+			if (IsClient && _beginPending && _coopRestReady)
+			{
+				_beginPending = false;
+				Log.Info("Co-op: the rest of the host's start state is here - applying it");
+				_ref = RunFiles.ReadHeader(_recDir);
+				BeginReplay();
+			}
+			bool flag4 = State == SessionState.Running && Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick);
+			if (flag4 && _waitStart < 0.0)
+			{
+				_waitStart = Now;
+			}
+			else if (!flag4 && _waitStart >= 0.0)
+			{
+				if (Now - _waitStart > 50.0)
+				{
+					_waitEpisodes++;
+				}
+				_waitStart = -1.0;
+			}
+			if (State == SessionState.Running && _peer.Connected && Now - _lastPing > (double)((_auto != null) ? 500 : 2000))
+			{
+				_lastPing = Now;
+				int ep = _waitEpisodes;
+				_waitEpisodes = 0;
+				_peer.Send(MsgType.Ping, delegate(BinaryWriter w)
+				{
+					w.Write(Now);
+					w.Write(ep);
+				});
+			}
+			if (State == SessionState.Running && Driver.Stalled)
+			{
+				_coopStalls++;
+			}
+			if (State == SessionState.Running)
+			{
+				Mayors.Frame();
+			}
+		}
+	}
+
+	private void CoopHandle(MsgType type, BinaryReader r)
+	{
+		switch (type)
+		{
+		case MsgType.Hello:
+		{
+			int num12 = r.ReadInt32();
+			string text6 = Secure.Str(r);
+			string text7 = Secure.Str(r);
+			string text8 = Secure.Str(r);
+			_peerVersion = text6;
+			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != "0.11.1") ? ("TABMP " + text6 + " (host 0.11.1)") : ((text7 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text7 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			_peer.Send(MsgType.Welcome, delegate(BinaryWriter w)
+			{
+				w.Write(reason == null);
+				w.Write(reason ?? "");
+				w.Write(MyName);
+				w.Write(1);
+				w.Write(value: false);
+			});
+			if (reason == null)
+			{
+				_names[1] = PlayerName(text8);
+			}
+			if (reason != null)
+			{
+				ShowNotice("CO-OP: the other player can't join: different " + reason, 20000);
+				Log.Warn("Co-op: refused the client: " + reason);
+				break;
+			}
+			_helloDone = true;
+			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ")");
+			if (_coopWait == 0)
+			{
+				ShowNotice("The other player is connected. Start or load a game: it joins at the start.", 10000);
+			}
+			break;
+		}
+		case MsgType.Welcome:
+		{
+			bool num4 = r.ReadBoolean();
+			string text = Secure.Str(r);
+			string text2 = Secure.Str(r);
+			if (r.BaseStream.Position < r.BaseStream.Length)
+			{
+				_slot = r.ReadInt32();
+				_clientParty = r.ReadBoolean();
+			}
+			_names[0] = PlayerName(text2);
+			_names[(!_clientParty) ? 1 : _slot] = MyName;
+			if (!num4)
+			{
+				Status = "The host refused: different " + text;
+				ShowNotice("CO-OP: " + Status, 30000);
+				Log.Warn("Co-op: " + Status);
+			}
+			else
+			{
+				_helloDone = true;
+				Status = "Connected to " + text2 + (_clientParty ? (" as " + Pings.NameOf(_slot)) : "") + ": waiting for the host to start the game";
+				Log.Info("Co-op: welcomed by " + text2 + (_clientParty ? (" (3+ player game, this is " + Pings.NameOf(_slot) + ")") : ""));
+			}
+			break;
+		}
+		case MsgType.SyncStart:
+		{
+			string text3 = Secure.NamePart(Secure.Str(r));
+			_incomingResync = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
+			_coopEarly = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
+			_coopFilesReady = false;
+			_nextMenuHint = 0.0;
+			_coopRestReady = false;
+			_receivingRest = false;
+			_beginPending = false;
+			if (_incomingResync)
+			{
+				ShowNotice("CO-OP: receiving the host's game - it loads by itself", 10000);
+			}
+			_recDir = Path.Combine(RunsDir(), "coop-" + text3);
+			Directory.CreateDirectory(_recDir);
+			Status = "Receiving the host's start state...";
+			Log.Info("Co-op: receiving the start state of " + text3 + " into " + _recDir);
+			break;
+		}
+		case MsgType.File:
+		{
+			string fileName = Path.GetFileName(Secure.Str(r));
+			int num5 = r.ReadInt32();
+			byte[] bytes = r.ReadBytes(num5);
+			if (_recDir == null || !StartFiles.Contains(fileName))
+			{
+				Log.Warn("Co-op: ignored a file from the host: \"" + fileName + "\"");
+				break;
+			}
+			File.WriteAllBytes(Path.Combine(_recDir, fileName), bytes);
+			Log.Info($"Co-op: received {fileName} ({num5 / 1024} KB)");
+			break;
+		}
+		case MsgType.SyncRest:
+			_receivingRest = true;
+			Log.Info("Co-op: receiving the rest of the start state");
+			break;
+		case MsgType.SyncEnd:
+			if (_receivingRest)
+			{
+				_receivingRest = false;
+				_coopRestReady = true;
+				Log.Info("Co-op: the rest of the start state is on disk");
+				break;
+			}
+			_coopFilesReady = true;
+			if (!_coopEarly)
+			{
+				_coopRestReady = true;
+			}
+			Status = (_coopEarly ? "Loading the host's game (the host is loading it too)..." : "Loading the host's game...");
+			if (_coopEarly)
+			{
+				Log.Info("Co-op: the host's save is here - loading it now, the rest follows");
+			}
+			break;
+		case MsgType.Loaded:
+			if (HostMode && _coopWait == 2)
+			{
+				Log.Info("Co-op: the client has loaded the start state; beginning");
+				_coopWait = 0;
+				BeginLockstep(_cSeed, _cNextId, _cDelay, paused: true, replay: false);
+				_peer.Send(MsgType.Begin, delegate(BinaryWriter w)
+				{
+					w.Write(_cSeed);
+					w.Write(_cNextId);
+					w.Write(_cDelay);
+				});
+				Status = "";
+				ShowNotice("CO-OP HOST - both players are in. Press Space to unpause and play (either player can pause).", 15000);
+			}
+			break;
+		case MsgType.Begin:
+			if (IsClient && _coopWait == 2)
+			{
+				ulong num7 = r.ReadUInt64();
+				long num8 = r.ReadInt64();
+				int num9 = r.ReadInt32();
+				if (num7 != _cSeed || num8 != _cNextId || num9 != _cDelay)
+				{
+					Log.Warn($"Co-op: Begin {num7:X}/{num8}/{num9} differs from the start state header {_cSeed:X}/{_cNextId}/{_cDelay}; using the host's");
+				}
+				_coopWait = 0;
+				BeginLockstep(num7, num8, num9, paused: true, replay: false);
+				Status = "";
+				ShowNotice("CO-OP CLIENT - in the game. The host unpauses (either player can pause).", 15000);
+			}
+			break;
+		case MsgType.InputN:
+		{
+			int player3 = r.ReadByte();
+			long tick2 = r.ReadInt64();
+			List<NetCommand> cmds2 = NetCommand.ReadList(r);
+			(Lock as LockstepN)?.ReceiveFrom(player3, tick2, cmds2);
+			break;
+		}
+		case MsgType.Roster:
+		{
+			int num11 = r.ReadInt32();
+			if (num11 < 1 || num11 > 8)
+			{
+				throw new InvalidDataException("bad roster size");
+			}
+			int[] array = new int[num11];
+			for (int i = 0; i < num11; i++)
+			{
+				array[i] = r.ReadInt32();
+				if (array[i] < 0 || array[i] > 7)
+				{
+					throw new InvalidDataException("bad player slot");
+				}
+				_names[array[i]] = PlayerName(Secure.Str(r));
+			}
+			_roster = array;
+			Log.Info("Co-op: players in this game: " + string.Join(", ", array.Select(Pings.NameOf)));
+			break;
+		}
+		case MsgType.Drop:
+		{
+			int player4 = r.ReadByte();
+			long num10 = r.ReadInt64();
+			(Lock as LockstepN)?.Drop(player4, num10);
+			CoopNote($"{Pings.NameOf(player4)} left: dropped after tick {num10}");
+			ShowNotice("CO-OP: " + Pings.NameOf(player4) + " left - the game continues without them", 10000);
+			break;
+		}
+		case MsgType.Input:
+		{
+			long tick = r.ReadInt64();
+			List<NetCommand> cmds = NetCommand.ReadList(r);
+			Lock?.ReceiveRemote(tick, cmds);
+			break;
+		}
+		case MsgType.PauseState:
+		{
+			bool flag = r.ReadBoolean();
+			if (EndGame.Active)
+			{
+				Log.Info("Co-op: the other player's " + (flag ? "pause" : "unpause") + " ignored (the game has ended here)");
+			}
+			else if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
+			{
+				SetLocalPaused(flag);
+				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000);
+			}
+			break;
+		}
+		case MsgType.Between:
+		{
+			long num14 = r.ReadInt64();
+			int num15 = r.ReadByte();
+			NetCommand netCommand = NetCommand.Read(r);
+			long num16 = Lock?.NextTick ?? (-1);
+			if (num16 != num14)
+			{
+				CoopNote($"WARNING: the host applied {(CmdKind)netCommand.Kind} before tick {num14}, this machine is before tick {num16} - the states will differ");
+			}
+			Log.Info($"Co-op: between-ticks event {(CmdKind)netCommand.Kind} from the host (before tick {num14}, here {num16}, phase {num15})");
+			ExecuteBetween(netCommand);
+			break;
+		}
+		case MsgType.DesyncDump:
+			OnDesyncDump(r);
+			break;
+		case MsgType.Checksum:
+		{
+			long num13 = r.ReadInt64();
+			ulong value = r.ReadUInt64();
+			_theirHashes[num13] = value;
+			CoopCompare(num13);
+			break;
+		}
+		case MsgType.Ping:
+		{
+			double t = r.ReadDouble();
+			_peer.Send(MsgType.Pong, delegate(BinaryWriter w)
+			{
+				w.Write(t);
+			});
+			if (r.BaseStream.Position + 4 <= r.BaseStream.Length)
+			{
+				_auto?.OnPartnerWaits(r.ReadInt32(), Now);
+			}
+			break;
+		}
+		case MsgType.Pong:
+			_rttMs = Now - r.ReadDouble();
+			if (_auto != null && Lock is Lockstep lockstep && State == SessionState.Running)
+			{
+				int delay = lockstep.Delay;
+				int num6 = _auto.OnRoundTrip(_rttMs, Now);
+				if (num6 != delay)
+				{
+					lockstep.SetDelay(num6);
+					Log.Info($"Input delay (auto): {delay} -> {num6} ticks ({(double)num6 * 33.333333333333336:0} ms); round trip {_rttMs:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for the other player's waits" : ""));
+				}
+			}
+			break;
+		case MsgType.Bye:
+		{
+			string text5 = Secure.Str(r);
+			if (HostMode && !Party && text5 == "process exit" && State == SessionState.Running && InLevel() && !EndGame.Active)
+			{
+				Log.Info("Co-op: the other player's game closed (" + text5 + ") - keeping the game for when it's back");
+				_peer.Drop("the other player's game closed");
+				break;
+			}
+			ShowNotice("CO-OP: the other player left (" + text5 + ")", 20000);
+			Log.Info("Co-op: the other player left: " + text5);
+			if (State == SessionState.Running)
+			{
+				End("the other player left (" + text5 + ")");
+			}
+			else
+			{
+				CoopAbort("the other player left (" + text5 + ")");
+			}
+			break;
+		}
+		case MsgType.Resync:
+		{
+			string text4 = Secure.Str(r);
+			if (HostMode)
+			{
+				HostResync(text4);
+				break;
+			}
+			Log.Info("Co-op: the host resyncs: " + text4);
+			if (State == SessionState.Running)
+			{
+				SetLocalPaused(paused: true);
+				End("resync: " + text4);
+			}
+			ShowNotice("CO-OP RESYNC: " + text4 + " - the host's game loads in a moment...", 15000);
+			break;
+		}
+		case MsgType.Ghost:
+		{
+			Ghosts.Read(r, out var player2, out var on, out var type2, out var a, out var valid, out var bad, out var bad2);
+			if (State == SessionState.Running)
+			{
+				Ghosts.OnMessage(player2, on, type2, a, valid, bad, bad2);
+			}
+			break;
+		}
+		case MsgType.MapPing:
+		{
+			int num = r.ReadByte();
+			float num2 = r.ReadSingle();
+			float num3 = r.ReadSingle();
+			if (num <= 7 && !float.IsNaN(num2) && !float.IsNaN(num3) && !float.IsInfinity(num2) && !float.IsInfinity(num3) && !(Math.Abs(num2) > 1000000f) && !(Math.Abs(num3) > 1000000f) && State == SessionState.Running)
+			{
+				Pings.Show(num, new PointF(num2, num3), own: false);
+			}
+			break;
+		}
+		case MsgType.MayorVote:
+		{
+			int round = r.ReadInt32();
+			int player = r.ReadByte();
+			string id = Secure.Str(r);
+			string name = Secure.Str(r);
+			Mayors.OnRemoteVote(round, player, id, name);
+			break;
+		}
+		case MsgType.Chat:
+			ShowNotice("Other player: " + Secure.Str(r));
+			break;
+		case (MsgType)5:
+		case (MsgType)6:
+		case (MsgType)7:
+		case (MsgType)8:
+		case (MsgType)9:
+		case MsgType.SyncChunk:
+		case MsgType.StartState:
+		case MsgType.TickState:
+		case MsgType.DiagNote:
+		case (MsgType)18:
+		case (MsgType)19:
+		case MsgType.DeepDump:
+		case MsgType.TraceHash:
+		case MsgType.TraceDump:
+		case MsgType.TraceFieldsReq:
+		case MsgType.TraceFields:
+		case (MsgType)36:
+			break;
+		}
+	}
+
+	private void CoopHostReady(ulong seed, long nextId, int delay)
+	{
+		_cSeed = seed;
+		_cNextId = nextId;
+		_cDelay = delay;
+		_coopWait = 1;
+		State = SessionState.Loading;
+		SetLocalPaused(paused: true);
+		Status = (Party ? "Waiting for the players..." : (_helloDone ? "Sending the start state to the other player..." : $"Waiting for the other player to connect (port {Cfg.Port})..."));
+		ShowNotice("CO-OP HOST - " + Status, 15000);
+	}
+
+	private void CoopSendEarly()
+	{
+		try
+		{
+			string text = Path.Combine(_runDir, "pre");
+			Directory.CreateDirectory(text);
+			WriteHeader(text, 0uL, 0L, Math.Max(1, Cfg.InputDelay), new Dictionary<string, string> { { "early", "1" } });
+			(string, string)[] source = new(string, string)[3]
+			{
+				("header.txt", Path.Combine(text, "header.txt")),
+				("session.zxsav", Path.Combine(_runDir, "session.zxsav")),
+				("session.zxcheck", Path.Combine(_runDir, "session.zxcheck"))
+			};
+			List<(string, byte[])> blobs = source.Select(((string, string) f) => (f.Item1, File.ReadAllBytes(f.Item2))).ToList();
+			string name = Path.GetFileName(_runDir);
+			bool resync = _resync;
+			long num = ((IEnumerable<(string, byte[])>)blobs).Sum((Func<(string, byte[]), long>)(((string, byte[]) b) => b.Item2.Length)) / 1024;
+			if (Party)
+			{
+				foreach (PartyPeer item in _pp.Where((PartyPeer p) => p.Welcomed && p.P.Connected))
+				{
+					PartyPeer target = item;
+					SendTo(delegate(MsgType t, Action<BinaryWriter> wr)
+					{
+						PartySendTo(target, t, wr);
+					}, delegate
+					{
+						target.P.Send(MsgType.SyncEnd, (byte[])null);
+					});
+					item.Early = item.P;
+					Log.Info($"Co-op: save sent early to {item.Label} ({num} KB) - it loads while this PC reloads");
+				}
+				return;
+			}
+			if (_peer != null && _peer.Connected && _helloDone)
+			{
+				SendTo(delegate(MsgType t, Action<BinaryWriter> wr)
+				{
+					_peer.Send(t, wr);
+				}, delegate
+				{
+					_peer.Send(MsgType.SyncEnd, (byte[])null);
+				});
+				_earlyPeer = _peer;
+				Log.Info($"Co-op: save sent early ({num} KB) - the other player loads while this PC reloads");
+			}
+			void SendTo(Action<MsgType, Action<BinaryWriter>> send, Action end)
+			{
+				send(MsgType.SyncStart, delegate(BinaryWriter w)
+				{
+					w.Write(name);
+					w.Write(resync);
+					w.Write(value: true);
+				});
+				foreach (var item2 in blobs)
+				{
+					var (i, b2) = item2;
+					send(MsgType.File, delegate(BinaryWriter w)
+					{
+						w.Write(i);
+						w.Write(b2.Length);
+						w.Write(b2);
+					});
+				}
+				end();
+			}
+		}
+		catch (Exception e)
+		{
+			Log.Error("Co-op: sending the save early failed (everything goes after the reload instead)", e);
+			_earlyPeer = null;
+		}
+	}
+
+	private void CoopSendStartState()
+	{
+		_coopWait = 2;
+		string[] array;
+		if (_earlyPeer != null && _earlyPeer == _peer)
+		{
+			_earlyPeer = null;
+			long num = 0L;
+			_peer.Send(MsgType.SyncRest, (byte[])null);
+			array = new string[3] { "header.txt", "start.bin", "grid.bin" };
+			foreach (string f in array)
+			{
+				string path = Path.Combine(_runDir, f);
+				if (!File.Exists(path))
+				{
+					Log.Warn("Co-op: start state file missing: " + f);
+					continue;
+				}
+				byte[] bytes2 = File.ReadAllBytes(path);
+				num += bytes2.Length;
+				_peer.Send(MsgType.File, delegate(BinaryWriter w)
+				{
+					w.Write(f);
+					w.Write(bytes2.Length);
+					w.Write(bytes2);
+				});
+			}
+			_peer.Send(MsgType.SyncEnd, (byte[])null);
+			Status = "Waiting for the other player to finish loading...";
+			Log.Info($"Co-op: the rest of the start state sent ({num / 1024} KB; the save went early)");
+			return;
+		}
+		_earlyPeer = null;
+		string[] obj = new string[5] { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" };
+		_peer.Send(MsgType.SyncStart, delegate(BinaryWriter w)
+		{
+			w.Write(Path.GetFileName(_runDir));
+			w.Write(_startIsResync);
+			w.Write(value: false);
+		});
+		long num2 = 0L;
+		array = obj;
+		foreach (string f2 in array)
+		{
+			string path2 = Path.Combine(_runDir, f2);
+			if (!File.Exists(path2))
+			{
+				Log.Warn("Co-op: start state file missing: " + f2);
+				continue;
+			}
+			byte[] bytes = File.ReadAllBytes(path2);
+			num2 += bytes.Length;
+			_peer.Send(MsgType.File, delegate(BinaryWriter w)
+			{
+				w.Write(f2);
+				w.Write(bytes.Length);
+				w.Write(bytes);
+			});
+		}
+		_peer.Send(MsgType.SyncEnd, (byte[])null);
+		Status = "Waiting for the other player to load the game...";
+		Log.Info($"Co-op: start state sent ({num2 / 1024} KB)");
+	}
+
+	private void CoopClientReady(ulong seed, long nextId, int delay)
+	{
+		_cSeed = seed;
+		_cNextId = nextId;
+		_cDelay = delay;
+		_coopWait = 2;
+		State = SessionState.Loading;
+		SetLocalPaused(paused: true);
+		_peer.Send(MsgType.Loaded, delegate(BinaryWriter w)
+		{
+			w.Write(_loadHash);
+		});
+		Status = "Loaded - waiting for the host to begin";
+		Log.Info($"Co-op: start state loaded (hash {_loadHash:X16}); waiting for Begin");
+	}
+
+	private void CoopBegin()
+	{
+		_myHashes.Clear();
+		_theirHashes.Clear();
+		_myBuckets.Clear();
+		CoopFirstDesync = -1L;
+		CoopCompared = 0L;
+		_coopStalls = 0L;
+		_coopLog.Clear();
+		bool flag = !Party && (IsClient ? (Get("autodelay") == "1") : Cfg.AutoDelay);
+		_auto = (flag ? new AutoDelay(_cDelay, Now) : null);
+		_waitEpisodes = 0;
+		_waitStart = -1.0;
+		if (_auto != null && Lock is Lockstep lockstep && lockstep.Delay != _auto.Current)
+		{
+			lockstep.SetDelay(_auto.Current);
+		}
+		CoopNote("TABMP 0.11.1 co-op " + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? "0.11.1" : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
+	}
+
+	private void CoopSendInput(long tick, List<NetCommand> cmds)
+	{
+		if (Party)
+		{
+			int me = Me;
+			if (HostMode)
+			{
+				PartyBroadcast(MsgType.InputN, delegate(BinaryWriter w)
+				{
+					w.Write((byte)me);
+					w.Write(tick);
+					NetCommand.WriteList(w, cmds);
+				});
+			}
+			else
+			{
+				_peer?.Send(MsgType.InputN, delegate(BinaryWriter w)
+				{
+					w.Write((byte)me);
+					w.Write(tick);
+					NetCommand.WriteList(w, cmds);
+				});
+			}
+		}
+		else
+		{
+			_peer?.Send(MsgType.Input, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+				NetCommand.WriteList(w, cmds);
+			});
+		}
+	}
+
+	private void CoopSendBetween(long tick, byte phase, NetCommand c)
+	{
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.Between, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+				w.Write(phase);
+				c.Write(w);
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.Between, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+				w.Write(phase);
+				c.Write(w);
+			});
+		}
+	}
+
+	public void CoopSendGhost(int player, bool on, string type, RectangleF area, bool valid, ulong bad0, ulong bad1)
+	{
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.Ghost, delegate(BinaryWriter w)
+			{
+				Ghosts.Write(w, player, on, type, area, valid, bad0, bad1);
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.Ghost, delegate(BinaryWriter w)
+			{
+				Ghosts.Write(w, player, on, type, area, valid, bad0, bad1);
+			});
+		}
+	}
+
+	public void CoopSendPing(int player, float x, float y)
+	{
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.MapPing, delegate(BinaryWriter w)
+			{
+				w.Write((byte)player);
+				w.Write(x);
+				w.Write(y);
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.MapPing, delegate(BinaryWriter w)
+			{
+				w.Write((byte)player);
+				w.Write(x);
+				w.Write(y);
+			});
+		}
+	}
+
+	public void CoopSendMayorVote(int round, int player, string id, string name)
+	{
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.MayorVote, delegate(BinaryWriter w)
+			{
+				w.Write(round);
+				w.Write((byte)player);
+				w.Write(id ?? "");
+				w.Write(name ?? "");
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.MayorVote, delegate(BinaryWriter w)
+			{
+				w.Write(round);
+				w.Write((byte)player);
+				w.Write(id ?? "");
+				w.Write(name ?? "");
+			});
+		}
+	}
+
+	private void CoopSendPause(bool paused)
+	{
+		if (Lock == null)
+		{
+			return;
+		}
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
+			{
+				w.Write(paused);
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.PauseState, delegate(BinaryWriter w)
+			{
+				w.Write(paused);
+			});
+		}
+	}
+
+	private void CoopChecksum(long tick, ulong hash, ulong[] buckets)
+	{
+		_myHashes[tick] = hash;
+		if (CoopFirstDesync < 0)
+		{
+			_myBuckets[tick] = buckets;
+		}
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.Checksum, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+				w.Write(hash);
+			});
+			foreach (PartyPeer item in _pp)
+			{
+				PartyCompare(item, tick);
+			}
+		}
+		else
+		{
+			_peer?.Send(MsgType.Checksum, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+				w.Write(hash);
+			});
+			CoopCompare(tick);
+		}
+		if (tick % 300 == 0L)
+		{
+			Dictionary<long, ulong>[] array = new Dictionary<long, ulong>[2] { _myHashes, _theirHashes };
+			foreach (Dictionary<long, ulong> dictionary in array)
+			{
+				foreach (long item2 in dictionary.Keys.Where((long k) => k < tick - 600).ToList())
+				{
+					dictionary.Remove(item2);
+				}
+			}
+		}
+		foreach (long item3 in _myBuckets.Keys.Where((long k) => k < tick - 60).ToList())
+		{
+			_myBuckets.Remove(item3);
+		}
+	}
+
+	private void CoopCompare(long tick)
+	{
+		if (!_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
+		{
+			return;
+		}
+		CoopCompared++;
+		if (value != value2 && CoopFirstDesync < 0)
+		{
+			CoopFirstDesync = tick;
+			string text = $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
+			CoopNote(text);
+			Log.Warn("Co-op: " + text);
+			DesyncDetected(tick);
+			if (HostMode && Cfg.AutoResync)
+			{
+				_resyncAt = Now + 3000.0;
+				ShowNotice("CO-OP " + text + " - resyncing in 3 s (the host's game is sent to the other player)", 10000);
+			}
+			else
+			{
+				ShowNotice("CO-OP " + text + (HostMode ? ". Ctrl+Shift+R resyncs" : ". The host resyncs (or press Ctrl+Shift+R)"), 30000);
+			}
+		}
+	}
+
+	public void CoopNote(string line)
+	{
+		_coopLog.Add(DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " " + line);
+		Log.Info("Co-op: " + line);
+	}
+
+	private void CoopEnd(string why)
+	{
+		if (State == SessionState.Running)
+		{
+			string[] array = new string[8];
+			string arg = why;
+			ILockstep @lock = Lock;
+			array[0] = $"session ended ({arg}) at tick {((@lock != null) ? new long?(@lock.NextTick - 1) : null)}: {CoopCompared} ticks compared, ";
+			array[1] = ((CoopFirstDesync < 0) ? "ALL MATCHED" : $"first desync at tick {CoopFirstDesync}");
+			array[2] = $"; frames waiting for the other player {_coopStalls}; ";
+			array[3] = ((_auto != null && Lock is Lockstep lockstep) ? $"input delay automatic: now {lockstep.Delay} ticks ({(double)lockstep.Delay * 33.333333333333336:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other player's changes seen {lockstep.Gaps}; " : "");
+			array[4] = "round trip ";
+			array[5] = ((_rttMs < 0.0) ? "?" : (_rttMs.ToString("0") + " ms"));
+			array[6] = "; ";
+			array[7] = $"sent {_peer?.MessagesSent} messages / {(_peer?.BytesSent ?? 0) / 1024} KB, received {_peer?.MessagesReceived} / {(_peer?.BytesReceived ?? 0) / 1024} KB";
+			CoopNote(string.Concat(array));
+			if (_runDir != null)
+			{
+				try
+				{
+					File.WriteAllLines(Path.Combine(_runDir, "coop.txt"), _coopLog);
+				}
+				catch
+				{
+				}
+			}
+			if (_peer != null && _peer.Connected && !why.StartsWith("the other player") && !why.StartsWith("resync"))
+			{
+				_peer.Send(MsgType.Bye, delegate(BinaryWriter w)
+				{
+					w.Write(why);
+				});
+			}
+			if (Party && HostMode && !why.StartsWith("resync"))
+			{
+				PartyBroadcast(MsgType.Bye, delegate(BinaryWriter w)
+				{
+					w.Write(why);
+				}, null, welcomedToo: true);
+			}
+			foreach (PartyPeer item in _pp)
+			{
+				item.InGame = false;
+			}
+		}
+		CoopResetForNextGame();
+	}
+
+	public string CoopStatus()
+	{
+		if (Party && HostMode)
+		{
+			return PartyStatus();
+		}
+		if (_peer == null)
+		{
+			return "no network";
+		}
+		string text = ((!_peer.Connected) ? "NOT CONNECTED" : ((_rttMs >= 0.0) ? $"link {_rttMs:0} ms" : "linked"));
+		string text2 = ((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : $"in sync ({CoopCompared} ticks)");
+		string text3 = ((State != SessionState.Running || !Driver.Stalled || Lock == null || !Lock.WaitingForPartner(Lock.NextTick)) ? "" : ((Lock is LockstepN lockstepN) ? (" | waiting for " + string.Join(", ", from p in lockstepN.WaitingFor(lockstepN.NextTick)
+			select "P" + (p + 1))) : " | waiting for the other player"));
+		if (Party)
+		{
+			text = $"{Pings.NameOf(Me)}, {PlayerCount} players | " + text;
+		}
+		string status = Mayors.Status;
+		if (!Party && Lock is Lockstep lockstep && State == SessionState.Running)
+		{
+			text += string.Format(" | input delay {0:0} ms{1}", (double)lockstep.Delay * 33.333333333333336, (_auto != null) ? " (auto)" : "");
+		}
+		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
+	}
+
+	private void DesyncReset()
+	{
+		_dumpTick = -1L;
+		_desyncTick = -1L;
+		_mySnapD = (_theirSnapD = null);
+		_myDeep = null;
+		_theirDeep = null;
+		_theirDeepTick = (_theirSnapTick = (_myDeepTick = -1L));
+		_reportDone = false;
+	}
+
+	private void DesyncDetected(long tick)
+	{
+		if (!Party && _peer != null)
+		{
+			_desyncTick = tick;
+			long val = Lock?.NextTick ?? tick;
+			_dumpTick = Math.Max(tick + 45, val);
+			if (_dumpTick != tick + 45)
+			{
+				Log.Warn($"Desync report: tick {tick + 45} has already run here - the field dump is taken at tick {_dumpTick} (the other machine's may be at another tick)");
+			}
+			Checksum.Snapshot snapshot = Checksum.Get(tick);
+			if (snapshot != null)
+			{
+				_mySnapD = Checksum.Serialize(snapshot);
+			}
+			else
+			{
+				Log.Warn($"Desync report: this machine no longer has its snapshot of tick {tick}");
+			}
+			Log.Info($"Desync report: positions of tick {tick} kept; field dump at the end of tick {_dumpTick}");
+			if (IsClient && _mySnapD != null)
+			{
+				SendDump(1, tick, _mySnapD);
+			}
+			TryReport();
+		}
+	}
+
+	private void DesyncAfterTick(long tick)
+	{
+		if (IsClient && Cfg.TestDesync >= 0 && tick == Cfg.TestDesync)
+		{
+			TestNudge(tick);
+		}
+		if (_dumpTick >= 0 && _myDeep == null && tick >= _dumpTick)
+		{
+			Stopwatch stopwatch = Stopwatch.StartNew();
+			Dictionary<ulong, string> dictionary;
+			try
+			{
+				dictionary = StateDump.Take();
+			}
+			catch (Exception e)
+			{
+				Log.Error("Desync report: field dump failed", e);
+				_dumpTick = -1L;
+				return;
+			}
+			_myDeep = dictionary;
+			_myDeepTick = tick;
+			Log.Info($"Desync report: field dump of {dictionary.Count} entities at the end of tick {tick} ({stopwatch.ElapsedMilliseconds} ms)");
+			if (IsClient)
+			{
+				byte[] array = StateDump.Pack(dictionary);
+				SendDump(2, tick, array);
+				Log.Info($"Desync report: sent the field dump to the host ({array.Length / 1024} KB)");
+			}
+			TryReport();
+		}
+	}
+
+	private void TestNudge(long tick)
+	{
+		try
+		{
+			DXEntity dXEntity = (from e in Engine.Entities(DXGame.Current)
+				where e != null && !e.Disposed && !SimContext.IsPrivate(e.ID) && (G.ReadableTypeName(e.GetType()) ?? "").Contains("Zombie")
+				orderby e.ID
+				select e).FirstOrDefault();
+			if (dXEntity == null)
+			{
+				Log.Warn("--test-desync: no zombie to move");
+				return;
+			}
+			using (SimContext.Enter())
+			{
+				dXEntity.Position = new PointF(dXEntity.Position.X + 0.75f, dXEntity.Position.Y);
+			}
+			Log.Info($"--test-desync: moved zombie #{dXEntity.ID:X} after tick {tick} on this machine only");
+		}
+		catch (Exception e2)
+		{
+			Log.Error("--test-desync", e2);
+		}
+	}
+
+	private void SendDump(byte kind, long tick, byte[] bytes)
+	{
+		Peer p = _peer;
+		Task.Run(delegate
+		{
+			try
+			{
+				p?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
+				{
+					w.Write(kind);
+					w.Write(tick);
+					w.Write(bytes.Length);
+					w.Write(bytes);
+				});
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Desync report: sending failed: " + ex.Message);
+			}
+		});
+	}
+
+	private void OnDesyncDump(BinaryReader r)
+	{
+		byte b = r.ReadByte();
+		long num = r.ReadInt64();
+		int num2 = r.ReadInt32();
+		if (num2 < 0 || num2 > 62914560)
+		{
+			return;
+		}
+		byte[] array = r.ReadBytes(num2);
+		if (HostMode)
+		{
+			switch (b)
+			{
+			case 1:
+				_theirSnapD = array;
+				_theirSnapTick = num;
+				break;
+			case 2:
+				_theirDeep = array;
+				_theirDeepTick = num;
+				break;
+			}
+			Log.Info(string.Format("Desync report: the other player's {0} of tick {1} arrived ({2} KB)", (b == 1) ? "positions" : "field dump", num, num2 / 1024));
+			TryReport();
+		}
+	}
+
+	private bool DesyncReportPending(double resyncAt)
+	{
+		if (HostMode && !Party && _desyncTick >= 0 && !_reportDone)
+		{
+			return Now < resyncAt + 8000.0;
+		}
+		return false;
+	}
+
+	private void TryReport()
+	{
+		if (!HostMode || _reportDone || _desyncTick < 0 || _myDeep == null || _theirDeep == null || (_theirSnapD == null && _mySnapD != null && Now < _resyncAt))
+		{
+			return;
+		}
+		_reportDone = true;
+		try
+		{
+			WriteReport();
+		}
+		catch (Exception e)
+		{
+			Log.Error("Desync report failed", e);
+		}
+	}
+
+	private void WriteReport()
+	{
+		StringBuilder stringBuilder = new StringBuilder();
+		stringBuilder.AppendLine(string.Format("TABMP {0} desync report ({1} build), {2:yyyy-MM-dd HH:mm:ss}", "0.11.1", ModInfo.Build.Name, DateTime.Now));
+		stringBuilder.AppendLine($"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' the other player.");
+		stringBuilder.AppendLine();
+		stringBuilder.AppendLine($"== Entity positions at tick {_desyncTick} (what the checksum saw first)");
+		if (_mySnapD != null && _theirSnapD != null && _theirSnapTick == _desyncTick)
+		{
+			WriteTypes();
+			Dictionary<int, string> types = ((_runDir != null) ? RunFiles.ReadTypes(_runDir) : new Dictionary<int, string>());
+			stringBuilder.Append(RunFiles.DiffSnaps(RunFiles.ParseSnap(_mySnapD), RunFiles.ParseSnap(_theirSnapD), types, "host", "client", 60, Checksum.GlobalNames));
+		}
+		else
+		{
+			stringBuilder.AppendLine((_mySnapD == null) ? "(the host no longer had its snapshot of that tick)" : "(the other player's snapshot didn't arrive)");
+		}
+		stringBuilder.AppendLine();
+		stringBuilder.AppendLine($"== Fields at the end of tick {_myDeepTick}" + ((_theirDeepTick != _myDeepTick) ? $" (host) / {_theirDeepTick} (client) - NOT THE SAME TICK, expect extra differences" : ""));
+		Dictionary<ulong, string> theirs = StateDump.Unpack(_theirDeep);
+		string value = StateDump.Diff(_myDeep, theirs, 40);
+		stringBuilder.Append(value);
+		string text = $"desync-report-{_desyncTick}.txt";
+		if (_runDir != null)
+		{
+			File.WriteAllText(Path.Combine(_runDir, text), stringBuilder.ToString());
+		}
+		string[] source = stringBuilder.ToString().Split('\n');
+		Log.Info("Desync report (" + text + "):\n" + string.Join("\n", source.Take(80)));
+		CoopNote("desync report written: " + text + " (" + source.FirstOrDefault((string l) => l.StartsWith("Deep state diff"))?.Trim() + ")");
+	}
+
+	private static Type T(string n)
+	{
+		return G.T(n);
+	}
+
+	private static object Prop(object o, string name)
+	{
+		return o?.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(o);
+	}
+
+	private static void SetProp(object o, string name, object v)
+	{
+		o.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).SetValue(o, v);
+	}
+
+	private static IDictionary Themes()
+	{
+		return G.M("ZX.GameSystems.ZXMapTheme::smethod_2").Invoke(null, null) as IDictionary;
+	}
+
+	private static string ThemeName(int type)
+	{
+		try
+		{
+			foreach (DictionaryEntry item in Themes())
+			{
+				if (Convert.ToInt32(item.Key) == type)
+				{
+					return (Prop(item.Value, "Name") as string) ?? item.Key.ToString();
+				}
+			}
+		}
+		catch
+		{
+		}
+		return "map " + type;
+	}
+
+	private void HostSetupPump()
+	{
+		if (MenuShown && !_infoWritten && !InLevel())
+		{
+			_infoWritten = true;
+			try
+			{
+				List<(int, string, bool, int, string)> list = new List<(int, string, bool, int, string)>();
+				bool flag = default(bool);
+				foreach (DictionaryEntry item3 in Themes())
+				{
+					int item = Convert.ToInt32(item3.Key);
+					string item2 = (Prop(item3.Value, "Name") as string) ?? item3.Key.ToString();
+					object obj = Prop(item3.Value, "Locked");
+					int num;
+					if (obj is bool)
+					{
+						flag = (bool)obj;
+						num = 1;
+					}
+					else
+					{
+						num = 0;
+					}
+					list.Add((item, item2, (byte)((uint)num & (flag ? 1u : 0u)) != 0, Convert.ToInt32(Prop(item3.Value, "Order") ?? ((object)0)), (Prop(item3.Value, "Description") as string) ?? ""));
+				}
+				GameInfo.Write(Cfg.ModDir, SaveDir(), list);
+				Log.Info(string.Format("Game info for the launcher: save folder {0}, {1} map themes ({2})", SaveDir(), list.Count, string.Join(", ", list.Select(((int, string, bool, int, string) t) => t.Item2 + (t.Item3 ? " (locked)" : "")))));
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Writing the game info for the launcher failed: " + (ex.InnerException ?? ex).Message);
+			}
+		}
+		if (_autoDone || Cfg.Mode != Mode.Host || string.IsNullOrEmpty(Cfg.HostGame) || State != 0)
+		{
+			return;
+		}
+		if (!MenuShown || InLevel())
+		{
+			_autoSettle = 0;
+			return;
+		}
+		if (_changingScene == null)
+		{
+			_changingScene = G.F("Class39::bool_7");
+		}
+		if ((bool)_changingScene.GetValue(DXGame.Current))
+		{
+			_autoSettle = 0;
+		}
+		else if (++_autoSettle >= 60)
+		{
+			_autoDone = true;
+			if (Cfg.HostGame == "load")
+			{
+				HostLoadSave();
+			}
+			else if (Cfg.HostGame == "new")
+			{
+				HostNewSurvival();
+			}
+		}
+	}
+
+	private void HostLoadSave()
+	{
+		string hostSave = Cfg.HostSave;
+		Log.Info("Game setup: loading the save " + hostSave);
+		ShowNotice("CO-OP HOST - loading " + hostSave + "...", 8000);
+		try
+		{
+			G.M("Class39::method_30").Invoke(DXGame.Current, new object[1] { hostSave });
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Game setup: loading the save failed", ex.InnerException ?? ex);
+			ShowNotice("Loading " + hostSave + " failed - start or load a game by hand", 15000);
+		}
+	}
+
+	private void HostNewSurvival()
+	{
+		try
+		{
+			int durIdx = SeedBook.DurationIndex(Cfg.NewDuration);
+			int popIdx = SeedBook.PopulationIndex(Cfg.NewPopulation);
+			Type enumType = T("ZX.ZXMapThemeType");
+			IDictionary dictionary = Themes();
+			object theme = null;
+			foreach (DictionaryEntry item in dictionary)
+			{
+				if (Convert.ToInt32(item.Key) == Cfg.NewTheme)
+				{
+					theme = item.Value;
+				}
+			}
+			if (theme == null)
+			{
+				Log.Warn($"Game setup: map theme {Cfg.NewTheme} isn't in this game");
+				ShowNotice("CO-OP HOST - that map isn't available: start a game by hand", 15000);
+				return;
+			}
+			object obj = Prop(theme, "Locked");
+			bool flag = default(bool);
+			int num;
+			if (obj is bool)
+			{
+				flag = (bool)obj;
+				num = 1;
+			}
+			else
+			{
+				num = 0;
+			}
+			if (((uint)num & (flag ? 1u : 0u)) != 0)
+			{
+				Log.Warn("Game setup: map theme " + Prop(theme, "Name")?.ToString() + " is locked for this account");
+				ShowNotice(string.Format("CO-OP HOST - the map \"{0}\" is still locked on this account: start a game by hand", Prop(theme, "Name")), 15000);
+				return;
+			}
+			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? "TABMP co-op" : Cfg.NewGameName.Trim());
+			int result;
+			int? fixedSeed = (int.TryParse(Cfg.NewSeed, out result) ? new int?(result) : null);
+			DXGame game = DXGame.Current;
+			Type gsType = T("ZX.ZXGameState");
+			Type lsType = T("ZX.ZXLevelState");
+			T("ZX.ZXGameAccount");
+			Type type = T("ZX.GameSystems.ZXRandomLevelParams");
+			object account = G.M("ZX.ZXGameAccount::smethod_0").Invoke(null, null);
+			object p = Prop(account, "LastRandomLevelParams") ?? Activator.CreateInstance(type, nonPublic: true);
+			SetProp(p, "ThemeType", Enum.ToObject(enumType, Cfg.NewTheme));
+			SetProp(p, "FactorGameDuration", SeedBook.Durations[durIdx]);
+			SetProp(p, "FactorZombiePopulation", SeedBook.Populations[popIdx]);
+			MethodInfo methodInfo = G.M("Class39::method_33");
+			Type type2 = T("Class54");
+			MethodInfo dxLoad = typeof(DXSystem).GetMethods(BindingFlags.Static | BindingFlags.Public).First((MethodInfo m) => m.Name == "Load" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1).MakeGenericMethod(type2);
+			PropertyInfo sysProp = T("Class39").GetProperty("CurrentGameSystem", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			int usedSeed = 0;
+			Action action = delegate
+			{
+				object obj2 = Activator.CreateInstance(gsType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[1] { name }, null);
+				G.M("ZX.ZXGameState::smethod_1").Invoke(null, new object[1] { obj2 });
+				SetProp(obj2, "GameMode", Enum.Parse(T("ZX.ZXGameModeType"), "Survival"));
+				SetProp(obj2, "SurvivalModeParams", p);
+				object obj3 = Activator.CreateInstance(lsType, nonPublic: true);
+				G.M("ZX.ZXLevelState::smethod_1").Invoke(null, new object[1] { obj3 });
+				G.M("ZX.ZXLevelState::vmethod_1").Invoke(obj3, null);
+				sysProp.SetValue(game, dxLoad.Invoke(null, new object[1] { false }));
+				usedSeed = fixedSeed ?? DXRandom.Global.NextSignedInt();
+				SetProp(p, "Seed", usedSeed);
+				SetProp(p, "Name", name);
+				SetProp(p, "NCells", 256);
+				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
+				SetProp(account, "LastRandomLevelParams", p);
+				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
+				object obj4 = G.M("Class44::smethod_1", "ZX.GameSystems.ZXRandomLevelParams").Invoke(null, new object[1] { p });
+				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { obj4 });
+				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)"));
+			};
+			Action action2 = delegate
+			{
+				G.M("Class54::vmethod_0").Invoke(sysProp.GetValue(game), null);
+			};
+			Log.Info("Game setup: starting a new survival game from the launcher's settings");
+			ShowNotice(string.Format("CO-OP HOST - creating the map: {0}, {1}, {2}", Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx]), 10000);
+			methodInfo.Invoke(game, new object[5] { 20, action, action2, null, true });
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Game setup: starting the new game failed", ex.InnerException ?? ex);
+			ShowNotice("CO-OP HOST - starting the game from the launcher failed: start a game by hand", 15000);
+		}
+	}
+
+	private static SeedEntry CurrentMap()
+	{
+		try
+		{
+			object obj = G.M("ZX.ZXGameState::smethod_0").Invoke(null, null);
+			if (obj == null || Prop(obj, "GameMode")?.ToString() != "Survival")
+			{
+				return null;
+			}
+			object obj2 = Prop(obj, "SurvivalModeParams");
+			if (obj2 == null)
+			{
+				return null;
+			}
+			int num = Convert.ToInt32(Prop(obj2, "ThemeType"));
+			return new SeedEntry
+			{
+				When = DateTime.Now,
+				Seed = Convert.ToInt32(Prop(obj2, "Seed")),
+				Theme = num,
+				ThemeName = ThemeName(num),
+				Duration = Convert.ToSingle(Prop(obj2, "FactorGameDuration")),
+				Population = Convert.ToSingle(Prop(obj2, "FactorZombiePopulation")),
+				GameName = ((Prop(obj, "Name") as string) ?? "")
+			};
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Reading the map of this game failed: " + (ex.InnerException ?? ex).Message);
+			return null;
+		}
+	}
+
+	private SeedEntry LobbyMap()
+	{
+		if (!InLevel())
+		{
+			return null;
+		}
+		if (Now - _lobbyMapAt > 5000.0)
+		{
+			_lobbyMapAt = Now;
+			_lobbyMap = CurrentMap();
+		}
+		return _lobbyMap;
+	}
+
+	private void RecordSeed()
+	{
+		SeedEntry seedEntry = CurrentMap();
+		if (seedEntry == null)
+		{
+			Log.Info("Map list: this game isn't a survival map (not added)");
+			return;
+		}
+		SeedBook.Add(Cfg.ModDir, seedEntry);
+		Log.Info($"Map list: {seedEntry.ThemeName}, {SeedBook.DurationText(seedEntry.Duration)}, {SeedBook.PopulationText(seedEntry.Population)}, seed {seedEntry.Seed} (\"{seedEntry.GameName}\") added");
+	}
+
+	public string PlayerNameOf(int slot)
+	{
+		if (slot != Me)
+		{
+			if (!_names.TryGetValue(slot, out var value))
+			{
+				return null;
+			}
+			return value;
+		}
+		return MyName;
+	}
+
+	private string StatusText()
+	{
+		if (_gameMd5 == null)
+		{
+			_gameMd5 = "";
+			ThreadPool.QueueUserWorkItem(delegate
+			{
+				try
+				{
+					string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TheyAreBillions.exe");
+					using MD5 mD = MD5.Create();
+					using FileStream inputStream = File.OpenRead(path);
+					_gameMd5 = string.Concat(from b in mD.ComputeHash(inputStream)
+						select b.ToString("x2"));
+				}
+				catch
+				{
+					_gameMd5 = "?";
+				}
+			});
+		}
+		string text = ((State == SessionState.Running) ? "in game" : ((_coopWait > 0) ? "starting a game" : (InLevel() ? "in a level" : "in the menu")));
+		StringBuilder sb = new StringBuilder();
+		L("TABMP-STATUS 1");
+		L("version=0.11.1");
+		L("proto=" + 10);
+		L("game=" + _gameMd5);
+		L("mode=" + (Party ? Cfg.Players.ToString() : "2"));
+		L("state=" + text);
+		if (Secure.PasswordSet)
+		{
+			L("password=1");
+		}
+		SeedEntry seedEntry = LobbyMap();
+		if (seedEntry != null)
+		{
+			L($"map={seedEntry.ThemeName}|{SeedBook.DurationText(seedEntry.Duration)}|{SeedBook.PopulationText(seedEntry.Population)}|{seedEntry.Seed}|{seedEntry.GameName}");
+		}
+		L("player=0|" + MyName + "|0.11.1|host");
+		if (Party)
+		{
+			foreach (PartyPeer item in from p in _pp
+				where p.Welcomed && p.P.Connected
+				orderby p.Slot
+				select p)
+			{
+				L(string.Format("player={0}|{1}|{2}|{3}", item.Slot, item.Name, item.Version, item.InGame ? "in game" : "connected"));
+			}
+		}
+		else if (_peer != null && _peer.Connected && _helloDone)
+		{
+			L("player=1|" + (PlayerNameOf(1) ?? "?") + "|" + _peerVersion + "|" + ((State == SessionState.Running) ? "in game" : "connected"));
+		}
+		return sb.ToString();
+		void L(string line)
+		{
+			sb.Append(line).Append('\n');
+		}
+	}
+
+	private void PartyInit()
+	{
+		if (Cfg.InputDelay < 3)
+		{
+			Cfg.InputDelay = 3;
+		}
+		try
+		{
+			_pl = PeerListener.Start(Cfg.Port);
+			Status = $"Co-op host for {Cfg.Players} players on port {Cfg.Port}: start a new game (or load one) - the others join it";
+			Log.Info("Co-op HOST (party, " + Cfg.Players + " players): " + Status);
+		}
+		catch (Exception ex)
+		{
+			Status = "Co-op: network start failed: " + ex.Message;
+			Log.Error("Co-op network start failed", ex);
+		}
+	}
+
+	private void PartySendTo(PartyPeer pp, MsgType t, Action<BinaryWriter> w)
+	{
+		if (pp.P.Connected)
+		{
+			pp.P.Send(t, w);
+		}
+	}
+
+	private void PartyBroadcast(MsgType t, Action<BinaryWriter> w, PartyPeer skip = null, bool welcomedToo = false)
+	{
+		byte[] payload;
+		using (MemoryStream memoryStream = new MemoryStream())
+		{
+			using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
+			w(binaryWriter);
+			binaryWriter.Flush();
+			payload = memoryStream.ToArray();
+		}
+		foreach (PartyPeer item in _pp)
+		{
+			if (item != skip && item.P.Connected && (item.InGame || (welcomedToo && item.Welcomed)))
+			{
+				item.P.Send(t, payload);
+			}
+		}
+	}
+
+	private void PartyPump()
+	{
+		if (_pl == null)
+		{
+			return;
+		}
+		Peer result;
+		while (_pl.Accepted.TryDequeue(out result))
+		{
+			_pp.Add(new PartyPeer
+			{
+				P = result
+			});
+			Log.Info("Co-op: connection from " + result.Remote);
+		}
+		foreach (PartyPeer item in _pp.ToList())
+		{
+			MsgType type;
+			byte[] data;
+			while (item.P.TryReceive(out type, out data))
+			{
+				try
+				{
+					PartyHandle(item, type, new BinaryReader(new MemoryStream(data)));
+				}
+				catch (Exception e)
+				{
+					Log.Error($"Co-op message {type} from {item.Label} failed", e);
+				}
+			}
+			if (item.P.Lost || (!item.P.Connected && item.Welcomed))
+			{
+				item.P.Lost = false;
+				PartyLost(item, "the connection was lost" + ((item.P.Error != null) ? (" (" + item.P.Error + ")") : ""));
+			}
+		}
+		if (_resyncAt > 0.0 && Now >= _resyncAt)
+		{
+			_resyncAt = 0.0;
+			HostResync($"the states differed from tick {CoopFirstDesync}");
+		}
+		bool flag = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey);
+		if (State == SessionState.Running && !EndGame.Active)
+		{
+			bool flag2 = flag && Replay.IsRealKeyDown(DXKeys.R);
+			if (flag2 && !_resyncKey)
+			{
+				HostResync("requested (Ctrl+Shift+R)");
+			}
+			_resyncKey = flag2;
+		}
+		bool flag3 = flag && Replay.IsRealKeyDown(DXKeys.Enter);
+		bool flag4 = flag3 && !_startKey;
+		_startKey = flag3;
+		if (_coopWait > 0 && !InLevel())
+		{
+			if (++_coopOutFrames > 60)
+			{
+				PartyBroadcast(MsgType.Bye, delegate(BinaryWriter w)
+				{
+					w.Write("the host left the level");
+				}, null, welcomedToo: true);
+				CoopAbort("left the level before the game started");
+			}
+		}
+		else
+		{
+			_coopOutFrames = 0;
+		}
+		if (_coopWait > 0 && DXGame.Current != null && !DXGame.Current.Paused && InLevel())
+		{
+			SetLocalPaused(paused: true);
+		}
+		List<PartyPeer> list = _pp.Where((PartyPeer p) => p.Welcomed && p.P.Connected).ToList();
+		if (_coopWait == 1)
+		{
+			int num = Cfg.Players - 1;
+			if (list.Count > 0 && (list.Count >= num || _startIsResync || flag4))
+			{
+				_coopWait = 2;
+				foreach (PartyPeer item2 in list)
+				{
+					PartySendStartState(item2);
+				}
+				Status = "Waiting for the players to load the game...";
+			}
+			else
+			{
+				string text = $"Waiting for players: {list.Count} of {num} connected (port {Cfg.Port})" + ((list.Count > 0) ? " - Ctrl+Shift+Enter starts with those connected" : "");
+				if (text != Status)
+				{
+					Status = text;
+					ShowNotice("CO-OP HOST - " + text, 8000);
+				}
+			}
+		}
+		else if (_coopWait == 2)
+		{
+			foreach (PartyPeer item3 in list.Where((PartyPeer p) => !p.Sent))
+			{
+				PartySendStartState(item3);
+			}
+			List<PartyPeer> list2 = _pp.Where((PartyPeer p) => p.Sent && p.P.Connected).ToList();
+			if (list2.Count == 0)
+			{
+				_coopWait = 1;
+				Status = "Every player left - waiting for players";
+			}
+			else if (list2.All((PartyPeer p) => p.Loaded))
+			{
+				PartyBegin(list2);
+			}
+		}
+		if (State != SessionState.Running)
+		{
+			return;
+		}
+		foreach (PartyPeer item4 in InGame)
+		{
+			if (Now - item4.LastPing > 2000.0)
+			{
+				item4.LastPing = Now;
+				PartySendTo(item4, MsgType.Ping, delegate(BinaryWriter w)
+				{
+					w.Write(Now);
+				});
+			}
+		}
+		if (Driver.Stalled)
+		{
+			_coopStalls++;
+		}
+		Mayors.Frame();
+	}
+
+	private void PartyHandle(PartyPeer pp, MsgType type, BinaryReader r)
+	{
+		switch (type)
+		{
+		case MsgType.Hello:
+		{
+			int num2 = r.ReadInt32();
+			string text = Secure.Str(r);
+			string text2 = Secure.Str(r);
+			string text3 = Secure.Str(r);
+			pp.Version = text;
+			pp.Name = PlayerName(text3);
+			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != "0.11.1") ? ("TABMP " + text + " (host 0.11.1)") : ((text2 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text2 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			int slot = -1;
+			if (reason == null)
+			{
+				int s;
+				for (s = 1; s < 8; s++)
+				{
+					if (!_pp.Any((PartyPeer o) => o != pp && o.Slot == s && o.P.Connected))
+					{
+						slot = s;
+						break;
+					}
+				}
+				if (slot < 0)
+				{
+					reason = "the game is full (8 players)";
+				}
+			}
+			PartySendTo(pp, MsgType.Welcome, delegate(BinaryWriter w)
+			{
+				w.Write(reason == null);
+				w.Write(reason ?? "");
+				w.Write(MyName);
+				w.Write(Math.Max(slot, 1));
+				w.Write(value: true);
+			});
+			if (reason != null)
+			{
+				ShowNotice("CO-OP: " + text3 + " can't join: " + reason, 20000);
+				Log.Warn("Co-op: refused " + text3 + ": " + reason);
+				break;
+			}
+			pp.Slot = slot;
+			pp.Welcomed = true;
+			_names[slot] = PlayerName(text3);
+			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
+			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);
+			if (State == SessionState.Running && InLevel() && !EndGame.Active)
+			{
+				HostResync(pp.Label + " joined");
+			}
+			break;
+		}
+		case MsgType.Loaded:
+			pp.Loaded = true;
+			Log.Info("Co-op: " + pp.Label + " has loaded the start state");
+			break;
+		case MsgType.InputN:
+		{
+			r.ReadByte();
+			long tick = r.ReadInt64();
+			List<NetCommand> cmds = NetCommand.ReadList(r);
+			if (pp.InGame)
+			{
+				(Lock as LockstepN)?.ReceiveFrom(pp.Slot, tick, cmds);
+				int slot2 = pp.Slot;
+				PartyBroadcast(MsgType.InputN, delegate(BinaryWriter w)
+				{
+					w.Write((byte)slot2);
+					w.Write(tick);
+					NetCommand.WriteList(w, cmds);
+				}, pp);
+			}
+			break;
+		}
+		case MsgType.PauseState:
+		{
+			bool paused = r.ReadBoolean();
+			if (!EndGame.Active)
+			{
+				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
+				{
+					w.Write(paused);
+				}, pp);
+				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != paused)
+				{
+					SetLocalPaused(paused);
+					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000);
+				}
+			}
+			break;
+		}
+		case MsgType.Checksum:
+		{
+			long num = r.ReadInt64();
+			ulong value = r.ReadUInt64();
+			pp.Hashes[num] = value;
+			PartyCompare(pp, num);
+			break;
+		}
+		case MsgType.Ping:
+		{
+			double t = r.ReadDouble();
+			PartySendTo(pp, MsgType.Pong, delegate(BinaryWriter w)
+			{
+				w.Write(t);
+			});
+			break;
+		}
+		case MsgType.Pong:
+			pp.Rtt = Now - r.ReadDouble();
+			break;
+		case MsgType.Bye:
+			PartyLost(pp, "left (" + Secure.Str(r) + ")");
+			break;
+		case MsgType.Resync:
+			HostResync("requested by " + pp.Label);
+			break;
+		case MsgType.Ghost:
+		{
+			Ghosts.Read(r, out var _, out var gOn, out var gType, out var gArea, out var gValid, out var gB0, out var gB1);
+			int gs = pp.Slot;
+			if (State == SessionState.Running)
+			{
+				Ghosts.OnMessage(gs, gOn, gType, gArea, gValid, gB0, gB1);
+			}
+			PartyBroadcast(MsgType.Ghost, delegate(BinaryWriter w)
+			{
+				Ghosts.Write(w, gs, gOn, gType, gArea, gValid, gB0, gB1);
+			}, pp);
+			break;
+		}
+		case MsgType.MapPing:
+		{
+			r.ReadByte();
+			float x = r.ReadSingle();
+			float y = r.ReadSingle();
+			if (!float.IsNaN(x) && !float.IsNaN(y) && !float.IsInfinity(x) && !float.IsInfinity(y) && !(Math.Abs(x) > 1000000f) && !(Math.Abs(y) > 1000000f))
+			{
+				int slot4 = pp.Slot;
+				if (State == SessionState.Running)
+				{
+					Pings.Show(slot4, new PointF(x, y), own: false);
+				}
+				PartyBroadcast(MsgType.MapPing, delegate(BinaryWriter w)
+				{
+					w.Write((byte)slot4);
+					w.Write(x);
+					w.Write(y);
+				}, pp);
+			}
+			break;
+		}
+		case MsgType.MayorVote:
+		{
+			int round = r.ReadInt32();
+			r.ReadByte();
+			string id = Secure.Str(r);
+			string name = Secure.Str(r);
+			int slot3 = pp.Slot;
+			Mayors.OnRemoteVote(round, slot3, id, name);
+			PartyBroadcast(MsgType.MayorVote, delegate(BinaryWriter w)
+			{
+				w.Write(round);
+				w.Write((byte)slot3);
+				w.Write(id);
+				w.Write(name);
+			}, pp);
+			break;
+		}
+		case MsgType.Chat:
+			ShowNotice(pp.Label + ": " + Secure.Str(r));
+			break;
+		}
+	}
+
+	private void PartyLost(PartyPeer pp, string why)
+	{
+		if (!_pp.Remove(pp))
+		{
+			return;
+		}
+		try
+		{
+			pp.P.Dispose();
+		}
+		catch
+		{
+		}
+		if (!pp.Welcomed)
+		{
+			return;
+		}
+		Log.Info("Co-op: " + pp.Label + " " + why);
+		if (pp.InGame && State == SessionState.Running && Lock is LockstepN lockstepN)
+		{
+			long t = lockstepN.Committed(pp.Slot);
+			lockstepN.Drop(pp.Slot, t);
+			int slot = pp.Slot;
+			PartyBroadcast(MsgType.Drop, delegate(BinaryWriter w)
+			{
+				w.Write((byte)slot);
+				w.Write(t);
+			});
+			CoopNote($"{pp.Label} {why}: dropped after tick {t}; {lockstepN.Players.Length} players continue");
+			ShowNotice("CO-OP: " + pp.Label + " " + why + " - the game continues without them (they can rejoin)", 15000);
+		}
+		else
+		{
+			ShowNotice("CO-OP: " + pp.Label + " " + why, 8000);
+		}
+	}
+
+	private void PartySendStartState(PartyPeer pp)
+	{
+		pp.Sent = true;
+		pp.Loaded = false;
+		pp.InGame = false;
+		bool flag = pp.Early != null && pp.Early == pp.P;
+		pp.Early = null;
+		string[] obj = ((!flag) ? new string[5] { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" } : new string[3] { "header.txt", "start.bin", "grid.bin" });
+		if (flag)
+		{
+			PartySendTo(pp, MsgType.SyncRest, delegate
+			{
+			});
+		}
+		else
+		{
+			PartySendTo(pp, MsgType.SyncStart, delegate(BinaryWriter w)
+			{
+				w.Write(Path.GetFileName(_runDir));
+				w.Write(_startIsResync);
+				w.Write(value: false);
+			});
+		}
+		long num = 0L;
+		string[] array = obj;
+		foreach (string f in array)
+		{
+			string path = Path.Combine(_runDir, f);
+			if (!File.Exists(path))
+			{
+				Log.Warn("Co-op: start state file missing: " + f);
+				continue;
+			}
+			byte[] bytes = File.ReadAllBytes(path);
+			num += bytes.Length;
+			PartySendTo(pp, MsgType.File, delegate(BinaryWriter w)
+			{
+				w.Write(f);
+				w.Write(bytes.Length);
+				w.Write(bytes);
+			});
+		}
+		pp.P.Send(MsgType.SyncEnd, (byte[])null);
+		Log.Info(string.Format("Co-op: {0} sent to {1} ({2} KB)", flag ? "the rest of the start state" : "start state", pp.Label, num / 1024));
+	}
+
+	private void PartyBegin(List<PartyPeer> players)
+	{
+		_coopWait = 0;
+		_roster = (from x in new int[1].Concat(players.Select((PartyPeer p) => p.Slot))
+			orderby x
+			select x).ToArray();
+		foreach (PartyPeer item in _pp)
+		{
+			item.InGame = players.Contains(item);
+			item.Sent = false;
+			item.Hashes.Clear();
+			item.Compared = 0L;
+			item.FirstDesync = -1L;
+		}
+		Log.Info("Co-op: all players have loaded the start state; beginning with " + string.Join(", ", _roster.Select(Pings.NameOf)));
+		BeginLockstep(_cSeed, _cNextId, _cDelay, paused: true, replay: false);
+		int[] roster = _roster;
+		PartyBroadcast(MsgType.Roster, delegate(BinaryWriter w)
+		{
+			w.Write(roster.Length);
+			int[] array = roster;
+			foreach (int num in array)
+			{
+				w.Write(num);
+				w.Write(PlayerNameOf(num) ?? "");
+			}
+		});
+		PartyBroadcast(MsgType.Begin, delegate(BinaryWriter w)
+		{
+			w.Write(_cSeed);
+			w.Write(_cNextId);
+			w.Write(_cDelay);
+		});
+		Status = "";
+		ShowNotice($"CO-OP HOST - {roster.Length} players are in. Press Space to unpause and play (anyone can pause).", 15000);
+	}
+
+	private void PartyCompare(PartyPeer pp, long tick)
+	{
+		if (!_myHashes.TryGetValue(tick, out var value) || !pp.Hashes.TryGetValue(tick, out var value2))
+		{
+			return;
+		}
+		pp.Compared++;
+		CoopCompared = Math.Max(CoopCompared, pp.Compared);
+		if (tick % 300 == 0L)
+		{
+			foreach (long item in pp.Hashes.Keys.Where((long k) => k < tick - 600).ToList())
+			{
+				pp.Hashes.Remove(item);
+			}
+		}
+		if (value == value2 || pp.FirstDesync >= 0)
+		{
+			return;
+		}
+		pp.FirstDesync = tick;
+		if (CoopFirstDesync < 0)
+		{
+			CoopFirstDesync = tick;
+		}
+		string text = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
+		CoopNote(text);
+		Log.Warn("Co-op: " + text);
+		if (Cfg.AutoResync)
+		{
+			if (_resyncAt <= 0.0)
+			{
+				_resyncAt = Now + 3000.0;
+			}
+			ShowNotice("CO-OP " + text + " - resyncing in 3 s", 10000);
+		}
+		else
+		{
+			ShowNotice("CO-OP " + text + ". Ctrl+Shift+R resyncs", 30000);
+		}
+	}
+
+	private string PartyStatus()
+	{
+		List<string> list = new List<string>();
+		foreach (PartyPeer item in from p in _pp
+			where p.Welcomed && p.P.Connected
+			orderby p.Slot
+			select p)
+		{
+			list.Add(string.Format("P{0} {1}{2}", item.Slot + 1, (item.Rtt >= 0.0) ? (item.Rtt.ToString("0") + " ms") : (item.InGame ? "in" : "connected"), (item.FirstDesync >= 0) ? " DESYNC" : ""));
+		}
+		string text = ((list.Count == 0) ? "no players connected" : string.Join(", ", list));
+		string text2 = ((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : $"in sync ({CoopCompared} ticks)");
+		string text3 = "";
+		if (State == SessionState.Running && Driver.Stalled && Lock is LockstepN lockstepN)
+		{
+			int[] array = lockstepN.WaitingFor(lockstepN.NextTick);
+			if (array.Length != 0)
+			{
+				text3 = " | waiting for " + string.Join(", ", array.Select((int p) => "P" + (p + 1)));
+			}
+		}
+		string status = Mayors.Status;
+		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
+	}
+
+	public string PlayerListText()
+	{
+		if (!Coop)
+		{
+			return "";
+		}
+		int[] array = ((Lock is LockstepN lockstepN) ? lockstepN.Players.ToArray() : (Party ? _roster : new int[2] { 0, 1 }));
+		StringBuilder stringBuilder = new StringBuilder();
+		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
+		if (State == SessionState.Running && Lock != null)
+		{
+			stringBuilder.Append("  ·  tick ").Append(Lock.NextTick);
+		}
+		stringBuilder.Append('\n');
+		foreach (int item in array.OrderBy((int x) => x))
+		{
+			stringBuilder.Append('\n').Append(Pings.NameOf(item));
+			List<string> list = new List<string>();
+			if (item == 0)
+			{
+				list.Add("host");
+			}
+			if (item == Me)
+			{
+				list.Add("you");
+			}
+			else
+			{
+				list.Add(Link(item));
+			}
+			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
+		}
+		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : ((State == SessionState.Running) ? $"in sync ({CoopCompared} ticks checked)" : "not started yet"));
+		return stringBuilder.ToString();
+	}
+
+	private string Link(int slot)
+	{
+		if (HostMode && Party)
+		{
+			PartyPeer partyPeer = _pp.FirstOrDefault((PartyPeer p) => p.Slot == slot && p.Welcomed);
+			if (partyPeer == null || !partyPeer.P.Connected)
+			{
+				return "NOT CONNECTED";
+			}
+			return ((partyPeer.Rtt >= 0.0) ? $"{partyPeer.Rtt:0} ms" : "connected") + ((partyPeer.FirstDesync >= 0) ? ", DESYNC" : "");
+		}
+		if (HostMode || slot == 0)
+		{
+			if (_peer != null && _peer.Connected)
+			{
+				if (!(_rttMs >= 0.0))
+				{
+					return "connected";
+				}
+				return $"{_rttMs:0} ms";
+			}
+			return "NOT CONNECTED";
+		}
+		return "via the host";
+	}
+
+	public Session(Config cfg)
+	{
+		Cfg = cfg;
+		if (cfg.MultiCore && (cfg.Mode == Mode.Host || cfg.Mode == Mode.Record) && string.IsNullOrEmpty(cfg.UpdateOrder))
+		{
+			cfg.UpdateOrder = "tiles";
+		}
+		_orderExplicit = cfg.UpdateOrder ?? "";
+		_tileCellsExplicit = cfg.TileCells;
+		_tileColoursExplicit = cfg.TileColours;
+		SimContext.SetRole(Replaying || IsClient);
+		Instance = this;
+		if (Coop)
+		{
+			CoopInit();
+		}
+		else if (Replaying)
+		{
+			_recDir = ResolveRecording(cfg.Recording);
+			Status = ((_recDir == null) ? ("Recording not found: " + cfg.Recording) : "Replay: waiting for the main menu");
+			Log.Info("Replay of " + (_recDir ?? ("(missing) " + cfg.Recording)));
+		}
+		else
+		{
+			Status = "Recording: start a new game or load a save";
+		}
+	}
+
+	private string RunsDir()
+	{
+		return Path.Combine(Cfg.ModDir, "runs");
+	}
+
+	private string ResolveRecording(string r)
+	{
+		if (string.IsNullOrEmpty(r) || r == "latest")
+		{
+			DirectoryInfo directoryInfo = new DirectoryInfo(RunsDir());
+			if (!directoryInfo.Exists)
+			{
+				return null;
+			}
+			return (from x in directoryInfo.GetDirectories("rec-*")
+				where File.Exists(Path.Combine(x.FullName, "hashes.bin"))
+				orderby x.Name descending
+				select x).FirstOrDefault()?.FullName;
+		}
+		string[] array = new string[3]
+		{
+			r,
+			Path.Combine(RunsDir(), r),
+			Path.Combine(Cfg.ModDir, r)
+		};
+		foreach (string text in array)
+		{
+			if (Directory.Exists(text) && File.Exists(Path.Combine(text, "header.txt")))
+			{
+				return Path.GetFullPath(text);
+			}
+		}
+		return null;
+	}
+
+	public void ShowNotice(string text, int ms = 6000)
+	{
+		Notice = text;
+		NoticeUntil = DateTime.UtcNow.AddMilliseconds(ms);
+		Log.Info("NOTICE: " + text);
+	}
+
+	public void Pump()
+	{
+		Diag.Heartbeat();
+		RenderHealthy();
+		if (Coop)
+		{
+			CoopPump();
+		}
+		PumpPendingLoad();
+		LoadWatchdog();
+		HostSetupPump();
+		if (_levelShownPending)
+		{
+			CheckLevelReady();
+		}
+		if (Replaying && State == SessionState.Idle && !_replayLoadStarted && MenuShown && _recDir != null)
+		{
+			StartReplayLoad();
+		}
+		if (Recording && !string.IsNullOrEmpty(Cfg.Continue) && State == SessionState.Idle && !_replayLoadStarted && MenuShown)
+		{
+			StartContinueLoad();
+		}
+		if (State != SessionState.Running)
+		{
+			return;
+		}
+		if (!InLevel())
+		{
+			End("left the level");
+			return;
+		}
+		EndGame.Frame();
+		Pings.Frame();
+		OrderMarkers.Frame();
+		if (Coop && !Replaying)
+		{
+			Ghosts.Frame(this);
+		}
+		if (Replaying)
+		{
+			if (DXGame.Current.Paused)
+			{
+				SetLocalPaused(paused: false);
+			}
+			if (Cfg.CameraJitter > 0.0 && Now >= _nextCamera)
+			{
+				_nextCamera = Now + Cfg.CameraJitter * 1000.0;
+				MoveCamera();
+			}
+			long num = Math.Min(_lastTick, _stopAt);
+			if (Driver.DeferredRanFor > num)
+			{
+				FinishReplay((_stopAt < _lastTick) ? "stopped 2 snapshots after the divergence" : "end of the recording");
+			}
+		}
+	}
+
+	public void LateUpdate()
+	{
+	}
+
+	private static bool InLevel()
+	{
+		if (Hud.LevelState() != null)
+		{
+			return DXScene.Current?.RootObject is DXIsometricGridObject;
+		}
+		return false;
+	}
+
+	public void OnLevelShown()
+	{
+		if (State == SessionState.Running)
+		{
+			End("another level was shown");
+		}
+		_loadRequestedAt = -1.0;
+		SaveFilter.Enforce = false;
+		_levelShownPending = true;
+		_framesSinceShown = 0;
+		_stableFrames = 0;
+		_lastEntityCount = -1;
+		Log.Info("Level shown (expecting our load: " + _expectingLoad + ")");
+	}
+
+	private void CheckLevelReady()
+	{
+		_framesSinceShown++;
+		if (_changingScene == null)
+		{
+			_changingScene = G.F("Class39::bool_7");
+		}
+		bool flag = (bool)_changingScene.GetValue(DXGame.Current);
+		int count = Engine.Entities(DXGame.Current).Count;
+		bool flag2 = !_expectingLoad && IntroRunning() && _framesSinceShown < 1200;
+		if (flag || !LevelSetupDone || flag2 || count == 0 || count != _lastEntityCount)
+		{
+			_stableFrames = 0;
+			_lastEntityCount = count;
+		}
+		else
+		{
+			_stableFrames++;
+		}
+		if (_framesSinceShown % 600 == 0)
+		{
+			Log.Info($"Waiting for level to settle: changingScene={flag} setupDone={LevelSetupDone} intro={flag2} entities={count}");
+		}
+		if (_stableFrames >= 15)
+		{
+			_levelShownPending = false;
+			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities");
+			OnLevelReady();
+		}
+	}
+
+	private static bool IntroRunning()
+	{
+		try
+		{
+			object obj = Hud.Current();
+			if (obj == null)
+			{
+				return false;
+			}
+			if (_introFlag == null)
+			{
+				_introFlag = G.F("Class54::bool_8");
+			}
+			return (bool)_introFlag.GetValue(obj) || !DXGame.Current.InputEnabled;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static void EnsureInputEnabled(string where)
+	{
+		DXGame current = DXGame.Current;
+		if (current != null && !current.InputEnabled)
+		{
+			Log.Info("Re-enabling game input (" + where + ")");
+			current.InputEnabled = true;
+		}
+	}
+
+	private static void ResetWaitCursor()
+	{
+		try
+		{
+			FieldInfo fieldInfo = G.F("Class39::int_4");
+			if ((int)fieldInfo.GetValue(DXGame.Current) > 0)
+			{
+				fieldInfo.SetValue(DXGame.Current, 1);
+				G.M("Class39::method_35").Invoke(DXGame.Current, null);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("ResetWaitCursor: " + ex.Message);
+		}
+	}
+
+	private void OnLevelReady()
+	{
+		if (_expectingLoad)
+		{
+			_expectingLoad = false;
+			SimContext.DeterministicLoad = false;
+			SimContext.MarkLoadReady();
+			ResetWaitCursor();
+			EnsureInputEnabled("harness load");
+			_loadIds = SimContext.LoadIdsAllocated;
+			SetLocalPaused(paused: true);
+			Checksum.Snapshot snapshot = Checksum.Take(-1L);
+			_loadHash = snapshot.Hash;
+			(_census, _censusText) = StateDump.Census();
+			Log.Info($"Harness save loaded: hash {_loadHash:X16}, {snapshot.Count} game entities, {_loadIds} ids allocated while loading");
+			Log.Info($"Census {_census:X16}: {_censusText}");
+			if (!Recording && _preloadsLeft > 0)
+			{
+				_preloadsLeft--;
+				Log.Info($"Preload: leaving this level and loading the start state again ({_preloadsLeft} more after this)");
+				State = SessionState.Loading;
+				LoadHarnessSave();
+			}
+			else if (Recording)
+			{
+				BeginRecording();
+			}
+			else
+			{
+				BeginReplay();
+			}
+		}
+		else if (Recording && State != SessionState.Saving && State != SessionState.Loading)
+		{
+			StartRecordingSave();
+		}
+	}
+
+	public static string SaveDir()
+	{
+		return (string)G.M("Class39::smethod_13").Invoke(null, null);
+	}
+
+	private void StartRecordingSave()
+	{
+		if (!InLevel())
+		{
+			return;
+		}
+		State = SessionState.Saving;
+		Lock = null;
+		SimContext.Active = false;
+		Deferred.Clear();
+		Paths.Clear();
+		Checksum.Clear();
+		Mayors.Reset();
+		EndGame.Reset();
+		string text = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+		_runDir = Path.Combine(RunsDir(), "rec-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
+		Directory.CreateDirectory(_runDir);
+		Status = "Recording: saving the start state...";
+		Log.Info("Recording into " + _runDir);
+		try
+		{
+			SetLocalPaused(paused: true);
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			Cheat.Active = Cfg.QuickStart;
+			if (Cfg.QuickStart && !_resync)
+			{
+				Cheat.ApplyAtStart();
+			}
+			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { "TABMP_Rec", null, false, true });
+			string path = SaveDir();
+			File.Copy(Path.Combine(path, "TABMP_Rec.zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);
+			File.Copy(Path.Combine(path, "TABMP_Rec.zxcheck"), Path.Combine(_runDir, "session.zxcheck"), overwrite: true);
+			Log.Info(string.Format("Start save: {0} KB", new FileInfo(Path.Combine(_runDir, "session.zxsav")).Length / 1024));
+			_earlyPeer = null;
+			foreach (PartyPeer item in _pp)
+			{
+				item.Early = null;
+			}
+			if (Coop && HostMode && !Cfg.TwoProcess)
+			{
+				CoopSendEarly();
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Saving the start state failed", ex.InnerException ?? ex);
+			Status = "Recording failed: couldn't save the game (" + (ex.InnerException ?? ex).Message + ")";
+			ShowNotice(Status, 15000);
+			State = SessionState.Idle;
+			return;
+		}
+		if (Cfg.TwoProcess)
+		{
+			RestartToContinue();
+			return;
+		}
+		State = SessionState.Loading;
+		Status = "Recording: reloading the start state...";
+		LoadHarnessSave();
+	}
+
+	private void RestartToContinue()
+	{
+		Config cfg = Cfg;
+		List<string> list = new List<string>
+		{
+			"--auto",
+			"--engine",
+			cfg.Engine,
+			"--continue",
+			"\"" + _runDir + "\"",
+			"--instance",
+			"live"
+		};
+		if (cfg.QuickStart)
+		{
+			list.Add("--quick-start");
+		}
+		if (cfg.MultiCore)
+		{
+			list.Add("--multicore");
+		}
+		if (cfg.Parallel > 0)
+		{
+			list.Add("--threads");
+			list.Add(cfg.Parallel.ToString(CultureInfo.InvariantCulture));
+		}
+		if (!string.IsNullOrEmpty(cfg.Window))
+		{
+			list.Add("--window");
+			list.Add(cfg.Window);
+		}
+		if (cfg.Monitor > 0)
+		{
+			list.Add("--monitor");
+			list.Add(cfg.Monitor.ToString(CultureInfo.InvariantCulture));
+		}
+		if (cfg.HarmonyEngine)
+		{
+			list.Add("--harmony-engine");
+		}
+		if (!cfg.SerializeTicks)
+		{
+			list.Add("--overlap");
+		}
+		if (cfg.ClearPoolsForced)
+		{
+			list.Add(cfg.ClearPools ? "--clear-pools" : "--keep-pools");
+		}
+		if (cfg.FieldsActive)
+		{
+			list.Add("--fields-active");
+		}
+		else if (cfg.FieldsPlayer)
+		{
+			list.Add("--fields-player");
+		}
+		else if (cfg.Fields)
+		{
+			list.Add("--fields");
+		}
+		else if (cfg.Verbose)
+		{
+			list.Add("--verbose");
+		}
+		if (cfg.FieldsEvery > 1)
+		{
+			list.Add("--fields-every");
+			list.Add(cfg.FieldsEvery.ToString(CultureInfo.InvariantCulture));
+		}
+		if (cfg.DetailFrom >= 0 || cfg.DetailTo >= 0)
+		{
+			list.Add("--detail-window");
+			list.Add(cfg.DetailFrom.ToString(CultureInfo.InvariantCulture));
+			list.Add(cfg.DetailTo.ToString(CultureInfo.InvariantCulture));
+		}
+		if (cfg.InputDelay != 2)
+		{
+			list.Add("--delay");
+			list.Add(cfg.InputDelay.ToString(CultureInfo.InvariantCulture));
+		}
+		if (cfg.AutoDelay)
+		{
+			list.Add("--auto-delay");
+		}
+		string text = Path.Combine(cfg.ModDir, "They Are Billions Multiplayer.exe");
+		string text2 = string.Join(" ", list);
+		Log.Info("Start state saved; continuing the recording in a new game process: \"" + text + "\" " + text2);
+		ShowNotice("Start state saved - the game restarts and loads it; keep playing there.", 10000);
+		try
+		{
+			Process.Start(new ProcessStartInfo(text, text2)
+			{
+				UseShellExecute = false,
+				WorkingDirectory = cfg.ModDir
+			});
+		}
+		catch (Exception e)
+		{
+			Log.Error("Starting the new game process failed - reloading here instead", e);
+			State = SessionState.Loading;
+			LoadHarnessSave();
+			return;
+		}
+		Diag.Shutdown("recording continues in a new process");
+		Environment.Exit(0);
+	}
+
+	private void StartContinueLoad()
+	{
+		_replayLoadStarted = true;
+		try
+		{
+			_runDir = Cfg.Continue;
+			Cheat.Active = Cfg.QuickStart;
+			string path = SaveDir();
+			File.Copy(Path.Combine(_runDir, "session.zxsav"), Path.Combine(path, "TABMP_Rec.zxsav"), overwrite: true);
+			File.Copy(Path.Combine(_runDir, "session.zxcheck"), Path.Combine(path, "TABMP_Rec.zxcheck"), overwrite: true);
+			Log.Info("Recording continues in this process: loading the start state of " + _runDir);
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Continuing the recording failed", ex);
+			Status = "Recording failed: " + ex.Message;
+			ShowNotice(Status, 15000);
+			return;
+		}
+		State = SessionState.Loading;
+		Status = "Recording: loading the start state...";
+		QueueMenuLoad();
+	}
+
+	private void BeginRecording()
+	{
+		if (Cheat.Active && !_resync)
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			Cheat.ApplyAtStart();
+		}
+		_startIsResync = _resync;
+		_resync = false;
+		ulong seed = (ulong)(DateTime.UtcNow.Ticks * 6364136223846793005L + 1442695040888963407L);
+		long nextId = Math.Max(SimContext.NextId, SimContext.NextIdAfter(Engine.Entities(DXGame.Current)));
+		int delay = Math.Max(1, Cfg.InputDelay);
+		int num = 0;
+		int num2 = 0;
+		try
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			PhysicsRebuild.RunQueue("recording start");
+			List<PhysicsRebuild.StaticRect> list = PhysicsRebuild.StaticWalls();
+			byte[] array = StateSync.Capture();
+			using (BinaryWriter binaryWriter = new BinaryWriter(File.Create(Path.Combine(_runDir, "start.bin"))))
+			{
+				binaryWriter.Write(list.Count);
+				foreach (PhysicsRebuild.StaticRect item in list)
+				{
+					binaryWriter.Write(item.X);
+					binaryWriter.Write(item.Y);
+					binaryWriter.Write(item.W);
+					binaryWriter.Write(item.H);
+					binaryWriter.Write(item.Mass);
+					binaryWriter.Write(item.Cat);
+					binaryWriter.Write(item.Col);
+				}
+				binaryWriter.Write(array.Length);
+				binaryWriter.Write(array);
+			}
+			num = list.Count;
+			num2 = array.Length / 1024;
+			File.WriteAllBytes(Path.Combine(_runDir, "grid.bin"), GridSync.Capture());
+			GridSync.FreezeResources("captured for the recording");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Capturing the start state failed", e);
+		}
+		string text = GridHash();
+		Log.Info("World grid hash at the start: " + text);
+		WriteHeader(_runDir, seed, nextId, delay, new Dictionary<string, string>
+		{
+			{
+				"walls",
+				num.ToString()
+			},
+			{
+				"startstate_kb",
+				num2.ToString()
+			},
+			{ "gridhash", text },
+			{
+				"resync",
+				_startIsResync ? "1" : "0"
+			},
+			{
+				"quickwave",
+				Cheat.WaveName ?? ""
+			},
+			{
+				"updateorder",
+				Cfg.UpdateOrder ?? ""
+			},
+			{
+				"tilecells",
+				(Cfg.UpdateOrder == "tiles") ? ((Cfg.TileCells > 0) ? Cfg.TileCells : 16).ToString() : ""
+			},
+			{
+				"tilecolours",
+				(Cfg.UpdateOrder == "tiles") ? ((Cfg.TileColours > 1) ? Cfg.TileColours : 3).ToString() : ""
+			}
+		});
+		_w = new RunWriter(_runDir, commands: true);
+		TraceDump.Fields = Cfg.Fields;
+		if (Cfg.Verbose)
+		{
+			TraceDump.Open(_runDir);
+		}
+		if (Cfg.DrawTrace)
+		{
+			DrawTrace.Open(_runDir);
+		}
+		Profiler.Reset();
+		Profiler.On = Cfg.Profile;
+		Engine.Fast = Cfg.FastPaths;
+		SimContext.FastReseed = Cfg.FastPaths;
+		if (HostMode)
+		{
+			CoopHostReady(seed, nextId, delay);
+			return;
+		}
+		BeginLockstep(seed, nextId, delay, paused: true, replay: false);
+		Status = "";
+		ShowNotice("TABMP RECORDING - press Space to unpause and play. Quit to the menu or exit the game to finish.", 15000);
+	}
+
+	private void WriteHeader(string dir, ulong seed, long nextId, int delay, Dictionary<string, string> extra)
+	{
+		List<KeyValuePair<string, string>> list = new List<KeyValuePair<string, string>>
+		{
+			new KeyValuePair<string, string>("version", "0.11.1"),
+			new KeyValuePair<string, string>("mode", Cfg.Describe()),
+			new KeyValuePair<string, string>("created", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
+			new KeyValuePair<string, string>("engine", Embedded.DXVisionSource + " " + Embedded.DXVisionMd5),
+			new KeyValuePair<string, string>("cores", Environment.ProcessorCount.ToString()),
+			new KeyValuePair<string, string>("seed", seed.ToString("X16")),
+			new KeyValuePair<string, string>("nextid", nextId.ToString(CultureInfo.InvariantCulture)),
+			new KeyValuePair<string, string>("delay", delay.ToString()),
+			new KeyValuePair<string, string>("autodelay", Cfg.AutoDelay ? "1" : "0"),
+			new KeyValuePair<string, string>("loadhash", _loadHash.ToString("X16")),
+			new KeyValuePair<string, string>("loadids", _loadIds.ToString()),
+			new KeyValuePair<string, string>("census", _census.ToString("X16")),
+			new KeyValuePair<string, string>("censustext", _censusText),
+			new KeyValuePair<string, string>("verbose", Cfg.Verbose ? "1" : "0"),
+			new KeyValuePair<string, string>("tickstats", Cfg.TickStats ? "1" : "0"),
+			new KeyValuePair<string, string>("quickstart", Cheat.Active ? "1" : "0"),
+			new KeyValuePair<string, string>("enginefixes", EngineHooks.Active ? "hooks" : "harmony"),
+			new KeyValuePair<string, string>("pools", Cfg.ClearPools ? "cleared" : "kept"),
+			new KeyValuePair<string, string>("lean", Cfg.Lean ? "1" : "0"),
+			new KeyValuePair<string, string>("serializeticks", Cfg.SerializeTicks ? "1" : "0"),
+			new KeyValuePair<string, string>("drawtrace", Cfg.DrawTrace ? "1" : "0"),
+			new KeyValuePair<string, string>("watch", Cfg.Watch ? "1" : "0"),
+			new KeyValuePair<string, string>("betweenflush", Cfg.BetweenFlush ? "1" : "0"),
+			new KeyValuePair<string, string>("reload", (!Recording) ? "" : (_seamless ? "seamless" : "menu"))
+		};
+		if (extra != null)
+		{
+			list.AddRange(extra);
+		}
+		RunFiles.WriteHeader(dir, list);
+	}
+
+	private void StartReplayLoad()
+	{
+		_replayLoadStarted = true;
+		_preloadsLeft = Math.Max(0, Cfg.Preload);
+		try
+		{
+			_ref = RunFiles.ReadHeader(_recDir);
+			if (!Cfg.TickStatsForced)
+			{
+				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
+			}
+			Cheat.Active = _ref.TryGetValue("quickstart", out var value2) && value2 == "1";
+			if (Cheat.Active)
+			{
+				Log.Info("Quick-start recording: storage held at " + 999 + " as in the recording");
+			}
+			if (!Cfg.BetweenFlushForced)
+			{
+				Cfg.BetweenFlush = !_ref.TryGetValue("betweenflush", out var value3) || value3 != "0";
+			}
+			if (!Cfg.ClearPoolsForced)
+			{
+				Cfg.ClearPools = _ref.TryGetValue("pools", out var value4) && value4 == "cleared";
+			}
+			Cfg.Lean = (_ref.TryGetValue("lean", out var value5) ? (value5 == "1") : (_ref.TryGetValue("mode", out var value6) && value6.Contains("every=")));
+			Log.Info("Colony stats: " + (Cfg.TickStats ? "recomputed once per tick (driver)" : "recomputed every frame (HUD, original)"));
+			_refHashes = RunFiles.ReadHashes(_recDir);
+			_refTraces = RunFiles.ReadTraces(_recDir);
+			_refSnaps = RunFiles.ReadSnaps(_recDir);
+			_refCmds = RunWriter.ReadCommands(_recDir);
+			_refCamera = RunWriter.ReadCamera(_recDir);
+			_refGlobals = RunWriter.ReadGlobals(_recDir);
+			if (!string.IsNullOrEmpty(Cfg.Reference) && !Directory.Exists(Cfg.Reference))
+			{
+				string text = Directory.GetDirectories(_recDir, "replay-*-" + Cfg.Reference).OrderBy((string x) => x, StringComparer.Ordinal).LastOrDefault();
+				if (text != null)
+				{
+					Cfg.Reference = text;
+				}
+				else
+				{
+					Log.Warn("Reference run not found: " + Cfg.Reference + " - comparing against the recording");
+				}
+			}
+			if (!string.IsNullOrEmpty(Cfg.Reference) && Directory.Exists(Cfg.Reference))
+			{
+				_refHashes = RunFiles.ReadHashes(Cfg.Reference);
+				_refTraces = RunFiles.ReadTraces(Cfg.Reference);
+				_refSnaps = RunFiles.ReadSnaps(Cfg.Reference);
+				_refGlobals = RunWriter.ReadGlobals(Cfg.Reference);
+				Log.Info($"Comparing against the reference run {Path.GetFileName(Cfg.Reference)} ({_refHashes.Count} ticks), not the recording");
+			}
+			_lastTick = ((_refHashes.Count == 0) ? (-1) : _refHashes.Keys.Max());
+			if (Cfg.MaxTicks > 0 && _lastTick > Cfg.MaxTicks - 1)
+			{
+				_lastTick = Cfg.MaxTicks - 1;
+				Log.Info($"Replay limited to ticks 0..{_lastTick} (--max-ticks)");
+			}
+			int num = _refCmds.Values.Sum((List<NetCommand>[] a) => a.Sum((List<NetCommand> l) => l.Count));
+			Log.Info($"Recording {Path.GetFileName(_recDir)}: {_refHashes.Count} ticks (last {_lastTick}), {num} commands, {_refSnaps.Count} snapshots, {_refTraces.Count} trace hashes; " + "recorded with " + (_ref.TryGetValue("engine", out var value7) ? value7 : "?") + ", " + (_ref.TryGetValue("mode", out var value8) ? value8 : "?"));
+			if (IsClient)
+			{
+				_lastTick = long.MaxValue;
+			}
+			if (_lastTick < 0)
+			{
+				Status = "The recording has no ticks";
+				ShowNotice(Status, 15000);
+				return;
+			}
+			if (!_ref.ContainsKey("globals"))
+			{
+				Log.Warn("The recording was made before TABMP 0.2.11 (smaller checksum): every tick will differ. Make a new recording.");
+			}
+			string value9;
+			bool flag = _ref.TryGetValue("verbose", out value9) && value9 == "1";
+			string value10;
+			string text2 = (_ref.TryGetValue("mode", out value10) ? value10 : "");
+			bool flag2 = text2.Contains("playerfields") || text2.Contains("activefields");
+			bool flag3 = text2.Contains("activefields");
+			_traceCmp = Cfg.Verbose && flag && flag2 == Cfg.FieldsPlayer && flag3 == Cfg.FieldsActive;
+			if (Cfg.Verbose && !_traceCmp)
+			{
+				Log.Warn("Verbose detail differs from the recording's: trace hashes can't be compared (checksums still are)");
+			}
+			string path = SaveDir();
+			File.Copy(Path.Combine(_recDir, "session.zxsav"), Path.Combine(path, "TABMP_Rec.zxsav"), overwrite: true);
+			File.Copy(Path.Combine(_recDir, "session.zxcheck"), Path.Combine(path, "TABMP_Rec.zxcheck"), overwrite: true);
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Reading the recording failed", ex);
+			Status = "Replay failed: " + ex.Message;
+			ShowNotice(Status, 15000);
+			return;
+		}
+		State = SessionState.Loading;
+		Status = "Replay: loading the recording's start state...";
+		if (IsClient && InLevel())
+		{
+			Status = "Co-op: loading the host's game...";
+			LeaveLevelThenLoad("TABMP_Rec");
+		}
+		else
+		{
+			QueueMenuLoad();
+		}
+	}
+
+	private void QueueMenuLoad()
+	{
+		_expectingLoad = true;
+		_levelShownPending = false;
+		_pendingLoad = "TABMP_Rec";
+		_menuFrames = 0;
+		_pendingSince = -1.0;
+		_gpuWaitSince = -1.0;
+		Log.Info("Waiting for the main menu to settle before loading");
+	}
+
+	private void LoadWatchdog()
+	{
+		if (State != SessionState.Loading || _loadRequestedAt < 0.0 || _levelShownPending || _pendingLoad != null || Now - _loadRequestedAt < 45000.0)
+		{
+			return;
+		}
+		_loadRequestedAt = -1.0;
+		if (_loadRetries++ >= 2)
+		{
+			Status = "Loading the start state failed (the game ignored the load 3 times)";
+			ShowNotice(Status, 30000);
+			Log.Error(Status);
+			return;
+		}
+		Log.Warn($"No level 45 s after the load request - retrying (attempt {_loadRetries + 1})");
+		if (InLevel())
+		{
+			LeaveLevelThenLoad("TABMP_Rec");
+		}
+		else
+		{
+			QueueMenuLoad();
+		}
+	}
+
+	private void BeginReplay()
+	{
+		if (IsClient && !_coopRestReady)
+		{
+			_beginPending = true;
+			Status = "Loaded - waiting for the host to finish loading...";
+			Log.Info("Co-op: loaded the host's save before the rest of its start state - waiting for it");
+			return;
+		}
+		if (IsClient && _coopEarly)
+		{
+			_ref = RunFiles.ReadHeader(_recDir);
+		}
+		if (Cfg.Affinity != 0L)
+		{
+			Boot.ApplyAffinity(Cfg.Affinity);
+		}
+		Cheat.WaveName = Get("quickwave");
+		AdoptSimulationMode();
+		if (Cheat.Active && Get("resync") != "1")
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			Cheat.ApplyAtStart();
+		}
+		string text = (IsClient ? "coop-client" : Cfg.Describe().Replace("replay ", "").Replace(' ', '_')
+			.Replace("=", "")
+			.Replace("0x", ""));
+		char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
+		foreach (char oldChar in invalidFileNameChars)
+		{
+			text = text.Replace(oldChar, '-');
+		}
+		_runDir = Path.Combine(_recDir, "replay-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
+		Directory.CreateDirectory(_runDir);
+		_report.Clear();
+		_report.AppendLine("TABMP 0.11.1 replay of " + Path.GetFileName(_recDir));
+		_report.AppendLine($"  this run:  {Cfg.Describe()}, engine {Embedded.DXVisionSource} {Embedded.DXVisionMd5}, {Environment.ProcessorCount} cores");
+		_report.AppendLine("  recording: " + Get("mode") + ", engine " + Get("engine") + ", " + Get("created"));
+		string text2 = ((Get("loadhash") == _loadHash.ToString("X16")) ? "the same" : string.Format("DIFFERENT (recording {0}, here {1:X16})", Get("loadhash"), _loadHash));
+		_report.AppendLine(string.Format("  state after loading: {0}; census {1}; ids allocated while loading {2} (recording {3})", text2, (Get("census") == _census.ToString("X16")) ? "the same" : "DIFFERENT", _loadIds, Get("loadids")));
+		if (Get("census") != _census.ToString("X16"))
+		{
+			_report.AppendLine("    census here:      " + _censusText + "\n    census recording: " + Get("censustext"));
+		}
+		try
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			PhysicsRebuild.RunQueue("replay start");
+			using (BinaryReader binaryReader = new BinaryReader(File.OpenRead(Path.Combine(_recDir, "start.bin"))))
+			{
+				int num = binaryReader.ReadInt32();
+				List<PhysicsRebuild.StaticRect> list = new List<PhysicsRebuild.StaticRect>();
+				for (int j = 0; j < num; j++)
+				{
+					list.Add(new PhysicsRebuild.StaticRect
+					{
+						X = binaryReader.ReadSingle(),
+						Y = binaryReader.ReadSingle(),
+						W = binaryReader.ReadSingle(),
+						H = binaryReader.ReadSingle(),
+						Mass = binaryReader.ReadSingle(),
+						Cat = binaryReader.ReadUInt32(),
+						Col = binaryReader.ReadUInt32()
+					});
+				}
+				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
+				PhysicsRebuild.ReconcileWalls(list);
+				string text3 = StateSync.Apply(data);
+				Log.Info("Recorded start state applied: " + text3);
+				_report.AppendLine("  recorded start state applied: " + text3);
+			}
+			_gridLoaded = GridHash();
+			string path = Path.Combine(_recDir, "grid.bin");
+			string text4 = (File.Exists(path) ? GridSync.CompareAndApply(File.ReadAllBytes(path), Cfg.GridFix) : "the recording has no grid.bin (recorded by TABMP before 0.2.5) - not compared");
+			Log.Info("World grid vs the recording: " + text4);
+			_report.AppendLine("  world grid (hash after loading " + _gridLoaded + ", recording " + Get("gridhash") + "): " + text4);
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Applying the recorded start state failed", ex);
+			_report.AppendLine("  applying the recorded start state FAILED: " + ex.Message);
+		}
+		ulong seed = ulong.Parse(Get("seed"), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+		long nextId = long.Parse(Get("nextid"), CultureInfo.InvariantCulture);
+		int delay = int.Parse(Get("delay"), CultureInfo.InvariantCulture);
+		WriteHeader(_runDir, seed, nextId, delay, new Dictionary<string, string>
+		{
+			{ "recording", _recDir },
+			{ "gridhash_loaded", _gridLoaded },
+			{
+				"gridhash",
+				GridHash()
+			},
+			{
+				"gridfix",
+				Cfg.GridFix ? "1" : "0"
+			}
+		});
+		_w = new RunWriter(_runDir, commands: false);
+		TraceDump.Fields = Cfg.Fields;
+		if (Cfg.Verbose)
+		{
+			TraceDump.Open(_runDir);
+		}
+		if (Cfg.DrawTrace)
+		{
+			DrawTrace.Open(_runDir);
+		}
+		Profiler.Reset();
+		Profiler.On = Cfg.Profile;
+		Engine.Fast = Cfg.FastPaths;
+		SimContext.FastReseed = Cfg.FastPaths;
+		if (IsClient)
+		{
+			CoopClientReady(seed, nextId, delay);
+			return;
+		}
+		BeginLockstep(seed, nextId, delay, paused: false, replay: true);
+		Lock.Preload(_refCmds.Where((KeyValuePair<long, List<NetCommand>[]> kv) => kv.Value[0].Count > 0).ToDictionary((KeyValuePair<long, List<NetCommand>[]> kv) => kv.Key, (KeyValuePair<long, List<NetCommand>[]> kv) => kv.Value[0]), _lastTick);
+		_ticksAtStart = 0L;
+		_startedAt = Now;
+		_camTickDone = -1L;
+		_camFollowed = (_camOverridden = 0);
+		string text5 = ((_refCamera == null || _refCamera.Count == 0) ? "not recorded (recording made before TABMP 0.2.8)" : (CameraFollow ? $"following the recorded camera ({_refCamera.Count} ticks)" : ((Cfg.CameraJitter > 0.0) ? $"camera jitter every {Cfg.CameraJitter:0.#} s (recorded camera ignored)" : "camera left where the load put it (--camera-base)")));
+		Log.Info("Camera: " + text5);
+		_report.AppendLine("  camera: " + text5);
+		if (_refCamera != null && _refCamera.TryGetValue(0L, out var value) && CameraFollow)
+		{
+			DXScene.Current.CameraArea = new RectangleF(value[0], value[1], value[2], value[3]);
+		}
+		_nextCamera = Now + Math.Max(1.0, Cfg.CameraJitter) * 1000.0;
+		Status = "";
+		ShowNotice($"TABMP REPLAY of {Path.GetFileName(_recDir)} ({_lastTick + 1} ticks). Don't click in this window - input is ignored.", 10000);
+	}
+
+	private static string GridHash()
+	{
+		try
+		{
+			return GridSync.Hash().ToString("X16");
+		}
+		catch (Exception ex)
+		{
+			return "? " + ex.Message;
+		}
+	}
+
+	private string Get(string k)
+	{
+		if (_ref == null || !_ref.TryGetValue(k, out var value))
+		{
+			return "";
+		}
+		return value;
+	}
+
+	private static Form MainForm()
+	{
+		try
+		{
+			IDXRenderer iDXRenderer = DXPlatform.Current?.GetRenderer();
+			if (iDXRenderer?.GetType().GetField("_MainWin", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(iDXRenderer) is Control control)
+			{
+				return control.FindForm() ?? (control as Form);
+			}
+		}
+		catch
+		{
+		}
+		IEnumerator enumerator = Application.OpenForms.GetEnumerator();
+		try
+		{
+			if (enumerator.MoveNext())
+			{
+				return (Form)enumerator.Current;
+			}
+		}
+		finally
+		{
+			IDisposable disposable = enumerator as IDisposable;
+			if (disposable != null)
+			{
+				disposable.Dispose();
+			}
+		}
+		return null;
+	}
+
+	public static string GpuState()
+	{
+		try
+		{
+			IDXRenderer iDXRenderer = DXPlatform.Current?.GetRenderer();
+			object obj = iDXRenderer?.GetType().GetField("_D3DDevice")?.GetValue(iDXRenderer);
+			if (obj == null)
+			{
+				return "no device";
+			}
+			object obj2 = obj.GetType().GetMethod("TestCooperativeLevel")?.Invoke(obj, null);
+			return (obj2?.GetType().GetProperty("Name")?.GetValue(obj2) as string) ?? obj2?.ToString() ?? "?";
+		}
+		catch (Exception ex)
+		{
+			return "? " + (ex.InnerException ?? ex).Message;
+		}
+	}
+
+	private bool RenderHealthy()
+	{
+		if (Now - _renderErrAt >= 1000.0)
+		{
+			long num = Interlocked.Read(ref Diag.RenderErrors);
+			bool flag = Now - _renderErrAt < 2500.0;
+			_renderOk = !flag || num - _renderErrPrev < 20;
+			_renderErrPrev = num;
+			_renderErrAt = Now;
+		}
+		return _renderOk;
+	}
+
+	private void LoadHarnessSave()
+	{
+		Lock = null;
+		SimContext.Active = false;
+		Deferred.Clear();
+		Paths.Clear();
+		Mayors.Reset();
+		EndGame.Reset();
+		if (InLevel() && IntroRunning())
+		{
+			Log.Info("Waiting for the level intro to finish before loading");
+			_waitIntroFor = "TABMP_Rec";
+			_waitIntroFrames = 0;
+		}
+		else
+		{
+			LeaveLevelThenLoad("TABMP_Rec");
+		}
+	}
+
+	private void LeaveLevelThenLoad(string name)
+	{
+		_expectingLoad = true;
+		_levelShownPending = false;
+		if (InLevel() && Recording && name == "TABMP_Rec" && Cfg.SeamlessReload && SeamlessReload.Available && RenderHealthy())
+		{
+			Log.Info("Reloading the start state from the level (seamless: no main menu)");
+			_seamless = true;
+			MenuShown = false;
+			SeamlessReload.Armed = true;
+			ResetWaitCursor();
+			DoLoad(name);
+			if (State == SessionState.Idle)
+			{
+				SeamlessReload.Armed = false;
+			}
+			return;
+		}
+		_seamless = false;
+		if (InLevel())
+		{
+			Log.Info("Returning to the main menu before loading");
+			MenuShown = false;
+			_pendingLoad = name;
+			_menuFrames = 0;
+			_pendingSince = -1.0;
+			_gpuWaitSince = -1.0;
+			try
+			{
+				G.M("Class39::method_41").Invoke(DXGame.Current, new object[2] { null, true });
+				return;
+			}
+			catch (Exception ex)
+			{
+				Log.Error("Return to menu failed", ex.InnerException ?? ex);
+				_pendingLoad = null;
+				DoLoad(name);
+				return;
+			}
+		}
+		DoLoad(name);
+	}
+
+	private void PumpPendingLoad()
+	{
+		if (_waitIntroFor != null)
+		{
+			if (!IntroRunning() || ++_waitIntroFrames >= 1200)
+			{
+				string waitIntroFor = _waitIntroFor;
+				_waitIntroFor = null;
+				LeaveLevelThenLoad(waitIntroFor);
+			}
+		}
+		else
+		{
+			if (_pendingLoad == null)
+			{
+				return;
+			}
+			if (_gpuWaitSince < 0.0)
+			{
+				_gpuWaitSince = Now;
+			}
+			if (!RenderHealthy() && Now - _gpuWaitSince < 60000.0)
+			{
+				if (Now - _gpuLastLog > 5000.0)
+				{
+					_gpuLastLog = Now;
+					Log.Warn($"Load of {_pendingLoad} waits: the graphics device is lost (rendering errors {Diag.RenderErrors}, device {GpuState()}) - waiting for it to be restored");
+					ShowNotice("CO-OP: the game's graphics were reset by Windows - click on this game window to continue loading");
+					try
+					{
+						Form form = MainForm();
+						if (form != null)
+						{
+							if (Now - _gpuWaitSince > 4000.0 && Now - _gpuLastKick > 15000.0)
+							{
+								_gpuLastKick = Now;
+								Log.Info("Graphics device: minimising and restoring the game window to get the device back");
+								form.WindowState = FormWindowState.Minimized;
+								form.WindowState = FormWindowState.Normal;
+							}
+							form.Activate();
+							form.BringToFront();
+						}
+					}
+					catch (Exception ex)
+					{
+						Log.Warn("Graphics device recovery: " + ex.Message);
+					}
+				}
+				_pendingSince = Now;
+				return;
+			}
+			if (!_renderOk)
+			{
+				Log.Warn("Load: the graphics device still reports errors after 60 s - loading anyway");
+			}
+			if (_changingScene == null)
+			{
+				_changingScene = G.F("Class39::bool_7");
+			}
+			bool flag = (bool)_changingScene.GetValue(DXGame.Current);
+			if (_pendingSince < 0.0)
+			{
+				_pendingSince = Now;
+			}
+			if (flag || InLevel() || !MenuShown)
+			{
+				_menuFrames = 0;
+				if (Now - _pendingLastLog > 5000.0)
+				{
+					_pendingLastLog = Now;
+					Log.Info($"Load of {_pendingLoad} waiting for the main menu: changingScene={flag} inLevel={InLevel()} menuShown={MenuShown} ({(Now - _pendingSince) / 1000.0:0} s)");
+				}
+				if (!(Now - _pendingSince > 20000.0) || InLevel())
+				{
+					return;
+				}
+				Log.Warn("Load: the main menu never settled - loading anyway");
+			}
+			else if (++_menuFrames < 45)
+			{
+				return;
+			}
+			_pendingSince = -1.0;
+			_gpuWaitSince = -1.0;
+			ResetWaitCursor();
+			string pendingLoad = _pendingLoad;
+			_pendingLoad = null;
+			DoLoad(pendingLoad);
+		}
+	}
+
+	private void DoLoad(string name)
+	{
+		Log.Info("Loading " + name);
+		SaveFilter.Enforce = IsClient && Cfg.SaveFilter;
+		SimContext.StartLoad();
+		LevelSetupDone = false;
+		_expectingLoad = true;
+		_loadRequestedAt = Now;
+		try
+		{
+			G.M("Class39::method_30").Invoke(DXGame.Current, new object[1] { name });
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Loading failed", ex.InnerException ?? ex);
+			Status = "Loading failed: " + (ex.InnerException ?? ex).Message;
+			ShowNotice(Status, 15000);
+			_expectingLoad = false;
+			SimContext.DeterministicLoad = false;
+			State = SessionState.Idle;
+		}
+	}
+
+	private void AdoptSimulationMode()
+	{
+		if (!string.IsNullOrEmpty(_orderExplicit))
+		{
+			Cfg.UpdateOrder = _orderExplicit;
+			Cfg.TileCells = _tileCellsExplicit;
+			Cfg.TileColours = _tileColoursExplicit;
+			return;
+		}
+		string text = Get("updateorder") ?? "";
+		Cfg.UpdateOrder = (text.StartsWith("tiles") ? "tiles" : "");
+		int.TryParse(Get("tilecells") ?? "", out Cfg.TileCells);
+		int.TryParse(Get("tilecolours") ?? "", out Cfg.TileColours);
+		if (Cfg.UpdateOrder != "")
+		{
+			Log.Info(string.Format("Simulation: multi-core (tiles), as {0} - {1}x{2} tiles", IsClient ? "the host" : "the recording", Cfg.TileCells, Cfg.TileColours));
+		}
+	}
+
+	private void BeginLockstep(ulong seed, long nextId, int delay, bool paused, bool replay)
+	{
+		Driver.ResetOrder();
+		Watch.Reset();
+		SimContext.SessionSeed = seed;
+		long num = SimContext.NextIdAfter(Engine.Entities(DXGame.Current));
+		if (num > nextId)
+		{
+			Log.Warn($"Simulation ids in use up to {num - 1}, above the agreed next id {nextId}");
+		}
+		SimContext.NextId = Math.Max(nextId, num);
+		EnsureInputEnabled("lockstep begin");
+		Deferred.Clear();
+		Paths.Clear();
+		Checksum.Clear();
+		Mayors.Reset();
+		EndGame.Reset();
+		Cheat.ResetSession();
+		if (Cfg.ClearPools)
+		{
+			Pools.Clear();
+		}
+		else
+		{
+			Log.Info("Object pools kept as they are (--keep-pools, or a recording made before TABMP 0.3.7)");
+		}
+		Log.Info($"Before the session: sim path cache resets from outside the simulation {Paths.CacheResetsIgnored}, outside path requests {Paths.OutsideRequests} (counters restart now)");
+		Paths.CacheHits = (Paths.CacheResets = (Paths.CacheResetsIgnored = (Paths.OutsideRequests = 0L)));
+		OutsideTouch.Reset();
+		ILockstep @lock;
+		if (!Coop || !Party)
+		{
+			ILockstep lockstep = new Lockstep(Me, delay, 0L, !Coop, replay);
+			@lock = lockstep;
+		}
+		else
+		{
+			ILockstep lockstep = new LockstepN(Me, delay, 0L, _roster);
+			@lock = lockstep;
+		}
+		Lock = @lock;
+		CoopBegin();
+		if (Coop)
+		{
+			RecordSeed();
+		}
+		Driver.Begin(DXGame.Current);
+		Driver.DeferredRanFor = -1L;
+		State = SessionState.Running;
+		_betweenSeq = 0u;
+		_betweenDone = -1L;
+		_betweenPhaseDone = 0;
+		_firstDiff = (_firstTraceDiff = -1L);
+		_stopAt = long.MaxValue;
+		_compared = 0L;
+		_snapReports = 0;
+		SetLocalPaused(paused);
+		Log.Info(string.Format("Lockstep begin ({0}): seed {1:X} nextId {2} delay {3}", replay ? "replay" : "record", seed, nextId, delay));
+	}
+
+	public void QueueCommand(CmdKind kind, byte[] data)
+	{
+		if (Lock != null && !Replaying)
+		{
+			Lock.Queue((ushort)kind, data, (long)Now);
+		}
+	}
+
+	public void SendCommit(long tick, List<NetCommand> cmds)
+	{
+		if (Coop)
+		{
+			CoopSendInput(tick, cmds);
+		}
+	}
+
+	public void OnTickCommands(long n, List<NetCommand> cmds)
+	{
+		if (Recording)
+		{
+			_w?.Commands(n, 0, cmds);
+		}
+	}
+
+	public void RecordBetweenTicks(CmdKind kind, byte[] data)
+	{
+		if (Lock != null)
+		{
+			long nextTick = Lock.NextTick;
+			byte b = (byte)((Driver.DeferredRanFor != nextTick) ? 1 : 2);
+			NetCommand netCommand = new NetCommand
+			{
+				Player = 0,
+				Kind = (ushort)kind,
+				Data = data,
+				IssueTime = (long)Now,
+				Seq = _betweenSeq++
+			};
+			_w?.Commands(nextTick, b, new List<NetCommand> { netCommand });
+			Log.Info($"Between-ticks event {kind} before tick {nextTick}, phase {b}");
+			if (HostMode)
+			{
+				CoopSendBetween(nextTick, b, netCommand);
+			}
+			ExecuteBetween(netCommand);
+		}
+	}
+
+	private void ExecuteBetween(NetCommand c)
+	{
+		Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+		long num = Lock?.NextTick ?? (SimContext.Tick + 1);
+		SimContext.IdTraceUntil = Math.Max(SimContext.IdTraceUntil, num);
+		Log.Info($"Between-ticks event {(CmdKind)c.Kind}: NextId {SimContext.NextId} before");
+		using (SimContext.Enter())
+		{
+			SimContext.Reseed(199688192uL + (ulong)c.Seq, 0uL);
+			try
+			{
+				Replay.Execute(c, Me);
+			}
+			catch (Exception e)
+			{
+				Log.Error("Between-ticks event failed", e);
+			}
+		}
+		if (Cfg.BetweenFlush)
+		{
+			Deferred.RunDue(num);
+		}
+		Log.Info(string.Format("Between-ticks event {0}: NextId {1} after (deferred {2}, {3} pending)", (CmdKind)c.Kind, SimContext.NextId, Cfg.BetweenFlush ? "run" : "left", Deferred.Count));
+	}
+
+	public void BetweenTicks(long n, int phase)
+	{
+		if (phase == 2)
+		{
+			CameraTick(n);
+		}
+		if (!Replaying || _refCmds == null || (_betweenDone == n && _betweenPhaseDone >= phase))
+		{
+			return;
+		}
+		_betweenDone = n;
+		_betweenPhaseDone = phase;
+		if (!_refCmds.TryGetValue(n, out var value))
+		{
+			return;
+		}
+		foreach (NetCommand item in value[phase])
+		{
+			Log.Info($"Replaying between-ticks event {(CmdKind)item.Kind} before tick {n}, phase {phase}");
+			ExecuteBetween(item);
+		}
+	}
+
+	private void CameraTick(long n)
+	{
+		if (_camTickDone == n)
+		{
+			return;
+		}
+		_camTickDone = n;
+		DXScene current = DXScene.Current;
+		if (current == null)
+		{
+			return;
+		}
+		if (Recording)
+		{
+			RectangleF cameraArea = current.CameraArea;
+			_w?.Camera(n, cameraArea.X, cameraArea.Y, cameraArea.Width, cameraArea.Height);
+		}
+		else
+		{
+			if (!Replaying || !CameraFollow || _refCamera == null)
+			{
+				return;
+			}
+			if (_refCamera.TryGetValue(n, out var value))
+			{
+				RectangleF cameraArea2 = current.CameraArea;
+				if (Math.Abs(cameraArea2.X - value[0]) > 0.01f || Math.Abs(cameraArea2.Y - value[1]) > 0.01f || Math.Abs(cameraArea2.Width - value[2]) > 0.01f)
+				{
+					_camOverridden++;
+				}
+			}
+			if (_refCamera.TryGetValue(n + 1, out var value2))
+			{
+				current.CameraArea = new RectangleF(value2[0], value2[1], value2[2], value2[3]);
+				_camFollowed++;
+			}
+		}
+	}
+
+	private string OnScreenInRecording(float wx, float wy, long tick)
+	{
+		if (_refCamera == null || _refCamera.Count == 0)
+		{
+			return "camera not recorded";
+		}
+		if (!_refCamera.TryGetValue(tick, out var value))
+		{
+			return "no camera for that tick";
+		}
+		float nCellsDiv2F = DXWorldGrid.NCellsDiv2F;
+		float num = (wx - wy) * 0.70710677f + nCellsDiv2F;
+		float num2 = (wx + wy) * 0.5f;
+		float num3 = Math.Max(0f, Math.Max(value[0] - num, num - (value[0] + value[2])));
+		float num4 = Math.Max(0f, Math.Max(value[1] - num2, num2 - (value[1] + value[3])));
+		if (num3 != 0f || num4 != 0f)
+		{
+			return $"off screen in the recording ({Math.Sqrt(num3 * num3 + num4 * num4):0.0} scene units outside)";
+		}
+		return "ON SCREEN in the recording";
+	}
+
+	public bool HasTickState(long tick)
+	{
+		return false;
+	}
+
+	public void OnSyncStateCommand()
+	{
+	}
+
+	public void OnCorrection(byte[] data)
+	{
+	}
+
+	public void OnDebugDump()
+	{
+	}
+
+	private static ulong[] Buckets(Checksum.Snapshot s)
+	{
+		ulong[] array = new ulong[64];
+		for (int i = 0; i < array.Length; i++)
+		{
+			array[i] = 1469598103934665603uL;
+		}
+		Checksum.Row[] buf = s.Buf;
+		for (int j = 0; j < s.Count; j++)
+		{
+			Checksum.Row row = buf[j];
+			int num = (int)(row.Id % 64);
+			ulong num2 = array[num];
+			num2 = (num2 ^ row.Id) * 1099511628211L;
+			num2 = (num2 ^ (uint)row.Type) * 1099511628211L;
+			num2 = (num2 ^ row.X) * 1099511628211L;
+			num2 = (num2 ^ row.Y) * 1099511628211L;
+			array[num] = num2;
+		}
+		return array;
+	}
+
+	public void OnChecksum(long tick, ulong hash)
+	{
+		if (_w == null || State != SessionState.Running)
+		{
+			return;
+		}
+		Checksum.Snapshot snap = Checksum.Get(tick);
+		ulong[] buckets = ((snap != null) ? Buckets(snap) : new ulong[64]);
+		_w.Hash(tick, hash, buckets);
+		if (snap != null)
+		{
+			_w.Globals(tick, snap.Globals);
+		}
+		bool flag = tick % 30 == 0;
+		if (flag && snap != null)
+		{
+			_w.Snap(tick, Checksum.Serialize(snap));
+		}
+		if (tick % 300 == 0L)
+		{
+			WriteTypes();
+		}
+		if (Coop)
+		{
+			CoopChecksum(tick, hash, buckets);
+		}
+		if (Coop)
+		{
+			DesyncAfterTick(tick);
+		}
+		if (!Replaying)
+		{
+			return;
+		}
+		_compared++;
+		if (_firstPrivDiff < 0 && snap != null && _refGlobals != null && _refGlobals.TryGetValue(tick, out var rgp) && rgp.Length == snap.Globals.Length)
+		{
+			string[] names = Checksum.GlobalNames;
+			List<int> list = (from i in Enumerable.Range(Checksum.HashedGlobals, Math.Max(0, rgp.Length - Checksum.HashedGlobals))
+				where rgp[i] != snap.Globals[i]
+				select i).ToList();
+			if (list.Count > 0)
+			{
+				_firstPrivDiff = tick;
+				string text = $"Level-state private fields first differ at tick {tick}: " + string.Join(", ", from i in list.Take(8)
+					select string.Format("{0} recording {1} replay {2}", (names != null && i < names.Length) ? names[i] : ("#" + i), rgp[i], snap.Globals[i]));
+				Log.Warn(text);
+				_report.AppendLine(text);
+			}
+		}
+		if (_refHashes.TryGetValue(tick, out var refRow) && refRow.Hash != hash && _firstDiff < 0)
+		{
+			_firstDiff = tick;
+			List<int> list2 = (from i in Enumerable.Range(0, 64)
+				where refRow.Buckets[i] != buckets[i]
+				select i).ToList();
+			string text2 = string.Format("DIVERGED at tick {0} (agreed on the {1} ticks before it). Differing id buckets: {2}", tick, tick, (list2.Count == 0) ? "none (globals: next id or resources)" : string.Join(",", list2));
+			Log.Warn(text2);
+			_report.AppendLine(text2);
+			if (snap != null)
+			{
+				if (_refGlobals != null && _refGlobals.TryGetValue(tick, out var value))
+				{
+					_report.AppendLine("  at that tick: " + RunWriter.DiffGlobals(value, snap.Globals, Checksum.GlobalNames, "recording", "replay"));
+				}
+				else
+				{
+					_report.AppendLine("  here at that tick: globals " + string.Join(",", snap.Globals));
+				}
+			}
+			if (!Cfg.NoStop)
+			{
+				_stopAt = (tick / 30 + 2) * 30;
+			}
+			ShowNotice($"Replay DIVERGED at tick {tick}", 8000);
+		}
+		if (!(_firstDiff >= 0 && flag) || snap == null || _snapReports >= 2 || !_refSnaps.TryGetValue(tick, out var value2))
+		{
+			return;
+		}
+		_snapReports++;
+		RunFiles.Snap snap2 = RunFiles.ParseSnap(RunFiles.Inflate(value2));
+		RunFiles.Snap snap3 = RunFiles.ParseSnap(Checksum.Serialize(snap));
+		Dictionary<int, string> dictionary = Checksum.TypeNames();
+		foreach (KeyValuePair<int, string> item in RunFiles.ReadTypes(_recDir))
+		{
+			if (!dictionary.ContainsKey(item.Key))
+			{
+				dictionary[item.Key] = item.Value;
+			}
+		}
+		string text3 = RunFiles.DiffSnaps(snap2, snap3, dictionary, "recording", "replay", 40, Checksum.GlobalNames);
+		Log.Warn(text3);
+		_report.Append(text3);
+		if (_snapReports != 1)
+		{
+			return;
+		}
+		Dictionary<ulong, RunFiles.SnapRow> dictionary2 = snap3.Rows.ToDictionary((RunFiles.SnapRow r) => r.Id);
+		int num = 0;
+		RunFiles.SnapRow[] rows = snap2.Rows;
+		for (int j = 0; j < rows.Length; j++)
+		{
+			RunFiles.SnapRow snapRow = rows[j];
+			if (!dictionary2.TryGetValue(snapRow.Id, out var value3) || value3.X != snapRow.X || value3.Y != snapRow.Y)
+			{
+				float num2 = BitConverter.ToSingle(BitConverter.GetBytes(snapRow.X), 0);
+				float num3 = BitConverter.ToSingle(BitConverter.GetBytes(snapRow.Y), 0);
+				string text4 = $"  {snapRow.Id:X16} at ({num2:0.#}, {num3:0.#}) at tick {_firstDiff}: {OnScreenInRecording(num2, num3, _firstDiff)}";
+				Log.Warn(text4);
+				_report.AppendLine(text4);
+				if (++num >= 10)
+				{
+					break;
+				}
+			}
+		}
+	}
+
+	public void OnTraceHash(long tick, ulong hash)
+	{
+		if (_w == null || State != SessionState.Running)
+		{
+			return;
+		}
+		_w.Trace(tick, hash);
+		if (!Replaying || !_traceCmp || _firstTraceDiff >= 0 || !_refTraces.TryGetValue(tick, out var value) || value == hash)
+		{
+			return;
+		}
+		_firstTraceDiff = tick;
+		string text = $"Trace hash (positions, angles, animation, random draws) first differs at tick {tick}";
+		Log.Warn(text);
+		_report.AppendLine(text);
+		TABMP.Sim.Trace.TickTrace t = TABMP.Sim.Trace.Get(tick);
+		if (t != null)
+		{
+			string value2;
+			IEnumerable<string> values = from k in t.DrawCounts.OrderByDescending((KeyValuePair<ulong, int> k) => k.Value).Take(5)
+				select (t.Names.TryGetValue(k.Key, out value2) ? value2 : "ctx") + "#" + k.Key.ToString("X") + "=" + k.Value;
+			_report.AppendLine("  (this run's random draws at that tick, busiest contexts: " + string.Join(", ", values) + ")");
+		}
+	}
+
+	private void WriteTypes()
+	{
+		if (_runDir == null)
+		{
+			return;
+		}
+		try
+		{
+			File.WriteAllLines(Path.Combine(_runDir, "types.txt"), from k in Checksum.TypeNames()
+				select k.Key.ToString("X8") + "\t" + k.Value);
+		}
+		catch
+		{
+		}
+	}
+
+	private void MoveCamera()
+	{
+		try
+		{
+			DXScene current = DXScene.Current;
+			List<DXEntity> list = Engine.Entities(DXGame.Current);
+			if (current == null || list.Count == 0)
+			{
+				return;
+			}
+			List<DXEntity> list2 = new List<DXEntity>();
+			foreach (DXEntity item in list)
+			{
+				if (item != null && !item.Disposed && Hud.ZXEntityType.IsInstanceOfType(item))
+				{
+					list2.Add(item);
+				}
+			}
+			if (list2.Count == 0)
+			{
+				Log.Warn("Camera jitter: no game entities");
+				return;
+			}
+			list2.Sort((DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID));
+			DXEntity dXEntity = list2[_camRng.Next(list2.Count)];
+			RectangleF cameraArea = current.CameraArea;
+			string text = ((!_camSet.HasValue) ? "first move" : ((Math.Abs(cameraArea.X - _camSet.Value.X) < 1f && Math.Abs(cameraArea.Y - _camSet.Value.Y) < 1f) ? "held" : $"MOVED BACK to {cameraArea.Location}"));
+			RectangleF cameraArea2 = new RectangleF(dXEntity.Position.X - cameraArea.Width / 2f, dXEntity.Position.Y - cameraArea.Height / 2f, cameraArea.Width, cameraArea.Height);
+			current.CameraArea = cameraArea2;
+			_camSet = current.CameraArea;
+			if (_camMoves++ < 40)
+			{
+				Log.Info($"Camera jitter: last position {text}; now centred on {dXEntity.GetType().Name} at {dXEntity.Position} (tick {Lock?.NextTick})");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Camera move: " + ex.Message);
+		}
+	}
+
+	private void FinishReplay(string why)
+	{
+		if (State != SessionState.Running)
+		{
+			return;
+		}
+		double num = (Now - _startedAt) / 1000.0;
+		long nextTick = Lock.NextTick;
+		string text = ((_firstDiff < 0) ? ($"MATCH: all {_compared} compared ticks (0..{nextTick - 1}) have the recording's state checksum" + ((_firstTraceDiff >= 0) ? $" (but the trace hash differs from tick {_firstTraceDiff})" : "")) : $"DIVERGED at tick {_firstDiff} (the replay stops 2 snapshots after a divergence)");
+		_report.Insert(0, "RESULT: " + text + "\r\n\r\n");
+		_report.AppendLine($"  ran {nextTick} ticks in {num:0.0} s ({(double)nextTick / Math.Max(0.001, num):0} ticks/s), {why}");
+		if (CameraFollow)
+		{
+			_report.AppendLine($"  camera set from the recording on {_camFollowed} ticks; found moved by the game on {_camOverridden}");
+		}
+		_report.AppendLine($"  effect entities given local ids instead of sim ids: {SimContext.EffectIdsRebanded} ({SimContext.EffectIdsNotRolledBack} of them couldn't give their sim id back)");
+		_report.AppendLine(string.Format("  colony stats: {0}, driver recomputes {1}, key-press recomputes suppressed {2}", Cfg.TickStats ? "per tick" : "per frame (original)", LevelStats.Recomputes, LevelStats.Suppressed));
+		_report.AppendLine($"  building supply recomputes from outside the simulation (tooltips) skipped: {Patches.SupplyRecomputesSkipped}");
+		_report.AppendLine($"  build-mode reads inside the simulation answered 'not in build mode': {Patches.BuildModeReadsInSim}");
+		if (DrawTrace.On)
+		{
+			_report.AppendLine($"  draw trace: {DrawTrace.Ticks} ticks, {DrawTrace.Entries} context entries ({((DrawTrace.Ticks > 0) ? (DrawTrace.Entries / DrawTrace.Ticks) : 0)} per tick)");
+		}
+		_report.AppendLine($"  resource-cell checks that ignored this machine's local scenery: {Patches.LocalSceneryIgnored}");
+		_report.AppendLine($"  simulation path cache: {Paths.CacheHits} hits, {Paths.CacheResets} resets, {Paths.CacheResetsIgnored} resets from outside the simulation ignored; {Paths.OutsideRequests} path requests made outside the simulation");
+		_report.Append(EngineHooks.Active ? OutsideTouch.Summary() : "  touches from outside the simulation: not watched (Harmony engine patches)\n");
+		if (Cfg.LiveInput)
+		{
+			_report.AppendLine("  " + LiveInput.Summary);
+		}
+		if (!string.IsNullOrEmpty(Cfg.Reference))
+		{
+			_report.AppendLine("  compared against the reference run " + Path.GetFileName(Cfg.Reference) + " (not the recording)");
+		}
+		_report.AppendLine($"  enhancer lists built fresh for the HUD (cache left to the simulation): {Enhancers.FreshLists}");
+		_report.AppendLine($"  sprite animation progress (walk cycle, jumps) computed in the tick: {SpriteAnim.Reads} reads ({SpriteAnim.Sites} call sites: {SpriteAnim.SiteNames})");
+		_report.AppendLine($"  placement checks in the tick that saw the HUD's build command: {Patches.PlacementHudReads} (in a Build placement: {Patches.PlacementHudReadsInBuild})");
+		_report.AppendLine($"  energy checks from the paused frame loop skipped: {Patches.PausedEnergyChecksSkipped}");
+		_report.AppendLine($"  path finders reset for the session: {Paths.FindersReset} (the rebuilt engine also clears them when their markers wrap)");
+		_report.AppendLine(string.Format("  on-screen effect blocks run in visual scope: {0} ({1})", Patches.GatesOpened, string.Join(", ", Patches.GateMethods)));
+		_report.AppendLine("  smooth frames (drawn between ticks): " + (Cfg.Smooth ? string.Format("{0} frames, {1} skipped (an entity without a template), even physics timing {2}", Smooth.Frames, Smooth.Skipped, Cfg.EvenPhysics ? "on" : "off") : "off"));
+		_report.AppendLine("  instant order feedback (marker and voice at the click): " + (Cfg.InstantFeedback ? $"{Feedback.Count} orders" : "off"));
+		if (OrderFree.On || !string.IsNullOrEmpty(Cfg.UpdateOrder))
+		{
+			_report.AppendLine("  update order: " + (string.IsNullOrEmpty(Cfg.UpdateOrder) ? "by id" : Cfg.UpdateOrder) + ((Driver.TilesUsed > 0) ? $" ({Driver.TileCells}-cell tiles: {Driver.TilesUsed} with units on the last tick, most in one tile {Driver.TileMax}; {TilePhase.Threads} worker thread(s), {TilePhase.ParallelColours} of {TilePhase.ColoursRun} colours run on more than one; {TilePhase.OpsCaptured} writes done in tile order after their colour)" : "") + "; order-free " + (OrderFree.On ? $"on: {OrderFree.Recorded} hits/heals from other entities during the update phase, {OrderFree.Hidden} held back from the target's update of the same tick; {OrderFree.NoiseReads} noise-layer reads from the tick's copy" : "off"));
+		}
+		_report.AppendLine($"  shots run without the camera's visible cells: {HitEffects.Shots} (hit effects re-spawned for this camera: {HitEffects.Spawned})");
+		if (Cfg.Watch)
+		{
+			_report.AppendLine($"  watch: {Watch.MethodsHit} watched methods called from outside the simulation, {Watch.TotalCalls} calls (watch.txt)");
+		}
+		End(why);
+		try
+		{
+			File.WriteAllText(Path.Combine(_runDir, "report.txt"), _report.ToString());
+		}
+		catch (Exception e)
+		{
+			Log.Error("Writing the report failed", e);
+		}
+		Log.Info("Replay finished: " + text);
+		Log.Info("Report: " + Path.Combine(_runDir, "report.txt") + "\r\n" + _report);
+		ShowNotice("Replay finished: " + text, 30000);
+		if (!Cfg.QuitAtEnd)
+		{
+			return;
+		}
+		if (Cfg.ResultDialog)
+		{
+			try
+			{
+				MessageBox.Show(text + "\n\nReport: " + Path.Combine(_runDir, "report.txt") + "\n\nThe game closes when you press OK.", "TABMP replay", MessageBoxButtons.OK, (_firstDiff < 0) ? MessageBoxIcon.Asterisk : MessageBoxIcon.Exclamation);
+			}
+			catch
+			{
+			}
+		}
+		Log.Info("Quitting (replay done)");
+		Diag.Shutdown("replay done");
+		Environment.Exit((_firstDiff >= 0) ? 2 : 0);
+	}
+
+	private void End(string why)
+	{
+		Ghosts.Reset();
+		if (Coop)
+		{
+			CoopEnd(why);
+		}
+		if (State == SessionState.Running)
+		{
+			ILockstep @lock = Lock;
+			long num = ((@lock != null) ? (@lock.NextTick - 1) : (-1));
+			Log.Info($"Session ended ({why}) after tick {num}; effect ids moved out of the sim band: {SimContext.EffectIdsRebanded} ({SimContext.EffectIdsNotRolledBack} without rollback); building supply recomputes from tooltips skipped: {Patches.SupplyRecomputesSkipped}; build-mode reads in the sim neutralised: {Patches.BuildModeReadsInSim}; resource-cell checks that ignored local scenery: {Patches.LocalSceneryIgnored}; sim path cache {Paths.CacheHits} hits, {Paths.CacheResets} resets, {Paths.CacheResetsIgnored} outside resets ignored, {Paths.OutsideRequests} outside path requests");
+			LevelStats.End();
+			if (EngineHooks.Active)
+			{
+				string text = OutsideTouch.Summary();
+				Log.Info("Outside the simulation during the session (0.3.6 diagnostics):\r\n" + text);
+				if (_runDir != null)
+				{
+					try
+					{
+						File.WriteAllText(Path.Combine(_runDir, "touches.txt"), text);
+					}
+					catch
+					{
+					}
+				}
+			}
+			if (_runDir != null)
+			{
+				try
+				{
+					File.AppendAllText(Path.Combine(_runDir, "header.txt"), "globals=" + string.Join(",", Checksum.GlobalNames) + "\r\n");
+				}
+				catch
+				{
+				}
+			}
+			if (Recording && _runDir != null)
+			{
+				try
+				{
+					File.AppendAllText(Path.Combine(_runDir, "header.txt"), $"lasttick={num}\r\nended={why}\r\n");
+					ShowNotice($"Recording saved: {Path.GetFileName(_runDir)} ({num + 1} ticks)", 10000);
+				}
+				catch
+				{
+				}
+			}
+		}
+		WriteTypes();
+		if (DXGame.Current != null)
+		{
+			try
+			{
+				Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			}
+			catch
+			{
+			}
+		}
+		if (Cfg.Watch)
+		{
+			Watch.Write(_runDir);
+			Log.Info($"Paused-frame energy checks skipped: {Patches.PausedEnergyChecksSkipped}");
+			Log.Info($"Watch: {Watch.MethodsHit} watched methods called from outside the simulation, {Watch.TotalCalls} calls (watch.txt)");
+			foreach (string item in Watch.Top(15))
+			{
+				Log.Info("  watch: " + item);
+			}
+		}
+		if (Profiler.On)
+		{
+			Profiler.Write(_runDir);
+			Profiler.On = false;
+		}
+		TraceDump.Close();
+		DrawTrace.Close();
+		try
+		{
+			_w?.Dispose();
+		}
+		catch
+		{
+		}
+		_w = null;
+		Lock = null;
+		SimContext.Active = false;
+		State = (Replaying ? SessionState.Finished : SessionState.Idle);
+	}
+
+	public void OnLocalPauseChanged(bool paused)
+	{
+		if (Coop)
+		{
+			CoopSendPause(paused);
+		}
+	}
+
+	public void SetLocalPaused(bool paused)
+	{
+		ApplyingRemotePause = true;
+		try
+		{
+			if (DXGame.Current.Paused != paused)
+			{
+				DXGame.Current.Paused = paused;
+			}
+		}
+		finally
+		{
+			ApplyingRemotePause = false;
+		}
+	}
+
+	public void Shutdown(string reason)
+	{
+		if (State == SessionState.Running && Replaying)
+		{
+			FinishReplayNoExit(reason);
+		}
+		else
+		{
+			End(reason);
+		}
+	}
+
+	private void FinishReplayNoExit(string why)
+	{
+		bool quitAtEnd = Cfg.QuitAtEnd;
+		Cfg.QuitAtEnd = false;
+		try
+		{
+			FinishReplay("interrupted: " + why);
+		}
+		finally
+		{
+			Cfg.QuitAtEnd = quitAtEnd;
+		}
+	}
+}

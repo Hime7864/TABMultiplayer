@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>TABMP.Multiplayer</AssemblyName>
+    <RootNamespace>TABMP</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <Version>0.2.13</Version>
+    <Deterministic>true</Deterministic>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>CS0649;CS0169;CS0414;CS0162;CS0168;CS0219</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="0Harmony"><HintPath>$(MSBuildThisFileDirectory)../../lib/0Harmony.dll</HintPath></Reference>
+    <Reference Include="Mono.Cecil"><HintPath>$(MSBuildThisFileDirectory)../../lib/Mono.Cecil.dll</HintPath></Reference>
+    <Reference Include="DXVision"><HintPath>$(MSBuildThisFileDirectory)../../refs/DXVision.woven.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="TABMP.namemap.tsv" LogicalName="TABMP.namemap.tsv" />
+    <EmbeddedResource Include="TABMP.namemap.steam.tsv" LogicalName="TABMP.namemap.steam.tsv" />
+    <EmbeddedResource Include="TABMP.watch.tsv" LogicalName="TABMP.watch.tsv" />
+    <EmbeddedResource Include="TABMP.SimShim.dll" LogicalName="TABMP.SimShim.dll" />
+  </ItemGroup>
+</Project>
