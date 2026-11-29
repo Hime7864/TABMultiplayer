@@ -46,13 +46,60 @@ public sealed partial class Session
 
 	public int Repairs;
 
+	private double _testNudgeAt = -1e9;
+
+	private const byte RepTestKey = 9;
+
+	/// <summary>0.12.1: a test key was used here (host) or on the other PC (client, told by message kind 9).</summary>
+	private void NoteTestNudge()
+	{
+		_testNudgeAt = Now;
+		if (IsClient)
+		{
+			_peer?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
+			{
+				w.Write(RepTestKey);
+				w.Write(0L);
+				w.Write(0);
+			});
+		}
+	}
+
+	private static HashSet<string> _visualFields;
+
+	/// <summary>0.12.1: dump lines of presentation-only state, not compared for the repair: the sprite component, and
+	/// a building's animation script and render-frame counter (they differ between any two PCs).</summary>
+	private static string SimOnly(string dump)
+	{
+		if (_visualFields == null)
+		{
+			var set = new HashSet<string>();
+			foreach (string n in new[] { "ZX.Entities.Building::dxscript_0", "ZX.Entities.Building::int_2" })
+			{
+				try { var f = G.F(n); if (f != null) set.Add(f.Name); } catch { }
+			}
+			_visualFields = set;
+		}
+		var sb = new System.Text.StringBuilder(dump.Length);
+		foreach (string line in dump.Split('\n'))
+		{
+			string t = line.TrimStart();
+			if (t.StartsWith("[ZX.Components.CSprite]")) continue;
+			int eq = t.IndexOf('=');
+			if (eq > 0 && !t.StartsWith("[") && _visualFields.Contains(t.Substring(0, eq))) continue;
+			sb.Append(line).Append('\n');
+		}
+		return sb.ToString();
+	}
+
 	private bool RepairAllowed(out string why)
 	{
 		why = null;
 		if (!Cfg.Repair) { why = "repair is off (--no-repair)"; return false; }
 		if (Party || !(Lock is Lockstep)) { why = "not a 2-player game"; return false; }
 		if (EndGame.Active) { why = "the game has ended"; return false; }
-		if (Now - _lastRepairAt < 60000.0) { why = "a second desync within a minute of a repair"; return false; }
+		// 0.12.1: 20 s (was a minute), and not for desyncs made on purpose with the test keys
+		if (Now - _lastRepairAt < 20000.0 && Now - _testNudgeAt > 3000.0) { why = "a second desync within 20 s of a repair"; return false; }
 		return true;
 	}
 
@@ -217,6 +264,12 @@ public sealed partial class Session
 				_resyncClock.Reset();
 			}
 			break;
+		case RepTestKey:
+			if (HostMode)
+			{
+				_testNudgeAt = Now;
+			}
+			break;
 		case RepAbort:
 			if (IsClient)
 			{
@@ -264,7 +317,12 @@ public sealed partial class Session
 			RepairFail("units exist on one PC only (the repair can't create or remove units)");
 			return;
 		}
-		List<ulong> ids = _repairMine.Where(kv => theirs[kv.Key] != kv.Value).Select(kv => kv.Key).ToList();
+		List<ulong> ids = _repairMine.Where(kv => theirs[kv.Key] != kv.Value && SimOnly(theirs[kv.Key]) != SimOnly(kv.Value)).Select(kv => kv.Key).ToList();
+		int visualOnly = _repairMine.Count(kv => theirs[kv.Key] != kv.Value) - ids.Count;
+		if (visualOnly > 0)
+		{
+			Log.Info($"Repair: {visualOnly} more entities differ only in presentation state (sprites, animation scripts) - left as they are");
+		}
 		var sw = System.Diagnostics.Stopwatch.StartNew();
 		byte[] state, level, grid;
 		try

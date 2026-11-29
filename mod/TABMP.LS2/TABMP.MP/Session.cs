@@ -1471,6 +1471,7 @@ public sealed partial class Session
 		CoopFirstDesync = -1L;
 		_compareFrom = 0L;
 		RepairReset();
+		_lastRepairAt = -1e9;   // a new start state: the repair guard starts over
 		CoopCompared = 0L;
 		_coopStalls = 0L;
 		_coopLog.Clear();
@@ -1833,6 +1834,7 @@ public sealed partial class Session
 		{
 			int kind = _testNudge;
 			_testNudge = 0;
+			NoteTestNudge();
 			if (kind == 1) TestNudge(tick); else TestWood(tick);
 		}
 		if (_dumpTick >= 0 && _myDeep == null && tick >= _dumpTick)
