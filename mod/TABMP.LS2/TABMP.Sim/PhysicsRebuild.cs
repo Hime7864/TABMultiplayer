@@ -136,6 +136,57 @@ public static class PhysicsRebuild
 
 	[HandleProcessCorruptedStateExceptions]
 	[SecurityCritical]
+	private static void RecreateUnreadable(List<DXPhysicBody> left, ConcurrentQueue<Action> queue)
+	{
+		int made = 0, skipped = 0;
+		var kinds = new Dictionary<string, int>();
+		foreach (DXPhysicBody b in left.ToList())
+		{
+			DXEntity e = b?.GameEntity;
+			// the same conditions as CreateBody's, so it never just drops the body
+			if (e == null || e.Disposed || e.Body != b || e.PhysicalType == 0 || e.PhysicsDisabled || !e.InScene || e.Size.IsEmpty)
+			{
+				skipped++;
+				continue;
+			}
+			try
+			{
+				// the old native body is left alone (it may not be readable at all): no native dispose
+				b.Handle = IntPtr.Zero;
+				e.CreateBody();
+				int n = 0;
+				while (queue != null && n < 10000 && queue.TryDequeue(out var a))
+				{
+					a();
+					n++;
+				}
+				if (e.Body != null && e.Body != b && e.Body.Handle != IntPtr.Zero)
+				{
+					made++;
+					string k = e.GetType().Name;
+					kinds.TryGetValue(k, out var c);
+					kinds[k] = c + 1;
+				}
+			}
+			catch (Exception ex)
+			{
+				skipped++;
+				if (skipped <= 3)
+				{
+					Log.Warn("Physics: making a new body for " + e.GetType().Name + " failed: " + (ex.InnerException ?? ex).Message);
+				}
+			}
+		}
+		if (made + skipped > 0)
+		{
+			Log.Info($"Physics: {made} unreadable bodies made again in the new space ({string.Join(", ", kinds.Select(x => x.Key + " x" + x.Value))}); {skipped} left as they were");
+		}
+	}
+
+	private static readonly HashSet<string> _readFailLogged = new HashSet<string>();
+
+	[HandleProcessCorruptedStateExceptions]
+	[SecurityCritical]
 	private static bool TryRead(DXPhysicBody b, out Rec r)
 	{
 		r = null;
@@ -164,8 +215,13 @@ public static class PhysicsRebuild
 			r = rec;
 			return true;
 		}
-		catch (Exception)
+		catch (Exception ex)
 		{
+			string k = b?.GameEntity?.GetType().Name ?? "no entity";
+			if (_readFailLogged.Add(k))
+			{
+				Log.Info("Physics: a " + k + " body can't be read: " + ex.GetType().Name + ": " + ex.Message);
+			}
 			return false;
 		}
 	}
@@ -521,6 +577,13 @@ public static class PhysicsRebuild
 					}
 				}
 				Log.Info($"Physics space rebuilt: {num2} bodies in canonical order ({num3} failed, {num4} changed size, {list5.Count} without native body)");
+				// 0.12.4: bodies that couldn't be read stayed in the old space, which is no longer stepped: their units froze
+				// (colonists that were inside a building at a resync walked on the spot once they came out). Each one's
+				// entity now makes a fresh body in the new space, the way the game makes one (its own CreateBody).
+				if (Config.Current == null || Config.Current.BodyFix)
+				{
+					RecreateUnreadable(list5, concurrentQueue);
+				}
 			}
 		}
 		catch (Exception ex)

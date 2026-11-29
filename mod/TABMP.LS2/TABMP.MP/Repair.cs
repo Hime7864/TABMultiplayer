@@ -255,6 +255,7 @@ public sealed partial class Session
 			{
 				long from = _repairR;
 				_repairR = -1L;
+				Driver.RebuildPhysicsAt = from;
 				_compareFrom = from;
 				CoopFirstDesync = -1L;
 				DesyncReset();
@@ -394,16 +395,7 @@ public sealed partial class Session
 		Repairs++;
 		_lastRepairAt = Now;
 		RepairReset();
-		// this player commits only while it runs a tick, and it stopped committing at R-1: commit up to R-1 + delay now
-		// (the ticks in between empty), or neither game could run tick R
-		if (Lock is Lockstep ls)
-		{
-			var (ct, cmds) = ls.CommitFor(from - 1);
-			if (ct >= 0)
-			{
-				SendCommit(ct, cmds);
-			}
-		}
+		Driver.RebuildPhysicsAt = from;
 		_compareFrom = from;
 		CoopFirstDesync = -1L;
 		DesyncReset();
@@ -419,6 +411,17 @@ public sealed partial class Session
 			w.Write(t.Length);
 			w.Write(t);
 		});
+		// after RepDone (the same stream, so the other game knows of the physics rebuild before it can run tick R)
+		// this player commits only while it runs a tick, and it stopped committing at R-1: commit up to R-1 + delay now
+		// (the ticks in between empty), or neither game could run tick R
+		if (Lock is Lockstep ls)
+		{
+			var (ct, cmds) = ls.CommitFor(from - 1);
+			if (ct >= 0)
+			{
+				SendCommit(ct, cmds);
+			}
+		}
 	}
 
 	private void RepairFail(string why)

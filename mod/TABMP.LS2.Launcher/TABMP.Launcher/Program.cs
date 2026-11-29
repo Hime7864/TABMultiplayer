@@ -344,6 +344,9 @@ internal static class Program
 			case "--no-repair":
 				config.Repair = false;
 				break;
+			case "--no-body-fix":
+				config.BodyFix = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

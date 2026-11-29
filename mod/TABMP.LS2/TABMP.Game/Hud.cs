@@ -75,7 +75,7 @@ public static class Hud
 
 	public static MethodInfo RepairAll;
 
-	private static readonly Dictionary<Type, PropertyInfo> _slotProps = new Dictionary<Type, PropertyInfo>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo> _slotProps = new System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo>();   // 0.12.4: read from the parallel capture
 
 	private static MethodInfo _commandable;
 
@@ -164,10 +164,7 @@ public static class Hud
 		if (!_slotProps.TryGetValue(type, out var value))
 		{
 			value = type.GetProperty("NSlot", BindingFlags.Instance | BindingFlags.Public);
-			lock (_slotProps)
-			{
-				_slotProps[type] = value;
-			}
+			_slotProps[type] = value;
 		}
 		if (value != null && value.PropertyType == typeof(int))
 		{

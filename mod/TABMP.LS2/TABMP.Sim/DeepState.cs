@@ -42,6 +42,10 @@ public static class DeepState
 
 	private static readonly object Keep = new object();
 
+	/// <summary>0.12.4: the entity being written or read (a command reference is resolved among its own commands).</summary>
+	[ThreadStatic]
+	public static DXEntity Owner;
+
 	private static readonly Assembly GameAsm = Hud.ZXEntityType.Assembly;
 
 	private static readonly Assembly EngineAsm = typeof(DXGame).Assembly;
@@ -170,6 +174,12 @@ public static class DeepState
 		{
 			w.Write((byte)4);
 			w.Write((ulong)type.GetProperty("IDEntity").GetValue(v));
+		}
+		else if (Hud.CommandType != null && Hud.CommandType.IsInstanceOfType(v))
+		{
+			// 0.12.4: a command (Travel, Attack, ...) is one of the game's shared command objects: by its id, not its fields
+			w.Write((byte)13);
+			w.Write(Hud.CommandId(v));
 		}
 		else if (IsNode(v))
 		{
@@ -345,6 +355,19 @@ public static class DeepState
 			return null;
 		case 9:
 			return Keep;
+		case 13:
+		{
+			int id = r.ReadInt32();
+			object cmd = null;
+			try
+			{
+				cmd = Hud.CommandFromId(id, (Owner != null) ? new DXEntity[1] { Owner } : null);
+			}
+			catch
+			{
+			}
+			return cmd ?? Keep;
+		}
 		case 2:
 			return r.ReadString();
 		case 3:

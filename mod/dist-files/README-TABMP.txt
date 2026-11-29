@@ -186,6 +186,11 @@ with the test keys. Presentation-only differences (sprites, building animation s
 about 20 buildings were "repaired" every time for nothing).
 0.12.3: a third desync test key, Ctrl+Shift+O: one of your units (a ranger or soldier) is told to walk 4 tiles on
 that PC only, so the unit's orders, behaviour and path finding go out of step - closer to a real desync.
+0.12.4: FIXES. (1) After a full resync, colonists that had been inside a building when it happened walked on the
+spot once they came out: their physics body couldn't be copied into the game's rebuilt physics world and was left
+behind in the old one. Such bodies are now made again in the new world (--no-body-fix: as before). (2) The repair
+now copies a unit's current order (it copied the order's target but not the order itself, so a repaired unit
+stopped and the games drifted apart again), and after a repair both games rebuild their physics world the same way.
 0.11.2: QUICKER RESYNC AND DESYNC TEST KEYS. After a desync the resync starts sooner (about 1 s instead of 3, still
 waiting for the desync report), and once both players are back in, the game resumes by itself after a 3 s countdown
 (pausing during the countdown keeps it paused; --no-resync-resume turns this off). The log now shows how long each

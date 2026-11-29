@@ -1474,6 +1474,7 @@ public sealed partial class Session
 		_compareFrom = 0L;
 		RepairReset();
 		_lastRepairAt = -1e9;   // a new start state: the repair guard starts over
+		Driver.RebuildPhysicsAt = -1L;
 		CoopCompared = 0L;
 		_coopStalls = 0L;
 		_coopLog.Clear();

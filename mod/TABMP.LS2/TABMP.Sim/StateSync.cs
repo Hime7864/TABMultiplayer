@@ -411,6 +411,7 @@ public static class StateSync
 			Action<int> one = delegate(int k)
 			{
 				DXEntity item = list[k];
+				DeepState.Owner = item;
 				List<(object, FieldInfo, string)> list2 = Fields(item);
 				using MemoryStream ms = new MemoryStream();
 				using BinaryWriter bw = new BinaryWriter(ms);
@@ -507,6 +508,7 @@ public static class StateSync
 				PointF[] a = ReadBody(binaryReader);
 				List<(int, byte[])> list = ReadDeepBlobs(binaryReader);
 				DXEntity entityByID = current.GetEntityByID(num5);
+				DeepState.Owner = entityByID;
 				if (entityByID == null || entityByID.Disposed)
 				{
 					missing++;

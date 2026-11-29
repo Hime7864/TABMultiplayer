@@ -50,6 +50,10 @@ public static class Driver
 
 	public static long DeferredRanFor = -1L;
 
+	/// <summary>0.12.4: after a repair both games rebuild the physics space at this tick (as at tick 0), so the
+	/// repaired bodies' native order and contacts are the same on both.</summary>
+	public static long RebuildPhysicsAt = -1L;
+
 	public static long StallFrames;
 
 	private static long _frameNo;
@@ -877,7 +881,7 @@ public static class Driver
 				Engine.SetUpdatingGameLogic(v: true);
 				try
 				{
-					if (n == 0L)
+					if (n == 0L || n == RebuildPhysicsAt)
 					{
 						PhysicsRebuild.Run();
 					}
