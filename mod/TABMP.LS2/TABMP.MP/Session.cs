@@ -1885,7 +1885,14 @@ public sealed class Session
 			}
 			using (SimContext.Enter())
 			{
-				dXEntity.Position = new PointF(dXEntity.Position.X + 0.75f, dXEntity.Position.Y);
+				// 0.11.2: the physics body too - moving only the entity, the next physics step put it back
+				PointF to = new PointF(dXEntity.Position.X + 0.75f, dXEntity.Position.Y);
+				dXEntity.Position = to;
+				DXPhysicBody body = dXEntity.Body;
+				if (body != null && body.Handle != IntPtr.Zero)
+				{
+					body.TeleportTo(to);
+				}
 			}
 			Log.Info($"Test desync: moved zombie #{dXEntity.ID:X} after tick {tick} on this machine only");
 		}

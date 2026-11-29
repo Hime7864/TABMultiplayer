@@ -15,11 +15,10 @@ namespace TABMP.Sim;
 
 public static class StateDump
 {
-	private static readonly Dictionary<Type, FieldInfo[]> _fields = new Dictionary<Type, FieldInfo[]>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _fields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
 
 	internal static FieldInfo[] FieldsOf(Type t)
 	{
-		lock (_fields)
 		{
 			if (_fields.TryGetValue(t, out var value))
 			{
@@ -33,8 +32,7 @@ public static class StateDump
 				type = type.BaseType;
 			}
 			value = list.Where((FieldInfo x) => !typeof(Delegate).IsAssignableFrom(x.FieldType) && !typeof(DXObject).IsAssignableFrom(x.FieldType)).ToArray();
-			_fields[t] = value;
-			return value;
+			return _fields.GetOrAdd(t, value);
 		}
 	}
 

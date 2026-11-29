@@ -4,7 +4,7 @@ namespace TABMP;
 
 public static class ModInfo
 {
-	public const string Version = "0.11.2";
+	public const string Version = "0.11.3";
 
 	public const string ExpectedExeMd5 = "9de0e110979177fb693f9a99d4eff8bd";
 

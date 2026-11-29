@@ -180,6 +180,9 @@ waiting for the desync report), and once both players are back in, the game resu
 step of a resync takes ("[resync +x s]"). Test keys (launcher: Diagnostics > "Test keys"): during a co-op game,
 Ctrl+Shift+D moves a zombie and Ctrl+Shift+G adds 10 wood - on that PC only, so the games go out of step on purpose.
 Use them to try the desync report and the resync.
+0.11.3: the start state's unit capture, which took about 11 s at every game start and every resync, now uses all
+cores but one (--serial-capture: one core, as before). Ctrl+Shift+D now really moves the zombie (its physics body
+too; in 0.11.2 the next physics step put it back).
 0.11.1: AUTOMATIC DESYNC REPORT. When a desync happens, both games note which units first moved apart and, 1.5 s
 later, take a detailed copy of every unit's state; the other player's copy goes to the host, which writes
 desync-report-<tick>.txt into its recording folder (and the log). The automatic resync waits for it (a few seconds

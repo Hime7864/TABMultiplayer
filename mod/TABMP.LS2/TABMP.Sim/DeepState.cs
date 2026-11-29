@@ -46,11 +46,10 @@ public static class DeepState
 
 	private static readonly Assembly EngineAsm = typeof(DXGame).Assembly;
 
-	private static readonly Dictionary<Type, FieldInfo[]> _fields = new Dictionary<Type, FieldInfo[]>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _fields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
 
 	private static FieldInfo[] FieldsOf(Type t)
 	{
-		lock (_fields)
 		{
 			if (_fields.TryGetValue(t, out var value))
 			{
@@ -63,7 +62,7 @@ public static class DeepState
 				list.AddRange(type.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
 				type = type.BaseType;
 			}
-			return _fields[t] = list.ToArray();
+			return _fields.GetOrAdd(t, list.ToArray());
 		}
 	}
 

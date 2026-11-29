@@ -12,9 +12,9 @@ namespace TABMP.Sim;
 
 public static class StateSync
 {
-	private static readonly Dictionary<Type, bool> _supported = new Dictionary<Type, bool>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> _supported = new System.Collections.Concurrent.ConcurrentDictionary<Type, bool>();
 
-	private static readonly Dictionary<Type, FieldInfo[]> _structFields = new Dictionary<Type, FieldInfo[]>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _structFields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
 
 	private static readonly Type _native = typeof(DXGame).Assembly.GetType("DXVision.DXPhysicsNative");
 
@@ -28,14 +28,11 @@ public static class StateSync
 
 	internal static FieldInfo[] StructFields(Type t)
 	{
-		lock (_structFields)
+		if (!_structFields.TryGetValue(t, out var value))
 		{
-			if (!_structFields.TryGetValue(t, out var value))
-			{
-				value = (_structFields[t] = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-			}
-			return value;
+			value = _structFields.GetOrAdd(t, t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
 		}
+		return value;
 	}
 
 	public static bool IsPlain(Type t)
@@ -55,12 +52,9 @@ public static class StateSync
 
 	private static bool Supported(Type t, int depth = 0)
 	{
-		lock (_supported)
+		if (_supported.TryGetValue(t, out var value))
 		{
-			if (_supported.TryGetValue(t, out var value))
-			{
-				return value;
-			}
+			return value;
 		}
 		bool flag;
 		if (t == typeof(IntPtr) || t == typeof(UIntPtr))
@@ -76,11 +70,7 @@ public static class StateSync
 			Type underlyingType = Nullable.GetUnderlyingType(t);
 			flag = (((object)underlyingType != null) ? Supported(underlyingType, depth + 1) : (t.IsValueType && depth < 3 && StructFields(t).All((FieldInfo f) => Supported(f.FieldType, depth + 1))));
 		}
-		lock (_supported)
-		{
-			_supported[t] = flag;
-			return flag;
-		}
+		return _supported.GetOrAdd(t, flag);
 	}
 
 	private static void Write(BinaryWriter w, Type t, object v)
@@ -289,7 +279,8 @@ public static class StateSync
 			}
 			if (array.Length > 65536)
 			{
-				if (_bigLogged.Add(text))
+				bool first; lock (_bigLogged) first = _bigLogged.Add(text);
+				if (first)
 				{
 					Log.Warn($"Deep state: {text} is {array.Length / 1024} KB, not copied");
 				}
@@ -414,11 +405,17 @@ public static class StateSync
 				list = list.Where((DXEntity e) => only.Contains(e.ID)).ToList();
 			}
 			binaryWriter.Write(list.Count);
-			foreach (DXEntity item in list)
+			// 0.11.2: each entity's fields and deep state are read in parallel (read-only; the game logic is stopped and
+			// this thread waits), then written in order; the physics body is read here, on this thread. Same format.
+			var parts = new (byte[] head, byte[] deep)[list.Count];
+			Action<int> one = delegate(int k)
 			{
+				DXEntity item = list[k];
 				List<(object, FieldInfo, string)> list2 = Fields(item);
-				binaryWriter.Write(item.ID);
-				binaryWriter.Write(LayoutHash(list2));
+				using MemoryStream ms = new MemoryStream();
+				using BinaryWriter bw = new BinaryWriter(ms);
+				bw.Write(item.ID);
+				bw.Write(LayoutHash(list2));
 				using MemoryStream memoryStream2 = new MemoryStream();
 				using BinaryWriter binaryWriter2 = new BinaryWriter(memoryStream2);
 				int num = 0;
@@ -443,11 +440,29 @@ public static class StateSync
 					}
 				}
 				binaryWriter2.Flush();
-				binaryWriter.Write(num);
-				binaryWriter.Write((int)memoryStream2.Length);
-				binaryWriter.Write(memoryStream2.ToArray());
-				WriteBody(binaryWriter, item);
-				WriteDeep(binaryWriter, list2);
+				bw.Write(num);
+				bw.Write((int)memoryStream2.Length);
+				bw.Write(memoryStream2.ToArray());
+				bw.Flush();
+				using MemoryStream ms3 = new MemoryStream();
+				using BinaryWriter bw3 = new BinaryWriter(ms3);
+				WriteDeep(bw3, list2);
+				bw3.Flush();
+				parts[k] = (ms.ToArray(), ms3.ToArray());
+			};
+			if (Config.Current == null || Config.Current.ParallelCapture)
+			{
+				System.Threading.Tasks.Parallel.For(0, list.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, one);
+			}
+			else
+			{
+				for (int k = 0; k < list.Count; k++) one(k);
+			}
+			for (int k = 0; k < list.Count; k++)
+			{
+				binaryWriter.Write(parts[k].head);
+				WriteBody(binaryWriter, list[k]);
+				binaryWriter.Write(parts[k].deep);
 			}
 		}
 		byte[] array = memoryStream.ToArray();

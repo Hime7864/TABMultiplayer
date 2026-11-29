@@ -22,7 +22,7 @@ public static class G
 
 	private static readonly Dictionary<string, Type> _typeCache = new Dictionary<string, Type>();
 
-	private static readonly Dictionary<Type, string> _readable = new Dictionary<Type, string>();
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string> _readable = new System.Collections.Concurrent.ConcurrentDictionary<Type, string>();   // 0.11.2: read from the parallel state capture
 
 	private static Dictionary<string, string> _methodsRev;
 
@@ -118,11 +118,8 @@ public static class G
 
 	public static string ReadableTypeName(Type t)
 	{
-		lock (_typeCache)
-		{
-			string value;
-			return _readable.TryGetValue(t, out value) ? value : null;
-		}
+		string value;
+		return _readable.TryGetValue(t, out value) ? value : null;
 	}
 
 	public static string ReadableMethodName(MethodBase m)

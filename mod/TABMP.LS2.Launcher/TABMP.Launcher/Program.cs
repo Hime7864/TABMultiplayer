@@ -335,6 +335,9 @@ internal static class Program
 			case "--no-resync-resume":
 				config.ResyncResume = false;
 				break;
+			case "--serial-capture":
+				config.ParallelCapture = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;
