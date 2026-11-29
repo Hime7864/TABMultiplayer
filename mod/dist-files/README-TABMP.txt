@@ -184,6 +184,8 @@ before. The desync report is written either way. --no-repair always uses the ful
 with the test keys. Presentation-only differences (sprites, building animation scripts) are no longer "repaired".
 0.12.2: the presentation-only filter really leaves building animation scripts alone now (0.12.1 missed them, so
 about 20 buildings were "repaired" every time for nothing).
+0.12.3: a third desync test key, Ctrl+Shift+O: one of your units (a ranger or soldier) is told to walk 4 tiles on
+that PC only, so the unit's orders, behaviour and path finding go out of step - closer to a real desync.
 0.11.2: QUICKER RESYNC AND DESYNC TEST KEYS. After a desync the resync starts sooner (about 1 s instead of 3, still
 waiting for the desync report), and once both players are back in, the game resumes by itself after a 3 s countdown
 (pausing during the countdown keeps it paused; --no-resync-resume turns this off). The log now shows how long each

@@ -137,7 +137,7 @@ public sealed partial class Session
 
 	private bool _resyncKey;
 
-	private bool _testKeyD, _testKeyG;
+	private bool _testKeyD, _testKeyG, _testKeyO;
 
 	private int _testNudge;
 
@@ -825,7 +825,9 @@ public sealed partial class Session
 				if (Cfg.EndTest && Lock != null)
 				{
 					bool ctrlShift = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey);
-					bool kd = ctrlShift && Replay.IsRealKeyDown(DXKeys.D), kg = ctrlShift && Replay.IsRealKeyDown(DXKeys.G);
+					bool kd = ctrlShift && Replay.IsRealKeyDown(DXKeys.D), kg = ctrlShift && Replay.IsRealKeyDown(DXKeys.G), ko = ctrlShift && Replay.IsRealKeyDown(DXKeys.O);
+					if (ko && !_testKeyO) { _testNudge = 3; ShowNotice("TEST: one of your units gets a move order on this PC only at the next tick (forced desync)", 5000); }
+					_testKeyO = ko;
 					if (kd && !_testKeyD) { _testNudge = 1; ShowNotice("TEST: a zombie moves on this PC only at the next tick (forced desync)", 5000); }
 					if (kg && !_testKeyG) { _testNudge = 2; ShowNotice("TEST: +10 wood on this PC only at the next tick (forced desync)", 5000); }
 					_testKeyD = kd; _testKeyG = kg;
@@ -1835,7 +1837,7 @@ public sealed partial class Session
 			int kind = _testNudge;
 			_testNudge = 0;
 			NoteTestNudge();
-			if (kind == 1) TestNudge(tick); else TestWood(tick);
+			if (kind == 1) TestNudge(tick); else if (kind == 2) TestWood(tick); else TestOrder(tick);
 		}
 		if (_dumpTick >= 0 && _myDeep == null && tick >= _dumpTick)
 		{
@@ -1861,6 +1863,46 @@ public sealed partial class Session
 				Log.Info($"Desync report: sent the field dump to the host ({array.Length / 1024} KB)");
 			}
 			TryReport();
+		}
+	}
+
+	/// <summary>0.12.3 Ctrl+Shift+O: a move order for one of the player's units, run on this machine only (not sent
+	/// through the lockstep) - a desync in orders, behaviour and path finding, which grows as the unit walks.</summary>
+	private void TestOrder(long tick)
+	{
+		try
+		{
+			string[] kinds = { "Ranger", "Soldier", "Sniper", "Lucifer", "Thanatos", "Titan", "Executor", "Mutant" };
+			DXEntity unit = (from e in Engine.Entities(DXGame.Current)
+				where e != null && !e.Disposed && !SimContext.IsPrivate(e.ID)
+				let n = G.ReadableTypeName(e.GetType()) ?? ""
+				where kinds.Any(k => n.Contains(k))
+				orderby e.ID
+				select e).FirstOrDefault();
+			if (unit == null)
+			{
+				Log.Warn("Test order: no unit of yours to move (rangers, soldiers, ...)");
+				ShowNotice("TEST: no unit to give the order to", 4000);
+				return;
+			}
+			PointF to = new PointF(unit.Position.X + 4f, unit.Position.Y + 4f);
+			var snap = new HudSnapshot
+			{
+				Selection = new ulong[1] { unit.ID },
+				MousePoint = to,
+				MouseCell = new Point((int)to.X, (int)to.Y)
+			};
+			var cmd = new NetCommand { Player = (byte)Me, Kind = (ushort)CmdKind.HudRightClick, Data = snap.Serialize(), Seq = 999999u };
+			using (SimContext.Enter())
+			{
+				SimContext.Reseed(3235774464uL + 999999uL, (ulong)Me);
+				Replay.Execute(cmd, Me);
+			}
+			Log.Info($"Test order: {G.ReadableTypeName(unit.GetType())} #{unit.ID:X} told to walk to {to.X:F1},{to.Y:F1} after tick {tick} on this machine only");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Test key (order)", e);
 		}
 	}
 
