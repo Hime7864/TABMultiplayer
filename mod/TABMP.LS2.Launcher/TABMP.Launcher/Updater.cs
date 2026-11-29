@@ -67,7 +67,7 @@ internal static class Updater
 		{
 			Headers = 
 			{
-				[HttpRequestHeader.UserAgent] = "TABMP-launcher/0.11.1",
+				[HttpRequestHeader.UserAgent] = ("TABMP-launcher/" + TABMP.ModInfo.Version),
 				[HttpRequestHeader.Accept] = "application/vnd.github+json"
 			}
 		};
@@ -166,7 +166,7 @@ internal static class Updater
 	{
 		if (r?.Version != null)
 		{
-			return r.Version > (Parse("0.11.1") ?? new Version(0, 0));
+			return r.Version > (Parse((TABMP.ModInfo.Version)) ?? new Version(0, 0));
 		}
 		return false;
 	}

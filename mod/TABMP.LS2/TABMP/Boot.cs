@@ -52,7 +52,7 @@ public sealed class Boot : MarshalByRefObject
 			}
 		}
 		Log.Init(LogDir.File(modDir, "TABMP_" + text + ".log"));
-		Log.Info("TABMP 0.11.1: " + config.Describe() + ((config.Mode == Mode.Replay) ? (" of " + config.Recording) : ""));
+		Log.Info(("TABMP " + TABMP.ModInfo.Version + ": ") + config.Describe() + ((config.Mode == Mode.Replay) ? (" of " + config.Recording) : ""));
 		if (flag)
 		{
 			Log.Info("DXVision.Rebuilt.dll isn't in the mod folder - using the woven engine");

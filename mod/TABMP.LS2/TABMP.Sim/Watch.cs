@@ -201,7 +201,7 @@ public static class Watch
 				orderby i.Count descending
 				select i).ToList();
 		}
-		stringBuilder.AppendLine(string.Format("TABMP {0} runtime watch: {1} game methods watched; {2} called from outside the simulation, {3} calls.", "0.11.1", Patched, list.Count, list.Sum((Info i) => i.Count)));
+		stringBuilder.AppendLine(string.Format("TABMP {0} runtime watch: {1} game methods watched; {2} called from outside the simulation, {3} calls.", (TABMP.ModInfo.Version), Patched, list.Count, list.Sum((Info i) => i.Count)));
 		stringBuilder.AppendLine("A call listed here ran while the lockstep session was live but outside any tick, command or visual scope. If it");
 		stringBuilder.AppendLine("changes a field the simulation reads (listed), the recording has a change no replay or remote machine makes.");
 		stringBuilder.AppendLine("[render] = only interface/render code can reach it per the static scan; [shared] = the tick calls it too.");

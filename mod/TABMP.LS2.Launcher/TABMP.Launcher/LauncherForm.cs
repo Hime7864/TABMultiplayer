@@ -58,7 +58,7 @@ internal sealed class LauncherForm : Form
 		});
 		base.Controls.Add(new Label
 		{
-			Text = "TABMP 0.11.1 - single player only, no multiplayer yet",
+			Text = ("TABMP " + TABMP.ModInfo.Version + " - single player only, no multiplayer yet"),
 			AutoSize = true,
 			ForeColor = Color.DimGray,
 			Location = new Point(20, 46)

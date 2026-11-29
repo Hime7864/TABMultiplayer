@@ -790,7 +790,7 @@ internal sealed class MainForm : Form
 					}
 					if (_updStatus != null)
 					{
-						_updStatus.Text = ((r == null) ? ("Couldn't check: " + why) : (flag ? (r.Version.ToString(3) + " is available") : "Up to date (0.11.1)"));
+						_updStatus.Text = ((r == null) ? ("Couldn't check: " + why) : (flag ? (r.Version.ToString(3) + " is available") : ("Up to date (" + TABMP.ModInfo.Version + ")")));
 						_updStatus.ForeColor = ((r == null) ? Theme.Warn : (flag ? Theme.Accent : Theme.Good));
 					}
 				});
@@ -999,7 +999,7 @@ internal sealed class MainForm : Form
 		_settingsPath = Path.Combine(modDir, "TABMP_launcher.ini");
 		_s = LauncherSettings.Load(_settingsPath);
 		_s.Engine = "woven";
-		Text = "They Are Billions Multiplayer 0.11.1";
+		Text = ("They Are Billions Multiplayer " + TABMP.ModInfo.Version);
 		Invite.RegisterLinkType(_exe);
 		Updater.CleanOld(modDir);
 		SuspendLayout();
@@ -1079,7 +1079,7 @@ internal sealed class MainForm : Form
 			_nav[item] = button;
 			num += 46;
 		}
-		panel.Controls.Add(Theme.L("TABMP 0.11.1  ·  protocol " + 10, 22, 712, Theme.Small, Theme.Sub));
+		panel.Controls.Add(Theme.L(("TABMP " + TABMP.ModInfo.Version + "  ·  protocol ") + 10, 22, 712, Theme.Small, Theme.Sub));
 		_updLabel = Theme.L("", 22, 616, Theme.Small, Theme.Accent, 170);
 		_updInstall = Theme.Btn("Install update", 22, 652, 120, 28);
 		_updInstall.Click += delegate
@@ -1781,7 +1781,7 @@ internal sealed class MainForm : Form
 		string text6 = (dictionary.TryGetValue("mode", out value2) ? value2 : "2");
 		string value3;
 		string text7 = (dictionary.TryGetValue("state", out value3) ? value3 : "?");
-		bool flag = text5 == "0.11.1";
+		bool flag = text5 == (TABMP.ModInfo.Version);
 		string text8 = GameMd5();
 		string value4;
 		bool flag2 = !dictionary.TryGetValue("game", out value4) || string.IsNullOrEmpty(value4) || value4 == "?" || text8 == null || value4 == text8;
@@ -1794,7 +1794,7 @@ internal sealed class MainForm : Form
 				text9 = text9 + "\nMap: " + array2[0] + "  ·  " + array2[1] + "  ·  " + array2[2] + "  ·  seed " + array2[3];
 			}
 		}
-		_lobbyHead.Text = "Host reachable  ·  " + ((text6 == "2") ? "2-player game" : (text6 + "-player game")) + "  ·  " + text7 + "  ·  TABMP " + text5 + ((!flag) ? "  -  YOU HAVE 0.11.1: update first" : "") + ((!flag2) ? ("  -  DIFFERENT GAME VERSION (host: " + (ModInfo.BuildFor(value4)?.Name ?? "unknown") + ", you: " + (ModInfo.BuildFor(text8)?.Name ?? "unknown") + ")") : "") + text9;
+		_lobbyHead.Text = "Host reachable  ·  " + ((text6 == "2") ? "2-player game" : (text6 + "-player game")) + "  ·  " + text7 + "  ·  TABMP " + text5 + ((!flag) ? ("  -  YOU HAVE " + TABMP.ModInfo.Version + ": update first") : "") + ((!flag2) ? ("  -  DIFFERENT GAME VERSION (host: " + (ModInfo.BuildFor(value4)?.Name ?? "unknown") + ", you: " + (ModInfo.BuildFor(text8)?.Name ?? "unknown") + ")") : "") + text9;
 		_lobbyHead.ForeColor = ((flag && flag2) ? Theme.Good : Theme.Bad);
 		int num2 = 4;
 		foreach (string[] item in list)
@@ -2124,10 +2124,10 @@ internal sealed class MainForm : Form
 		Panel panel3 = Theme.CardPanel("Co-op diagnostics", 28, 294, 712, 136);
 		_dCoop = Theme.Check("Full diagnostic logging in co-op games (slower - turn on to reproduce a bug)", _s.CoopDiagnostics, 16, 46);
 		_dCoopQuick = Theme.Check("Quick start", _s.QuickStart, 16, 74);
-		_dEnd = Theme.Check("End-of-game test keys: Ctrl+Shift+F11 wins, Ctrl+Shift+F12 loses", _s.EndTestKeys, 16, 102);
+		_dEnd = Theme.Check("Test keys: Ctrl+Shift+F11 win, F12 lose, D / G force a desync", _s.EndTestKeys, 16, 102);
 		tip.SetToolTip(_dCoop, "Writes detailed logs in co-op games (what each player ran, every tick). Makes bug reports far more useful.");
 		tip.SetToolTip(_dCoopQuick, "For testing: co-op games you host and solo recordings start with 20000 gold,\nall technologies, 999 of everything else and early waves.");
-		tip.SetToolTip(_dEnd, "Lets you end a game at once to test the win and loss screens.");
+		tip.SetToolTip(_dEnd, "For testing, during a co-op game:\nCtrl+Shift+F11 / F12 end the game at once (the win and loss screens).\nCtrl+Shift+D moves a zombie on this PC only, Ctrl+Shift+G adds 10 wood on this PC only:\nthe two games go out of step, to test the desync report and the resync.\nWorks on the host's and the joining player's PC.");
 		panel3.Controls.Add(_dCoop);
 		panel3.Controls.Add(_dCoopQuick);
 		panel3.Controls.Add(_dEnd);
@@ -2442,7 +2442,7 @@ internal sealed class MainForm : Form
 					}
 					using StreamWriter streamWriter = new StreamWriter(zipArchive.CreateEntry("about.txt").Open());
 					bool ok;
-					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", "0.11.1", 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now);
+					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", (TABMP.ModInfo.Version), 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now);
 					streamWriter.Write(_scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
 				}
 				long kb = new FileInfo(text2).Length / 1024;
@@ -2600,7 +2600,7 @@ internal sealed class MainForm : Form
 		{
 			return "Game folder problem: " + _gameDir + " doesn't have a build TABMP knows (" + ModInfo.SupportedList + ") - pick the game folder on About / install";
 		}
-		return "Install OK  ·  They Are Billions " + text2 + "  ·  TABMP 0.11.1  ·  game folder " + _gameDir;
+		return "Install OK  ·  They Are Billions " + text2 + ("  ·  TABMP " + TABMP.ModInfo.Version + "  ·  game folder ") + _gameDir;
 	}
 
 	private void SetGameDir(string d)
@@ -2691,7 +2691,7 @@ internal sealed class MainForm : Form
 		Row("Game version", File.Exists(text) ? text2 : "TheyAreBillions.exe not found", File.Exists(text));
 		string text3 = GameMd5();
 		Row("Game fingerprint", (text3 == null) ? "?" : (text3.Substring(0, 12) + "...  (must match the other players')"), text3 != null && good2);
-		Row("TABMP", string.Format("{0}, network protocol {1}", "0.11.1", 10), good: true);
+		Row("TABMP", string.Format("{0}, network protocol {1}", (TABMP.ModInfo.Version), 10), good: true);
 		string[] array2 = new string[3] { "TABMP.Multiplayer.dll", "0Harmony.dll", "Mono.Cecil.dll" };
 		foreach (string text4 in array2)
 		{

@@ -134,6 +134,19 @@ public sealed class Session
 
 	private bool _resyncKey;
 
+	private bool _testKeyD, _testKeyG;
+
+	private int _testNudge;
+
+	private double _autoResumeAt;
+
+	private int _autoResumeShown;
+
+	/// <summary>0.11.2: resync timing (Stopwatch from the desync's detection or the resync's start).</summary>
+	private readonly Stopwatch _resyncClock = new Stopwatch();
+
+	private string ResyncT => _resyncClock.IsRunning ? $" [resync +{_resyncClock.Elapsed.TotalSeconds:F1} s]" : "";
+
 	private bool _incomingResync;
 
 	public int Resyncs;
@@ -568,7 +581,8 @@ public sealed class Session
 			return;
 		}
 		Resyncs++;
-		Log.Info($"Co-op: RESYNC #{Resyncs} ({why})");
+		if (!_resyncClock.IsRunning) _resyncClock.Restart();
+		Log.Info($"Co-op: RESYNC #{Resyncs} ({why})" + ResyncT);
 		CoopNote("resync (" + why + "): the host's game is sent to the other player again");
 		ShowNotice("CO-OP RESYNC: " + why + " - sending the current game to the other player...", 15000);
 		SetLocalPaused(paused: true);
@@ -600,6 +614,8 @@ public sealed class Session
 		_coopFilesReady = false;
 		_coopOutFrames = 0;
 		_resyncAt = 0.0;
+		_autoResumeAt = 0.0;
+		_testNudge = 0;
 		DesyncReset();
 		_coopEarly = false;
 		_coopRestReady = false;
@@ -715,7 +731,7 @@ public sealed class Session
 				_peer.Send(MsgType.Hello, delegate(BinaryWriter w)
 				{
 					w.Write(10);
-					w.Write("0.11.1");
+					w.Write((TABMP.ModInfo.Version));
 					w.Write(Embedded.DXVisionMd5 ?? "");
 					w.Write(MyName);
 				});
@@ -799,6 +815,35 @@ public sealed class Session
 					}
 				}
 				_resyncKey = flag3;
+				// 0.11.2: desync test keys (launcher: Diagnostics > Test keys): this PC's game goes out of step at the next tick
+				if (Cfg.EndTest && Lock != null)
+				{
+					bool ctrlShift = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey);
+					bool kd = ctrlShift && Replay.IsRealKeyDown(DXKeys.D), kg = ctrlShift && Replay.IsRealKeyDown(DXKeys.G);
+					if (kd && !_testKeyD) { _testNudge = 1; ShowNotice("TEST: a zombie moves on this PC only at the next tick (forced desync)", 5000); }
+					if (kg && !_testKeyG) { _testNudge = 2; ShowNotice("TEST: +10 wood on this PC only at the next tick (forced desync)", 5000); }
+					_testKeyD = kd; _testKeyG = kg;
+				}
+			}
+			// 0.11.2: after a resync the game resumes by itself
+			if (_autoResumeAt > 0.0 && State == SessionState.Running && Lock != null)
+			{
+				int left = (int)Math.Ceiling((_autoResumeAt - Now) / 1000.0);
+				if (left <= 0)
+				{
+					_autoResumeAt = 0.0;
+					if (DXGame.Current != null && DXGame.Current.Paused && !EndGame.Active)
+					{
+						Log.Info("Co-op: resuming after the resync");
+						ShowNotice("CO-OP: back in sync", 3000);
+						DXGame.Current.Paused = false;   // the pause patch sends it to the other player
+					}
+				}
+				else if (left != _autoResumeShown)
+				{
+					_autoResumeShown = left;
+					ShowNotice($"CO-OP: back in sync - resuming in {left}... (pause to stay paused)", 1500);
+				}
 			}
 			if (_coopWait > 0 && !InLevel())
 			{
@@ -881,7 +926,7 @@ public sealed class Session
 			string text7 = Secure.Str(r);
 			string text8 = Secure.Str(r);
 			_peerVersion = text6;
-			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != "0.11.1") ? ("TABMP " + text6 + " (host 0.11.1)") : ((text7 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text7 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : ((text7 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text7 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
 			_peer.Send(MsgType.Welcome, delegate(BinaryWriter w)
 			{
 				w.Write(reason == null);
@@ -946,6 +991,8 @@ public sealed class Session
 			_beginPending = false;
 			if (_incomingResync)
 			{
+				if (!_resyncClock.IsRunning) _resyncClock.Restart();
+				Log.Info("Co-op: resync: the host's game is coming" + ResyncT);
 				ShowNotice("CO-OP: receiving the host's game - it loads by itself", 10000);
 			}
 			_recDir = Path.Combine(RunsDir(), "coop-" + text3);
@@ -994,7 +1041,7 @@ public sealed class Session
 		case MsgType.Loaded:
 			if (HostMode && _coopWait == 2)
 			{
-				Log.Info("Co-op: the client has loaded the start state; beginning");
+				Log.Info("Co-op: the client has loaded the start state; beginning" + ResyncT);
 				_coopWait = 0;
 				BeginLockstep(_cSeed, _cNextId, _cDelay, paused: true, replay: false);
 				_peer.Send(MsgType.Begin, delegate(BinaryWriter w)
@@ -1004,7 +1051,17 @@ public sealed class Session
 					w.Write(_cDelay);
 				});
 				Status = "";
-				ShowNotice("CO-OP HOST - both players are in. Press Space to unpause and play (either player can pause).", 15000);
+				if (_startIsResync && Cfg.ResyncResume)
+				{
+					_autoResumeAt = Now + 3000.0;
+					_autoResumeShown = 0;
+					Log.Info("Co-op: back in sync" + ResyncT + " - resuming in 3 s");
+					_resyncClock.Reset();
+				}
+				else
+				{
+					ShowNotice("CO-OP HOST - both players are in. Press Space to unpause and play (either player can pause).", 15000);
+				}
 			}
 			break;
 		case MsgType.Begin:
@@ -1020,7 +1077,16 @@ public sealed class Session
 				_coopWait = 0;
 				BeginLockstep(num7, num8, num9, paused: true, replay: false);
 				Status = "";
-				ShowNotice("CO-OP CLIENT - in the game. The host unpauses (either player can pause).", 15000);
+				if (_incomingResync)
+				{
+					ShowNotice("CO-OP: back in sync - the game resumes in a moment (either player can pause)", 4000);
+					Log.Info("Co-op: back in sync" + ResyncT);
+					_resyncClock.Reset();
+				}
+				else
+				{
+					ShowNotice("CO-OP CLIENT - in the game. The host unpauses (either player can pause).", 15000);
+				}
 			}
 			break;
 		case MsgType.InputN:
@@ -1077,6 +1143,7 @@ public sealed class Session
 			}
 			else if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
 			{
+				_autoResumeAt = 0.0;
 				SetLocalPaused(flag);
 				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000);
 			}
@@ -1407,7 +1474,7 @@ public sealed class Session
 		{
 			lockstep.SetDelay(_auto.Current);
 		}
-		CoopNote("TABMP 0.11.1 co-op " + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? "0.11.1" : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
+		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
 	}
 
 	private void CoopSendInput(long tick, List<NetCommand> cmds)
@@ -1610,11 +1677,12 @@ public sealed class Session
 			string text = $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
 			CoopNote(text);
 			Log.Warn("Co-op: " + text);
+			_resyncClock.Restart();
 			DesyncDetected(tick);
 			if (HostMode && Cfg.AutoResync)
 			{
-				_resyncAt = Now + 3000.0;
-				ShowNotice("CO-OP " + text + " - resyncing in 3 s (the host's game is sent to the other player)", 10000);
+				_resyncAt = Now + 1000.0;   // 0.11.2: was 3 s; the desync report still holds it back until it is written (DesyncReportPending)
+				ShowNotice("CO-OP " + text + " - resyncing in a moment (the host's game is sent to the other player)", 10000);
 			}
 			else
 			{
@@ -1749,6 +1817,12 @@ public sealed class Session
 		{
 			TestNudge(tick);
 		}
+		if (_testNudge != 0)
+		{
+			int kind = _testNudge;
+			_testNudge = 0;
+			if (kind == 1) TestNudge(tick); else TestWood(tick);
+		}
 		if (_dumpTick >= 0 && _myDeep == null && tick >= _dumpTick)
 		{
 			Stopwatch stopwatch = Stopwatch.StartNew();
@@ -1776,6 +1850,26 @@ public sealed class Session
 		}
 	}
 
+	/// <summary>0.11.2 Ctrl+Shift+G: +10 wood on this machine only (a colony value).</summary>
+	private void TestWood(long tick)
+	{
+		try
+		{
+			object ls = Hud.LevelState();
+			FieldInfo f = G.F("ZX.ZXLevelState::int_2");
+			if (ls == null || f == null) { Log.Warn("Test key: no level state"); return; }
+			using (SimContext.Enter())
+			{
+				f.SetValue(ls, (int)f.GetValue(ls) + 10);
+			}
+			Log.Info($"Test key: +10 wood after tick {tick} on this machine only");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Test key (wood)", e);
+		}
+	}
+
 	private void TestNudge(long tick)
 	{
 		try
@@ -1786,14 +1880,14 @@ public sealed class Session
 				select e).FirstOrDefault();
 			if (dXEntity == null)
 			{
-				Log.Warn("--test-desync: no zombie to move");
+				Log.Warn("Test desync: no zombie to move");
 				return;
 			}
 			using (SimContext.Enter())
 			{
 				dXEntity.Position = new PointF(dXEntity.Position.X + 0.75f, dXEntity.Position.Y);
 			}
-			Log.Info($"--test-desync: moved zombie #{dXEntity.ID:X} after tick {tick} on this machine only");
+			Log.Info($"Test desync: moved zombie #{dXEntity.ID:X} after tick {tick} on this machine only");
 		}
 		catch (Exception e2)
 		{
@@ -1880,7 +1974,7 @@ public sealed class Session
 	private void WriteReport()
 	{
 		StringBuilder stringBuilder = new StringBuilder();
-		stringBuilder.AppendLine(string.Format("TABMP {0} desync report ({1} build), {2:yyyy-MM-dd HH:mm:ss}", "0.11.1", ModInfo.Build.Name, DateTime.Now));
+		stringBuilder.AppendLine(string.Format("TABMP {0} desync report ({1} build), {2:yyyy-MM-dd HH:mm:ss}", (TABMP.ModInfo.Version), ModInfo.Build.Name, DateTime.Now));
 		stringBuilder.AppendLine($"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' the other player.");
 		stringBuilder.AppendLine();
 		stringBuilder.AppendLine($"== Entity positions at tick {_desyncTick} (what the checksum saw first)");
@@ -2218,7 +2312,7 @@ public sealed class Session
 		string text = ((State == SessionState.Running) ? "in game" : ((_coopWait > 0) ? "starting a game" : (InLevel() ? "in a level" : "in the menu")));
 		StringBuilder sb = new StringBuilder();
 		L("TABMP-STATUS 1");
-		L("version=0.11.1");
+		L(("version=" + TABMP.ModInfo.Version));
 		L("proto=" + 10);
 		L("game=" + _gameMd5);
 		L("mode=" + (Party ? Cfg.Players.ToString() : "2"));
@@ -2232,7 +2326,7 @@ public sealed class Session
 		{
 			L($"map={seedEntry.ThemeName}|{SeedBook.DurationText(seedEntry.Duration)}|{SeedBook.PopulationText(seedEntry.Population)}|{seedEntry.Seed}|{seedEntry.GameName}");
 		}
-		L("player=0|" + MyName + "|0.11.1|host");
+		L("player=0|" + MyName + ("|" + TABMP.ModInfo.Version + "|host"));
 		if (Party)
 		{
 			foreach (PartyPeer item in from p in _pp
@@ -2447,7 +2541,7 @@ public sealed class Session
 			string text3 = Secure.Str(r);
 			pp.Version = text;
 			pp.Name = PlayerName(text3);
-			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != "0.11.1") ? ("TABMP " + text + " (host 0.11.1)") : ((text2 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text2 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : ((text2 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text2 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
 			int slot = -1;
 			if (reason == null)
 			{
@@ -3043,7 +3137,7 @@ public sealed class Session
 		if (_stableFrames >= 15)
 		{
 			_levelShownPending = false;
-			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities");
+			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities" + ResyncT);
 			OnLevelReady();
 		}
 	}
@@ -3171,7 +3265,7 @@ public sealed class Session
 			string path = SaveDir();
 			File.Copy(Path.Combine(path, "TABMP_Rec.zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);
 			File.Copy(Path.Combine(path, "TABMP_Rec.zxcheck"), Path.Combine(_runDir, "session.zxcheck"), overwrite: true);
-			Log.Info(string.Format("Start save: {0} KB", new FileInfo(Path.Combine(_runDir, "session.zxsav")).Length / 1024));
+			Log.Info(string.Format("Start save: {0} KB", new FileInfo(Path.Combine(_runDir, "session.zxsav")).Length / 1024) + ResyncT);
 			_earlyPeer = null;
 			foreach (PartyPeer item in _pp)
 			{
@@ -3347,10 +3441,14 @@ public sealed class Session
 		int num2 = 0;
 		try
 		{
+			Stopwatch sw = Stopwatch.StartNew();
 			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
 			PhysicsRebuild.RunQueue("recording start");
+			long tQueue = sw.ElapsedMilliseconds;
 			List<PhysicsRebuild.StaticRect> list = PhysicsRebuild.StaticWalls();
+			long tWalls = sw.ElapsedMilliseconds;
 			byte[] array = StateSync.Capture();
+			long tState = sw.ElapsedMilliseconds;
 			using (BinaryWriter binaryWriter = new BinaryWriter(File.Create(Path.Combine(_runDir, "start.bin"))))
 			{
 				binaryWriter.Write(list.Count);
@@ -3369,8 +3467,11 @@ public sealed class Session
 			}
 			num = list.Count;
 			num2 = array.Length / 1024;
+			long tWrite = sw.ElapsedMilliseconds;
 			File.WriteAllBytes(Path.Combine(_runDir, "grid.bin"), GridSync.Capture());
 			GridSync.FreezeResources("captured for the recording");
+			// 0.11.2: where the start state's capture spends its time (a resync waits for it)
+			Log.Info($"Start state captured in {sw.ElapsedMilliseconds} ms: physics queue {tQueue}, static walls {tWalls - tQueue}, entity state {tState - tWalls}, start.bin {tWrite - tState}, grid {sw.ElapsedMilliseconds - tWrite}" + ResyncT);
 		}
 		catch (Exception e)
 		{
@@ -3438,7 +3539,7 @@ public sealed class Session
 	{
 		List<KeyValuePair<string, string>> list = new List<KeyValuePair<string, string>>
 		{
-			new KeyValuePair<string, string>("version", "0.11.1"),
+			new KeyValuePair<string, string>("version", (TABMP.ModInfo.Version)),
 			new KeyValuePair<string, string>("mode", Cfg.Describe()),
 			new KeyValuePair<string, string>("created", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("engine", Embedded.DXVisionSource + " " + Embedded.DXVisionMd5),
@@ -3650,7 +3751,7 @@ public sealed class Session
 		_runDir = Path.Combine(_recDir, "replay-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 		Directory.CreateDirectory(_runDir);
 		_report.Clear();
-		_report.AppendLine("TABMP 0.11.1 replay of " + Path.GetFileName(_recDir));
+		_report.AppendLine(("TABMP " + TABMP.ModInfo.Version + " replay of ") + Path.GetFileName(_recDir));
 		_report.AppendLine($"  this run:  {Cfg.Describe()}, engine {Embedded.DXVisionSource} {Embedded.DXVisionMd5}, {Environment.ProcessorCount} cores");
 		_report.AppendLine("  recording: " + Get("mode") + ", engine " + Get("engine") + ", " + Get("created"));
 		string text2 = ((Get("loadhash") == _loadHash.ToString("X16")) ? "the same" : string.Format("DIFFERENT (recording {0}, here {1:X16})", Get("loadhash"), _loadHash));
@@ -3681,9 +3782,11 @@ public sealed class Session
 					});
 				}
 				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
+				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
+				long tWalls = sw.ElapsedMilliseconds;
 				string text3 = StateSync.Apply(data);
-				Log.Info("Recorded start state applied: " + text3);
+				Log.Info("Recorded start state applied: " + text3 + $" (walls {tWalls} ms, entity state {sw.ElapsedMilliseconds - tWalls} ms)" + ResyncT);
 				_report.AppendLine("  recorded start state applied: " + text3);
 			}
 			_gridLoaded = GridHash();
@@ -4664,6 +4767,7 @@ public sealed class Session
 
 	public void OnLocalPauseChanged(bool paused)
 	{
+		if (_autoResumeAt > 0.0) { _autoResumeAt = 0.0; Log.Info("Co-op: the automatic resume is off (a player paused or unpaused)"); }
 		if (Coop)
 		{
 			CoopSendPause(paused);

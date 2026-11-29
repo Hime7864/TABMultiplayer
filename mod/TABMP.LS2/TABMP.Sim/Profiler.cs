@@ -183,7 +183,7 @@ public static class Profiler
 	{
 		StringBuilder stringBuilder = new StringBuilder();
 		long num = Math.Max(1L, Ticks);
-		stringBuilder.AppendLine(string.Format("TABMP {0} profile: {1} ticks, {2} physics steps; times are ms per tick (averages over the run)", "0.11.1", Ticks, Physics_Steps));
+		stringBuilder.AppendLine(string.Format("TABMP {0} profile: {1} ticks, {2} physics steps; times are ms per tick (averages over the run)", (TABMP.ModInfo.Version), Ticks, Physics_Steps));
 		stringBuilder.AppendLine($"tick total {Ms(_phase[13]) / (double)num:0.00} ms avg, max {Ms(_maxTick):0.0} ms; ticks by length (5 ms buckets): " + string.Join(" ", from x in _tickHist.Select((long c, int i) => (c != 0L) ? string.Format("{0}-{1}:{2}", i * 5, (i == _tickHist.Length - 1) ? "+" : ((i + 1) * 5).ToString(), c) : null)
 			where x != null
 			select x));

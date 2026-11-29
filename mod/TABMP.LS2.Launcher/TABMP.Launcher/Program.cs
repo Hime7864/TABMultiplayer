@@ -332,6 +332,9 @@ internal static class Program
 			case "--test-desync":
 				config.TestDesync = int.Parse(next());
 				break;
+			case "--no-resync-resume":
+				config.ResyncResume = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;
@@ -1005,8 +1008,8 @@ internal static class Program
 				orderby d.Name
 				select d).ToList();
 			string value2;
-			List<DirectoryInfo> list2 = list.Where((DirectoryInfo d) => RunFiles.ReadHeader(d.FullName).TryGetValue("version", out value2) && value2 == "0.11.1").ToList();
-			stringBuilder.AppendLine(string.Format("Recording {0}: {1} replays by TABMP {2}", directoryInfo2.Name, list2.Count, "0.11.1") + ((list.Count > list2.Count) ? $" ({list.Count - list2.Count} by older versions skipped)" : ""));
+			List<DirectoryInfo> list2 = list.Where((DirectoryInfo d) => RunFiles.ReadHeader(d.FullName).TryGetValue("version", out value2) && value2 == (TABMP.ModInfo.Version)).ToList();
+			stringBuilder.AppendLine(string.Format("Recording {0}: {1} replays by TABMP {2}", directoryInfo2.Name, list2.Count, (TABMP.ModInfo.Version)) + ((list.Count > list2.Count) ? $" ({list.Count - list2.Count} by older versions skipped)" : ""));
 			stringBuilder.AppendLine();
 			stringBuilder.AppendLine("Each replay against the recording:");
 			StringBuilder stringBuilder2 = new StringBuilder();

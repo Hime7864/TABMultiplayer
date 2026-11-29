@@ -269,7 +269,7 @@ public static class Diag
 				StringBuilder stringBuilder = new StringBuilder(512);
 				GetWindowText(mainWindowHandle, stringBuilder, stringBuilder.Capacity);
 				string text = stringBuilder.ToString();
-				string text2 = "  [TABMP 0.11.1: " + ((Embedded.DXVisionSource == "rebuilt") ? "REBUILT" : ((Embedded.DXVisionSource == "woven") ? "WOVEN" : "ORIGINAL")) + " engine]";
+				string text2 = ("  [TABMP " + TABMP.ModInfo.Version + ": ") + ((Embedded.DXVisionSource == "rebuilt") ? "REBUILT" : ((Embedded.DXVisionSource == "woven") ? "WOVEN" : "ORIGINAL")) + " engine]";
 				if (!text.Contains("[TABMP"))
 				{
 					SetWindowText(mainWindowHandle, text + text2);

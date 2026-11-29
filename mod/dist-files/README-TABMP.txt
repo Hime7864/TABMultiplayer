@@ -174,6 +174,12 @@ The original engine (Smoke Test - Original engine) still gets the Harmony patche
 stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
+0.11.2: QUICKER RESYNC AND DESYNC TEST KEYS. After a desync the resync starts sooner (about 1 s instead of 3, still
+waiting for the desync report), and once both players are back in, the game resumes by itself after a 3 s countdown
+(pausing during the countdown keeps it paused; --no-resync-resume turns this off). The log now shows how long each
+step of a resync takes ("[resync +x s]"). Test keys (launcher: Diagnostics > "Test keys"): during a co-op game,
+Ctrl+Shift+D moves a zombie and Ctrl+Shift+G adds 10 wood - on that PC only, so the games go out of step on purpose.
+Use them to try the desync report and the resync.
 0.11.1: AUTOMATIC DESYNC REPORT. When a desync happens, both games note which units first moved apart and, 1.5 s
 later, take a detailed copy of every unit's state; the other player's copy goes to the host, which writes
 desync-report-<tick>.txt into its recording folder (and the log). The automatic resync waits for it (a few seconds
