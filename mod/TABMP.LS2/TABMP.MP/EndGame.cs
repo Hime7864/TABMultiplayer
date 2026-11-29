@@ -1,3 +1,5 @@
+using System.Reflection.Emit;
+using System.Collections.Generic;
 using System;
 using System.Reflection;
 using DXVision;
@@ -23,13 +25,45 @@ public static class EndGame
 	{
 		_end = G.M("Class54::method_75");
 		h.Patch(_end, new HarmonyMethod(typeof(EndGame), "EndPrefix"));
+		// 0.11.4: the save deletion (Class39::method_26) has a "catch when" filter, which Harmony can't patch (this failed
+		// in every version). Its caller at the end of a game (Class54::method_77) is patched instead: the call goes
+		// through DeleteSaveGate.
 		try
 		{
-			h.Patch(G.M("Class39::method_26"), new HarmonyMethod(typeof(EndGame), "DeleteSavePrefix"));
+			_deleteSave = G.M("Class39::method_26");
+			h.Patch(G.M("Class54::method_77"), transpiler: new HarmonyMethod(typeof(EndGame), "DeleteSaveTranspiler"));
+			Log.Info($"End game: save deletion gated at {_deleteSaveSites} call(s) in the end-of-game step");
 		}
 		catch (Exception e)
 		{
 			Log.Error("End game: save deletion patch failed", e);
+		}
+	}
+
+	private static MethodInfo _deleteSave;
+
+	private static int _deleteSaveSites;
+
+	private static IEnumerable<CodeInstruction> DeleteSaveTranspiler(IEnumerable<CodeInstruction> code)
+	{
+		MethodInfo gate = typeof(EndGame).GetMethod("DeleteSaveGate", BindingFlags.Static | BindingFlags.NonPublic);
+		foreach (CodeInstruction ci in code)
+		{
+			if ((ci.opcode == OpCodes.Call || ci.opcode == OpCodes.Callvirt) && ci.operand is MethodInfo mi && mi == _deleteSave)
+			{
+				_deleteSaveSites++;
+				yield return new CodeInstruction(OpCodes.Call, gate) { labels = ci.labels, blocks = ci.blocks };
+				continue;
+			}
+			yield return ci;
+		}
+	}
+
+	private static void DeleteSaveGate(object game, string name)
+	{
+		if (DeleteSavePrefix(name))
+		{
+			_deleteSave.Invoke(game, new object[1] { name });
 		}
 	}
 

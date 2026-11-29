@@ -183,6 +183,9 @@ Use them to try the desync report and the resync.
 0.11.3: the start state's unit capture, which took about 11 s at every game start and every resync, now uses all
 cores but one (--serial-capture: one core, as before). Ctrl+Shift+D now really moves the zombie (its physics body
 too; in 0.11.2 the next physics step put it back).
+0.11.4: in a resync the joining player's game reloads straight from the level, like the host's, instead of going
+back to the main menu first (about 6 s quicker). The game no longer logs an error about the end-of-game save
+deletion at start-up (that patch never worked; it is done another way now).
 0.11.1: AUTOMATIC DESYNC REPORT. When a desync happens, both games note which units first moved apart and, 1.5 s
 later, take a detailed copy of every unit's state; the other player's copy goes to the host, which writes
 desync-report-<tick>.txt into its recording folder (and the log). The automatic resync waits for it (a few seconds

@@ -338,6 +338,9 @@ internal static class Program
 			case "--serial-capture":
 				config.ParallelCapture = false;
 				break;
+			case "--no-seamless-reload":
+				config.SeamlessReload = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

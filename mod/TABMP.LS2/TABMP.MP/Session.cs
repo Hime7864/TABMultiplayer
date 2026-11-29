@@ -3648,7 +3648,7 @@ public sealed class Session
 				ShowNotice(Status, 15000);
 				return;
 			}
-			if (!_ref.ContainsKey("globals"))
+			if (!_ref.ContainsKey("globals") && !Coop)   // 0.11.4: a co-op start state has no recorded ticks yet
 			{
 				Log.Warn("The recording was made before TABMP 0.2.11 (smaller checksum): every tick will differ. Make a new recording.");
 			}
@@ -3969,9 +3969,10 @@ public sealed class Session
 	{
 		_expectingLoad = true;
 		_levelShownPending = false;
-		if (InLevel() && Recording && name == "TABMP_Rec" && Cfg.SeamlessReload && SeamlessReload.Available && RenderHealthy())
+		// 0.11.4: the joining player's resync loads seamlessly too (it went round the main menu: about 6 s more)
+		if (InLevel() && (Recording || (IsClient && Coop && _incomingResync)) && name == "TABMP_Rec" && Cfg.SeamlessReload && SeamlessReload.Available && RenderHealthy())
 		{
-			Log.Info("Reloading the start state from the level (seamless: no main menu)");
+			Log.Info("Reloading the start state from the level (seamless: no main menu)" + ResyncT);
 			_seamless = true;
 			MenuShown = false;
 			SeamlessReload.Armed = true;
