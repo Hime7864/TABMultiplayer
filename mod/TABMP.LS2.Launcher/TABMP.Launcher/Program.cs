@@ -341,6 +341,9 @@ internal static class Program
 			case "--no-seamless-reload":
 				config.SeamlessReload = false;
 				break;
+			case "--no-repair":
+				config.Repair = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

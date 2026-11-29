@@ -156,6 +156,9 @@ public sealed class Config
 	/// <summary>0.11.2: the start state's entity capture uses several cores (--serial-capture = one, as before).</summary>
 	public bool ParallelCapture = true;
 
+	/// <summary>0.12.0: a desync is repaired in place (only the differing units are sent); the full resync if that fails.</summary>
+	public bool Repair = true;
+
 	public string Window = "";
 
 	public string WindowPos = "";
@@ -263,6 +266,7 @@ public sealed class Config
 		// 0.11.2 (added after the source was rebuilt from the binaries; the switch below is the compiler's)
 		if (k == "resyncresume") { ResyncResume = v != "0"; return; }
 		if (k == "parallelcapture") { ParallelCapture = v != "0"; return; }
+		if (k == "repair") { Repair = v != "0"; return; }
 		if (k == null)
 		{
 			return;
@@ -928,6 +932,7 @@ public sealed class Config
 		A("testdesync", TestDesync);
 		A("resyncresume", ResyncResume ? 1 : 0);
 		A("parallelcapture", ParallelCapture ? 1 : 0);
+		A("repair", Repair ? 1 : 0);
 		A("showpings", ShowPings ? 1 : 0);
 		A("showinfo", ShowInfo ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);

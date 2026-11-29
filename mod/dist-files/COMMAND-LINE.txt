@@ -138,6 +138,8 @@ RECORDING NAMES
                              the click, as before 0.10.20) instead of at the click. Only the presentation changes.
   --no-resync-resume          After a resync, wait for a player to unpause (before 0.11.2) instead of resuming by
                               itself after a 3 s countdown.
+  --no-repair                 A desync is always fixed with the full resync (reload), as before 0.12.0, instead of first
+                              trying to repair just the units that differ.
   --no-seamless-reload        Test (A/B): a resync (and the host's game start) reloads through the main menu instead of
                               straight from the level.
   --serial-capture            Test (A/B): the start state's unit capture (game start and every resync) runs on one core,

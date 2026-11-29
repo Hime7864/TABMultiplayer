@@ -25,6 +25,9 @@ public sealed class Lockstep : ILockstep
 
 	public int Gaps;
 
+	/// <summary>0.12.0: no commits of this player for ticks from here on (the repair holds the game; long.MaxValue = none).</summary>
+	public long HoldAt = long.MaxValue;
+
 	public readonly bool Solo;
 
 	public readonly bool ReplayMode;
@@ -129,6 +132,10 @@ public sealed class Lockstep : ILockstep
 				return (tick: -1L, cmds: null);
 			}
 			long num = tick + Delay;
+			if (num >= HoldAt)
+			{
+				num = HoldAt - 1;
+			}
 			if (num <= _committed[Me])
 			{
 				return (tick: -1L, cmds: null);

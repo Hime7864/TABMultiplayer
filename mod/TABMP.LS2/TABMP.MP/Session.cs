@@ -19,7 +19,7 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
-public sealed class Session
+public sealed partial class Session
 {
 	private sealed class PartyPeer
 	{
@@ -97,6 +97,9 @@ public sealed class Session
 	private readonly Dictionary<long, ulong[]> _myBuckets = new Dictionary<long, ulong[]>();
 
 	public long CoopFirstDesync = -1L;
+
+	/// <summary>0.12.0: after a repair, ticks before it aren't compared (their checksums were the out-of-step ones).</summary>
+	private long _compareFrom;
 
 	public long CoopCompared;
 
@@ -617,6 +620,8 @@ public sealed class Session
 		_autoResumeAt = 0.0;
 		_testNudge = 0;
 		DesyncReset();
+		RepairReset();
+		_compareFrom = 0L;
 		_coopEarly = false;
 		_coopRestReady = false;
 		_receivingRest = false;
@@ -791,6 +796,7 @@ public sealed class Session
 				}
 				return;
 			}
+			RepairPump();
 			if (HostMode && _resyncAt > 0.0 && Now >= _resyncAt && !DesyncReportPending(_resyncAt))
 			{
 				_resyncAt = 0.0;
@@ -1463,6 +1469,8 @@ public sealed class Session
 		_theirHashes.Clear();
 		_myBuckets.Clear();
 		CoopFirstDesync = -1L;
+		_compareFrom = 0L;
+		RepairReset();
 		CoopCompared = 0L;
 		_coopStalls = 0L;
 		_coopLog.Clear();
@@ -1666,7 +1674,7 @@ public sealed class Session
 
 	private void CoopCompare(long tick)
 	{
-		if (!_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
+		if (tick < _compareFrom || !_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
 		{
 			return;
 		}
@@ -1679,7 +1687,11 @@ public sealed class Session
 			Log.Warn("Co-op: " + text);
 			_resyncClock.Restart();
 			DesyncDetected(tick);
-			if (HostMode && Cfg.AutoResync)
+			if (HostMode && Cfg.AutoResync && StartRepair(tick))
+			{
+				// 0.12.0: repaired in place (Repair.cs); the full resync if that fails
+			}
+			else if (HostMode && Cfg.AutoResync)
 			{
 				_resyncAt = Now + 1000.0;   // 0.11.2: was 3 s; the desync report still holds it back until it is written (DesyncReportPending)
 				ShowNotice("CO-OP " + text + " - resyncing in a moment (the host's game is sent to the other player)", 10000);
@@ -1934,6 +1946,11 @@ public sealed class Session
 			return;
 		}
 		byte[] array = r.ReadBytes(num2);
+		if (b >= 3)
+		{
+			OnRepairMsg(b, num, array);
+			return;
+		}
 		if (HostMode)
 		{
 			switch (b)
