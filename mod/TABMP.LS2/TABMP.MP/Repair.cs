@@ -84,9 +84,9 @@ public sealed partial class Session
 		foreach (string line in dump.Split('\n'))
 		{
 			string t = line.TrimStart();
-			if (t.StartsWith("[ZX.Components.CSprite]")) continue;
-			int eq = t.IndexOf('=');
-			if (eq > 0 && !t.StartsWith("[") && _visualFields.Contains(t.Substring(0, eq))) continue;
+			if (t.StartsWith("[ZX.Components.CSprite]") || t.StartsWith("[ZX.Components.CSelectable]") || t.StartsWith("_Index=")) continue;
+			// 0.12.2: by prefix - the obfuscated names themselves contain '=' (0.12.1 cut the name at the first one)
+			if (!t.StartsWith("[") && _visualFields.Any(n => t.StartsWith(n + "=", StringComparison.Ordinal))) continue;
 			sb.Append(line).Append('\n');
 		}
 		return sb.ToString();

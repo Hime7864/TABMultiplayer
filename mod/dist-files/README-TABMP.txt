@@ -182,6 +182,8 @@ only, or it takes more than 12 s, or it is the second desync within 20 s of a re
 before. The desync report is written either way. --no-repair always uses the full resync.
 0.12.1: the repair is tried again for a desync 20 s after the last repair (was a minute), and always for desyncs made
 with the test keys. Presentation-only differences (sprites, building animation scripts) are no longer "repaired".
+0.12.2: the presentation-only filter really leaves building animation scripts alone now (0.12.1 missed them, so
+about 20 buildings were "repaired" every time for nothing).
 0.11.2: QUICKER RESYNC AND DESYNC TEST KEYS. After a desync the resync starts sooner (about 1 s instead of 3, still
 waiting for the desync report), and once both players are back in, the game resumes by itself after a 3 s countdown
 (pausing during the countdown keeps it paused; --no-resync-resume turns this off). The log now shows how long each
