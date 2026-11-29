@@ -151,7 +151,7 @@ public sealed class Session
 
 	public int Resyncs;
 
-	private const int DumpLag = 45;
+	private const int DumpLag = 20;   // 0.11.5: was 45 (the detection takes a few ticks); the resync waits for the dump
 
 	private const double ReportWaitMs = 8000.0;
 
@@ -1788,10 +1788,10 @@ public sealed class Session
 		{
 			_desyncTick = tick;
 			long val = Lock?.NextTick ?? tick;
-			_dumpTick = Math.Max(tick + 45, val);
-			if (_dumpTick != tick + 45)
+			_dumpTick = Math.Max(tick + DumpLag, val);
+			if (_dumpTick != tick + DumpLag)
 			{
-				Log.Warn($"Desync report: tick {tick + 45} has already run here - the field dump is taken at tick {_dumpTick} (the other machine's may be at another tick)");
+				Log.Warn($"Desync report: tick {tick + DumpLag} has already run here - the field dump is taken at tick {_dumpTick} (the other machine's may be at another tick)");
 			}
 			Checksum.Snapshot snapshot = Checksum.Get(tick);
 			if (snapshot != null)

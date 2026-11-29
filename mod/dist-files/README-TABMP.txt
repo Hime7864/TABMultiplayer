@@ -185,9 +185,12 @@ cores but one (--serial-capture: one core, as before). Ctrl+Shift+D now really m
 too; in 0.11.2 the next physics step put it back).
 0.11.4: in a resync the joining player's game reloads straight from the level, like the host's, instead of going
 back to the main menu first (about 6 s quicker). The game no longer logs an error about the end-of-game save
-deletion at start-up (that patch never worked; it is done another way now).
-0.11.1: AUTOMATIC DESYNC REPORT. When a desync happens, both games note which units first moved apart and, 1.5 s
-later, take a detailed copy of every unit's state; the other player's copy goes to the host, which writes
+deletion at start-up.
+0.11.5: the desync report's detailed copy is taken 0.7 s after the desync instead of 1.5 s, so the resync starts about
+a second sooner. (0.11.4's other way of handling the end-of-game save deletion didn't work either; the game's own
+behaviour is kept and no error is logged.)
+0.11.1: AUTOMATIC DESYNC REPORT. When a desync happens, both games note which units first moved apart and, 0.7 s
+later (1.5 s before 0.11.5), take a detailed copy of every unit's state; the other player's copy goes to the host, which writes
 desync-report-<tick>.txt into its recording folder (and the log). The automatic resync waits for it (a few seconds
 at most). Send that file (or the host's recording folder) with a bug report: it shows what went out of step.
 0.11.0: THE STEAM VERSION. TABMP runs with the Steam build of They Are Billions as well as the GOG V1.1.4 one.
