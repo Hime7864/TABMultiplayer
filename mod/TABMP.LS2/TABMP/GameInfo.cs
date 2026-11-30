@@ -4,6 +4,10 @@ using System.Linq;
 
 namespace TABMP;
 
+/// <summary>
+/// What the launcher can't find out by itself: the game's save folder and its map themes (with the account's locks).
+/// The game writes TABMP_gameinfo.txt at the main menu; the launcher reads it.
+/// </summary>
 public sealed class GameInfo
 {
 	public const string FileName = "TABMP_gameinfo.txt";
@@ -12,6 +16,7 @@ public sealed class GameInfo
 
 	public List<(int type, string name, bool locked, int order, string description)> Themes = new List<(int, string, bool, int, string)>();
 
+	/// <summary>Reads TABMP_gameinfo.txt; an empty GameInfo if it isn't there (the game hasn't run with the mod yet).</summary>
 	public static GameInfo Load(string modDir)
 	{
 		GameInfo gameInfo = new GameInfo();
@@ -53,6 +58,7 @@ public sealed class GameInfo
 		return gameInfo;
 	}
 
+	/// <summary>Writes TABMP_gameinfo.txt (one "key=value" per line; a theme is "type|name|locked|order|description").</summary>
 	public static void Write(string modDir, string saveDir, IEnumerable<(int type, string name, bool locked, int order, string description)> themes)
 	{
 		List<string> list = new List<string>
@@ -71,6 +77,7 @@ public sealed class GameInfo
 		catch
 		{
 		}
+		// The fields are separated by '|' and lines by newlines: keep them out of the text.
 		static string C(string s)
 		{
 			return (s ?? "").Replace('|', '/').Replace('\r', ' ').Replace('\n', ' ');

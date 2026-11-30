@@ -11,6 +11,13 @@ using TABMP.Weaving;
 
 namespace TABMP;
 
+/// <summary>
+/// Supplies the game's engine assemblies. TheyAreBillions.exe carries DXVision and its other libraries as encrypted,
+/// compressed resources and loads them itself through AssemblyResolve. The mod resolves them first: it decrypts them
+/// with the game's own decrypt method and, for DXVision, hands out the chosen engine instead:
+/// "woven" (the game's DXVision with the mod's determinism hooks woven in, see <see cref="Weaver"/>),
+/// "rebuilt" (DXVision.Rebuilt.dll, a recompiled engine with the hooks in its source) or the original.
+/// </summary>
 public static class Embedded
 {
 	private static Assembly _game;
@@ -23,16 +30,19 @@ public static class Embedded
 
 	private static MethodInfo _decrypt;
 
+	/// <summary>Each assembly is loaded once; later requests get the same one.</summary>
 	private static readonly Dictionary<string, Assembly> _loaded = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
 
 	private static (string name, string resource)[] Items => ModInfo.Build.Assemblies;
 
+	/// <summary>Which engine was loaded: "woven", "rebuilt" or "embedded" (the original). Both players must use the same.</summary>
 	public static string DXVisionSource { get; private set; }
 
 	public static string DXVisionMd5 { get; private set; }
 
 	public static Assembly DXVision { get; private set; }
 
+	/// <summary>Hooks AssemblyResolve; must run before the game first needs DXVision.</summary>
 	public static void Install(Assembly game, string engine, string modDir)
 	{
 		_game = game;
@@ -43,11 +53,16 @@ public static class Embedded
 		Log.Info("Engine loader installed; DXVision will come from " + ((engine == "woven") ? "the game exe, with the mod's hooks woven in" : (_rebuiltPath ?? "the game exe (original)")));
 	}
 
+	/// <summary>Where the woven engine is cached (engine\DXVision.TABMP.dll).</summary>
 	public static string WovenPath(string modDir)
 	{
 		return Path.Combine(modDir, "engine", "DXVision.TABMP.dll");
 	}
 
+	/// <summary>
+	/// The woven engine: from the cache if it was made from the same original engine, shim and weaver version (the .txt
+	/// next to it records those and the woven file's md5), otherwise woven now and cached. Null if weaving fails.
+	/// </summary>
 	private static byte[] Woven(byte[] original)
 	{
 		byte[] array;
@@ -94,6 +109,7 @@ public static class Embedded
 		byte[] array4;
 		try
 		{
+			// The shim (TABMP.SimShim.dll, embedded in the mod) defines the hook interface the woven code calls.
 			array4 = Weaver.Weave(original, array, Path.GetDirectoryName(typeof(object).Assembly.Location), out var report);
 			Log.Info("Wove the engine in " + stopwatch.ElapsedMilliseconds + " ms: " + report.Replace("\n", "\n    "));
 		}
@@ -121,6 +137,7 @@ public static class Embedded
 		return array4;
 	}
 
+	/// <summary>Escapes the characters that are special in a type name for Type.GetType (the obfuscated names contain them).</summary>
 	private static string Esc(string n)
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -135,6 +152,7 @@ public static class Embedded
 		return stringBuilder.ToString();
 	}
 
+	/// <summary>The game's own method that decrypts its embedded assemblies (byte[] to byte[]), found by the build's names.</summary>
 	private static MethodInfo Decryptor()
 	{
 		if (_decrypt != null)
@@ -145,6 +163,7 @@ public static class Embedded
 		return _decrypt;
 	}
 
+	/// <summary>Reads, decrypts and inflates one embedded assembly from the game exe.</summary>
 	public static byte[] Extract(string resource)
 	{
 		byte[] array;
@@ -162,6 +181,7 @@ public static class Embedded
 			}
 		}
 		array = (byte[])Decryptor().Invoke(null, new object[1] { array });
+		// Bytes 4-7 hold the uncompressed length; its byte order differs between builds, so both readings are accepted.
 		int num2 = (array[4] << 24) | (array[5] << 8) | array[6] | (array[7] << 16);
 		int num3 = (array[4] << 24) | (array[5] << 16) | (array[6] << 8) | array[7];
 		byte[] array2;
@@ -178,6 +198,7 @@ public static class Embedded
 		return array2;
 	}
 
+	/// <summary>AssemblyResolve handler: serves the game's embedded assemblies, with the chosen engine for DXVision.</summary>
 	private static Assembly OnResolve(object sender, ResolveEventArgs args)
 	{
 		string text = new AssemblyName(args.Name).Name.ToUpperInvariant();

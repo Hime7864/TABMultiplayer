@@ -5,6 +5,11 @@ using TABMP.Net;
 
 namespace TABMP;
 
+/// <summary>
+/// Writes a run folder's per-tick files while a game runs: checksums (hashes.bin), trace hashes, entity snapshots,
+/// global values and - when recording - the players' commands and the camera. A replay reads them back to compare
+/// every tick (see <see cref="RunFiles"/>); a co-op game writes them too so a desync can be looked at afterwards.
+/// </summary>
 public sealed class RunWriter : IDisposable
 {
 	public readonly string Dir;
@@ -23,6 +28,7 @@ public sealed class RunWriter : IDisposable
 
 	private int _sinceFlush;
 
+	/// <param name="commands">True when recording: also write commands.bin and camera.bin (a replay doesn't).</param>
 	public RunWriter(string dir, bool commands)
 	{
 		Dir = dir;
@@ -42,6 +48,7 @@ public sealed class RunWriter : IDisposable
 		}
 	}
 
+	/// <summary>Records the camera area for a tick, so a replay can show the same view.</summary>
 	public void Camera(long tick, float x, float y, float w, float h)
 	{
 		if (_camera != null)
@@ -76,6 +83,7 @@ public sealed class RunWriter : IDisposable
 		return dictionary;
 	}
 
+	/// <summary>Records a tick's checksum and its 64 bucket hashes (they narrow a mismatch down to a group of entities).</summary>
 	public void Hash(long tick, ulong hash, ulong[] buckets)
 	{
 		_hashes.Write(tick);
@@ -90,12 +98,14 @@ public sealed class RunWriter : IDisposable
 		}
 	}
 
+	/// <summary>Records a tick's trace hash (random draws and other traced events, with --verbose).</summary>
 	public void Trace(long tick, ulong hash)
 	{
 		_traces.Write(tick);
 		_traces.Write(hash);
 	}
 
+	/// <summary>Records a tick's global values (colony resources and counters, see <see cref="Checksum"/>).</summary>
 	public void Globals(long tick, long[] g)
 	{
 		if (g != null)
@@ -140,6 +150,7 @@ public sealed class RunWriter : IDisposable
 		return dictionary;
 	}
 
+	/// <summary>Lists the globals that differ between two ticks' values, e.g. "Wood: host 1009, client 999".</summary>
 	public static string DiffGlobals(long[] a, long[] b, string[] names, string nameA, string nameB)
 	{
 		if (a == null || b == null)
@@ -163,6 +174,7 @@ public sealed class RunWriter : IDisposable
 		return "globals equal";
 	}
 
+	/// <summary>Records an entity snapshot (positions of every entity, compressed), taken every few ticks.</summary>
 	public void Snap(long tick, byte[] raw)
 	{
 		byte[] array = RunFiles.Deflate(raw);
@@ -171,6 +183,7 @@ public sealed class RunWriter : IDisposable
 		_snaps.Write(array);
 	}
 
+	/// <summary>Records the commands that run at a tick; phase is the point in the tick they run at (0-2).</summary>
 	public void Commands(long tick, byte phase, List<NetCommand> cmds)
 	{
 		if (_cmds != null && cmds != null && cmds.Count != 0)
@@ -215,6 +228,7 @@ public sealed class RunWriter : IDisposable
 		}
 	}
 
+	/// <summary>Reads commands.bin: for each tick, the commands of each phase. Stops at a damaged or cut-off record.</summary>
 	public static Dictionary<long, List<NetCommand>[]> ReadCommands(string dir)
 	{
 		Dictionary<long, List<NetCommand>[]> dictionary = new Dictionary<long, List<NetCommand>[]>();

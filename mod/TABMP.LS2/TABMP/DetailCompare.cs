@@ -6,8 +6,19 @@ using System.Text;
 
 namespace TABMP;
 
+/// <summary>
+/// The deep part of comparing two runs (see <see cref="RunFiles.Compare"/>), for runs made with the trace options
+/// (--verbose, --fields). It finds the first tick and the first thing that differs: entity fields (fields.bin), random
+/// draws per call site and per entity (tracedetail.bin), the zombie noise grid (activity) and the world grid.
+/// This is the tool the determinism fixes were found with.
+/// </summary>
 public static class DetailCompare
 {
+	/// <summary>
+	/// One tick of tracedetail.bin: the trace hash, then per traced key (an entity, a system or a deferred action, see
+	/// <see cref="Ctx"/>) the hash and count of its random draws, its draws from the engine's own (native) randoms with
+	/// their call site, and the hash of its position/angle/animation state.
+	/// </summary>
 	private sealed class TT
 	{
 		public long Tick;
@@ -23,12 +34,17 @@ public static class DetailCompare
 		public Dictionary<ulong, string> Sites = new Dictionary<ulong, string>();
 	}
 
+	/// <summary>
+	/// Reads fields.bin tick by tick and keeps every entity's current field values (the file only holds what changed):
+	/// record 1 defines a field layout (type and field names), record 2 is a tick with the changed fields per entity.
+	/// </summary>
 	private sealed class FieldState
 	{
 		public readonly Dictionary<int, (string type, string[] names)> Layouts = new Dictionary<int, (string, string[])>();
 
 		public readonly Dictionary<ulong, (int layout, ulong[] v)> Ents = new Dictionary<ulong, (int, ulong[])>();
 
+		/// <summary>The entities whose fields changed in the current tick.</summary>
 		public HashSet<ulong> Touched = new HashSet<ulong>();
 
 		public long Tick = -1L;
@@ -46,6 +62,7 @@ public static class DetailCompare
 			}
 		}
 
+		/// <summary>Reads up to the next tick record; false at the end of the file.</summary>
 		public bool Next()
 		{
 			if (_r == null)
@@ -205,6 +222,7 @@ public static class DetailCompare
 		}
 	}
 
+	/// <summary>Reads the zombie noise grid dumps (the game's LayerActivity: noise that attracts zombies).</summary>
 	private static IEnumerable<(long tick, List<(int x, int y, int v)> cells)> ReadActivity(string dir)
 	{
 		string path = Path.Combine(dir, "activity.bin");
@@ -287,6 +305,7 @@ public static class DetailCompare
 		return "Zombie noise grid (LayerActivity) agrees on every dumped tick\n";
 	}
 
+	/// <summary>Advances the field reader that is behind until both are at the same tick; false if one runs out.</summary>
 	private static bool Align(FieldState fa, FieldState fb)
 	{
 		while (fa.Tick != fb.Tick)
@@ -306,6 +325,10 @@ public static class DetailCompare
 		return true;
 	}
 
+	/// <summary>
+	/// Names a trace key for the report. Keys are entity ids, or made from fixed bases: a system's update start/finish,
+	/// a command, or a deferred action (top bits 3567).
+	/// </summary>
 	private static string Ctx(ulong k, FieldState names)
 	{
 		string text = names?.TypeOf(k);
@@ -348,6 +371,11 @@ public static class DetailCompare
 		return $"ctx {k:X}";
 	}
 
+	/// <summary>
+	/// The detailed comparison, in order: the first differing entity fields (and how the difference spread), the noise
+	/// grid, the world grid, then the first tick whose trace differs - which random draws, native draws and entity states
+	/// went apart there.
+	/// </summary>
 	public static string Compare(string dirA, string dirB, string nameA, string nameB)
 	{
 		StringBuilder stringBuilder = new StringBuilder();

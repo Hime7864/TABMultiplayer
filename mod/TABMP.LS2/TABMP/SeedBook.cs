@@ -7,20 +7,28 @@ using System.Threading;
 
 namespace TABMP;
 
+/// <summary>
+/// The launcher's list of maps played (TABMP_seeds.txt, tab-separated): the last 10 plus the ones marked as
+/// favourites, so a good map can be played again with the same seed. Also the game's choices for map length and
+/// zombie population, with their names.
+/// </summary>
 public static class SeedBook
 {
 	public const string FileName = "TABMP_seeds.txt";
 
 	public const int Recent = 10;
 
+	/// <summary>The game's FactorGameDuration values (x 100 = days), from easy to brutal.</summary>
 	public static readonly float[] Durations = new float[4] { 1.5f, 1.2f, 1f, 0.8f };
 
 	public static readonly string[] DurationNames = new string[4] { "150 days (easy)", "120 days (accessible)", "100 days (challenging)", "80 days (brutal)" };
 
+	/// <summary>The game's FactorZombiePopulation values, from very easy to nightmare.</summary>
 	public static readonly float[] Populations = new float[6] { 0.2f, 0.5f, 0.8f, 1f, 1.2f, 1.5f };
 
 	public static readonly string[] PopulationNames = new string[6] { "Very easy", "Easy", "Accessible", "Challenging", "Brutal", "Nightmare" };
 
+	/// <summary>The index of a duration in <see cref="Durations"/> (100 days if it isn't one of them).</summary>
 	public static int DurationIndex(float f)
 	{
 		int num = Array.FindIndex(Durations, (float x) => Math.Abs(x - f) < 0.01f);
@@ -31,6 +39,7 @@ public static class SeedBook
 		return 2;
 	}
 
+	/// <summary>The index of a population in <see cref="Populations"/> ("Challenging" if it isn't one of them).</summary>
 	public static int PopulationIndex(float f)
 	{
 		int num = Array.FindIndex(Populations, (float x) => Math.Abs(x - f) < 0.01f);
@@ -56,6 +65,7 @@ public static class SeedBook
 		return Path.Combine(modDir, "TABMP_seeds.txt");
 	}
 
+	/// <summary>Reads the seed book; lines that don't parse are skipped.</summary>
 	public static List<SeedEntry> Load(string modDir)
 	{
 		List<SeedEntry> list = new List<SeedEntry>();
@@ -98,6 +108,7 @@ public static class SeedBook
 		return list;
 	}
 
+	/// <summary>Writes the seed book, trimmed. Retries briefly: the game and the launcher can both be writing it.</summary>
 	public static void Save(string modDir, List<SeedEntry> list)
 	{
 		List<string> list2 = new List<string> { "# TABMP maps: date, seed, theme, theme name, duration, population, game name, your name for it, favourite" };
@@ -128,6 +139,7 @@ public static class SeedBook
 		}
 	}
 
+	/// <summary>The favourites plus the 10 most recent other maps, newest first.</summary>
 	public static List<SeedEntry> Trim(List<SeedEntry> list)
 	{
 		IEnumerable<SeedEntry> second = (from e in list
@@ -139,6 +151,7 @@ public static class SeedBook
 			select e).ToList();
 	}
 
+	/// <summary>Adds a played map, or moves it to the top if the same map is already in the book.</summary>
 	public static void Add(string modDir, SeedEntry e)
 	{
 		List<SeedEntry> list = Load(modDir);
@@ -162,6 +175,7 @@ public static class SeedBook
 		Save(modDir, list);
 	}
 
+	/// <summary>Reads all lines while allowing another process to have the file open for writing.</summary>
 	private static IEnumerable<string> ReadShared(string p)
 	{
 		using FileStream stream = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

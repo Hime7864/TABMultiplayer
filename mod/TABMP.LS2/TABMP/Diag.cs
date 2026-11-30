@@ -16,6 +16,12 @@ using TABMP.Sim;
 
 namespace TABMP;
 
+/// <summary>
+/// Diagnostics that run alongside the game: a background thread logs performance every 10 s ("stats" and "stats+"
+/// lines), copies the game's own log to logs\ZXLog_*.txt, reports a main thread that stopped running frames (with its
+/// stack) and checks that only one engine was loaded. It also counts every first-chance exception by kind, so the
+/// log shows what the game throws (and how often) without failing on it.
+/// </summary>
 public static class Diag
 {
 	private sealed class ExInfo
@@ -23,6 +29,7 @@ public static class Diag
 		public long Count;
 	}
 
+	/// <summary>The counters at one stats sample; the next sample's difference gives the rates.</summary>
 	private struct Sample
 	{
 		public double Wall;
@@ -52,9 +59,11 @@ public static class Diag
 
 	private static long _exTotal;
 
+	/// <summary>Exceptions that mean the graphics device is lost (see <see cref="Session"/>'s load waits); read with Interlocked.</summary>
 	public static long RenderErrors;
 
 	[ThreadStatic]
+	/// <summary>Stops the first-chance handler from re-entering itself (its own work can throw).</summary>
 	private static bool _inHandler;
 
 	private static Type _tGame;
@@ -79,10 +88,12 @@ public static class Diag
 
 	private static readonly Dictionary<string, long> _exPrev = new Dictionary<string, long>();
 
+	/// <summary>The exception kind of the last burst: its next occurrence is logged with a stack trace.</summary>
 	private static volatile string _sampleKey;
 
 	private static volatile Thread _main;
 
+	/// <summary>The Stopwatch timestamp of the main thread's last frame (<see cref="Heartbeat"/>).</summary>
 	private static long _beat;
 
 	private static bool _hangReported;
@@ -94,6 +105,7 @@ public static class Diag
 			select x.ToString("x2"));
 	}
 
+	/// <summary>Logs the runtime, OS and core count (core count matters: the multi-core simulation and its tiles).</summary>
 	public static void LogEnvironment()
 	{
 		Log.Info($"CLR {Environment.Version}, .NET Framework {NetFrameworkVersion()}, 64-bit process={Environment.Is64BitProcess}, " + $"OS {Environment.OSVersion}, cores={Environment.ProcessorCount}");
@@ -114,6 +126,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Logs every assembly load - shows which engine copy was loaded and from where.</summary>
 	public static void WatchAssemblyLoads()
 	{
 		AppDomain.CurrentDomain.AssemblyLoad += delegate(object s, AssemblyLoadEventArgs e)
@@ -131,6 +144,10 @@ public static class Diag
 		};
 	}
 
+	/// <summary>
+	/// Counts every first-chance exception by type and throwing method; the first of each kind is logged with a stack.
+	/// The game throws a lot in normal play (and catches it), so only new kinds and bursts are logged.
+	/// </summary>
 	private static void OnFirstChance(object sender, FirstChanceExceptionEventArgs e)
 	{
 		if (_inHandler)
@@ -142,6 +159,7 @@ public static class Diag
 		{
 			Interlocked.Increment(ref _exTotal);
 			Exception exception = e.Exception;
+			// These are what the game throws when Windows has reset the graphics device (e.g. after Alt+Tab).
 			if ((exception is ArgumentException && exception.TargetSite?.Name == "get_Width") || exception.GetType().Name == "Direct3D9Exception")
 			{
 				Interlocked.Increment(ref RenderErrors);
@@ -180,6 +198,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Finds the engine's members the stats read, by reflection (Diag is loaded before DXVision).</summary>
 	private static bool BindEngine()
 	{
 		if (_tGame != null)
@@ -213,6 +232,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Reads the game's tick count, game time, frame count, entity count and pause flag.</summary>
 	private static bool TrySample(out Sample s, out int entities, out bool paused)
 	{
 		s = default(Sample);
@@ -255,6 +275,7 @@ public static class Diag
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 	private static extern bool SetWindowText(IntPtr h, string s);
 
+	/// <summary>Adds "[TABMP version: engine]" to the game window's title once the window exists, so a screenshot tells which build it was.</summary>
 	private static void TagWindow()
 	{
 		if (_tagged || _beat == 0L || Stopwatch.GetTimestamp() - Interlocked.Read(ref _beat) > Stopwatch.Frequency)
@@ -285,6 +306,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Starts the exception counting and the diagnostics thread.</summary>
 	public static void Start(Config cfg, string modDir, string tag)
 	{
 		_cfg = cfg;
@@ -300,6 +322,7 @@ public static class Diag
 		_thread.Start();
 	}
 
+	/// <summary>The diagnostics thread: hang check and title every second, engine check after 20 s, stats every 10 s, game log copy every 30 s.</summary>
 	private static void Loop()
 	{
 		Sample sample = default(Sample);
@@ -363,6 +386,7 @@ public static class Diag
 							num8 = num13;
 							num9 = num14;
 							num10 = num15;
+							// The max is per stats interval.
 							Driver.MaxTickMs = 0.0;
 							if (num12 - num > 1000)
 							{
@@ -386,6 +410,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>More than 1000 exceptions in 10 s: logs the kinds that grew most since the last burst.</summary>
 	private static void LogBurst(long n)
 	{
 		List<KeyValuePair<string, long>> list = new List<KeyValuePair<string, long>>();
@@ -408,6 +433,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Called by the main thread every frame (from the session's Pump).</summary>
 	public static void Heartbeat()
 	{
 		if (_main == null)
@@ -418,6 +444,7 @@ public static class Diag
 		_hangReported = false;
 	}
 
+	/// <summary>If the main thread hasn't run a frame for 30 s, logs where it is (once per hang).</summary>
 	private static void CheckHang()
 	{
 		Thread main = _main;
@@ -435,6 +462,7 @@ public static class Diag
 		string text = "?";
 		try
 		{
+			// Thread.Suspend is obsolete but the only way in .NET Framework to take another thread's stack.
 			main.Suspend();
 			try
 			{
@@ -452,6 +480,7 @@ public static class Diag
 		Log.Warn($"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{text.TrimEnd()}");
 	}
 
+	/// <summary>Two loaded copies of DXVision would mean the mod's hooks and the game use different engines: the run is invalid.</summary>
 	private static void CheckEngineCopies()
 	{
 		Assembly[] array = (from a in AppDomain.CurrentDomain.GetAssemblies()
@@ -467,6 +496,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>Copies the game's own log (DXLog's file) next to the mod's log, so one folder holds everything.</summary>
 	private static void CopyGameLog()
 	{
 		try
@@ -490,6 +520,7 @@ public static class Diag
 		}
 	}
 
+	/// <summary>At exit: final engine check, game log copy and the exception summary (most frequent kinds first). Runs once.</summary>
 	public static void Shutdown(string why)
 	{
 		if (Interlocked.Exchange(ref _shutdown, 1) != 0)

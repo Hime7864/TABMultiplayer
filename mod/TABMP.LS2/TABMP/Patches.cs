@@ -17,15 +17,30 @@ using TABMP.Sim;
 
 namespace TABMP;
 
+/// <summary>
+/// The Harmony patches that make the game deterministic and multiplayer-aware. Two kinds:
+/// <list type="bullet">
+/// <item>Engine fixes (installed with E): DXVision's frame loop, random numbers, ids, parallel loops, deferred work and
+/// path finding. With the woven or rebuilt engine these are compiled-in hooks instead (<see cref="EngineHooks"/>), so
+/// E skips them; with the original engine they are Harmony patches.</item>
+/// <item>Game patches (installed with P): the game's own code (TheyAreBillions.exe, obfuscated - names go through
+/// <see cref="G"/>): player input becomes lockstep commands, HUD and sound side effects stay local, presentation
+/// code that reads simulation state (or vice versa) is separated.</item>
+/// </list>
+/// A recurring idea: code that only draws or plays sounds runs in "visual scope" (<see cref="SimContext.EnterVisual"/>),
+/// where ids and random numbers come from local sources that don't touch the shared game state.
+/// </summary>
 public static class Patches
 {
 	private static Harmony _h;
 
+	/// <summary>Fixed-seed replacements for the engine's thread-static / global randoms used by AI behaviours and helpers.</summary>
 	public static readonly DXRandom BehaviourRandom = new DXRandom(24301);
 
 	public static readonly DXRandom HelperRandom = new DXRandom(24302);
 
 	[ThreadStatic]
+	/// <summary>Stops <see cref="EntityId_Postfix"/> from handling the id it sets itself.</summary>
 	private static bool _inIdPostfix;
 
 	private static FieldInfo _idField;
@@ -34,10 +49,12 @@ public static class Patches
 
 	private static readonly FieldInfo _selectorField = null;
 
+	/// <summary>The last captured HUD command and when: a held mouse button repeats the same command every frame (see <see cref="HudExecute_Prefix"/>).</summary>
 	private static byte[] _lastCapture;
 
 	private static double _lastCaptureAt;
 
+	/// <summary>Counters for the log: how often each separation patch took effect.</summary>
 	public static long BuildModeReadsInSim;
 
 	public static long PausedEnergyChecksSkipped;
@@ -51,6 +68,10 @@ public static class Patches
 	public static long GatesOpened;
 
 	[ThreadStatic]
+	/// <summary>
+	/// The visible-cells gate (see <see cref="VisibleGate"/>): nesting depth of gated methods on this thread, and one bit
+	/// per depth for "this method opened visual scope".
+	/// </summary>
 	private static int _gateDepth;
 
 	[ThreadStatic]
@@ -81,8 +102,10 @@ public static class Patches
 
 	private static readonly MethodInfo _renderIter = AccessTools.PropertyGetter(typeof(DXScene), "Render_Iteration");
 
+	/// <summary>True when the multiplayer harness is installed (record, replay or co-op).</summary>
 	internal static bool MP => Session.Instance != null;
 
+	/// <summary>Installs every patch; each one is tried on its own so one that fails (logged) doesn't stop the rest.</summary>
 	public static void Install()
 	{
 		_h = new Harmony("tabmp.coop");
@@ -92,6 +115,7 @@ public static class Patches
 		bool hooks = (current == null || !current.HarmonyEngine) && EngineHooks.TryInstall();
 		int skipped = 0;
 		Log.Info(hooks ? $"Engine fixes: DXSim hooks (engine hook API v{EngineHooks.ApiVersion})" : (EngineHooks.EngineHasHooks ? "Engine fixes: Harmony patches (harmony_engine=1 - the engine's DXSim hooks are left unused)" : "Engine fixes: Harmony patches (this engine has no DXSim hooks)"));
+		// The frame's game logic is replaced by the lockstep driver; physics runs inside the ticks, not on its own thread.
 		E("UpdateGameLogic", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXGame), "UpdateGameLogic"), Pre("UpdateGameLogic_Prefix"));
@@ -112,6 +136,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.PropertySetter(typeof(DXGame), "Paused"), null, Pre("Paused_Postfix"));
 		});
+		// Random numbers: every draw inside a tick comes from the session's seeded stream (SimContext.TryNext).
 		E("genrand_uint32", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXRandom), "genrand_uint32"), Pre("Genrand_Prefix"));
@@ -120,6 +145,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Constructor(typeof(DXRandom), Type.EmptyTypes), null, Pre("RandomCtor_Postfix"));
 		});
+		// Game logic that polls the keyboard during a tick sees the recorded keys, not the real ones.
 		E("Keyboard in simulation", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXHelper_Keyboard), "IsKeyPressed", new Type[2]
@@ -128,10 +154,12 @@ public static class Patches
 				typeof(bool)
 			}), Pre("KeyPressed_Prefix"));
 		});
+		// CSprite "pull" (the animation step the game ran per frame) changes simulation state: only inside a tick.
 		P("CSprite pull (moved into the tick)", delegate
 		{
 			_h.Patch(SpritePull.PullMethod, Pre("SpritePull_Prefix"));
 		});
+		// Every Class51 (sound manager) method in visual scope: sounds pick random variants and make objects.
 		P("Sound manager in visual scope", delegate
 		{
 			Type type5 = G.T("Class51");
@@ -155,10 +183,12 @@ public static class Patches
 			}
 			Log.Info($"Sound manager: {num7} methods run in visual scope ({num8} couldn't be patched)");
 		});
+		// DXImage takes a DXGuid id; images are made by drawing code at any time, so their ids must not use the shared counter.
 		E("DXImage ids are local", delegate
 		{
 			_h.Patch(AccessTools.Constructor(typeof(DXImage), Type.EmptyTypes), Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
 		});
+		// Map event markers (Class55.method_6, ZXMapEvent, the message queue) are UI: visual scope.
 		P("Map events are visual", delegate
 		{
 			_h.Patch(G.M("Class55::method_6"), Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
@@ -173,6 +203,7 @@ public static class Patches
 				_h.Patch(declaredConstructor2, Pre("Visual_Prefix"), null, null, Pre("Visual_Finalizer"));
 			}
 		});
+		// Non-ZXEntity entities made in a tick (effects) get local ids, so drawing-dependent effects don't shift unit ids.
 		E("Effect ids out of the sim band", delegate
 		{
 			_h.Patch(AccessTools.PropertySetter(typeof(DXEntity), "ID"), null, Pre("EntityId_Postfix"));
@@ -189,11 +220,13 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Constructor(typeof(DXRandom), new Type[1] { typeof(int[]) }), null, Pre("RandomSeededCtor_Postfix"));
 		});
+		// DXGuid.New draws from a private System.Random: its Next() is redirected to the session's id counter.
 		E("DXGuid random", delegate
 		{
 			_guidRandom = AccessTools.Field(typeof(DXGuid), "_WindowsRandom").GetValue(null);
 			_h.Patch(AccessTools.Method(typeof(Random), "Next", Type.EmptyTypes), Pre("RandomNext_Prefix"));
 		});
+		// The engine's parallel loops run in order inside a tick (the multi-core simulation has its own, deterministic, tiles).
 		E("Task.For1", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "For", new Type[5]
@@ -227,6 +260,7 @@ public static class Patches
 				typeof(int)
 			}), Pre("For3_Prefix"));
 		});
+		// Work the engine defers to "the next frame" runs at the next tick instead (frames differ between PCs; ticks don't).
 		E("InvokeOnStartFrame", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXGame), "InvokeOnStartFrame"), Pre("Defer_Prefix"));
@@ -243,6 +277,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Method(typeof(DXPostMethodManager), "Invoke"), Pre("PostInvoke_Prefix"));
 		});
+		// Path finding requests made in a tick are solved in the tick, in order (Paths), instead of on background threads.
 		E("FindPathConcurrent", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "FindPathConcurrent"), Pre("FindPathConcurrent_Prefix"));
@@ -251,6 +286,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "FindPathConcurrentWithHighPriority"), Pre("FindPathConcurrentHigh_Prefix"));
 		});
+		// Delayed actions (ms) become deferred actions at a tick (ms rounded up to whole 33.3 ms ticks).
 		E("ExecuteWithDelay", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "ExecuteWithDelay", new Type[2]
@@ -268,6 +304,7 @@ public static class Patches
 				typeof(Action)
 			}), Pre("DelayId_Prefix"));
 		});
+		// The mod's own path cache follows the game's cache resets.
 		E("ResetPathsCached", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "ResetPathsCached"), null, Pre("PathCacheResetAll_Postfix"));
@@ -280,6 +317,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "CancelPathFindingFor"), null, Pre("CancelPath_Postfix"));
 		});
+		// Class54 is the in-level game system (the HUD); Class49 the main menu; Class39 the game itself.
 		P("ShowScene", delegate
 		{
 			_h.Patch(G.M("Class54::vmethod_0"), null, Pre("ShowScene_Postfix"));
@@ -304,18 +342,22 @@ public static class Patches
 				SaveFilter.Patch(_h);
 			});
 		}
+		// Shift + middle button is the ping; the HUD mustn't also treat it as its own middle-button action.
 		P("Ping keeps flat mode", delegate
 		{
 			_h.Patch(G.M("Class54::OnMouseDown"), Pre("HudMouseDown_Prefix"));
 		});
+		// Ctrl+Shift+key combinations are the mod's (overlay, test keys, resync): the HUD doesn't get them.
 		P("TABMP keys only", delegate
 		{
 			_h.Patch(G.M("Class54::OnKeyDown"), Pre("HudKeyDown_Prefix"));
 		});
+		// Only survival and custom maps are supported.
 		P("Main menu: no campaign / challenge", delegate
 		{
 			_h.Patch(G.M("Class49::OnLoad"), null, Pre("MenuLoad_Postfix"));
 		});
+		// LevelSetupDone tells the session when the game has finished setting a level up (it waits for it before loading).
 		P("LevelSetup", delegate
 		{
 			_h.Patch(G.M("Class54::method_5"), Pre("LevelSetup_Prefix"), Pre("LevelSetup_Postfix"));
@@ -324,10 +366,13 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class39::method_33"), Pre("LevelSetup_Prefix"));
 		});
+		// Entities read from a save get ids from the load's own counter (deterministic on every PC).
 		E("ZipSerializer.Read", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(ZipSerializer), "Read"), Pre("Deserialize_Prefix"), null, null, Pre("Deserialize_Finalizer"));
 		});
+		// Player input: the HUD's execute (a command button / target click), repair-all and right click (move/attack) are
+		// captured as lockstep commands instead of running at once.
 		P("HUD.method_60", delegate
 		{
 			_h.Patch(Hud.ExecuteCommand, Pre("HudExecute_Prefix"));
@@ -340,6 +385,7 @@ public static class Patches
 		{
 			_h.Patch(Hud.RightClick, Pre("HudRightClick_Prefix"));
 		});
+		// HUD effects of a command (cancel targeting and the like) that a replay or a remote command must not do again.
 		string[] array = new string[3] { "method_56", "method_59", "method_66" };
 		foreach (string k in array)
 		{
@@ -348,6 +394,7 @@ public static class Patches
 				_h.Patch(G.M("Class54::" + k), Pre("SuppressInReplay_Prefix"));
 			});
 		}
+		// The order confirmation (marker) and unit voice: only for this player's own commands.
 		P("HUD.method_63", delegate
 		{
 			_h.Patch(G.M("Class54::method_63"), Pre("SuppressForRemote_Prefix"));
@@ -404,15 +451,19 @@ public static class Patches
 		{
 			Smooth.Patch(_h);
 		});
+		// Class53.method_2 counts resources around a building site; local-only scenery entities mustn't count.
 		P("Resource cells ignore local scenery", delegate
 		{
 			_h.Patch(G.M("Class53::method_2"), null, null, Pre("SimCells_Transpiler"));
 		});
+		// Whether this player is in build mode is local UI state: game logic in a tick always sees "not in build mode".
 		P("Build mode not seen by the simulation", delegate
 		{
 			_h.Patch(G.M("Class54::get_IsInBuildingMode"), Pre("BuildModeInSim_Prefix"));
 			_h.Patch(G.M("Class54::get_InBuildingModeExtraEnergyEnabled"), Pre("BuildModeInSim_Prefix"));
 		});
+		// ZXEntity.vmethod_8 (and overrides) checks placement and reads the HUD's current command - local state. In a tick it
+		// gets the Build command only while a build command is running (Builds.InPlace).
 		P("Placement check doesn't read the HUD's command", delegate
 		{
 			_hudCommand = G.F("Class54::zxcommand_0");
@@ -421,6 +472,7 @@ public static class Patches
 			List<string> list = new List<string>();
 			foreach (MethodInfo item in new MethodInfo[1] { G.M("ZX.Entities.ZXEntity::vmethod_8") }.Concat(Overrides(G.M("ZX.Entities.ZXEntity::vmethod_8"))))
 			{
+				// Harmony can't transpile methods with exception filters (catch ... when): those are left as they are.
 				if (item.GetMethodBody().ExceptionHandlingClauses.Any((ExceptionHandlingClause c) => c.Flags == ExceptionHandlingClauseOptions.Filter))
 				{
 					list.Add((G.ReadableTypeName(item.DeclaringType) ?? item.DeclaringType.Name) + "." + G.ReadableMethodName(item));
@@ -436,10 +488,13 @@ public static class Patches
 			}
 			Log.Info($"Placement check: {_placementSites} reads of the HUD's command replaced");
 		});
+		// SystemForBuildings' start-of-frame energy check runs only from the driver (in a tick), not every frame.
 		P("Paused energy check only in the tick", delegate
 		{
 			_h.Patch(G.M("ZX.Entities.SystemForBuildings::DXVision.IDXSystem.System_OnStartFrame"), Pre("PausedEnergyCheck_Prefix"));
 		});
+		// Class47 (on-screen effects) in visual scope. Elsewhere, code that checks DXWorldGrid.VisibleCells (what this player
+		// sees) is gated: the branch taken for a visible cell runs in visual scope, see VisibleGate_Transpiler.
 		P("On-screen effects in visual scope", delegate
 		{
 			int num2 = 0;
@@ -502,6 +557,7 @@ public static class Patches
 								{
 									break;
 								}
+								// 126 = ldsfld: the method reads a static field; is it VisibleCells?
 								if (array4[num5] == 126)
 								{
 									int num6 = BitConverter.ToInt32(array4, num5 + 1);
@@ -564,14 +620,17 @@ public static class Patches
 				Watch.Patch(_h);
 			});
 		}
+		// Logs mayor bonus creation (it once failed silently).
 		P("Bonus creation log", delegate
 		{
 			_h.Patch(G.M("ZX.Commands.EntityBonusCreation::vmethod_13"), Pre("BonusExecute_Prefix"), null, null, Pre("BonusExecute_Finalizer"));
 		});
+		// Building.method_47 recomputes a building's supply; the HUD calls it from tooltips - only the simulation may.
 		P("Building supply only from the simulation", delegate
 		{
 			_h.Patch(G.M("ZX.Entities.Building::method_47"), Pre("SupplyRecompute_Prefix"));
 		});
+		// A modal screen open on one PC (e.g. the mayor window) must not change what the game logic does in a tick.
 		array = new string[2] { "Class54::OnStartUpdate", "Class39::method_31" };
 		foreach (string j in array)
 		{
@@ -580,6 +639,7 @@ public static class Patches
 				_h.Patch(G.M(j), null, null, Pre("IsInModal_Transpiler"));
 			});
 		}
+		// Building methods that use the render frame counter (animation timing) get a per-tick value in the simulation.
 		P("Render_Iteration in Building", delegate
 		{
 			Type type = G.T("ZX.Entities.Building");
@@ -596,6 +656,7 @@ public static class Patches
 			Log.Info("Render_Iteration transpiled in " + num + " Building methods");
 		});
 		Log.Info($"Patches installed: {ok} ok, {fail} failed" + (hooks ? $", {skipped} engine patches replaced by DXSim hooks" : ""));
+		// An engine fix: skipped (counted) when the engine has the hooks.
 		void E(string what, Action a)
 		{
 			if (hooks)
@@ -626,6 +687,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Replaces the engine's per-frame game logic with the lockstep driver (it runs the ticks that are due).</summary>
 	internal static bool UpdateGameLogic_Prefix(DXGame __instance)
 	{
 		if (!MP)
@@ -645,6 +707,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>Stops the engine from starting its physics thread: physics is stepped inside the ticks.</summary>
 	internal static bool LoadPhysics_Prefix(DXGame __instance)
 	{
 		if (!MP)
@@ -655,6 +718,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>Keeps the launcher's window size and position when the game applies its own screen settings.</summary>
 	private static void SetScreenParameters_Prefix(ref DXScreenParameters parameters)
 	{
 		Config current = Config.Current;
@@ -675,6 +739,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>The window rectangle from "WxH" and "X,Y".</summary>
 	private static Rectangle WindowRect(Config c)
 	{
 		string[] array = c.Window.ToLowerInvariant().Split('x');
@@ -692,6 +757,7 @@ public static class Patches
 		return new Rectangle(result, result2, int.Parse(array[0]), int.Parse(array[1]));
 	}
 
+	/// <summary>The launcher's window size at start-up.</summary>
 	private static void Run_Prefix(ref DXScreenParameters screenParametes)
 	{
 		Config current = Config.Current;
@@ -713,6 +779,10 @@ public static class Patches
 		}
 	}
 
+	/// <summary>
+	/// Pausing is shared: when this player pauses or unpauses, the session tells the others. Not for the remote pause
+	/// being applied here, the mayor window's own pause, or after the game has ended.
+	/// </summary>
 	internal static void Paused_Postfix(bool value)
 	{
 		Session instance = Session.Instance;
@@ -737,11 +807,13 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Every random draw in a tick comes from the session's deterministic stream.</summary>
 	private static bool Genrand_Prefix(DXRandom __instance, ref uint __result)
 	{
 		return !SimContext.TryNext(__instance, out __result);
 	}
 
+	/// <summary>A DXRandom made in a tick without a seed (it would seed from the clock) gets the next session seed.</summary>
 	internal static void RandomCtor_Postfix(DXRandom __instance)
 	{
 		if (SimContext.InSim && SimContext.Active)
@@ -752,6 +824,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>In a tick, the game's keyboard polls see the recorded keys (<see cref="Replay.SimKey"/>).</summary>
 	internal static bool KeyPressed_Prefix(DXKeys key, ref bool __result)
 	{
 		if (!SimContext.InSim || !SimContext.Active || Replay.ReadingRealKeys)
@@ -762,6 +835,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>The sprite pull only runs in a tick (it moved there from the frame).</summary>
 	private static bool SpritePull_Prefix()
 	{
 		if (MP)
@@ -771,6 +845,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>A DXRandom made in a tick with a seed keeps its own stream; it is marked so its draws are traced.</summary>
 	private static void RandomSeededCtor_Postfix(DXRandom __instance, object[] __args)
 	{
 		if (!SimContext.InSim || !SimContext.Active)
@@ -793,12 +868,17 @@ public static class Patches
 		SimContext.MarkNative(__instance, num);
 	}
 
+	/// <summary>DXHelper_Random.Random is thread-static (a different stream per thread): one fixed-seed random instead.</summary>
 	private static bool HelperRandom_Prefix(ref DXRandom __result)
 	{
 		__result = HelperRandom;
 		return false;
 	}
 
+	/// <summary>
+	/// A non-unit entity (an effect) that took an id from the simulation band in a tick is moved to the local band and the
+	/// sim id is given back when possible, so effects that depend on the camera don't shift the ids of later units.
+	/// </summary>
 	internal static void EntityId_Postfix(DXEntity __instance, ulong value)
 	{
 		if (!_inIdPostfix && SimContext.InSim && SimContext.Active && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.TryRebandEffectId(value, out var local, out var rolledBack))
@@ -824,6 +904,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Enters visual scope (local ids and randoms); the finalizer leaves it, also when the method throws.</summary>
 	private static void Visual_Prefix()
 	{
 		SimContext.EnterVisual();
@@ -835,6 +916,7 @@ public static class Patches
 		return __exception;
 	}
 
+	/// <summary>DXGuid's private System.Random: ids come from the session's counter instead (System.Random.Next is patched for all callers, hence the check).</summary>
 	private static bool RandomNext_Prefix(object __instance, ref int __result)
 	{
 		if (__instance != _guidRandom || !MP)
@@ -845,6 +927,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>Work deferred to the next frame from a tick runs at the start of the next tick instead.</summary>
 	internal static bool Defer_Prefix(Action a)
 	{
 		if (!SimContext.InSim || !SimContext.Active)
@@ -855,6 +938,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>The same for the frame post-method queues.</summary>
 	private static bool PostInvoke_Prefix(DXPostMethodManager __instance, Action method)
 	{
 		if (!SimContext.InSim || !SimContext.Active)
@@ -874,6 +958,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>A path request made in a tick is queued and solved in order at the tick's path step, not on a worker thread.</summary>
 	internal static bool FindPathConcurrent_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
 	{
 		pfr = null;
@@ -900,6 +985,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>DXHelper_Task.For overloads: in a tick the loop runs in order on this thread.</summary>
 	private static bool For1_Prefix(int startInclusive, int endExlusive, Action<int> action)
 	{
 		if (!SimContext.InSim)
@@ -933,6 +1019,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>A delayed action from a tick runs at a tick (the delay rounded up to whole ticks), except after the game ended.</summary>
 	internal static bool Delay_Prefix(int delayMs, Action action)
 	{
 		if (!SimContext.InSim || !SimContext.Active || EndGame.Active)
@@ -953,6 +1040,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>The game's path cancel and cache resets, applied to the mod's queue and cache too.</summary>
 	private static void CancelPath_Postfix(object userData)
 	{
 		Paths.Cancel(userData);
@@ -968,6 +1056,7 @@ public static class Patches
 		Paths.OnCacheReset(mask, all: false);
 	}
 
+	/// <summary>Greys out the main menu's Campaign and Challenge of the week (not supported in multiplayer).</summary>
 	private static void MenuLoad_Postfix(object __instance)
 	{
 		(string, string)[] array = new(string, string)[2]
@@ -1005,6 +1094,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Shift + middle button is a ping: the HUD doesn't get it.</summary>
 	private static bool HudMouseDown_Prefix(DXMouseState.TButton __0, ref bool __result)
 	{
 		if (__0 == DXMouseState.TButton.Middle && Replay.IsRealKeyDown(DXKeys.ShiftKey))
@@ -1015,6 +1105,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>Ctrl+Shift+key is the mod's: the HUD doesn't get it.</summary>
 	private static bool HudKeyDown_Prefix(ref bool __result)
 	{
 		if (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey))
@@ -1053,6 +1144,7 @@ public static class Patches
 		return __exception;
 	}
 
+	/// <summary>A level has been shown: the session starts waiting for it to settle.</summary>
 	private static void ShowScene_Postfix()
 	{
 		try
@@ -1065,6 +1157,12 @@ public static class Patches
 		}
 	}
 
+	/// <summary>
+	/// The player executed a command (a button, then a target). Instead of running it, the HUD's state (command, selection,
+	/// target) is captured as a <see cref="HudSnapshot"/> and queued as a lockstep command; every PC runs it at the same
+	/// tick. Commands that ask for confirmation run as usual first (the game then calls this again).
+	/// </summary>
+	/// <param name="__0">True on the first call (the game may still ask for confirmation).</param>
 	private static bool HudExecute_Prefix(object __instance, bool __0)
 	{
 		if (!Session.LockstepRunning || Replay.Active)
@@ -1095,6 +1193,8 @@ public static class Patches
 			bool flag = Hud.IsPlacement(value);
 			byte[] array2 = (flag ? Encoding.ASCII.GetBytes(string.Format("B|{0}|{1}|{2}|{3}", hudSnapshot.CommandId, hudSnapshot.Target.Pos, hudSnapshot.Target.Entity, string.Join(",", hudSnapshot.Selection))) : array);
 			bool flag2 = MouseHeld();
+			// The same placement (or a command with the mouse held) again within 1 s: the game calls execute every frame
+			// while the button is held - only the first is sent.
 			if (_lastCapture != null && now - _lastCaptureAt < 1000.0 && array2.SequenceEqual(_lastCapture) && (flag || flag2))
 			{
 				if (!flag)
@@ -1106,6 +1206,7 @@ public static class Patches
 			}
 			_lastCapture = array2;
 			_lastCaptureAt = now;
+			// The order's marker and voice played here already (instant feedback): flag 256 tells the replay not to repeat them.
 			if (Feedback.OnCommand(__instance, value, hudSnapshot))
 			{
 				hudSnapshot.Extra |= 256;
@@ -1127,6 +1228,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>The left button was down this frame and the last.</summary>
 	private static bool MouseHeld()
 	{
 		try
@@ -1141,6 +1243,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>The HUD's "repair all" becomes a lockstep command.</summary>
 	private static bool RepairAll_Prefix()
 	{
 		if (!Session.LockstepRunning || Replay.Active)
@@ -1160,6 +1263,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>" (slot N name)" for a build/train command, for the log.</summary>
 	private static string SlotText(object cmd)
 	{
 		int num = Hud.SlotOf(cmd);
@@ -1196,6 +1300,7 @@ public static class Patches
 		return __exception;
 	}
 
+	/// <summary>Mirrors the game's rule for when a command asks "are you sure" (many targets, or a unique entity).</summary>
 	private static bool NeedsConfirmation(object cmd, List<DXEntity> sel)
 	{
 		if (!(bool)AccessTools.Property(cmd.GetType(), "AlertWhenExecutedWithManyTargets").GetValue(cmd))
@@ -1213,6 +1318,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>The HUD's own tail of executing a command, which stays local: leave targeting unless the command is reusable or Shift is held.</summary>
 	private static void LocalCommandUiTail(object hud, object cmd)
 	{
 		Type type = cmd.GetType();
@@ -1228,6 +1334,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>A right click with units selected (move / attack) becomes a lockstep command.</summary>
 	private static bool HudRightClick_Prefix(object __instance)
 	{
 		if (!Session.LockstepRunning || Replay.Active)
@@ -1261,11 +1368,13 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>HUD side effects that only make sense for the player's own live input are skipped when a command is replayed.</summary>
 	private static bool SuppressInReplay_Prefix()
 	{
 		return !Replay.Active;
 	}
 
+	/// <summary>Entering a gated method: one level deeper, gate closed at this level.</summary>
 	private static void Gate_Prefix()
 	{
 		_gateDepth++;
@@ -1275,6 +1384,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Leaving a gated method: leave visual scope if this level opened it.</summary>
 	private static Exception Gate_Finalizer(Exception __exception)
 	{
 		if (_gateDepth > 0)
@@ -1293,6 +1403,11 @@ public static class Patches
 		return __exception;
 	}
 
+	/// <summary>
+	/// Called by gated methods right after they read VisibleCells[x, y] (inserted by the transpiler). When the cell is
+	/// visible to this player, the code that follows (effects, sounds) is presentation: it runs in visual scope until
+	/// <see cref="VisibleGateEnd"/>. Returns the value unchanged.
+	/// </summary>
 	public static bool VisibleGate(bool visible)
 	{
 		if (!visible || !MP || !SimContext.InSim || _gateDepth <= 0 || _gateDepth > 64)
@@ -1310,6 +1425,7 @@ public static class Patches
 		return visible;
 	}
 
+	/// <summary>Where the "visible" branch ends: leaves visual scope if this level opened it.</summary>
 	public static void VisibleGateEnd()
 	{
 		if (_gateDepth > 0 && _gateDepth <= 64)
@@ -1323,6 +1439,10 @@ public static class Patches
 		}
 	}
 
+	/// <summary>
+	/// Finds "ldsfld VisibleCells ... call bool[,]::Get; brfalse L" and inserts a call to VisibleGate after the read and
+	/// a call to VisibleGateEnd at L (the end of the visible branch).
+	/// </summary>
 	private static IEnumerable<CodeInstruction> VisibleGate_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		List<CodeInstruction> list = instructions.ToList();
@@ -1377,6 +1497,7 @@ public static class Patches
 		return list;
 	}
 
+	/// <summary>The energy check the game runs every frame while paused is skipped in multiplayer (the driver runs it in ticks).</summary>
 	private static bool PausedEnergyCheck_Prefix()
 	{
 		if (!MP || !SimContext.Active)
@@ -1387,6 +1508,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>Every override of a virtual method in the game's types.</summary>
 	private static IEnumerable<MethodInfo> Overrides(MethodInfo baseMethod)
 	{
 		Type[] array;
@@ -1416,6 +1538,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>Replaces reads of the HUD's current command field with <see cref="HudCommandForPlacement"/>.</summary>
 	private static IEnumerable<CodeInstruction> PlacementHud_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		MethodInfo repl = AccessTools.Method(typeof(Patches), "HudCommandForPlacement");
@@ -1431,6 +1554,10 @@ public static class Patches
 		}
 	}
 
+	/// <summary>
+	/// What a placement check sees as "the HUD's command": outside a tick (drawing the build preview) the real one; in a
+	/// tick the Build command while a build command is running, otherwise none - the same on every PC.
+	/// </summary>
 	public static object HudCommandForPlacement(object hud)
 	{
 		if (!MP || !SimContext.InSim || SimContext.InVisual)
@@ -1450,6 +1577,7 @@ public static class Patches
 		return _buildCommandObj ?? (_buildCommandObj = _buildCommand.Invoke(null, null));
 	}
 
+	/// <summary>In a tick, "is the player in build mode" is always false.</summary>
 	private static bool BuildModeInSim_Prefix(ref bool __result)
 	{
 		if (!MP || !SimContext.InSim || SimContext.InVisual)
@@ -1461,6 +1589,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>Replaces DXWorldGrid.EntitiesAtCell calls with <see cref="SimEntitiesAtCell"/>.</summary>
 	private static IEnumerable<CodeInstruction> SimCells_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		MethodInfo repl = AccessTools.Method(typeof(Patches), "SimEntitiesAtCell");
@@ -1478,6 +1607,7 @@ public static class Patches
 		Log.Info("Resource cells: EntitiesAtCell call sites replaced: " + i);
 	}
 
+	/// <summary>EntitiesAtCell without this PC's private entities (local scenery), while the lockstep runs.</summary>
 	public static List<DXEntity> SimEntitiesAtCell(int x, int y, uint mask)
 	{
 		List<DXEntity> list = DXWorldGrid.EntitiesAtCell(x, y, mask);
@@ -1510,6 +1640,7 @@ public static class Patches
 		return list2;
 	}
 
+	/// <summary>A building's supply is only recomputed by the simulation (the HUD's tooltips called it at any time).</summary>
 	private static bool SupplyRecompute_Prefix()
 	{
 		if (!Session.LockstepRunning || (SimContext.InSim && SimContext.Active))
@@ -1520,6 +1651,7 @@ public static class Patches
 		return false;
 	}
 
+	/// <summary>The order confirmation effect: only for this player's own commands, and not again if instant feedback played it.</summary>
 	private static bool SuppressForRemote_Prefix()
 	{
 		if (Replay.Active)
@@ -1533,6 +1665,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>Unit voices for commands: only for this player's own commands (-1 = no sound).</summary>
 	private static bool VoiceForRemote_Prefix(ref int __result)
 	{
 		if (Replay.Active && (!Replay.IsOwn || Feedback.Quiet))
@@ -1543,6 +1676,7 @@ public static class Patches
 		return true;
 	}
 
+	/// <summary>DXScene.Render_Iteration (the frame count) becomes <see cref="SimContext.RenderIterationFor"/> in Building methods.</summary>
 	private static IEnumerable<CodeInstruction> RenderIteration_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		MethodInfo repl = AccessTools.Method(typeof(SimContext), "RenderIterationFor");
@@ -1557,6 +1691,7 @@ public static class Patches
 		}
 	}
 
+	/// <summary>In a tick, "a modal screen is open" is always false (it is one player's UI).</summary>
 	public static bool IsInModalForSim()
 	{
 		if (!SimContext.InSim || !SimContext.Active)

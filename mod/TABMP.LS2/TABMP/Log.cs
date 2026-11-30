@@ -6,16 +6,22 @@ using System.Threading;
 
 namespace TABMP;
 
+/// <summary>
+/// The mod's log (logs\TABMP_&lt;role&gt;_&lt;engine&gt;.log). Thread-safe; each line has the time, level and thread id.
+/// The previous run's log is kept as .prev.log.
+/// </summary>
 public static class Log
 {
 	private static readonly object _lock = new object();
 
 	private static StreamWriter _w;
 
+	/// <summary>The last few messages, shown by the diagnostics when something goes wrong.</summary>
 	private static readonly LinkedList<string> _tail = new LinkedList<string>();
 
 	public static string FilePath { get; private set; }
 
+	/// <summary>Opens the log file (shared for reading, so it can be viewed while the game runs).</summary>
 	public static void Init(string path)
 	{
 		lock (_lock)
@@ -84,6 +90,7 @@ public static class Log
 		Write("ERR", msg + ": " + e);
 	}
 
+	/// <summary>Only written with --verbose.</summary>
 	public static void Debug(string msg)
 	{
 		if (Config.Current != null && Config.Current.Verbose)
@@ -92,6 +99,7 @@ public static class Log
 		}
 	}
 
+	/// <summary>The last 8 messages.</summary>
 	public static string[] Tail()
 	{
 		lock (_lock)

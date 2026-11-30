@@ -2,10 +2,13 @@ using System.Linq;
 
 namespace TABMP;
 
+/// <summary>The mod's version and the game builds it supports.</summary>
 public static class ModInfo
 {
+	/// <summary>The mod version. Both players must run the same one (checked when they connect).</summary>
 	public const string Version = "0.13.8";
 
+	/// <summary>md5 of the GOG V1.1.4 exe the mod was first made for.</summary>
 	public const string ExpectedExeMd5 = "9de0e110979177fb693f9a99d4eff8bd";
 
 	public static readonly GameBuild[] Builds = new GameBuild[2]
@@ -26,11 +29,13 @@ public static class ModInfo
 		})
 	};
 
+	/// <summary>The build of the running game (set at start by <see cref="Boot"/>).</summary>
 	public static GameBuild Build { get; set; } = Builds[0];
 
 
 	public static string SupportedList => string.Join(" or ", Builds.Select((GameBuild b) => b.Name));
 
+	/// <summary>The supported build with this exe md5, or null.</summary>
 	public static GameBuild BuildFor(string exeMd5)
 	{
 		return Builds.FirstOrDefault((GameBuild b) => b.Md5 == exeMd5);

@@ -8,8 +8,14 @@ using TABMP.MP;
 
 namespace TABMP;
 
+/// <summary>
+/// Map pings: Shift + middle mouse button on the map or the minimap shows a coloured ring there for every player
+/// (with the game's notification sound); Ctrl+Shift+P moves the camera to the recent pings in turn. Pings are
+/// presentation only - they are sent outside the lockstep and never touch the game state.
+/// </summary>
 public static class Pings
 {
+	/// <summary>Each player's colour, by player number (also used for their order markers).</summary>
 	public static readonly Color[] Colors = new Color[8]
 	{
 		Color.FromArgb(40, 190, 255),
@@ -24,6 +30,7 @@ public static class Pings
 
 	public static readonly string[] ColorNames = new string[8] { "blue", "orange", "green", "pink", "yellow", "red", "teal", "purple" };
 
+	/// <summary>The id of the game's image gallery used for the ring.</summary>
 	public const ulong RingImage = 9638607684254058046uL;
 
 	private static bool _down;
@@ -42,6 +49,7 @@ public static class Pings
 
 	public static int Shown;
 
+	/// <summary>The last 5 pings, newest first, for Ctrl+Shift+P.</summary>
 	private static readonly List<(int player, PointF scene, double at)> _recent = new List<(int, PointF, double)>();
 
 	private static int _jumpIndex;
@@ -50,6 +58,7 @@ public static class Pings
 
 	private static bool _jumpDown;
 
+	/// <summary>Colours that are hard to see on the minimap (it is mostly dark blue/green): see <see cref="MiniMapColor"/>.</summary>
 	private static readonly bool[] _weakOnMiniMap = new bool[8] { true, false, false, false, false, true, false, true };
 
 	private static int Slot(int player)
@@ -66,6 +75,7 @@ public static class Pings
 		return 2;
 	}
 
+	/// <summary>The ring colour on the minimap: player 1's light blue is too close to the minimap's own, so it is darker there.</summary>
 	private static Color MiniMapColor(int player)
 	{
 		if (Slot(player) != 0)
@@ -80,12 +90,14 @@ public static class Pings
 		return Colors[(player % Colors.Length + Colors.Length) % Colors.Length];
 	}
 
+	/// <summary>"Name (colour)", e.g. "Johnny (orange)".</summary>
 	public static string NameOf(int player)
 	{
 		string text = Session.Instance?.PlayerNameOf(player);
 		return (string.IsNullOrEmpty(text) ? ("Player " + (player + 1)) : text) + " (" + ColorNames[(player % 8 + 8) % 8] + ")";
 	}
 
+	/// <summary>Ctrl+Shift+P: camera to the newest ping, then the next older one on each press (starts over after 4 s).</summary>
 	private static void JumpKey()
 	{
 		bool flag = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.P);
@@ -118,6 +130,7 @@ public static class Pings
 		_jumpDown = flag;
 	}
 
+	/// <summary>Called every frame while a co-op or recorded game runs: reads the ping input (real mouse and keys, never replayed).</summary>
 	public static void Frame()
 	{
 		Session instance = Session.Instance;
@@ -179,6 +192,7 @@ public static class Pings
 		return _miniMapField.GetValue(obj);
 	}
 
+	/// <summary>The scene point under the mouse - on the minimap if the mouse is over it - or null outside the playable area.</summary>
 	private static PointF? MousePoint()
 	{
 		object obj = Hud.Current();
@@ -200,6 +214,7 @@ public static class Pings
 		return pointF;
 	}
 
+	/// <summary>Shows a ping: a pulsing ring on the map and on the minimap for the player's ping time, and the sound.</summary>
 	public static void Show(int player, PointF scenePoint, bool own)
 	{
 		DXScene current = DXScene.Current;
@@ -269,6 +284,7 @@ public static class Pings
 		{
 			if (_sound == null)
 			{
+				// Class51 is the game's sound manager; method_24 plays a named interface sound.
 				_sound = G.M("Class51::method_24");
 				_soundCat = Enum.Parse(G.T("ZX.ZXSoundCategory"), "Interface");
 			}

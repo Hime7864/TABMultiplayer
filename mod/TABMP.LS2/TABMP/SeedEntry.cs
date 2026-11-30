@@ -2,6 +2,7 @@ using System;
 
 namespace TABMP;
 
+/// <summary>A map the players have played or saved in the launcher's seed book: seed, theme, length and zombie population.</summary>
 public sealed class SeedEntry
 {
 	public DateTime When;
@@ -18,6 +19,7 @@ public sealed class SeedEntry
 
 	public string GameName = "";
 
+	/// <summary>The player's own name for the map (optional).</summary>
 	public string Label = "";
 
 	public bool Favourite;
@@ -38,6 +40,7 @@ public sealed class SeedEntry
 		}
 	}
 
+	/// <summary>True when the other entry makes the same map (same seed, theme, duration and population).</summary>
 	public bool SameMap(SeedEntry o)
 	{
 		if (o != null && o.Seed == Seed && o.Theme == Theme && Math.Abs(o.Duration - Duration) < 0.01f)

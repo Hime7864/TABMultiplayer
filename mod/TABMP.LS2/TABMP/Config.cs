@@ -6,48 +6,73 @@ using System.Text;
 namespace TABMP;
 
 [Serializable]
+/// <summary>
+/// Every option of a run. The launcher builds it (from its window, TABMP.ini and the command line, see
+/// COMMAND-LINE.txt), passes it to the game process as "key=value" text (<see cref="Serialize"/> /
+/// <see cref="Deserialize"/>) and the mod reads <see cref="Current"/>. A recording's header notes the options that
+/// change the simulation, so a replay or a joining player can follow them.
+/// </summary>
 public sealed class Config
 {
+	/// <summary>The options of this game process.</summary>
 	public static Config Current;
 
+	/// <summary>"rebuilt", "woven" or "original" (see <see cref="Embedded"/>). Every co-op player must use the same.</summary>
 	public string Engine = "rebuilt";
 
 	public Mode Mode;
 
+	/// <summary>Replay: the recording's folder.</summary>
 	public string Recording = "";
 
+	/// <summary>A tag in the log and run folder names, so two copies on one PC don't share files.</summary>
 	public string Instance = "";
 
+	/// <summary>--verbose: also hash positions, angles, animation and random draws per tick (trace hashes).</summary>
 	public bool Verbose;
 
+	/// <summary>--fields: dump every field of every unit each tick (fields.bin; very slow on big maps).</summary>
 	public bool Fields;
 
+	/// <summary>--fields-player: field dump of the player's own units and buildings only.</summary>
 	public bool FieldsPlayer;
 
+	/// <summary>--fields-active: like FieldsPlayer plus every entity that moved since the last tick.</summary>
 	public bool FieldsActive;
 
+	/// <summary>--detail-window A B: the detail and field dumps only for ticks A to B (-1 = no limit).</summary>
 	public long DetailFrom = -1L;
 
 	public long DetailTo = -1L;
 
+	/// <summary>A fast replay runs this many ticks per drawn frame.</summary>
 	public int TicksPerFrame = 1;
 
+	/// <summary>--quick-start (testing): 20000 gold, all technologies, 999 of everything else and an early first wave (<see cref="TABMP.Sim.Cheat"/>).</summary>
 	public bool QuickStart;
 
+	/// <summary>Retired A/B: the engine fixes as Harmony patches instead of the engine's hooks.</summary>
 	public bool HarmonyEngine;
 
+	/// <summary>--fields-every N: the detail and field dumps only every Nth tick.</summary>
 	public int FieldsEvery = 1;
 
+	/// <summary>A replay draws this many frames per tick.</summary>
 	public int FramesPerTick = 1;
 
+	/// <summary>A lighter field dump: with --fields-active, entities other than the player's own are dumped one level deep only (set by --fields-every).</summary>
 	public bool Lean;
 
+	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to 8 = the 3+ player mode, <see cref="TABMP.MP.LockstepN"/>).</summary>
 	public int Players = 2;
 
+	/// <summary>Full diagnostic logging (the launcher's Play turns it off; command-line runs keep it on).</summary>
 	public bool Diagnostics = true;
 
+	/// <summary>The name shown to the other players.</summary>
 	public string PlayerName = "";
 
+	/// <summary>Game options (this player only, presentation): the other players' move markers, building markers, pings, ping sound, build ghosts and the info line.</summary>
 	public bool ShowMoveMarkers = true;
 
 	public bool ShowBuildMarkers = true;
@@ -60,20 +85,27 @@ public sealed class Config
 
 	public bool ShowInfo = true;
 
+	/// <summary>Reload the start save or a resync straight from the level instead of through the main menu (<see cref="TABMP.SeamlessReload"/>).</summary>
 	public bool SeamlessReload = true;
 
+	/// <summary>A co-op client loads the host's save with a type allow-list (<see cref="TABMP.Net.SaveFilter"/>), so a save can't make it create arbitrary types.</summary>
 	public bool SaveFilter = true;
 
+	/// <summary>The game password: the host lets in only players who know it; a joiner proves it (<see cref="TABMP.Net.Secure"/>).</summary>
 	public string Password = "";
 
+	/// <summary>Host: ask the router to forward the port while hosting.</summary>
 	public bool Upnp;
 
+	/// <summary>Host: what to start by itself once the game is up: "" (the player chooses in the game's menu), a new survival game or a save.</summary>
 	public string HostGame = "";
 
+	/// <summary>A new game made by the host: its save name, seed ("" = random), theme, duration and zombie population.</summary>
 	public string NewGameName = "";
 
 	public string NewSeed = "";
 
+	/// <summary>Host: the save to load (its name in the game's save folder).</summary>
 	public string HostSave = "";
 
 	public int NewTheme = 1;
@@ -82,72 +114,102 @@ public sealed class Config
 
 	public float NewPopulation = 1f;
 
+	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
+	/// <summary>Send this player's order markers to the others (--no-order-markers turns it off).</summary>
 	public bool OrderMarkers = true;
 
+	/// <summary>Resync by itself after a desync (otherwise only Ctrl+Shift+R does).</summary>
 	public bool AutoResync = true;
 
+	/// <summary>The "Test keys": Ctrl+Shift+F11/F12 win/lose, Ctrl+Shift+D/G/O force a desync, and the 0.13.0 map test.</summary>
 	public bool EndTest;
 
+	/// <summary>--profile: time each part of every tick (profile.txt).</summary>
 	public bool Profile;
 
+	/// <summary>Compiled fast paths instead of reflection for hot engine calls (A/B for --profile).</summary>
 	public bool FastPaths = true;
 
+	/// <summary>--watch: runtime watch of the methods that write simulation state (watch.txt).</summary>
 	public bool Watch;
 
+	/// <summary>--draw-trace: write every random draw per tick (draws.bin), for the hunt.</summary>
 	public bool DrawTrace;
 
+	/// <summary>The drawing waits for each tick to finish (A/B; by default ticks and drawing overlap).</summary>
 	public bool SerializeTicks;
 
+	/// <summary>Replay: compare against this other replay instead of the recording.</summary>
 	public string Reference = "";
 
+	/// <summary>Replay: run on after the first difference.</summary>
 	public bool NoStop;
 
+	/// <summary>Autotest: synthetic mouse activity during the replay, as if a player were there.</summary>
 	public bool LiveInput;
 
+	/// <summary>Replay: stop after this many ticks (0 = the whole recording).</summary>
 	public long MaxTicks;
 
+	/// <summary>Autotest: how many replays.</summary>
 	public int AutoRuns = 3;
 
+	/// <summary>A recording reloads its start state in a new game process (A/B).</summary>
 	public bool TwoProcess;
 
+	/// <summary>Internal: the second process of a two-process recording - the run folder to continue.</summary>
 	public string Continue = "";
 
+	/// <summary>Load and leave the start state this many times before the real load (A/B).</summary>
 	public int Preload;
 
+	/// <summary>The order units are updated in within a tick: "" (the game's), "tiles" (by map tiles, needed for the multi-core simulation) or a test order.</summary>
 	public string UpdateOrder = "";
 
+	/// <summary>Test: the order-independent updates (work in progress, <see cref="TABMP.Sim.OrderFree"/>).</summary>
 	public bool OrderFree;
 
+	/// <summary>Worker threads for the tile updates (0 = <see cref="AutoThreads"/>).</summary>
 	public int Parallel;
 
+	/// <summary>Tile layout: tile size in cells and the K of the K x K colouring (0 = the defaults 16 and 3).</summary>
 	public int TileCells;
 
 	public int TileColours;
 
+	/// <summary>Host / record: the multi-core simulation (tiles updated in parallel). Clients and replays follow the recording.</summary>
 	public bool MultiCore;
 
+	/// <summary>Frames show units between ticks (interpolated) instead of in 30-a-second steps. Drawing only.</summary>
 	public bool Smooth = true;
 
+	/// <summary>The smooth drawing assumes evenly spaced physics steps. Drawing only.</summary>
 	public bool EvenPhysics = true;
 
+	/// <summary>An order's marker and voice play at the click, not when the order runs a few ticks later. Presentation only.</summary>
 	public bool InstantFeedback = true;
 
+	/// <summary>Automatic input delay from the measured round trip (<see cref="TABMP.MP.AutoDelay"/>).</summary>
 	public bool AutoDelay = true;
 
+	/// <summary>The in-game Multiplayer menu's choice to act on (host / join), and whether it hosts or joins in the running game (MenuLive) or restarts it.</summary>
 	public string MenuHost = "";
 
 	public string MenuJoin = "";
 
 	public bool MenuLive = true;
 
+	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
 	public bool ClearPools = true;
 
 	public bool ClearPoolsForced;
 
+	/// <summary>Compare checksums every N ticks.</summary>
 	public int ChecksumInterval = 1;
 
+	/// <summary>--test-desync N: the joining player's game moves a zombie after tick N (tests the desync report).</summary>
 	public int TestDesync = -1;
 
 	/// <summary>0.11.2: after a resync the game resumes by itself 3 s after both players are in.</summary>
@@ -168,44 +230,60 @@ public sealed class Config
 	/// <summary>0.13.6: a repair also sends the moving units within 3 tiles of each unit that differs (--no-repair-neighbours).</summary>
 	public bool RepairNeighbours = true;
 
+	/// <summary>Window size "WxH" and position "X,Y" ("" = the game's own setting).</summary>
 	public string Window = "";
 
 	public string WindowPos = "";
 
+	/// <summary>The co-op port (TCP).</summary>
 	public int Port = 27077;
 
+	/// <summary>Join: the host's address.</summary>
 	public string JoinAddress = "127.0.0.1";
 
 	public int Monitor = -1;
 
+	/// <summary>Replay: move the camera to a random spot every N seconds (the camera must not change the game).</summary>
 	public double CameraJitter;
 
+	/// <summary>Replay: follow the recorded camera.</summary>
 	public bool CameraFollow = true;
 
+	/// <summary>CPU core mask (0 = all).</summary>
 	public long Affinity;
 
+	/// <summary>Replay as fast as possible (--slow = 30 ticks/s).</summary>
 	public bool Fast = true;
 
+	/// <summary>Replay: close the game at the end.</summary>
 	public bool QuitAtEnd = true;
 
+	/// <summary>Replay / client: take the recording's world grid at the start (<see cref="TABMP.Sim.GridSync"/>).</summary>
 	public bool GridFix = true;
 
+	/// <summary>Colony stats once per tick instead of every frame (the game's way; frame-dependent, so not deterministic).</summary>
 	public bool TickStats = true;
 
 	public bool TickStatsForced;
 
+	/// <summary>Run a between-ticks event's deferred work right after it (A/B).</summary>
 	public bool BetweenFlush = true;
 
 	public bool BetweenFlushForced;
 
+	/// <summary>Replay: show the result in a message box at the end.</summary>
 	public bool ResultDialog = true;
 
+	/// <summary>The input delay in ticks (a command runs this many ticks after it is given); the start value with AutoDelay.</summary>
 	public int InputDelay = 2;
 
+	/// <summary>The mod's folder (set by <see cref="Boot"/>).</summary>
 	public string ModDir = "";
 
+	/// <summary>The default worker thread count: cores - 2, from 1 to 4.</summary>
 	public static int AutoThreads => Math.Max(1, Math.Min(4, Environment.ProcessorCount - 2));
 
+	/// <summary>True when tick <paramref name="t"/> gets the detail / field dump (--detail-window and --fields-every).</summary>
 	public bool InDetailWindow(long t)
 	{
 		if ((DetailFrom < 0 || t >= DetailFrom) && (DetailTo < 0 || t <= DetailTo))
@@ -219,11 +297,13 @@ public sealed class Config
 		return false;
 	}
 
+	/// <summary>TABMP.ini in the mod folder.</summary>
 	public static string DefaultPath(string modDir)
 	{
 		return Path.Combine(modDir, "TABMP.ini");
 	}
 
+	/// <summary>The engine name from user text ("weave" = woven, "orig" = original; anything else = rebuilt).</summary>
 	public static string NormEngine(string v)
 	{
 		v = (v ?? "").Trim().ToLowerInvariant();
@@ -242,6 +322,7 @@ public sealed class Config
 		}
 	}
 
+	/// <summary>Reads TABMP.ini ("key=value"; ";", "#" and "[" lines are ignored).</summary>
 	public static Config Load(string path)
 	{
 		Config config = new Config();
@@ -265,11 +346,13 @@ public sealed class Config
 		return config;
 	}
 
+	/// <summary>Writes TABMP.ini (only the engine: the launcher keeps the rest in its own settings).</summary>
 	public void Save(string path)
 	{
 		File.WriteAllText(path, "; TABMP (engine rebuild project) settings\r\n; engine = rebuilt | woven | original\r\nengine=" + Engine + "\r\n");
 	}
 
+	/// <summary>Sets one option from its key (lower case) and text value; unknown keys are ignored.</summary>
 	private void Set(string k, string v)
 	{
 		// 0.11.2 (added after the source was rebuilt from the binaries; the switch below is the compiler's)
@@ -283,6 +366,8 @@ public sealed class Config
 		{
 			return;
 		}
+		// The switch on length and first letter is how the C# compiler compiles a string switch (this source was rebuilt from
+		// the binaries); the keys added later are the if lines above it.
 		switch (k.Length)
 		{
 		case 6:
@@ -895,6 +980,7 @@ public sealed class Config
 		}
 	}
 
+	/// <summary>The options as "key=value" lines, to hand to the game process (the inverse of <see cref="Deserialize"/>).</summary>
 	public string Serialize()
 	{
 		StringBuilder sb = new StringBuilder();
@@ -998,6 +1084,7 @@ public sealed class Config
 		}
 	}
 
+	/// <summary>Options from <see cref="Serialize"/>'s text.</summary>
 	public static Config Deserialize(string s)
 	{
 		Config config = new Config();
@@ -1013,6 +1100,7 @@ public sealed class Config
 		return config;
 	}
 
+	/// <summary>A short description for logs and recording headers: the mode, engine and every option that isn't the default.</summary>
 	public string Describe()
 	{
 		StringBuilder stringBuilder = new StringBuilder(Mode.ToString().ToLowerInvariant() + " " + Engine);

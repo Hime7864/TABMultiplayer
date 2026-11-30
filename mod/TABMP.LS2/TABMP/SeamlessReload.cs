@@ -6,16 +6,29 @@ using TABMP.Game;
 
 namespace TABMP;
 
+/// <summary>
+/// Loads a save from inside a running level without going back to the main menu first (about 6 s faster). Used when
+/// the host reloads its start save and for a resync. The game's load always starts with a step that expects the main
+/// menu's state; when <see cref="Armed"/>, the prefix on that step disposes the level's game system first, so the
+/// load then makes a fresh one exactly as it would from the menu.
+/// </summary>
 public static class SeamlessReload
 {
+	/// <summary>Set by the session just before it starts a load that should skip the menu; used once.</summary>
 	public static bool Armed;
 
+	/// <summary>How many seamless loads were done (for the log).</summary>
 	public static int Used;
 
 	private static PropertyInfo _system;
 
+	/// <summary>False if the load step wasn't found in this build: loads then go through the main menu as before.</summary>
 	public static bool Available { get; private set; }
 
+	/// <summary>
+	/// Finds the load step - the one method of Class39's nested (compiler-made) types that calls Class39.method_23 (the
+	/// load) - and patches it. The nested type has no stable name, so it is found by scanning IL for a call to the token.
+	/// </summary>
 	public static void Patch(Harmony h)
 	{
 		MethodInfo methodInfo = G.M("Class39::method_23");
@@ -44,6 +57,7 @@ public static class SeamlessReload
 				}
 				for (int k = 0; k + 4 < array.Length; k++)
 				{
+					// 40 = call, 111 = callvirt, followed by the 4-byte method token.
 					if ((array[k] == 40 || array[k] == 111) && BitConverter.ToInt32(array, k + 1) == metadataToken && methodInfo3.Module == methodInfo.Module)
 					{
 						methodInfo2 = methodInfo3;
@@ -83,6 +97,7 @@ public static class SeamlessReload
 				Log.Info("Seamless reload: no level system to dispose");
 				return;
 			}
+			// Class54 is the in-level game system; Class39.method_27 resets the game the way leaving to the menu does.
 			value.GetType().GetMethod("Dispose", Type.EmptyTypes)?.Invoke(value, null);
 			_system.SetValue(current, null);
 			G.M("Class39::method_27").Invoke(current, null);

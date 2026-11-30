@@ -8,8 +8,14 @@ using System.Text;
 
 namespace TABMP;
 
+/// <summary>
+/// Reads a run folder (a recording, a replay or a co-op game: header.txt, hashes.bin, traces.bin, snaps.bin, ...) and
+/// compares two of them tick by tick - how a determinism test finds the first tick two runs went apart, and which
+/// entities differed then. <see cref="RunWriter"/> writes these files.
+/// </summary>
 public static class RunFiles
 {
+	/// <summary>One tick's checksum and its 64 bucket hashes (entities are spread over the buckets by id).</summary>
 	public struct HashRow
 	{
 		public long Tick;
@@ -19,6 +25,7 @@ public static class RunFiles
 		public ulong[] Buckets;
 	}
 
+	/// <summary>One entity in a snapshot: id, type hash and position (as the float's raw bits, so equality is exact).</summary>
 	public struct SnapRow
 	{
 		public ulong Id;
@@ -30,6 +37,7 @@ public static class RunFiles
 		public uint Y;
 	}
 
+	/// <summary>A snapshot of every shared entity at one tick, with the tick's checksum and global values.</summary>
 	public sealed class Snap
 	{
 		public long Tick;
@@ -43,10 +51,13 @@ public static class RunFiles
 
 	public const int Buckets = 64;
 
+	/// <summary>A snapshot is taken every 30 ticks (1 s of game time).</summary>
 	public const int SnapEvery = 30;
 
+	/// <summary>The save slot the start state goes through (the game's save folder\TABMP_Rec.zxsav).</summary>
 	public const string SaveName = "TABMP_Rec";
 
+	/// <summary>Reads header.txt ("key=value" lines: version, seed, engine, options...) - empty if there is none.</summary>
 	public static Dictionary<string, string> ReadHeader(string dir)
 	{
 		Dictionary<string, string> dictionary = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -82,6 +93,7 @@ public static class RunFiles
 		}
 		using BinaryReader binaryReader = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
 		long length = binaryReader.BaseStream.Length;
+		// A row is the tick (8), the hash (8) and 64 bucket hashes (512 bytes); a cut-off last row is ignored.
 		long num = 528L;
 		while (binaryReader.BaseStream.Position + num <= length)
 		{
@@ -184,6 +196,7 @@ public static class RunFiles
 		return dictionary;
 	}
 
+	/// <summary>Reads types.txt: the entity type names behind the type hashes in snapshots.</summary>
 	public static Dictionary<int, string> ReadTypes(string dir)
 	{
 		Dictionary<int, string> dictionary = new Dictionary<int, string>();
@@ -209,6 +222,10 @@ public static class RunFiles
 		return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
 	}
 
+	/// <summary>
+	/// Describes how two snapshots of the same tick differ: the globals, then entities only in one of them and entities
+	/// in a different place (up to <paramref name="max"/> lines), with a count per kind of difference.
+	/// </summary>
 	public static string DiffSnaps(Snap a, Snap b, Dictionary<int, string> types, string nameA, string nameB, int max = 40, string[] globalNames = null)
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -292,6 +309,13 @@ public static class RunFiles
 		}
 	}
 
+	/// <summary>
+	/// Compares two runs: the first tick their checksums differ (and the buckets that differ there), the first differing
+	/// trace hash, the globals at that tick, the next two snapshots' differences and, if both have them, the detailed
+	/// traces (<see cref="DetailCompare"/>).
+	/// </summary>
+	/// <param name="firstDiff">The first tick the checksums differ, or -1 if they agree on every common tick.</param>
+	/// <param name="common">How many ticks both runs have.</param>
 	public static string Compare(string dirA, string dirB, out long firstDiff, out long common)
 	{
 		string fileName = Path.GetFileName(dirA.TrimEnd('\\', '/'));

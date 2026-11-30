@@ -8,6 +8,11 @@ using TABMP.Sim;
 
 namespace TABMP;
 
+/// <summary>
+/// The mod's text on the game screen: the info line (top left: role, tick, input delay, ping), notices (top centre,
+/// e.g. "repaired - back in sync") and the player list while the ~ key is held. Ctrl+Shift+I toggles the info line.
+/// Drawn as the engine's own text objects in the scene, refreshed every 10 frames.
+/// </summary>
 public static class Overlay
 {
 	private static DXTextObject _info;
@@ -30,6 +35,7 @@ public static class Overlay
 
 	private static float _scale = 1f;
 
+	/// <summary>The player's Ctrl+Shift+I choice; null = the launcher's "show info" setting.</summary>
 	private static bool? _shown;
 
 	private static bool _keyDown;
@@ -38,6 +44,7 @@ public static class Overlay
 
 	public static bool Shown => _shown ?? Session.Instance?.Cfg?.ShowInfo ?? true;
 
+	/// <summary>Makes one text object: pixel-sized, black border, always on top, not clickable.</summary>
 	private static DXTextObject Make(float px, FontStyle style, Color color, float border, ContentAlignment align, float width, float opacity)
 	{
 		DXTextObject dXTextObject = new DXTextObject();
@@ -65,6 +72,7 @@ public static class Overlay
 
 	private static void Create()
 	{
+		// Sizes are for 1080p and scaled up for larger screens.
 		_scale = Math.Max(1f, (float)DXScene.ScreenArea.Height / 1080f);
 		_infoW = 560f * _scale;
 		_noticeW = 900f * _scale;
@@ -73,6 +81,7 @@ public static class Overlay
 		_list = Make(13f * _scale, FontStyle.Bold, Color.FromArgb(235, 238, 245), 2f * _scale, ContentAlignment.TopLeft, 520f * _scale, 0.95f);
 	}
 
+	/// <summary>The info line: role, tick and tick time, then the co-op status (delay, ping) or the replay status.</summary>
 	public static string BuildText()
 	{
 		Session instance = Session.Instance;
@@ -115,6 +124,7 @@ public static class Overlay
 		return instance.Notice;
 	}
 
+	/// <summary>Updates a text object: re-renders its text only when it changed, and adds it to the current scene if needed.</summary>
 	private static void Put(DXGame g, DXTextObject o, ref string last, string text, float width, float x, float y, bool visible)
 	{
 		if (!visible)
@@ -137,6 +147,7 @@ public static class Overlay
 		}
 	}
 
+	/// <summary>Called every frame (see the frame patch); does the work every 10th frame.</summary>
 	public static void Update(DXGame g)
 	{
 		if (g?.Scene == null)
@@ -148,6 +159,7 @@ public static class Overlay
 			int num;
 			if (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey))
 			{
+				// The real keyboard, not the replayed one: overlay keys are local and never part of the game state.
 				num = (Replay.IsRealKeyDown(DXKeys.I) ? 1 : 0);
 				if (num != 0 && !_keyDown)
 				{
