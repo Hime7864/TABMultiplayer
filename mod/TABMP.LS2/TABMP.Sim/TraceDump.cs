@@ -21,8 +21,10 @@ public static class TraceDump
 
 	public static int DetailTicks = 20000;
 
+	/// <summary>Write fields.bin too (--fields).</summary>
 	public static bool Fields;
 
+	/// <summary>The open files (null when closed).</summary>
 	private static BinaryWriter _detail;
 
 	private static BinaryWriter _fields;
@@ -31,22 +33,28 @@ public static class TraceDump
 
 	private static BinaryWriter _activity;
 
+	/// <summary>The noise grid as last written (only changes are written).</summary>
 	private static int[,] _lastActivity;
 
+	/// <summary>Field layouts by key ("Type|Component|..."), numbered as they are first written; and each type's layout.</summary>
 	private static readonly Dictionary<string, int> _layouts = new Dictionary<string, int>();
 
 	private static readonly Dictionary<Type, (string key, int id)> _typeLayout = new Dictionary<Type, (string, int)>();
 
+	/// <summary>Each unit's field hashes and layout as last written (only changed fields are written).</summary>
 	private static readonly Dictionary<ulong, ulong[]> _last = new Dictionary<ulong, ulong[]>();
 
 	private static readonly Dictionary<ulong, int> _lastLayout = new Dictionary<ulong, int>();
 
+	/// <summary>Ticks written.</summary>
 	private static int _ticks;
 
 	private static readonly object _lock = new object();
 
+	/// <summary>Readable component type names, cached.</summary>
 	private static readonly Dictionary<Type, string> _compKey = new Dictionary<Type, string>();
 
+	/// <summary>Creates the detail files in the run folder.</summary>
 	public static void Open(string dir)
 	{
 		Close();
@@ -69,6 +77,7 @@ public static class TraceDump
 		Log.Info($"Verbose detail dump on: trace detail for {DetailTicks} ticks" + (Fields ? $", every field for the first {FieldTicks} ticks" : " (no field dump; --fields adds it)"));
 	}
 
+	/// <summary>Flushes and closes the files.</summary>
 	public static void Close()
 	{
 		lock (_lock)
@@ -112,6 +121,7 @@ public static class TraceDump
 		}
 	}
 
+	/// <summary>The number of a unit's field layout (its type and components); <paramref name="names"/> is set when the layout is new and must be written.</summary>
 	private static int LayoutFor(DXEntity e, out List<string> names)
 	{
 		names = null;
@@ -197,6 +207,7 @@ public static class TraceDump
 		}
 	}
 
+	/// <summary>Writes the noise grid cells that changed this tick (all of them the first time).</summary>
 	private static void WriteActivity(long tick)
 	{
 		if (_activity == null)
@@ -238,6 +249,7 @@ public static class TraceDump
 		}
 	}
 
+	/// <summary>Writes the fields of the shared units that changed since the last tick (a unit's whole row when its layout changed).</summary>
 	private static void WriteFields(long tick, List<DXEntity> shared)
 	{
 		bool flag = Config.Current.FieldsActive && Config.Current.Lean;

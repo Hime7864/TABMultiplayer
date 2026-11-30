@@ -17,32 +17,40 @@ namespace TABMP.Sim;
 /// </summary>
 public static class DrawTrace
 {
+	/// <summary>draws.bin, and the block being filled (ticks are written into it, then compressed as a whole).</summary>
 	private static FileStream _fs;
 
 	private static MemoryStream _block;
 
 	private static BinaryWriter _bw;
 
+	/// <summary>Ticks in the current block.</summary>
 	private static int _inBlock;
 
+	/// <summary>Ids whose type name has already been written (each name is written once).</summary>
 	private static readonly HashSet<ulong> _named = new HashSet<ulong>();
 
+	/// <summary>The noise grid as last written (only changes are written).</summary>
 	private static int[,] _lastAct;
 
+	/// <summary>Full blocks waiting to be compressed and written by the background thread.</summary>
 	private static BlockingCollection<byte[]> _q;
 
 	private static Thread _worker;
 
 	private static readonly object _lock = new object();
 
+	/// <summary>Statistics: ticks, key entries and bytes before compression.</summary>
 	public static long Ticks;
 
 	public static long Entries;
 
 	public static long BytesRaw;
 
+	/// <summary>The trace is open.</summary>
 	public static bool On => _bw != null;
 
+	/// <summary>Creates draws.bin in the run folder and starts the background writer.</summary>
 	public static void Open(string dir)
 	{
 		Close();
@@ -94,6 +102,7 @@ public static class DrawTrace
 		Log.Info("Draw trace on: every random-number context per tick to draws.bin");
 	}
 
+	/// <summary>Writes the last block, waits for the writer (up to 15 s) and closes the file.</summary>
 	public static void Close()
 	{
 		BlockingCollection<byte[]> q;
@@ -134,6 +143,7 @@ public static class DrawTrace
 		Log.Info($"Draw trace closed: {Ticks} ticks, {Entries} context entries, {BytesRaw / 1024} KB before compression");
 	}
 
+	/// <summary>Hands the current block to the writer and starts a new one.</summary>
 	private static void FlushBlock()
 	{
 		if (_inBlock == 0)
@@ -154,6 +164,7 @@ public static class DrawTrace
 		}
 	}
 
+	/// <summary>Writes a variable-length unsigned number (7 bits a byte, high bit = more).</summary>
 	private static void V(BinaryWriter w, ulong v)
 	{
 		while (v >= 128)
@@ -261,6 +272,7 @@ public static class DrawTrace
 					foreach (ulong item3 in hashSet)
 					{
 						uint num4 = (uint)(item3 >> 32);
+						// An id in one of SimContext's special bands (0x7FFFFFFB-0x7FFFFFFE) can be reused by another object, so it is never marked as named.
 						if (num4 < 2147483643 || num4 > 2147483646)
 						{
 							_named.Add(item3);

@@ -12,6 +12,7 @@ public sealed class DrawReader : IDisposable
 	/// <summary>One tick: hashes of the draws, grid and noise grid, the draws per key, native draws and noise changes.</summary>
 	public sealed class TickRec
 	{
+		/// <summary>The tick, and the hashes of its random draws, world grid and noise grid.</summary>
 		public long Tick;
 
 		public ulong DrawHash;
@@ -20,14 +21,18 @@ public sealed class DrawReader : IDisposable
 
 		public ulong ActHash;
 
+		/// <summary>Each random-number key (context) drawn from this tick: how many draws, and their hash.</summary>
 		public List<(ulong ctx, int count, uint hash)> Draws = new List<(ulong, int, uint)>();
 
+		/// <summary>Draws from self-seeded randoms (see Trace.NativeDraw), counted by key.</summary>
 		public Dictionary<ulong, int> Native = new Dictionary<ulong, int>();
 
+		/// <summary>The noise grid cells that changed (cell and new value).</summary>
 		public List<(int x, int y, int v)> Act = new List<(int, int, int)>();
 
 		private Dictionary<ulong, (int, uint)> _map;
 
+		/// <summary><see cref="Draws"/> by key (built on first use).</summary>
 		public Dictionary<ulong, (int count, uint hash)> Map
 		{
 			get
@@ -45,14 +50,18 @@ public sealed class DrawReader : IDisposable
 		}
 	}
 
+	/// <summary>The file, and a reader over the current decompressed block.</summary>
 	private readonly FileStream _fs;
 
 	private BinaryReader _r;
 
+	/// <summary>Entity type names by id, as the file introduced them.</summary>
 	public readonly Dictionary<ulong, string> Names = new Dictionary<ulong, string>();
 
+	/// <summary>The file exists and starts with the LS2DRAW1 magic.</summary>
 	public bool Ok { get; }
 
+	/// <summary>Opens the run folder's draws.bin (shared, so a running game can still write it).</summary>
 	public DrawReader(string dir)
 	{
 		string path = Path.Combine(dir, "draws.bin");
@@ -64,11 +73,13 @@ public sealed class DrawReader : IDisposable
 		}
 	}
 
+	/// <summary>True if the run folder has a draw trace.</summary>
 	public static bool Exists(string dir)
 	{
 		return File.Exists(Path.Combine(dir, "draws.bin"));
 	}
 
+	/// <summary>Reads the next block: its raw and compressed lengths, then the deflated bytes. False at the end of the file.</summary>
 	private bool NextBlock()
 	{
 		byte[] array = new byte[8];
@@ -105,6 +116,7 @@ public sealed class DrawReader : IDisposable
 		return true;
 	}
 
+	/// <summary>Reads a variable-length unsigned number (7 bits a byte, high bit = more).</summary>
 	private ulong V()
 	{
 		ulong num = 0uL;
@@ -122,6 +134,7 @@ public sealed class DrawReader : IDisposable
 		return num;
 	}
 
+	/// <summary>The next tick's record, or null at the end (or on a damaged file).</summary>
 	public TickRec Next()
 	{
 		if (!Ok)
@@ -152,6 +165,7 @@ public sealed class DrawReader : IDisposable
 			for (int j = 0; j < num; j++)
 			{
 				ulong num3 = V();
+				// Each key is written as the difference from the previous one, zig-zag encoded (the low bit is the sign).
 				long num4 = (long)((num3 >> 1) ^ (0L - (num3 & 1)));
 				ulong num5 = num2 + (ulong)num4;
 				num2 = num5;
@@ -178,6 +192,7 @@ public sealed class DrawReader : IDisposable
 		}
 	}
 
+	/// <summary>Closes the file.</summary>
 	public void Dispose()
 	{
 		try

@@ -18,21 +18,26 @@ namespace TABMP.Sim;
 /// </summary>
 public static class FieldTrace
 {
+	/// <summary>Ticks kept.</summary>
 	private const int Keep = 30;
 
 	private static readonly object _lock = new object();
 
+	/// <summary>For each kept tick: each unit's field hashes, in <see cref="Layout"/> order; <see cref="_order"/> drops the oldest.</summary>
 	private static readonly Dictionary<long, Dictionary<ulong, ulong[]>> _ticks = new Dictionary<long, Dictionary<ulong, ulong[]>>();
 
 	private static readonly Queue<long> _order = new Queue<long>();
 
+	/// <summary>The IDEntity property of each DXEntityRef type (an entity reference is hashed as the id it points to).</summary>
 	private static readonly Dictionary<Type, PropertyInfo> _refId = new Dictionary<Type, PropertyInfo>();
 
 	/// <summary>Stops recording (after a desync, so the ticks around it are kept).</summary>
 	public static volatile bool Frozen;
 
+	/// <summary>CSprite fields that only the drawing writes (see <see cref="RenderOnly"/>).</summary>
 	private static HashSet<FieldInfo> _renderOnly;
 
+	/// <summary>Forgets every tick and unfreezes.</summary>
 	public static void Clear()
 	{
 		lock (_lock)
@@ -43,6 +48,11 @@ public static class FieldTrace
 		}
 	}
 
+	/// <summary>
+	/// A hash of a field value that is the same on every PC: numbers by their bits, entities and entity references by
+	/// id, enums by value, other objects by their <see cref="DeepState"/> bytes (or, nested, their fields up to depth 3).
+	/// Delegates and engine objects are not followed.
+	/// </summary>
 	internal static ulong H(object v, int depth = 0)
 	{
 		if (v == null)
@@ -175,6 +185,7 @@ public static class FieldTrace
 		return (uint)BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
 	}
 
+	/// <summary>True for the sprite's animation fields, which change as frames are drawn and so differ between PCs.</summary>
 	private static bool RenderOnly(FieldInfo f)
 	{
 		if (_renderOnly == null)
@@ -200,6 +211,7 @@ public static class FieldTrace
 		return _renderOnly.Contains(f);
 	}
 
+	/// <summary>Every field of a unit and of its components, in a fixed order (the same layout on every PC).</summary>
 	internal static IEnumerable<(object owner, FieldInfo f, string name)> Layout(DXEntity e)
 	{
 		FieldInfo[] array = StateDump.FieldsOf(e.GetType());
