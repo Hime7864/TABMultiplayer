@@ -3756,10 +3756,10 @@ public sealed partial class Session
 			{
 				GenTestBefore();
 			}
-			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { "TABMP_Rec", null, false, true });
+			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { RecSave, null, false, true });
 			string path = SaveDir();
-			File.Copy(Path.Combine(path, "TABMP_Rec.zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);
-			File.Copy(Path.Combine(path, "TABMP_Rec.zxcheck"), Path.Combine(_runDir, "session.zxcheck"), overwrite: true);
+			File.Copy(Path.Combine(path, RecSave + ".zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);
+			File.Copy(Path.Combine(path, RecSave + ".zxcheck"), Path.Combine(_runDir, "session.zxcheck"), overwrite: true);
 			Log.Info(string.Format("Start save: {0} KB", new FileInfo(Path.Combine(_runDir, "session.zxsav")).Length / 1024) + ResyncT);
 			_earlyPeer = null;
 			foreach (PartyPeer item in _pp)
@@ -3906,8 +3906,8 @@ public sealed partial class Session
 			_runDir = Cfg.Continue;
 			Cheat.Active = Cfg.QuickStart;
 			string path = SaveDir();
-			File.Copy(Path.Combine(_runDir, "session.zxsav"), Path.Combine(path, "TABMP_Rec.zxsav"), overwrite: true);
-			File.Copy(Path.Combine(_runDir, "session.zxcheck"), Path.Combine(path, "TABMP_Rec.zxcheck"), overwrite: true);
+			File.Copy(Path.Combine(_runDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"), overwrite: true);
+			File.Copy(Path.Combine(_runDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"), overwrite: true);
 			Log.Info("Recording continues in this process: loading the start state of " + _runDir);
 		}
 		catch (Exception ex)
@@ -4167,8 +4167,8 @@ public sealed partial class Session
 				Log.Warn("Verbose detail differs from the recording's: trace hashes can't be compared (checksums still are)");
 			}
 			string path = SaveDir();
-			File.Copy(Path.Combine(_recDir, "session.zxsav"), Path.Combine(path, "TABMP_Rec.zxsav"), overwrite: true);
-			File.Copy(Path.Combine(_recDir, "session.zxcheck"), Path.Combine(path, "TABMP_Rec.zxcheck"), overwrite: true);
+			File.Copy(Path.Combine(_recDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"), overwrite: true);
+			File.Copy(Path.Combine(_recDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"), overwrite: true);
 		}
 		catch (Exception ex)
 		{
@@ -4182,7 +4182,7 @@ public sealed partial class Session
 		if (IsClient && InLevel())
 		{
 			Status = "Co-op: loading the host's game...";
-			LeaveLevelThenLoad("TABMP_Rec");
+			LeaveLevelThenLoad(RecSave);
 		}
 		else
 		{
@@ -4195,7 +4195,7 @@ public sealed partial class Session
 	{
 		_expectingLoad = true;
 		_levelShownPending = false;
-		_pendingLoad = "TABMP_Rec";
+		_pendingLoad = RecSave;
 		_menuFrames = 0;
 		_pendingSince = -1.0;
 		_gpuWaitSince = -1.0;
@@ -4220,7 +4220,7 @@ public sealed partial class Session
 		Log.Warn($"No level 45 s after the load request - retrying (attempt {_loadRetries + 1})");
 		if (InLevel())
 		{
-			LeaveLevelThenLoad("TABMP_Rec");
+			LeaveLevelThenLoad(RecSave);
 		}
 		else
 		{
@@ -4472,12 +4472,55 @@ public sealed partial class Session
 		if (InLevel() && IntroRunning())
 		{
 			Log.Info("Waiting for the level intro to finish before loading");
-			_waitIntroFor = "TABMP_Rec";
+			_waitIntroFor = RecSave;
 			_waitIntroFrames = 0;
 		}
 		else
 		{
-			LeaveLevelThenLoad("TABMP_Rec");
+			LeaveLevelThenLoad(RecSave);
+		}
+	}
+
+	private static string _recSave;
+
+	private static System.Threading.Mutex _recSaveMutex;
+
+	/// <summary>
+	/// 0.14.2: the save slot the start state goes through (the game's save folder). The first running game on this PC
+	/// uses TABMP_Rec, a second one TABMP_Rec2, and so on (claimed with a named mutex): the GOG and the Steam game share
+	/// the save folder, so two games on one PC wrote and loaded the same file at once in a resync, and the host's
+	/// reload failed ("the process cannot access the file").
+	/// </summary>
+	public static string RecSave
+	{
+		get
+		{
+			if (_recSave != null)
+			{
+				return _recSave;
+			}
+			for (int i = 1; i <= 16; i++)
+			{
+				string name = RunFiles.SaveName + ((i == 1) ? "" : i.ToString(CultureInfo.InvariantCulture));
+				try
+				{
+					var m = new System.Threading.Mutex(initiallyOwned: true, "TABMP_save_" + name, out bool createdNew);
+					if (createdNew)
+					{
+						_recSaveMutex = m;
+						_recSave = name;
+						Log.Info("Start-state save slot: " + name);
+						return name;
+					}
+					m.Dispose();
+				}
+				catch (Exception e)
+				{
+					Log.Warn("Save slot " + name + ": " + e.Message);
+				}
+			}
+			_recSave = RunFiles.SaveName + "_" + System.Diagnostics.Process.GetCurrentProcess().Id;
+			return _recSave;
 		}
 	}
 
@@ -4490,7 +4533,7 @@ public sealed partial class Session
 		_expectingLoad = true;
 		_levelShownPending = false;
 		// 0.11.4: the joining player's resync loads seamlessly too (it went round the main menu: about 6 s more)
-		if (InLevel() && (Recording || (IsClient && Coop && _incomingResync)) && name == "TABMP_Rec" && Cfg.SeamlessReload && SeamlessReload.Available && RenderHealthy())
+		if (InLevel() && (Recording || (IsClient && Coop && _incomingResync)) && name == RecSave && Cfg.SeamlessReload && SeamlessReload.Available && RenderHealthy())
 		{
 			Log.Info("Reloading the start state from the level (seamless: no main menu)" + ResyncT);
 			_seamless = true;

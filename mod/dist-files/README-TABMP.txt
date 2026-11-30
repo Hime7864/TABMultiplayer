@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.14.2: two games on one PC (e.g. the GOG and the Steam game, which share the game's save folder) no longer
+use the same start-state save: the first uses TABMP_Rec, the next TABMP_Rec2 and so on. A resync with both on one
+PC failed ("the process cannot access the file"; the host stayed stuck).
+
 TABMP 0.14.1: cross-play fix - the random-number streams of units' update handlers and of delayed actions were keyed
 by the methods' metadata tokens, which differ between the GOG and the Steam build; they are now keyed by names that
 are the same on both. The log also lists "Behaviour nodes: N, table hash X" (must match on both PCs). Every player
