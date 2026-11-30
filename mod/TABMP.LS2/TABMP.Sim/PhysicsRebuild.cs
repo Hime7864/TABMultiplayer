@@ -11,8 +11,21 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Rebuilds the physics (Chipmunk) space in a canonical order. The native space keeps its bodies, shapes and
+/// collision pairs in the order they were added; a game loaded from a save, one that has run for an hour and one that
+/// was repaired add them in different orders, and the solver's results depend on that order. At tick 0 of every start
+/// state (and at a repair) every body is read, sorted by a canonical key and created again in a new space, so every PC
+/// steps physics identically.
+/// <para>It also aligns the static walls with the host's (<see cref="ReconcileWalls"/>) and runs the physics actions
+/// the engine queued (<see cref="RunQueue"/>) at a fixed point.</para>
+/// </summary>
 public static class PhysicsRebuild
 {
+	/// <summary>
+	/// The canonical sort key: group (0 = a shared unit's own body, 1 = another entity's body, 2 = an extra body of an
+	/// entity, 3 = no entity), then the unit's id, type, shape, position and size.
+	/// </summary>
 	private struct Key : IComparable<Key>
 	{
 		public int Group;
@@ -72,6 +85,7 @@ public static class PhysicsRebuild
 		}
 	}
 
+	/// <summary>Everything needed to recreate one body (read from the native body before the old space is dropped).</summary>
 	private sealed class Rec
 	{
 		public DXPhysicBody B;
@@ -101,6 +115,7 @@ public static class PhysicsRebuild
 		public Key K;
 	}
 
+	/// <summary>A static wall body: position, size, mass and collision masks (sent in start.bin).</summary>
 	public struct StaticRect
 	{
 		public float X;
@@ -118,10 +133,13 @@ public static class PhysicsRebuild
 		public uint Col;
 	}
 
+	/// <summary>DXVision's native physics API (internal), called by name.</summary>
 	private static readonly Type N = typeof(DXGame).Assembly.GetType("DXVision.DXPhysicsNative");
 
+	/// <summary>How each shape's radius follows from the entity size (learned from the existing bodies, see LearnRadius).</summary>
 	private static readonly Dictionary<DXPhysicalShape, Func<SizeF, float>> _radius = new Dictionary<DXPhysicalShape, Func<SizeF, float>>();
 
+	/// <summary>The old handles, to put back if the rebuild fails half way.</summary>
 	private static readonly List<(DXPhysicBody, IntPtr)> _undo = new List<(DXPhysicBody, IntPtr)>();
 
 	private static MethodInfo M(string n)
@@ -136,6 +154,10 @@ public static class PhysicsRebuild
 
 	[HandleProcessCorruptedStateExceptions]
 	[SecurityCritical]
+	/// <summary>
+	/// Bodies that couldn't be read (their native memory throws) would stay in the old, no-longer-stepped space: each
+	/// one's entity makes a new body in the new space with its own CreateBody, as the game would.
+	/// </summary>
 	private static void RecreateUnreadable(List<DXPhysicBody> left, ConcurrentQueue<Action> queue)
 	{
 		int made = 0, skipped = 0;
@@ -193,6 +215,7 @@ public static class PhysicsRebuild
 
 	[HandleProcessCorruptedStateExceptions]
 	[SecurityCritical]
+	/// <summary>Reads a body's native state; false if reading throws (an AccessViolation for some bodies - logged once per type).</summary>
 	private static bool TryRead(DXPhysicBody b, out Rec r)
 	{
 		r = null;
@@ -232,6 +255,7 @@ public static class PhysicsRebuild
 		}
 	}
 
+	/// <summary>The body's canonical key (see <see cref="Key"/>).</summary>
 	private static Key KeyOf(Rec r)
 	{
 		DXPhysicBody b = r.B;
@@ -264,6 +288,7 @@ public static class PhysicsRebuild
 		return result;
 	}
 
+	/// <summary>Finds, per round shape, whether the native radius is half the width, the width, or something else, from the bodies that exist.</summary>
 	private static void LearnRadius(List<Rec> recs)
 	{
 		DXPhysicalShape[] array = new DXPhysicalShape[2]
@@ -326,6 +351,7 @@ public static class PhysicsRebuild
 		}
 	}
 
+	/// <summary>Runs the physics actions the engine queued (body creation etc.) now, so they don't run at a frame-dependent time.</summary>
 	public static void RunQueue(string where)
 	{
 		lock (DXPhysicWorld.Sync)
@@ -343,6 +369,7 @@ public static class PhysicsRebuild
 		}
 	}
 
+	/// <summary>The static wall rectangles (bodies without an entity: the map's walls), for the start state.</summary>
 	public static List<StaticRect> StaticWalls()
 	{
 		List<StaticRect> list = new List<StaticRect>();
@@ -383,6 +410,7 @@ public static class PhysicsRebuild
 		return list;
 	}
 
+	/// <summary>A client makes its static walls the host's: removes the ones the host doesn't have and adds the missing ones.</summary>
 	public static void ReconcileWalls(List<StaticRect> host)
 	{
 		lock (DXPhysicWorld.Sync)
@@ -449,6 +477,11 @@ public static class PhysicsRebuild
 
 	[HandleProcessCorruptedStateExceptions]
 	[SecurityCritical]
+	/// <summary>
+	/// The rebuild: run the queued actions, read every body, sort them canonically, create a new space with the same
+	/// callbacks, create every body again in that order with its state, switch the engine to the new space and reorder
+	/// its body list to match. On any failure the old handles are restored.
+	/// </summary>
 	public static void Run()
 	{
 		string text = "start";

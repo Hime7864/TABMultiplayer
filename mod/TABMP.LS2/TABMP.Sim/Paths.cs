@@ -7,6 +7,12 @@ using DXVision;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Path finding inside the tick. The engine solved path requests on background threads and delivered the results
+/// whenever they were ready - a different frame on every PC. Here requests made during a tick are queued and solved at
+/// the end of the tick (<see cref="Process"/>), in request order (high priority first), on the tick's thread, each with
+/// its own random stream. The engine's recent-path cache is replaced by the mod's own, which only changes inside ticks.
+/// </summary>
 public static class Paths
 {
 	private static readonly List<DXWorldGrid.PathFindingRequest> _high = new List<DXWorldGrid.PathFindingRequest>();
@@ -15,10 +21,16 @@ public static class Paths
 
 	private static readonly object _lock = new object();
 
+	/// <summary>DXWorldGrid's path finders per cell size (the mod uses the first of each).</summary>
 	private static readonly FieldInfo _pathFinders = typeof(DXWorldGrid).GetField("PathFinders", BindingFlags.Static | BindingFlags.NonPublic);
 
 	public static int FindersReset;
 
+	/// <summary>
+	/// Recently solved requests (up to 2000): a new request to near the same destination from near the same origin reuses
+	/// a path. This is game state - it decides paths - so it is the same on every PC only as long as every PC made the same
+	/// requests (see <see cref="ClearCache"/>).
+	/// </summary>
 	private static readonly LinkedList<DXWorldGrid.PathFindingRequest> _cache = new LinkedList<DXWorldGrid.PathFindingRequest>();
 
 	public static long CacheHits;
@@ -27,6 +39,7 @@ public static class Paths
 
 	public static long CacheResetsIgnored;
 
+	/// <summary>Requests made outside a tick (from drawing / UI): solved by the engine as before, counted for the log.</summary>
 	public static long OutsideRequests;
 
 	public static int Pending
@@ -40,6 +53,7 @@ public static class Paths
 		}
 	}
 
+	/// <summary>Queues a request from the tick (in the multi-core simulation, a tile worker's request is captured and queued in tile order).</summary>
 	public static void Enqueue(DXWorldGrid.PathFindingRequest r, bool high)
 	{
 		if (TilePhase.Capture(delegate
@@ -55,6 +69,7 @@ public static class Paths
 		}
 	}
 
+	/// <summary>Cancels the queued requests of an owner (the game cancels a unit's request when it gets a new order).</summary>
 	public static void Cancel(object userData)
 	{
 		if (TilePhase.Capture(delegate
@@ -85,6 +100,7 @@ public static class Paths
 		}
 	}
 
+	/// <summary>Solves every queued request, high priority first, each in its own reseed (0x9A7400 + n), and calls its callback.</summary>
 	public static void Process()
 	{
 		Dictionary<int, PathFinderFast[]> dictionary = (Dictionary<int, PathFinderFast[]>)_pathFinders.GetValue(null);
@@ -153,6 +169,7 @@ public static class Paths
 		return n;
 	}
 
+	/// <summary>Empties the queues and the cache and resets the finders (a new session).</summary>
 	public static void Clear()
 	{
 		lock (_lock)
@@ -167,6 +184,10 @@ public static class Paths
 		ResetFinders();
 	}
 
+	/// <summary>
+	/// Calls PathFinderFast.ResetSearchState (added by the woven / rebuilt engine) on every finder: their node grids keep
+	/// markers from earlier searches, which can change a later search's result.
+	/// </summary>
 	private static void ResetFinders()
 	{
 		try
@@ -207,6 +228,7 @@ public static class Paths
 		}
 	}
 
+	/// <summary>Solves one request: a cached path if one fits (destination within distance/10 cells, 1-12; nearest origin), otherwise a search, which is then cached.</summary>
 	private static void Solve(DXWorldGrid.PathFindingRequest pr, PathFinderFast pf)
 	{
 		if (pr.UseCache)
@@ -256,6 +278,7 @@ public static class Paths
 		}
 	}
 
+	/// <summary>The game resets its path cache (the map changed): the mod's cache follows, but only from inside a tick (outside, the reset would happen at a different point on each PC).</summary>
 	public static void OnCacheReset(uint mask, bool all)
 	{
 		if (!SimContext.InSim)

@@ -11,16 +11,26 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The world grid: per-cell bit masks (what is in each cell: walls, buildings, blockers) that path finding and
+/// placement read, plus the terrain resource map (which resource each cell gives a building next to it). A loaded save
+/// can rebuild them slightly differently from the running game (the order things were added), so the host sends its
+/// grids with the start state and the client takes them (grid.bin). The resource map is also frozen once the game runs,
+/// because the game's own visuals write to it.
+/// </summary>
 public static class GridSync
 {
+	/// <summary>"TRC1": marks the resource map section at the end of grid.bin (older files don't have it).</summary>
 	private const int ResourceMagic = 826495572;
 
 	private static Type _cls53;
 
+	/// <summary>While frozen, CTerrainResource's writes to the resource map are blocked (they come from drawing).</summary>
 	public static volatile bool ResourcesFrozen;
 
 	public static long ResourceWritesBlocked;
 
+	/// <summary>Class53 (the resource system)'s TerrainResourceCells.</summary>
 	private static Array ResourceCells()
 	{
 		if (_cls53 == null)
@@ -51,6 +61,7 @@ public static class GridSync
 		return false;
 	}
 
+	/// <summary>A new level made its resource map: unfrozen until the start state is captured.</summary>
 	private static void ResourceInit_Postfix()
 	{
 		if (ResourcesFrozen || ResourceWritesBlocked > 0)
@@ -67,6 +78,7 @@ public static class GridSync
 		Log.Info("Terrain resource map frozen (" + why + ")");
 	}
 
+	/// <summary>A hash of the resource map (for the log).</summary>
 	public static ulong ResourceHash()
 	{
 		ulong num = 1469598103934665603uL;
@@ -82,11 +94,13 @@ public static class GridSync
 		return num;
 	}
 
+	/// <summary>DXWorldGrid's grids, one per cell size.</summary>
 	private static Dictionary<int, uint[,]> Grids()
 	{
 		return (Dictionary<int, uint[,]>)typeof(DXWorldGrid).GetField("Grids", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
 	}
 
+	/// <summary>Every grid's cells, by cell size, then the resource map.</summary>
 	public static byte[] Capture()
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -172,6 +186,7 @@ public static class GridSync
 		return dictionary;
 	}
 
+	/// <summary>A hash of all grids (for the log and the run header).</summary>
 	public static ulong Hash()
 	{
 		ulong num = 1469598103934665603uL;
@@ -189,6 +204,7 @@ public static class GridSync
 		return num;
 	}
 
+	/// <summary>Compares the grids with a capture and (when <paramref name="apply"/>) takes the capture's; returns what differed.</summary>
 	public static string CompareAndApply(byte[] recorded, bool apply)
 	{
 		byte[,] resources;

@@ -7,8 +7,15 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The quick start (--quick-start, a testing aid): 20000 gold, 999 of the other resources, 999 extra food and workers,
+/// every technology, building and training 5x faster, and the first zombie wave moved early and held to a fixed
+/// schedule (24, 72, 144 colony hours). It changes game state, so it is applied identically on every PC (the
+/// recording's header says whether it is on) and at fixed points: at the start, and after each colony recompute.
+/// </summary>
 public static class Cheat
 {
+	/// <summary>Compares by reference (the parameter objects' own Equals isn't reliable as a key).</summary>
 	private sealed class RefEq : IEqualityComparer<object>
 	{
 		public new bool Equals(object a, object b)
@@ -26,10 +33,13 @@ public static class Cheat
 
 	public const int Gold = 20000;
 
+	/// <summary>The quick start is on for this session.</summary>
 	public static bool Active;
 
+	/// <summary>ZXLevelState.int_8: the storage capacity (resources are capped by it; gold by 40 x it).</summary>
 	private static FieldInfo _storage;
 
+	/// <summary>The colony hours the held wave comes at.</summary>
 	public static readonly int[] WaveHours = new int[3] { 24, 72, 144 };
 
 	public const float BuildTimeFactor = 0.2f;
@@ -38,6 +48,7 @@ public static class Cheat
 
 	private static object _wave;
 
+	/// <summary>The build-time factor this mod set on each unit/building parameter object (so it is applied once, and again only if the game resets it).</summary>
 	private static readonly Dictionary<object, float> _factorSet = new Dictionary<object, float>(new RefEq());
 
 	private static MethodInfo _allParams;
@@ -50,6 +61,7 @@ public static class Cheat
 
 	private static int _btErrors;
 
+	/// <summary>The wave being held (from the recording when replaying, so a replay holds the same one).</summary>
 	public static string WaveName
 	{
 		get
@@ -65,11 +77,13 @@ public static class Cheat
 		}
 	}
 
+	/// <summary>A ZXLevelState field by decompiled name (int_2..int_5 are the resources, int_6 gold).</summary>
 	private static FieldInfo F(string n)
 	{
 		return G.F("ZX.ZXLevelState::" + n);
 	}
 
+	/// <summary>Resources, technologies and the first wave, once at the start.</summary>
 	public static void ApplyAtStart()
 	{
 		object obj = Hud.LevelState();
@@ -147,6 +161,7 @@ public static class Cheat
 		}
 	}
 
+	/// <summary>Researches every technology that can be researched.</summary>
 	private static void GrantAllTechnologies(object ls)
 	{
 		Type type = G.T("ZX.Commands.Technology");
@@ -206,6 +221,7 @@ public static class Cheat
 		o.GetType().GetProperty(n).SetValue(o, v);
 	}
 
+	/// <summary>Moves the first announced wave that hasn't come yet to 24 colony hours (or the next hour).</summary>
 	private static void MoveFirstWave(object ls)
 	{
 		int num = (int)P(ls, "ColonyHours");
@@ -258,11 +274,13 @@ public static class Cheat
 		Log.Info(string.Format("Quick start: wave '{0}' moved from {1}h to {2}h (now {3}h)", P(obj, "Name"), num3, num2, num));
 	}
 
+	/// <summary>A new session: the held wave is looked up again.</summary>
 	public static void ResetSession()
 	{
 		_wave = null;
 	}
 
+	/// <summary>After the game recomputes the colony (it resets these): storage back to 999, the wave schedule and the build times held.</summary>
 	public static void AfterRecompute(object ls)
 	{
 		if (!Active || ls == null)
@@ -298,6 +316,7 @@ public static class Cheat
 		}
 	}
 
+	/// <summary>Keeps the held wave at its schedule (the game reschedules a repeating wave after each one).</summary>
 	private static void HoldWaveSchedule(object ls)
 	{
 		if (_wave == null)
@@ -351,6 +370,7 @@ public static class Cheat
 		}
 	}
 
+	/// <summary>The name of the first wave the game announces to the player.</summary>
 	private static string FirstAnnouncedName(object ls)
 	{
 		if (!(P(ls, "LevelEvents") is IList list))
@@ -378,6 +398,7 @@ public static class Cheat
 		return null;
 	}
 
+	/// <summary>Every unit/building type's BuildingTimeFactor x 0.2 (at least 0.02); types with a factor of 0 or less are left alone.</summary>
 	private static void HoldBuildTimes()
 	{
 		if (_allParams == null)

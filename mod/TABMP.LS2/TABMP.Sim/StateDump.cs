@@ -13,6 +13,11 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// A readable dump of every shared unit's fields (one text per unit: "field=value" lines, objects followed a few levels
+/// deep). Two PCs' dumps compared line by line show exactly which fields of which units differ - the core of the desync
+/// report and of the repair, which uses it to find the units to send.
+/// </summary>
 public static class StateDump
 {
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _fields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
@@ -41,6 +46,7 @@ public static class StateDump
 		return G.ReadableTypeName(t) ?? t.Name;
 	}
 
+	/// <summary>A value as text: floats with "R" (round-trip, exact), references as "ref#id", collections and objects a few levels deep.</summary>
 	internal static string Fmt(object v, int depth = 0)
 	{
 		if (v == null)
@@ -124,6 +130,7 @@ public static class StateDump
 		return ((float)v).ToString("R", CultureInfo.InvariantCulture);
 	}
 
+	/// <summary>Every shared unit's dump, by id (about 0.5 s for 9k units). The game logic must be stopped.</summary>
 	public static Dictionary<ulong, string> Take()
 	{
 		Dictionary<ulong, string> dictionary = new Dictionary<ulong, string>();
@@ -191,6 +198,7 @@ public static class StateDump
 		return dictionary;
 	}
 
+	/// <summary>A dump compressed for sending (about 1-2 MB for 9k units).</summary>
 	public static byte[] Pack(Dictionary<ulong, string> d)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -220,6 +228,7 @@ public static class StateDump
 		return dictionary;
 	}
 
+	/// <summary>Lines that differ between any two PCs without meaning a desync: list indexes, selection, sprites, and references to either PC's local objects.</summary>
 	private static bool Noise(string l)
 	{
 		if (!l.Contains("_Index=") && !l.Contains("[ZX.Components.CSelectable]") && !l.Contains("[ZX.Components.CSprite]") && !l.Contains("ref#7FFFFFFD"))
@@ -229,6 +238,7 @@ public static class StateDump
 		return true;
 	}
 
+	/// <summary>The report of two dumps: how many units differ, the fields that differ most often, then each differing unit's differing lines (mine / theirs).</summary>
 	public static string Diff(Dictionary<ulong, string> mine, Dictionary<ulong, string> theirs, int maxEntities = 25)
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -317,6 +327,7 @@ public static class StateDump
 		}
 	}
 
+	/// <summary>A count of every unit type plus a hash of all types and positions - a quick "is this the same map" check after a load.</summary>
 	public static (ulong hash, string summary) Census()
 	{
 		List<(string, uint, uint)> list = new List<(string, uint, uint)>();
