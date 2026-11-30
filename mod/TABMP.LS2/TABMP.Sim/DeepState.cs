@@ -347,9 +347,17 @@ public static class DeepState
 		return memoryStream.ToArray();
 	}
 
-	/// <summary>A type as its assembly (1 game, 2 engine, 0 framework) and full name.</summary>
+	/// <summary>A type as its assembly (1 game, 2 engine, 0 framework) and full name.
+	/// <para>0.14.0: a plain game type goes by its decompiled name (kind 3), which is the same on GOG and Steam; generic
+	/// and array game types still go by their runtime name (kind 1).</para></summary>
 	private static void WriteType(BinaryWriter w, Type t)
 	{
+		if (t.Assembly == GameAsm && !t.IsGenericType && !t.IsArray && G.ReadableTypeName(t) != null)
+		{
+			w.Write((byte)3);
+			w.Write(G.ReadableTypeName(t));
+			return;
+		}
 		w.Write((byte)((t.Assembly == GameAsm) ? 1 : ((t.Assembly == EngineAsm) ? 2 : 0)));
 		w.Write(t.FullName);
 	}
@@ -358,6 +366,10 @@ public static class DeepState
 	{
 		byte b = r.ReadByte();
 		string text = r.ReadString();
+		if (b == 3)
+		{
+			return G.TypeByNeutralName(text);
+		}
 		return (b switch
 		{
 			2 => EngineAsm, 

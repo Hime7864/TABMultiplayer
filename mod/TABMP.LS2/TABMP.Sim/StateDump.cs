@@ -43,7 +43,7 @@ public static class StateDump
 
 	private static string Name(Type t)
 	{
-		return G.ReadableTypeName(t) ?? t.Name;
+		return G.ReadableTypeName(t) ?? t.Name;   // the same on both builds for mapped types
 	}
 
 	/// <summary>A value as text: floats with "R" (round-trip, exact), references as "ref#id", collections and objects a few levels deep.</summary>
@@ -111,7 +111,7 @@ public static class StateDump
 							if (type.IsValueType && depth < 1)
 							{
 								return "{" + string.Join(" ", from f in FieldsOf(type).Take(12)
-									select f.Name + "=" + Fmt(f.GetValue(v), depth + 1)) + "}";
+									select G.FieldLabel(f) + "=" + Fmt(f.GetValue(v), depth + 1)) + "}";
 							}
 							if (type.IsValueType)
 							{
@@ -156,7 +156,7 @@ public static class StateDump
 				{
 					value = "!" + ex.GetType().Name;
 				}
-				stringBuilder.Append("  ").Append(fieldInfo.Name).Append('=')
+				stringBuilder.Append("  ").Append(G.FieldLabel(fieldInfo)).Append('=')
 					.Append(value)
 					.Append('\n');
 			}
@@ -185,7 +185,7 @@ public static class StateDump
 								value3 = "!" + ex2.GetType().Name;
 							}
 							stringBuilder.Append("  [").Append(value2).Append("] ")
-								.Append(fieldInfo2.Name)
+								.Append(G.FieldLabel(fieldInfo2))
 								.Append('=')
 								.Append(value3)
 								.Append('\n');

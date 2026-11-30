@@ -291,6 +291,97 @@ public static class G
 		return property;
 	}
 
+	// ------------------------------------------------------------------------------------ build-neutral names
+	// 0.14.0 (cross-play): the GOG and Steam builds are obfuscated separately, so a game type or field has a different
+	// runtime name on each. Anything two PCs compare or send (checksums, sort orders, repair data) uses these names
+	// instead: a type by its decompiled name (both name maps give corresponding types the same one), a game field by
+	// its position in its declaring type (the field order is the same in both builds; only the names differ).
+
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string> _neutralType = new System.Collections.Concurrent.ConcurrentDictionary<Type, string>();
+
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<FieldInfo, string> _neutralField = new System.Collections.Concurrent.ConcurrentDictionary<FieldInfo, string>();
+
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<FieldInfo, string> _fieldLabel = new System.Collections.Concurrent.ConcurrentDictionary<FieldInfo, string>();
+
+	/// <summary>A type's name that is the same on both game builds: decompiled names for game types, the full name otherwise.</summary>
+	public static string NeutralTypeName(Type t)
+	{
+		if (t == null)
+		{
+			return "";
+		}
+		return _neutralType.GetOrAdd(t, (Type x) => (Asm != null && x.Assembly == Asm) ? ReadableFull(x) : (x.FullName ?? x.Name));
+	}
+
+	/// <summary>A field's name that is the same on both game builds: "#index" (its position among its declaring type's
+	/// fields) for a field declared by a game type, its own name for an engine or framework field.</summary>
+	public static string NeutralFieldName(FieldInfo f)
+	{
+		return _neutralField.GetOrAdd(f, delegate(FieldInfo x)
+		{
+			Type d = x.DeclaringType;
+			if (Asm == null || d == null || d.Assembly != Asm)
+			{
+				return x.Name;
+			}
+			FieldInfo[] all = d.GetFields(All);
+			for (int i = 0; i < all.Length; i++)
+			{
+				if (all[i] == x || (all[i].MetadataToken == x.MetadataToken && all[i].Module == x.Module))
+				{
+					return "#" + i;
+				}
+			}
+			return x.Name;
+		});
+	}
+
+	/// <summary>A field's name for reports, readable and the same on both builds where possible: the decompiled name
+	/// from the map, the neutral "#index" for an unmapped obfuscated game field, else its own name.</summary>
+	public static string FieldLabel(FieldInfo f)
+	{
+		return _fieldLabel.GetOrAdd(f, delegate(FieldInfo x)
+		{
+			Type d = x.DeclaringType;
+			if (Asm == null || d == null || d.Assembly != Asm)
+			{
+				return x.Name;
+			}
+			string r = ReadableFieldName(ReadableTypeName(d) ?? d.FullName, x.Name);
+			if (r != x.Name || !x.Name.StartsWith("#"))
+			{
+				return r;
+			}
+			return NeutralFieldName(x);
+		});
+	}
+
+	/// <summary>A game type by its <see cref="NeutralTypeName"/> (non-generic, non-array types), or null.</summary>
+	public static Type TypeByNeutralName(string name)
+	{
+		if (string.IsNullOrEmpty(name))
+		{
+			return null;
+		}
+		lock (_typeCache)
+		{
+			if (_typeCache.TryGetValue(name, out var value))
+			{
+				return value;
+			}
+			if (_types.TryGetValue(name, out var orig) && _byOrigFullName.TryGetValue(orig, out var t))
+			{
+				_typeCache[name] = t;
+				return t;
+			}
+			if (_byOrigFullName.TryGetValue(name, out var t2))
+			{
+				return t2;
+			}
+		}
+		return Asm?.GetType(name);
+	}
+
 	/// <summary>A type's full name with decompiled names (generic arguments, arrays and by-ref included) - the form the map's signatures use.</summary>
 	public static string ReadableFull(Type t)
 	{

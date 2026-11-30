@@ -250,7 +250,8 @@ public static class StateSync
 		int num = 17;
 		foreach (var item in l)
 		{
-			num = num * 31 + Checksum.StableHash(item.name);
+			// 0.14.0: build-neutral names (the obfuscated field names differ between GOG and Steam).
+			num = num * 31 + Checksum.StableHash(G.NeutralTypeName(item.owner.GetType()) + "::" + G.NeutralTypeName(item.f.DeclaringType) + "::" + G.NeutralFieldName(item.f));
 		}
 		return num;
 	}

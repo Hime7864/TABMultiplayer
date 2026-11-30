@@ -272,7 +272,7 @@ public static class PhysicsRebuild
 		Key result = key;
 		if (gameEntity != null)
 		{
-			result.Type = gameEntity.GetType().FullName;
+			result.Type = G.NeutralTypeName(gameEntity.GetType());   // 0.14.0: build-neutral (sort key)
 			bool flag = gameEntity.Body == b;
 			bool flag2 = Hud.ZXEntityType.IsInstanceOfType(gameEntity) && !SimContext.IsPrivate(gameEntity.ID);
 			result.Group = (flag ? ((!flag2) ? 1 : 0) : 2);

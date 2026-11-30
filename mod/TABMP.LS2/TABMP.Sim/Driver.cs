@@ -238,10 +238,29 @@ public static class Driver
 		}
 	}
 
+	/// <summary>
+	/// 0.14.0 (cross-play): the Steam engine's DXBehaviour&lt;T&gt; static constructor draws one number from the engine's
+	/// global random (GOG's doesn't). It normally runs while the level loads; running it here, before the simulation
+	/// starts, makes sure it can never run inside a tick, where that draw would come from the shared stream on Steam only.
+	/// </summary>
+	private static void InitBehaviourType()
+	{
+		try
+		{
+			Type t = typeof(DXBehaviour<>).MakeGenericType(G.T("ZX.Behaviours.BData"));
+			System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(t.TypeHandle);
+		}
+		catch (Exception e)
+		{
+			Log.Warn("Behaviour type initialisation: " + e.Message);
+		}
+	}
+
 	/// <summary>Starts the driver for a new lockstep session at tick 0: game time anchored, AI iteration counter reset, shared randoms registered, canonical order applied.</summary>
 	public static void Begin(DXGame g)
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
+		InitBehaviourType();
 		_baseGameTime = g.GameTime;
 		DXGame.LastGameTimeIAUpdate = g.GameTime;
 		DXPhysicWorld.LastGameTimeUpdatePhysics = g.GameTime;

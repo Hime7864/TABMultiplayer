@@ -906,7 +906,7 @@ public sealed partial class Session
 					// The protocol version: the host refuses any other.
 					w.Write(10);
 					w.Write((TABMP.ModInfo.Version));
-					w.Write(Embedded.DXVisionMd5 ?? "");
+					w.Write(EngineTag());
 					w.Write(MyName);
 				});
 			}
@@ -1093,6 +1093,76 @@ public sealed partial class Session
 		}
 	}
 
+	// ------------------------------------------------------------------------------------ cross-play (0.14.0)
+
+	/// <summary>True once a player on the other game build (GOG with Steam) is in this game.</summary>
+	public bool MixedBuilds { get; private set; }
+
+	/// <summary>This PC's engine as sent in the hello / welcome: the engine MD5, plus "|xp:" and the build id when
+	/// cross-play is on (Config.CrossPlay).</summary>
+	private string EngineTag()
+	{
+		string md5 = Embedded.DXVisionMd5 ?? "";
+		if (!Cfg.CrossPlay)
+		{
+			return md5;
+		}
+		return md5 + "|xp:" + ModInfo.Build.Id;
+	}
+
+	/// <summary>Splits a peer's engine tag into its MD5, whether it allows cross-play, and its build id ("?" if not sent).</summary>
+	private static (string md5, bool xp, string build) ParseEngineTag(string tag)
+	{
+		tag = tag ?? "";
+		int i = tag.IndexOf("|xp:", StringComparison.Ordinal);
+		if (i < 0)
+		{
+			return (tag, false, "?");
+		}
+		return (tag.Substring(0, i), true, tag.Substring(i + 4));
+	}
+
+	/// <summary>
+	/// Host: why a joiner's engine is refused, or null. The same engine is always fine. A different one (the other
+	/// game build) is accepted only when both this PC and the joiner have cross-play on.
+	/// </summary>
+	private string EngineRefusal(string theirTag)
+	{
+		var (md5, xp, build) = ParseEngineTag(theirTag);
+		string mine = Embedded.DXVisionMd5 ?? "";
+		if (md5 == mine)
+		{
+			return null;
+		}
+		if (xp && Cfg.CrossPlay)
+		{
+			return null;
+		}
+		string what = "a different game build or engine (" + md5 + (xp ? (", " + build + " build") : "") + "; the host has the " + ModInfo.Build.Name + " build, engine " + mine + ")";
+		if (xp)
+		{
+			return what + " - the other player allows GOG/Steam cross-play; the host must turn it on too (--crossplay)";
+		}
+		if (Cfg.CrossPlay)
+		{
+			return what + " - GOG/Steam cross-play needs it on for both players (--crossplay)";
+		}
+		return what + " - GOG and Steam games can play together only with cross-play on for both players (--crossplay, experimental)";
+	}
+
+	/// <summary>Logs the other side's engine; a different one means a mixed GOG/Steam game (<see cref="MixedBuilds"/>).</summary>
+	private void NotePeerEngine(string tag, string who)
+	{
+		var (md5, xp, build) = ParseEngineTag(tag);
+		if (md5 == (Embedded.DXVisionMd5 ?? ""))
+		{
+			return;
+		}
+		MixedBuilds = true;
+		CoopNote("cross-play: " + who + " runs the " + ((build == "?") ? "other" : build) + " game build (engine " + md5 + "); this PC runs " + ModInfo.Build.Name + " (engine " + Embedded.DXVisionMd5 + ")");
+		ShowNotice("CO-OP: cross-play game (" + ModInfo.Build.Name + " with " + ((build == "?") ? "the other build" : build) + ") - experimental", 10000);
+	}
+
 	/// <summary>Handles one co-op message (2-player game, both sides; the party code handles 3+ player messages).</summary>
 	private void CoopHandle(MsgType type, BinaryReader r)
 	{
@@ -1106,7 +1176,7 @@ public sealed partial class Session
 			string text7 = Secure.Str(r);
 			string text8 = Secure.Str(r);
 			_peerVersion = text6;
-			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : ((text7 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text7 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text7)));
 			_peer.Send(MsgType.Welcome, delegate(BinaryWriter w)
 			{
 				w.Write(reason == null);
@@ -1114,6 +1184,7 @@ public sealed partial class Session
 				w.Write(MyName);
 				w.Write(1);
 				w.Write(value: false);
+				w.Write(EngineTag());   // 0.14.0
 			});
 			if (reason == null)
 			{
@@ -1126,6 +1197,7 @@ public sealed partial class Session
 				break;
 			}
 			_helloDone = true;
+			NotePeerEngine(text7, "the client");
 			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ")");
 			if (_coopWait == 0)
 			{
@@ -1142,6 +1214,10 @@ public sealed partial class Session
 			{
 				_slot = r.ReadInt32();
 				_clientParty = r.ReadBoolean();
+			}
+			if (r.BaseStream.Position < r.BaseStream.Length)
+			{
+				NotePeerEngine(Secure.Str(r), "the host");
 			}
 			_names[0] = PlayerName(text2);
 			_names[(!_clientParty) ? 1 : _slot] = MyName;
@@ -1678,7 +1754,7 @@ public sealed partial class Session
 		{
 			lockstep.SetDelay(_auto.Current);
 		}
-		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
+		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam, experimental)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
 	}
 
 	/// <summary>Sends this player's commands for a tick (2 players: Input; 3+: InputN with the player number, relayed by the host).</summary>
@@ -2867,7 +2943,7 @@ public sealed partial class Session
 			string text3 = Secure.Str(r);
 			pp.Version = text;
 			pp.Name = PlayerName(text3);
-			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : ((text2 != (Embedded.DXVisionMd5 ?? "")) ? ("a different game build or engine (" + text2 + "; the host has the " + ModInfo.Build.Name + " build, engine " + Embedded.DXVisionMd5 + ") - GOG and Steam games can't play together") : null)));
+			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text2)));
 			int slot = -1;
 			if (reason == null)
 			{
@@ -2892,6 +2968,7 @@ public sealed partial class Session
 				w.Write(MyName);
 				w.Write(Math.Max(slot, 1));
 				w.Write(value: true);
+				w.Write(EngineTag());   // 0.14.0
 			});
 			if (reason != null)
 			{
@@ -2901,6 +2978,7 @@ public sealed partial class Session
 			}
 			pp.Slot = slot;
 			pp.Welcomed = true;
+			NotePeerEngine(text2, pp.Label);
 			_names[slot] = PlayerName(text3);
 			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
 			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);

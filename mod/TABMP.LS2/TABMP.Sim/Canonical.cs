@@ -56,7 +56,7 @@ public static class Canonical
 
 	private static string LocalKey(DXEntity e)
 	{
-		return e.GetType().FullName + "|" + BitConverter.ToInt32(BitConverter.GetBytes(e.Position.X), 0) + "|" + BitConverter.ToInt32(BitConverter.GetBytes(e.Position.Y), 0);
+		return G.NeutralTypeName(e.GetType()) + "|" + BitConverter.ToInt32(BitConverter.GetBytes(e.Position.X), 0) + "|" + BitConverter.ToInt32(BitConverter.GetBytes(e.Position.Y), 0);
 	}
 
 	private static bool Shared(DXEntity e)
@@ -133,7 +133,7 @@ public static class Canonical
 					list4.Sort(delegate(DXComponent a, DXComponent b)
 					{
 						int num3 = Cmp.I.Compare(a?.Entity, b?.Entity);
-						return (num3 == 0) ? string.CompareOrdinal(a?.GetType().FullName, b?.GetType().FullName) : num3;
+						return (num3 == 0) ? string.CompareOrdinal(G.NeutralTypeName(a?.GetType()), G.NeutralTypeName(b?.GetType())) : num3;
 					});
 					value3.Clear();
 					foreach (DXComponent item4 in list4)

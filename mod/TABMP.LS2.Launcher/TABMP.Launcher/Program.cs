@@ -371,6 +371,9 @@ internal static class Program
 			case "--no-steam-physics-path":
 				config.SteamPhysicsPath = false;
 				break;
+			case "--crossplay":
+				config.CrossPlay = true;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

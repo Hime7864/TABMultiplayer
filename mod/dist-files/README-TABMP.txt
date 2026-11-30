@@ -9,6 +9,13 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.14.0: GOG/STEAM CROSS-PLAY (EXPERIMENTAL, OFF BY DEFAULT). A GOG player and a Steam player can play together
+when BOTH start the launcher with --crossplay (e.g. a shortcut to the launcher with --crossplay after the exe
+path). Without it a different game build is refused, as before. A comparison of the two builds found no difference in the simulation, the game data
+or the save format; the mod now names game types and fields the same way on both builds in everything the PCs
+compare or send (checksums, sort orders, repairs). The log and the co-op notes say "cross-play" when the other
+player is on the other build. Both players still need the same TABMP version.
+
 TABMP 0.13.10 (Steam build): the Steam version's physics DLL checks that it runs inside the genuine
 TheyAreBillions.exe and, if not, slows or breaks the physics after about 2 minutes, differently on each PC. Under
 the mod the game runs inside the launcher, so the check always failed and Steam co-op games would desync. The mod

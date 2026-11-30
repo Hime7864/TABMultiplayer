@@ -213,7 +213,7 @@ public static class Checksum
 			{
 				return value;
 			}
-			value = StableHash(t.FullName);
+			value = StableHash(G.NeutralTypeName(t));   // 0.14.0: was t.FullName (differs between the builds for obfuscated types)
 			_typeHash[t] = value;
 			_typeNames[value] = ReadableName(t);
 			return value;
@@ -424,9 +424,9 @@ public static class Checksum
 					}
 					_privateFields = (from f in obj.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
 						where (f.FieldType == typeof(int) || f.FieldType == typeof(long) || f.FieldType == typeof(float) || f.FieldType == typeof(double) || f.FieldType == typeof(bool)) && !backing.Contains(f.Name)
-						select f).OrderBy((FieldInfo f) => f.Name, StringComparer.Ordinal).ToArray();
+						select f).OrderBy((FieldInfo f) => G.NeutralTypeName(f.DeclaringType) + "::" + G.NeutralFieldName(f), StringComparer.Ordinal).ToArray();   // 0.14.0: build-neutral order (was the obfuscated name)
 					HashedGlobals = 1 + _resourceProps.Length;
-					GlobalNames = new string[1] { "NextId" }.Concat(_resourceProps.Select((PropertyInfo p) => p.Name)).Concat(_privateFields.Select((FieldInfo f) => "field " + G.ReadableFieldName("ZX.ZXLevelState", f.Name))).Concat(new string[1] { "LayerActivity (zombie-attracting noise grid, hash)" })
+					GlobalNames = new string[1] { "NextId" }.Concat(_resourceProps.Select((PropertyInfo p) => p.Name)).Concat(_privateFields.Select((FieldInfo f) => "field " + G.FieldLabel(f))).Concat(new string[1] { "LayerActivity (zombie-attracting noise grid, hash)" })
 						.ToArray();
 					Log.Info($"Checksum globals ({GlobalNames.Length}): " + string.Join(",", GlobalNames));
 				}

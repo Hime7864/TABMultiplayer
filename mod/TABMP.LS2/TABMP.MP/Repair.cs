@@ -488,7 +488,10 @@ public sealed partial class Session
 
 	// ---------------------------------------------------------------------------------------- level state
 
-	/// <summary>The level state's primitive fields (all classes in its hierarchy), sorted by name so both PCs agree on the order.</summary>
+	/// <summary>0.14.0: a level-state field's key, the same on GOG and Steam (the obfuscated names differ; the field order doesn't).</summary>
+	private static string LevelKey(FieldInfo f) => G.NeutralTypeName(f.DeclaringType) + "::" + G.NeutralFieldName(f) + ":" + f.FieldType.Name;
+
+	/// <summary>The level state's primitive fields (all classes in its hierarchy), sorted by their build-neutral key so both PCs agree on the order.</summary>
 	private static FieldInfo[] _levelFields;
 
 	private static FieldInfo[] LevelFields(object ls)
@@ -501,7 +504,7 @@ public sealed partial class Session
 				list.AddRange(t.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
 					.Where(f => f.FieldType.IsPrimitive && f.FieldType != typeof(IntPtr) && f.FieldType != typeof(UIntPtr)));
 			}
-			_levelFields = list.OrderBy(f => f.DeclaringType.FullName + "::" + f.Name, StringComparer.Ordinal).ToArray();
+			_levelFields = list.OrderBy(LevelKey, StringComparer.Ordinal).ToArray();
 		}
 		return _levelFields;
 	}
@@ -572,7 +575,7 @@ public sealed partial class Session
 			w.Write(fs.Length);
 			foreach (FieldInfo f in fs)
 			{
-				w.Write(f.DeclaringType.FullName + "::" + f.Name);
+				w.Write(LevelKey(f));
 				object v = f.GetValue(ls);
 				w.Write(Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "");
 				w.Write(f.FieldType == typeof(float) ? BitConverter.ToInt32(BitConverter.GetBytes((float)v), 0)
@@ -606,7 +609,7 @@ public sealed partial class Session
 		{
 			long nextId = r.ReadInt64();
 			if (SimContext.NextId != nextId) { names.Add($"NextId {SimContext.NextId}->{nextId}"); SimContext.NextId = nextId; changed++; }
-			var byName = LevelFields(ls).ToDictionary(f => f.DeclaringType.FullName + "::" + f.Name);
+			var byName = LevelFields(ls).ToDictionary(LevelKey);
 			int n = r.ReadInt32();
 			for (int i = 0; i < n; i++)
 			{
