@@ -12,16 +12,24 @@ using System.Threading;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// Asks the router to forward the co-op port to this PC (UPnP IGD), so friends on the internet can join without the
+/// player forwarding it by hand. Finds the router with SSDP and talks to it over SOAP; if that finds none, tries
+/// Windows' own UPnP client (the HNetCfg.NATUPnP COM object). The mapping is removed when the game exits.
+/// </summary>
 public static class Upnp
 {
+	/// <summary>What happened, in words for the launcher / overlay.</summary>
 	public static volatile string Status = "";
 
 	public static volatile bool Done;
 
+	/// <summary>Every port was opened and the router's internet address is public (a second NAT in front would make it useless).</summary>
 	public static volatile bool Ok;
 
 	public static string ExternalIp;
 
+	/// <summary>The router's control URL and WAN service type, and this PC's address as the router sees it.</summary>
 	private static string _control;
 
 	private static string _service;
@@ -34,6 +42,7 @@ public static class Upnp
 
 	private static object _comCollection;
 
+	/// <summary>Opens the ports in the background; <see cref="Done"/> / <see cref="Status"/> tell how it went.</summary>
 	public static void OpenAsync(params int[] ports)
 	{
 		Done = false;
@@ -75,6 +84,7 @@ public static class Upnp
 		string text = null;
 		foreach (int num in ports)
 		{
+			// A permanent mapping first; some routers only accept leases (error 718 = the port is taken by another device).
 			string text2 = Map(num, 0);
 			if (text2 != null && !text2.Contains("718"))
 			{
@@ -110,6 +120,7 @@ public static class Upnp
 		return o.GetType().InvokeMember(name, BindingFlags.GetProperty, null, o, null);
 	}
 
+	/// <summary>The fallback through Windows' UPnP client (late binding to the COM object).</summary>
 	private static bool ComOpen(int[] ports)
 	{
 		try
@@ -189,6 +200,7 @@ public static class Upnp
 		}
 	}
 
+	/// <summary>Removes the mappings this game made.</summary>
 	public static void Close()
 	{
 		int[] array;
@@ -223,6 +235,7 @@ public static class Upnp
 		}
 	}
 
+	/// <summary>Finds the router: an SSDP search from each network adapter with a gateway, then its description for the WAN connection service.</summary>
 	private static bool Discover()
 	{
 		List<(IPAddress, IPAddress, string)> list = new List<(IPAddress, IPAddress, string)>();
@@ -376,6 +389,7 @@ public static class Upnp
 		return false;
 	}
 
+	/// <summary>This PC's address on the route to <paramref name="host"/> (a connected UDP socket sends nothing).</summary>
 	private static string LocalIpTowards(string host)
 	{
 		using UdpClient udpClient = new UdpClient();
@@ -383,6 +397,7 @@ public static class Upnp
 		return ((IPEndPoint)udpClient.Client.LocalEndPoint).Address.ToString();
 	}
 
+	/// <summary>AddPortMapping (TCP, same port outside and in). Null on success, else the error.</summary>
 	private static string Map(int port, int lease)
 	{
 		(bool, string) tuple = Soap("AddPortMapping", "<NewRemoteHost></NewRemoteHost>" + $"<NewExternalPort>{port}</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>{port}</NewInternalPort>" + "<NewInternalClient>" + _localIp + "</NewInternalClient><NewEnabled>1</NewEnabled>" + string.Format("<NewPortMappingDescription>{0}</NewPortMappingDescription><NewLeaseDuration>{1}</NewLeaseDuration>", "They Are Billions Multiplayer", lease), 4000);
@@ -409,6 +424,7 @@ public static class Upnp
 		return match.Groups[1].Value;
 	}
 
+	/// <summary>A private or carrier-grade NAT address (10/8, 172.16/12, 192.168/16, 100.64/10) - not reachable from the internet.</summary>
 	public static bool IsPrivate(string ip)
 	{
 		if (!IPAddress.TryParse(ip, out var address))
@@ -423,6 +439,7 @@ public static class Upnp
 		return true;
 	}
 
+	/// <summary>Calls a WAN connection action on the router.</summary>
 	private static (bool ok, string body) Soap(string action, string args, int timeoutMs)
 	{
 		if (_control == null)

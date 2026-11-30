@@ -9,10 +9,21 @@ using System.Text;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// The connection handshake: a challenge-response on the game password, so only players who know it get in and a
+/// joiner only connects to a host that knows it too. The password itself never goes over the network.
+/// <para>Host: sends "TABMP-NET1", a random 16-byte challenge and a has-password flag. Joiner: answers with the magic,
+/// its own challenge and HMAC(key, "C", host challenge, joiner challenge). Host: checks it and replies 0 with
+/// HMAC(key, "S", joiner challenge, host challenge), or 1 (wrong password) / 2 (full). The key is SHA-256 of the
+/// password, so with no password both sides still use the same (empty) key.</para>
+/// <para>The game traffic after the handshake isn't encrypted. An address that fails 5 times within a minute is
+/// refused for a minute, and at most 16 handshakes run at once.</para>
+/// </summary>
 public static class Secure
 {
 	private static readonly byte[] Magic = Encoding.ASCII.GetBytes("TABMP-NET1");
 
+	/// <summary>Sent instead of the joiner's answer by a lobby status query: the host replies with its status text.</summary>
 	private static readonly byte[] StatusMagic = Encoding.ASCII.GetBytes("TABMP-STAT");
 
 	public const int HandshakeMs = 5000;
@@ -23,6 +34,7 @@ public static class Secure
 
 	public static string Password = "";
 
+	/// <summary>Set by the host's peer: true if the game is full for this address.</summary>
 	public static Func<string, bool> Full = (string ip) => false;
 
 	public static bool PasswordSet => !string.IsNullOrEmpty(Password);
@@ -40,6 +52,7 @@ public static class Secure
 			.ToArray());
 	}
 
+	/// <summary>Constant-time comparison (doesn't leak how many bytes matched).</summary>
 	private static bool Same(byte[] a, byte[] b)
 	{
 		if (a == null || b == null || a.Length != b.Length)
@@ -94,6 +107,7 @@ public static class Secure
 		return ServerHandshake(c, Password, out why);
 	}
 
+	/// <summary>The host's side of the handshake. False with the reason (or "status" after answering a status query).</summary>
 	public static bool ServerHandshake(TcpClient c, string pw, out string why)
 	{
 		string text = Ip(c);
@@ -185,6 +199,7 @@ public static class Secure
 		}
 	}
 
+	/// <summary>Counts a failed handshake; the 5th within a minute bans the address for a minute.</summary>
 	private static void Fail(string ip)
 	{
 		lock (_ips)
@@ -211,6 +226,7 @@ public static class Secure
 		return ClientHandshake(c, Password, out why, out wrongPassword);
 	}
 
+	/// <summary>The joiner's side. Also checks the host's proof, so a fake host without the password is refused.</summary>
 	public static bool ClientHandshake(TcpClient c, string pw, out string why, out bool wrongPassword)
 	{
 		wrongPassword = false;
@@ -258,6 +274,7 @@ public static class Secure
 		}
 	}
 
+	/// <summary>Asks a host for its lobby status text (no password needed).</summary>
 	public static string QueryStatus(string host, int port, int timeoutMs, out string error)
 	{
 		error = null;
@@ -295,6 +312,7 @@ public static class Secure
 		}
 	}
 
+	/// <summary>Reads a string from the other player, cut to <paramref name="max"/> characters and without control characters.</summary>
 	public static string Str(BinaryReader r, int max = 200)
 	{
 		string text = r.ReadString() ?? "";
@@ -310,6 +328,7 @@ public static class Secure
 		return text.Substring(0, max);
 	}
 
+	/// <summary>Makes text from the other player safe as part of a file or folder name (letters, digits, - _ . only).</summary>
 	public static string NamePart(string s, int max = 64)
 	{
 		string text = new string((s ?? "").Where((char ch) => (char.IsLetterOrDigit(ch) && ch < '\u0080') || ch == '-' || ch == '_' || ch == '.').ToArray()).Replace("..", "_");

@@ -3,14 +3,20 @@ using System.IO;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// A player's command as it travels through the lockstep: who gave it, what kind (<see cref="TABMP.MP.CmdKind"/>), when,
+/// a per-player sequence number, and the kind's data (e.g. a serialized <see cref="TABMP.MP.HudSnapshot"/>).
+/// </summary>
 public sealed class NetCommand
 {
 	public byte Player;
 
 	public ushort Kind;
 
+	/// <summary>When it was given, on the giver's clock (ms). Commands of one tick run in (IssueTime, Player, Seq) order on every PC.</summary>
 	public long IssueTime;
 
+	/// <summary>Per player, counts up (breaks ties; also seeds the command's random stream).</summary>
 	public uint Seq;
 
 	public byte[] Data;
@@ -39,6 +45,7 @@ public sealed class NetCommand
 		return obj;
 	}
 
+	/// <summary>Writes a list (count as ushort, then each command).</summary>
 	public static void WriteList(BinaryWriter w, List<NetCommand> l)
 	{
 		w.Write((ushort)l.Count);

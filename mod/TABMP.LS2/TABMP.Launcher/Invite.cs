@@ -6,8 +6,14 @@ using Microsoft.Win32;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// An invite link the host can send to friends: tabmp://join/?a=addresses&amp;p=port&amp;k=password&amp;n=host name.
+/// Clicking it (the launcher registers the tabmp: link type) or pasting it into the launcher fills in the join
+/// settings. The password and name are base64url, so the link survives chat programs.
+/// </summary>
 public sealed class Invite
 {
+	/// <summary>The host's addresses to try in order (LAN and internet), at most 6.</summary>
 	public List<string> Addresses = new List<string>();
 
 	public int Port = 27077;
@@ -18,6 +24,7 @@ public sealed class Invite
 
 	public const string Scheme = "tabmp";
 
+	/// <summary>The link text.</summary>
 	public string ToLink()
 	{
 		List<string> list = new List<string>
@@ -36,6 +43,7 @@ public sealed class Invite
 		return "tabmp://join/?" + string.Join("&", list);
 	}
 
+	/// <summary>Finds an invite link anywhere in a text (e.g. a pasted chat message) and reads it; null if there is none or it has no usable address.</summary>
 	public static Invite Find(string text)
 	{
 		if (string.IsNullOrEmpty(text))
@@ -100,6 +108,7 @@ public sealed class Invite
 		return invite;
 	}
 
+	/// <summary>A host name or IP address (v4 or v6) - nothing else gets through from a link.</summary>
 	private static bool ValidHost(string a)
 	{
 		if (a.Length > 0 && a.Length <= 253)
@@ -109,6 +118,7 @@ public sealed class Invite
 		return false;
 	}
 
+	/// <summary>Removes control characters and cuts to <paramref name="n"/> characters.</summary>
 	private static string Clip(string s, int n)
 	{
 		s = new string((s ?? "").Where((char ch) => !char.IsControl(ch)).ToArray());
@@ -135,6 +145,7 @@ public sealed class Invite
 		return Encoding.UTF8.GetString(Convert.FromBase64String(s));
 	}
 
+	/// <summary>Registers tabmp: links for this user (HKCU\Software\Classes\tabmp) to open the launcher. Silent if it can't.</summary>
 	public static void RegisterLinkType(string exe)
 	{
 		try

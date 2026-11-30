@@ -7,8 +7,16 @@ using HarmonyLib;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// Protects a joining player from a malicious host. The game's save format names the .NET type of every object it
+/// stores, and the reader creates whatever type it is told - so a crafted save could make the joiner's game create
+/// arbitrary types (a classic deserialization attack). While <see cref="Enforce"/> is on (a client loading a save that
+/// came over the network), only the game's own types, primitives and a short list of safe framework types are
+/// allowed; any other type stops the load.
+/// </summary>
 public static class SaveFilter
 {
+	/// <summary>On while a co-op client loads the host's save; local saves are never blocked (only logged).</summary>
 	public static volatile bool Enforce;
 
 	public static int Blocked;
@@ -40,6 +48,7 @@ public static class SaveFilter
 
 	private static readonly HashSet<string> SafeGenerics = new HashSet<string> { "System.Nullable`1", "System.Collections.Generic.KeyValuePair`2" };
 
+	/// <summary>Hooks the save reader's type-name lookup (DXVision's TypeNameConverter.ConvertToType).</summary>
 	public static void Patch(Harmony h)
 	{
 		MethodInfo methodInfo = typeof(DXGame).Assembly.GetType("DXVision.Serialization.Advanced.TypeNameConverter")?.GetMethod("ConvertToType", BindingFlags.Instance | BindingFlags.Public, null, new Type[1] { typeof(string) }, null);
@@ -52,6 +61,7 @@ public static class SaveFilter
 		Log.Info("Save filter: installed (co-op clients load the host's saves with an allow-list of types)");
 	}
 
+	/// <summary>Checks every type the reader resolves; a disallowed one throws (enforced) or is logged once.</summary>
 	private static void ConvertToType_Postfix(string typeName, Type __result)
 	{
 		if (!(__result == null) && !Allowed(__result))
@@ -74,6 +84,10 @@ public static class SaveFilter
 		}
 	}
 
+	/// <summary>
+	/// Allowed: primitives, enums, the listed safe types, anything from the game's own assemblies, and generic collections /
+	/// nullables / tuples from System - each only if its generic arguments are allowed too.
+	/// </summary>
 	public static bool Allowed(Type t)
 	{
 		if (t == null)

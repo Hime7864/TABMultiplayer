@@ -8,8 +8,14 @@ using DXVision;
 
 namespace TABMP.Game;
 
+/// <summary>
+/// Reflection access to the game's HUD (Class54, the in-level game system: selection, current command, mouse target)
+/// and to commands and command targets - what a player's input is made of. The mod captures the HUD's state when
+/// the player gives an order (<see cref="TABMP.MP.HudSnapshot"/>) and rebuilds it on every PC to run the order.
+/// </summary>
 public static class Hud
 {
+	/// <summary>A command's target (ZXCommandTarget): an entity (by id), a point, an area size and the drag origin.</summary>
 	public struct Target
 	{
 		public ulong Entity;
@@ -41,8 +47,11 @@ public static class Hud
 
 	public static MethodInfo CommandById;
 
+	/// <summary>The selected entities: the static set of selected CSelectable components.</summary>
 	public static FieldInfo SelectionSet;
 
+	/// <summary>Class54 fields: the current command (zxcommand_0), its target, the entity / point / cell under the mouse,
+	/// bool_4 (a command was just executed) and bool_11 (re-entry guard of the execute method).</summary>
 	public static FieldInfo F_Command;
 
 	public static FieldInfo F_Target;
@@ -75,12 +84,14 @@ public static class Hud
 
 	public static MethodInfo RepairAll;
 
+	/// <summary>Each command type's NSlot property (or null), cached.</summary>
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo> _slotProps = new System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo>();   // 0.12.4: read from the parallel capture
 
 	private static MethodInfo _commandable;
 
 	private static PropertyInfo _available;
 
+	/// <summary>Finds the HUD's types and members (needs <see cref="G.Init"/> first).</summary>
 	public static void Init()
 	{
 		HudType = G.T("Class54");
@@ -112,16 +123,19 @@ public static class Hud
 		Sel_Entity = typeof(DXComponent).GetProperty("Entity", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 	}
 
+	/// <summary>The current HUD (Class54 instance), or null outside a level.</summary>
 	public static object Current()
 	{
 		return GetHud.Invoke(null, null);
 	}
 
+	/// <summary>The current ZXLevelState: the colony's resources, counters and settings.</summary>
 	public static object LevelState()
 	{
 		return LevelStateCurrent.Invoke(null, null);
 	}
 
+	/// <summary>The entities selected on this PC.</summary>
 	public static List<DXEntity> SelectedEntities()
 	{
 		object value = SelectionSet.GetValue(null);
@@ -137,6 +151,7 @@ public static class Hud
 		return list;
 	}
 
+	/// <summary>A selection set of the given entities (to run a remote player's command with their selection).</summary>
 	public static object MakeSelectionSet(IEnumerable<DXEntity> entities)
 	{
 		object obj = Activator.CreateInstance(SelectionSet.FieldType);
@@ -153,6 +168,10 @@ public static class Hud
 		return obj;
 	}
 
+	/// <summary>
+	/// A stable id for a command: the game's command id, mixed with its slot for slotted commands (build / train: one
+	/// command type, many slots). -1 for none. Used to send commands and to save them in the deep state.
+	/// </summary>
 	public static int CommandId(object cmd)
 	{
 		if (cmd == null)
@@ -173,6 +192,7 @@ public static class Hud
 		return num;
 	}
 
+	/// <summary>True for commands that place something on the map (build, or a bonus placed on a cell area).</summary>
 	public static bool IsPlacement(object cmd)
 	{
 		if (cmd == null)
@@ -198,6 +218,7 @@ public static class Hud
 		}
 	}
 
+	/// <summary>A slotted command's slot, or -1.</summary>
 	public static int SlotOf(object cmd)
 	{
 		PropertyInfo propertyInfo = cmd?.GetType().GetProperty("NSlot");
@@ -213,6 +234,10 @@ public static class Hud
 		return CommandFromId(id, null);
 	}
 
+	/// <summary>
+	/// The command with this id: first among the owners' own available commands (slotted commands are per entity), then
+	/// the game's global command list.
+	/// </summary>
 	public static object CommandFromId(int id, IEnumerable<DXEntity> owners)
 	{
 		if (id == -1)
@@ -249,6 +274,7 @@ public static class Hud
 		return CommandById.Invoke(null, new object[1] { id });
 	}
 
+	/// <summary>Reads a ZXCommandTarget into a <see cref="Target"/>.</summary>
 	public static Target ReadTarget(object boxedTarget)
 	{
 		object value = T_EntityRef.GetValue(boxedTarget);
@@ -260,6 +286,7 @@ public static class Hud
 		return result;
 	}
 
+	/// <summary>Makes a ZXCommandTarget from a <see cref="Target"/>.</summary>
 	public static object MakeTarget(Target t)
 	{
 		object obj = Activator.CreateInstance(CommandTargetType);

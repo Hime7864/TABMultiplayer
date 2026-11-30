@@ -8,8 +8,19 @@ using Mono.Collections.Generic;
 
 namespace TABMP.Weaving;
 
+/// <summary>
+/// Builds the "woven" engine: the game's own DXVision.dll with the mod's determinism hooks added to its IL with
+/// Mono.Cecil, on the player's PC. The mod thus ships none of the game's code (unlike the rebuilt engine).
+/// <para>The hook interface comes from TABMP.SimShim.dll: the classes DXVision.DXSim (static entry points named H_*,
+/// plus Touch) and DXVision.DXSimHooks (the abstract hooks the mod implements, <see cref="TABMP.Sim.SimHooks"/>).
+/// They are copied into DXVision, then calls to them are inserted at fixed places: at the start of a method
+/// ("if the hook handled it, return"), before every return, or in place of a call.</para>
+/// <para>The inserted code is checked against the expected IL (e.g. "instruction 65 is a call"), so a different engine
+/// build fails to weave instead of being woven wrong; the mod then falls back to the original engine.</para>
+/// </summary>
 public sealed class Weaver
 {
+	/// <summary>Resolves references for Cecil: "DXVision" is the assembly being woven; anything else from the framework folder.</summary>
 	private sealed class Resolver : IAssemblyResolver, IDisposable
 	{
 		public AssemblyDefinition Target;
@@ -51,12 +62,14 @@ public sealed class Weaver
 		}
 	}
 
+	/// <summary>The weaving version: part of the woven-engine cache key, so a change here re-weaves.</summary>
 	public const int Version = 2;
 
 	private ModuleDefinition _m;
 
 	private ModuleDefinition _shim;
 
+	/// <summary>Shim types/methods/fields and their copies in DXVision (to remap references while copying).</summary>
 	private readonly Dictionary<string, TypeDefinition> _types = new Dictionary<string, TypeDefinition>();
 
 	private readonly Dictionary<MethodDefinition, MethodDefinition> _methods = new Dictionary<MethodDefinition, MethodDefinition>();
@@ -69,6 +82,7 @@ public sealed class Weaver
 
 	private int _edits;
 
+	/// <summary>Weaves the hooks into the original DXVision; returns the new assembly and a report of every edit.</summary>
 	public static byte[] Weave(byte[] original, byte[] shim, string searchDir, out string report)
 	{
 		Weaver weaver = new Weaver();
@@ -83,6 +97,7 @@ public sealed class Weaver
 		using AssemblyDefinition assemblyDefinition2 = AssemblyDefinition.ReadAssembly(new MemoryStream(shim), parameters);
 		weaver._m = assemblyDefinition.MainModule;
 		weaver._shim = assemblyDefinition2.MainModule;
+		// Weaving twice (or weaving the rebuilt engine) would add the hooks again.
 		if (weaver._m.GetType("DXVision.DXSim") != null)
 		{
 			throw new InvalidOperationException("this DXVision already has DXSim (it's the rebuilt or a woven engine, not the game's own)");
@@ -102,6 +117,7 @@ public sealed class Weaver
 		_edits++;
 	}
 
+	/// <summary>Copies DXSim and DXSimHooks (fields, methods with their IL) from the shim into DXVision, remapping references to the shim's own types to the copies.</summary>
 	private void CopyShim()
 	{
 		List<TypeDefinition> list = _shim.Types.Where((TypeDefinition t) => t.Namespace == "DXVision" && (t.Name == "DXSimHooks" || t.Name == "DXSim")).ToList();
@@ -281,6 +297,7 @@ public sealed class Weaver
 		return false;
 	}
 
+	/// <summary>A type reference from the shim, as seen from DXVision (shim types to their copies, DXVision types to the real ones, the rest imported).</summary>
 	private TypeReference Map(TypeReference t)
 	{
 		if (t == null)
@@ -371,6 +388,10 @@ public sealed class Weaver
 		return _m.ImportReference(f);
 	}
 
+	/// <summary>
+	/// Adds PathFinderFast.ResetSearchState(): clears the path finder's node grid and its open/close markers, so a
+	/// path search doesn't depend on the searches before it (the mod resets the finders at a session start and a repair).
+	/// </summary>
 	private void AddResetSearchState()
 	{
 		TypeDefinition typeDefinition = Type("Algorithms.PathFinderFast");
@@ -466,11 +487,16 @@ public sealed class Weaver
 		return result;
 	}
 
+	/// <summary>A DXSim entry point by name.</summary>
 	private MethodDefinition H(string name)
 	{
 		return _dxsim.Methods.Single((MethodDefinition m) => m.Name == name);
 	}
 
+	/// <summary>
+	/// Inserts at the start of <paramref name="m"/>: "if (helper(args)) return [result];". With
+	/// <paramref name="resultIsHelperValue"/> the helper returns an object instead: "if non-null, return it".
+	/// </summary>
 	private void PrefixReturn(MethodDefinition m, string helper, Func<ILProcessor, IEnumerable<Instruction>> args, VariableDefinition result = null, bool resultIsHelperValue = false)
 	{
 		MethodBody body = m.Body;
@@ -503,6 +529,7 @@ public sealed class Weaver
 		Note(m.DeclaringType.Name + "." + m.Name + ": if (" + helper + ") return");
 	}
 
+	/// <summary>Inserts a call at the start of the method.</summary>
 	private void PrefixCall(MethodDefinition m, MethodReference call, Func<ILProcessor, IEnumerable<Instruction>> args, string what)
 	{
 		MethodBody body = m.Body;
@@ -515,6 +542,7 @@ public sealed class Weaver
 		Note(m.DeclaringType.Name + "." + m.Name + ": " + what + " at the start");
 	}
 
+	/// <summary>Inserts a call before every return of the method (branches to a return are retargeted to the call).</summary>
 	private void BeforeReturn(MethodDefinition m, string helper, Func<ILProcessor, IEnumerable<Instruction>> args)
 	{
 		MethodBody body = m.Body;
@@ -531,6 +559,7 @@ public sealed class Weaver
 		Note(m.DeclaringType.Name + "." + m.Name + ": " + helper + " before returning");
 	}
 
+	/// <summary>Points every branch (and try/handler end) that went to <paramref name="from"/> at <paramref name="to"/>.</summary>
 	private static void Retarget(MethodBody b, Instruction from, Instruction to)
 	{
 		foreach (Instruction instruction in b.Instructions)
@@ -567,6 +596,7 @@ public sealed class Weaver
 		}
 	}
 
+	/// <summary>Replaces the calls <paramref name="which"/> selects with calls to a DXSim helper; throws unless exactly <paramref name="expected"/> were found.</summary>
 	private void ReplaceCall(MethodDefinition m, Func<MethodReference, bool> which, string helper, int expected)
 	{
 		int num = 0;
@@ -586,6 +616,7 @@ public sealed class Weaver
 		Note($"{m.DeclaringType.Name}.{m.Name}: {num} call(s) go through {helper}");
 	}
 
+	/// <summary>Loads the given arguments (0 = this for instance methods).</summary>
 	private IEnumerable<Instruction> Args(ILProcessor il, params int[] args)
 	{
 		foreach (int num in args)
@@ -601,6 +632,11 @@ public sealed class Weaver
 		}
 	}
 
+	/// <summary>
+	/// Inserts DXSim.Touch(kind, subject, action) before instruction <paramref name="at"/> (which must be
+	/// <paramref name="expect"/>): reports that code outside the simulation touches simulation state (physics, world
+	/// grid, scene) - the runtime check behind <see cref="TABMP.Sim.OutsideTouch"/>.
+	/// </summary>
 	private void Touch(MethodDefinition m, int kind, int subjectArg, int actionArg = -1, int at = 0, Code expect = Code.Nop)
 	{
 		MethodDefinition method = _dxsim.Methods.Single((MethodDefinition x) => x.Name == "Touch");
@@ -643,11 +679,17 @@ public sealed class Weaver
 		Note($"{m.DeclaringType.Name}.{m.Name}: Touch({kind}) " + ((at == 0) ? "at the start" : ("before instruction " + at)));
 	}
 
+	/// <summary>A constant of DXSim (the Touch kinds are defined there).</summary>
 	private int Const(string name)
 	{
 		return (int)_dxsim.Fields.Single((FieldDefinition f) => f.Name == name).Constant;
 	}
 
+	/// <summary>
+	/// Every hook. The same engine fixes as <see cref="Patches"/>' E patches: the frame's game logic, physics thread,
+	/// pause, random numbers (creation, seeding, every draw), keyboard, helper randoms, ids, parallel loops, delayed and
+	/// posted work, save reading, path finding and the path cache; then the Touch reports.
+	/// </summary>
 	private void Inject()
 	{
 		PrefixReturn(Method("DXVision.DXGame", "UpdateGameLogic", ""), "H_UpdateGameLogic", (ILProcessor il) => Args(il, default(int)));

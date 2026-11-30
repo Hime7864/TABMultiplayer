@@ -6,10 +6,20 @@ using System.Reflection;
 
 namespace TABMP.Game;
 
+/// <summary>
+/// Access to the game's obfuscated code by its decompiled names. TheyAreBillions.exe is obfuscated (Eazfuscator):
+/// at runtime its types and members have names like "#=zUHTZrHc=". The mod is written against the names a decompiler
+/// gives them ("Class54", "method_60", "int_6"), and a name map per game build (TABMP.namemap.tsv for GOG,
+/// TABMP.namemap.steam.tsv for Steam, embedded in the mod) translates them. The map's lines are
+/// "kind TAB decompiled name TAB runtime name", kind T (type), M (method), F (field) or S (a method's parameter
+/// types, to pick between overloads).
+/// </summary>
+/// <example><c>G.M("Class54::method_5")</c>, <c>G.F("ZX.ZXLevelState::int_2")</c>, <c>G.T("ZX.Entities.Building")</c>.</example>
 public static class G
 {
 	public const BindingFlags All = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
+	/// <summary>Decompiled name to runtime name, per kind ("Type::member" for members).</summary>
 	private static readonly Dictionary<string, string> _types = new Dictionary<string, string>();
 
 	private static readonly Dictionary<string, string> _methods = new Dictionary<string, string>();
@@ -18,18 +28,22 @@ public static class G
 
 	private static readonly Dictionary<string, string> _sigs = new Dictionary<string, string>();
 
+	/// <summary>The game's types by their runtime full name.</summary>
 	private static readonly Dictionary<string, Type> _byOrigFullName = new Dictionary<string, Type>();
 
 	private static readonly Dictionary<string, Type> _typeCache = new Dictionary<string, Type>();
 
+	/// <summary>Runtime type to decompiled name (for logs and reports).</summary>
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string> _readable = new System.Collections.Concurrent.ConcurrentDictionary<Type, string>();   // 0.11.2: read from the parallel state capture
 
 	private static Dictionary<string, string> _methodsRev;
 
 	private static Dictionary<string, string> _fieldsRev;
 
+	/// <summary>The game assembly (TheyAreBillions.exe).</summary>
 	public static Assembly Asm { get; private set; }
 
+	/// <summary>Loads this build's name map and indexes the game's types.</summary>
 	public static void Init(Assembly gameAsm)
 	{
 		Asm = gameAsm;
@@ -43,6 +57,7 @@ public static class G
 				if (array.Length >= 3)
 				{
 					Dictionary<string, string> dictionary = ((array[0] == "T") ? _types : ((array[0] == "M") ? _methods : ((array[0] == "S") ? _sigs : _fields)));
+					// The first entry wins (the map lists the best structural match first).
 					if (!dictionary.ContainsKey(array[1]))
 					{
 						dictionary[array[1]] = array[2];
@@ -95,6 +110,7 @@ public static class G
 		return t.Name;
 	}
 
+	/// <summary>A game type by its decompiled name; throws if it isn't in the map or the game.</summary>
 	public static Type T(string name)
 	{
 		lock (_typeCache)
@@ -116,12 +132,14 @@ public static class G
 		}
 	}
 
+	/// <summary>The decompiled name of a game type, or null if it has none (an engine or framework type).</summary>
 	public static string ReadableTypeName(Type t)
 	{
 		string value;
 		return _readable.TryGetValue(t, out value) ? value : null;
 	}
 
+	/// <summary>The decompiled name of a method (just the method name), or its runtime name if it isn't in the map.</summary>
 	public static string ReadableMethodName(MethodBase m)
 	{
 		if (m == null)
@@ -153,6 +171,7 @@ public static class G
 		return value;
 	}
 
+	/// <summary>The runtime name of a method given by its decompiled type and method names (unchanged if not in the map).</summary>
 	public static string OrigMethodName(string type, string method)
 	{
 		if (method == ".ctor" || method == ".cctor")
@@ -166,6 +185,7 @@ public static class G
 		return value;
 	}
 
+	/// <summary>The decompiled name of a field given its runtime name.</summary>
 	public static string ReadableFieldName(string type, string orig)
 	{
 		if (_fieldsRev == null)
@@ -192,6 +212,7 @@ public static class G
 		return value;
 	}
 
+	/// <summary>The runtime name of a field given by decompiled names.</summary>
 	public static string OrigFieldName(string type, string field)
 	{
 		if (!_fields.TryGetValue(type + "::" + field, out var value))
@@ -201,6 +222,11 @@ public static class G
 		return value;
 	}
 
+	/// <summary>
+	/// A game method by "Type::method" (decompiled names). Overloads are told apart by <paramref name="paramTypes"/>
+	/// (Types, or decompiled type names with "&amp;" for by-ref) or, without them, by the map's signature line.
+	/// Throws if none or several match.
+	/// </summary>
 	public static MethodInfo M(string spec, params object[] paramTypes)
 	{
 		int num = spec.IndexOf("::", StringComparison.Ordinal);
@@ -240,6 +266,7 @@ public static class G
 		throw new AmbiguousMatchException("Ambiguous game method " + spec + ": " + string.Join(", ", list.Select((MethodInfo c) => c.ToString())));
 	}
 
+	/// <summary>A game field by "Type::field" (decompiled names).</summary>
 	public static FieldInfo F(string spec)
 	{
 		int num = spec.IndexOf("::", StringComparison.Ordinal);
@@ -253,6 +280,7 @@ public static class G
 		return field2;
 	}
 
+	/// <summary>A property of a game type (property names aren't obfuscated).</summary>
 	public static PropertyInfo P(string typeName, string prop)
 	{
 		PropertyInfo property = T(typeName).GetProperty(prop, BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
@@ -263,6 +291,7 @@ public static class G
 		return property;
 	}
 
+	/// <summary>A type's full name with decompiled names (generic arguments, arrays and by-ref included) - the form the map's signatures use.</summary>
 	public static string ReadableFull(Type t)
 	{
 		if (t.IsByRef)

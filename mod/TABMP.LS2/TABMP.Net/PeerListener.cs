@@ -6,6 +6,10 @@ using System.Threading;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// The host's listener in the 3+ player mode: accepts any number of connections, handshakes each on its own thread
+/// and queues the good ones (<see cref="Accepted"/>) for the session to take in as players.
+/// </summary>
 public sealed class PeerListener : IDisposable
 {
 	private TcpListener _l;
@@ -16,6 +20,7 @@ public sealed class PeerListener : IDisposable
 
 	public string Error;
 
+	/// <summary>Starts listening. The session decides who joins, so the handshake never reports "full" here.</summary>
 	public static PeerListener Start(int port)
 	{
 		Secure.Full = (string ip) => false;

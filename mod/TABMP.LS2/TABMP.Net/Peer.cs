@@ -7,6 +7,12 @@ using System.Threading;
 
 namespace TABMP.Net;
 
+/// <summary>
+/// One TCP connection to the other player (or, for the host in the 2-player mode, the listening socket that accepts
+/// it). Messages are framed as [int32 length][byte type][payload]; a background thread reads them into a queue that the
+/// session drains on the main thread (<see cref="TryReceive"/>). Every connection first passes the
+/// <see cref="Secure"/> handshake (game password).
+/// </summary>
 public sealed class Peer : IDisposable
 {
 	public const int DefaultPort = 27077;
@@ -25,20 +31,24 @@ public sealed class Peer : IDisposable
 
 	public volatile bool Connected;
 
+	/// <summary>The connection was up and then dropped (as opposed to never connecting).</summary>
 	public volatile bool Lost;
 
 	public volatile string Error;
 
+	/// <summary>Environment.TickCount when the connection was made.</summary>
 	public int AttachedAt;
 
 	private int _lastRx;
 
+	/// <summary>A new connection came while this one is up and looks stale (same address, or silent for 5 s): the session replaces it (a player reconnecting).</summary>
 	public volatile bool ReplaceRequested;
 
 	public volatile string ReplacedBy;
 
 	public volatile string AuthError;
 
+	/// <summary>The last failed handshake was a password mismatch (the joiner waits longer before trying again).</summary>
 	public volatile bool WrongPassword;
 
 	public long BytesSent;
@@ -57,17 +67,23 @@ public sealed class Peer : IDisposable
 	public string RemoteIp { get; private set; } = "";
 
 
+	/// <summary>Milliseconds since anything was received.</summary>
 	public int SilentMs => Environment.TickCount - Volatile.Read(ref _lastRx);
 
 	private Peer()
 	{
 	}
 
+	/// <summary>
+	/// Host: listens on the port; each incoming connection is handshaken on its own thread and the first good one is
+	/// attached. Status queries (the lobby) are answered by the handshake and closed.
+	/// </summary>
 	public static Peer Listen(int port)
 	{
 		Peer p = new Peer();
 		p._listener = new TcpListener(IPAddress.Any, port);
 		p._listener.Start();
+		// Tells the handshake whether the game is full - and flags a reconnect of the same player (or one replacing a silent connection).
 		Secure.Full = delegate(string ip)
 		{
 			if (!p.Connected)
@@ -136,6 +152,7 @@ public sealed class Peer : IDisposable
 		return p;
 	}
 
+	/// <summary>A peer for a connection accepted (and handshaken) elsewhere - the 3+ player listener.</summary>
 	public static Peer FromAccepted(TcpClient c)
 	{
 		Peer peer = new Peer();
@@ -143,6 +160,7 @@ public sealed class Peer : IDisposable
 		return peer;
 	}
 
+	/// <summary>Joiner: connects in the background, retrying until it is connected or disposed.</summary>
 	public static Peer Connect(string host, int port)
 	{
 		Peer p = new Peer();
@@ -187,6 +205,7 @@ public sealed class Peer : IDisposable
 		return p;
 	}
 
+	/// <summary>Takes a handshaken connection into use: no Nagle delay, TCP keep-alive (10 s idle, 2 s interval), and starts the read thread.</summary>
 	private void Attach(TcpClient c)
 	{
 		c.NoDelay = true;
@@ -223,6 +242,7 @@ public sealed class Peer : IDisposable
 		thread.Start();
 	}
 
+	/// <summary>The read thread: reads whole frames into the queue until the connection ends.</summary>
 	private void ReadLoop()
 	{
 		try
@@ -231,6 +251,7 @@ public sealed class Peer : IDisposable
 			while (!_disposed)
 			{
 				int num = binaryReader.ReadInt32();
+				// A frame is at most 64 MB (a start state is a few MB); anything else means the stream is out of step.
 				if (num < 1 || num > 67108864)
 				{
 					throw new IOException("bad frame length " + num);
@@ -264,6 +285,7 @@ public sealed class Peer : IDisposable
 		}
 	}
 
+	/// <summary>The next received message, if any (main thread).</summary>
 	public bool TryReceive(out MsgType type, out byte[] data)
 	{
 		if (_in.TryDequeue(out var result))
@@ -276,6 +298,7 @@ public sealed class Peer : IDisposable
 		return false;
 	}
 
+	/// <summary>Sends a message (thread-safe). A failed send marks the connection lost.</summary>
 	public void Send(MsgType type, byte[] payload)
 	{
 		if (!Connected)
@@ -307,6 +330,7 @@ public sealed class Peer : IDisposable
 		}
 	}
 
+	/// <summary>Sends a message whose payload is written by <paramref name="write"/>.</summary>
 	public void Send(MsgType type, Action<BinaryWriter> write)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -316,6 +340,7 @@ public sealed class Peer : IDisposable
 		Send(type, memoryStream.ToArray());
 	}
 
+	/// <summary>Closes the connection on purpose; the reason shows as its error.</summary>
 	public void Drop(string why)
 	{
 		_dropWhy = why;

@@ -11,8 +11,15 @@ using TABMP.Sim;
 
 namespace TABMP.Game;
 
+/// <summary>
+/// Fast access to DXVision internals the lockstep driver needs (the entity and system lists, the logic task, per-entity
+/// update), and the per-entity update itself as the driver runs it: each entity's OnUpdate and each of its update
+/// event handlers runs with the random stream reseeded from (entity id, handler), so a unit's random numbers don't
+/// depend on which entities updated before it.
+/// </summary>
 public static class Engine
 {
+	/// <summary>Per entity type: is it a game unit (ZXEntity), and is its update "plain" (DXEntity's own, which does nothing but keep LastH)?</summary>
 	private sealed class TInfo
 	{
 		public bool IsZX;
@@ -20,6 +27,7 @@ public static class Engine
 		public bool Plain;
 	}
 
+	/// <summary>Compares entities by reference (DXEntity overrides GetHashCode with its id, which can change).</summary>
 	private sealed class RefEq : IEqualityComparer<DXEntity>
 	{
 		public bool Equals(DXEntity a, DXEntity b)
@@ -33,6 +41,7 @@ public static class Engine
 		}
 	}
 
+	/// <summary>An entity's update event split into its handlers, each with a stable key (method token and occurrence) for reseeding.</summary>
 	private sealed class HEntry
 	{
 		public Action Ev;
@@ -42,10 +51,12 @@ public static class Engine
 		public ulong[] Keys;
 	}
 
+	/// <summary>DXGame._Entities: every entity of the level.</summary>
 	public static AccessTools.FieldRef<DXGame, List<DXEntity>> Entities = AccessTools.FieldRefAccess<DXGame, List<DXEntity>>("_Entities");
 
 	public static AccessTools.FieldRef<DXGame, List<DXSystem>> Systems = AccessTools.FieldRefAccess<DXGame, List<DXSystem>>("_Systems");
 
+	/// <summary>The engine's game-logic task of the current frame (waited for before the state is read).</summary>
 	public static AccessTools.FieldRef<DXGame, Task> TaskLogic = AccessTools.FieldRefAccess<DXGame, Task>("_TaskLogic");
 
 	public static AccessTools.FieldRef<DXGame, double> TotalTimeInLogic = AccessTools.FieldRefAccess<DXGame, double>("_TotalTimeInLogic");
@@ -78,6 +89,7 @@ public static class Engine
 
 	private static Action<DXEntity, int> _fastSprite;
 
+	/// <summary>Use the compiled fast paths (--no-fast-paths = reflection, for A/B profiling).</summary>
 	public static bool Fast = true;
 
 	private static readonly ConcurrentDictionary<Type, TInfo> _tinfo = new ConcurrentDictionary<Type, TInfo>();
@@ -88,6 +100,7 @@ public static class Engine
 	[ThreadStatic]
 	private static TInfo _lastI;
 
+	/// <summary>Cache of the handler lists, rebuilt when an entity's event changes; cleared now and then (<see cref="FastTick"/>).</summary>
 	private static readonly ConcurrentDictionary<DXEntity, HEntry> _handlers = new ConcurrentDictionary<DXEntity, HEntry>(new RefEq());
 
 	public static long HandlerListsBuilt;
@@ -96,8 +109,14 @@ public static class Engine
 
 	private static readonly Func<DXEntity, bool> _freeing = AccessTools.MethodDelegate<Func<DXEntity, bool>>(AccessTools.PropertyGetter(typeof(DXEntity), "FreeingToPool"));
 
+	/// <summary>DXGame.WaitForGameLogic: blocks until the frame's logic task is done.</summary>
 	public static readonly MethodInfo WaitForGameLogic = AccessTools.Method(typeof(DXGame), "WaitForGameLogic");
 
+	/// <summary>
+	/// Sets a unit's sprite animation progress (CSprite.float_0) for this tick. The game did this when drawing a frame,
+	/// but game logic reads it (e.g. "has the attack animation reached the hit"), so it must be set in the tick, from game
+	/// time: progress = SpriteAnimation.method_0(GameTimeInt - TimeAnimationStart).
+	/// </summary>
 	private static void SpriteProgress(DXEntity e)
 	{
 		if (!_progressBroken && Hud.ZXEntityType.IsInstanceOfType(e))
@@ -158,6 +177,7 @@ public static class Engine
 		}
 	}
 
+	/// <summary>The same as a compiled expression (no reflection per call).</summary>
 	private static Action<DXEntity, int> BuildFastSprite()
 	{
 		ParameterExpression parameterExpression = Expression.Parameter(typeof(DXEntity), "e");
@@ -194,6 +214,7 @@ public static class Engine
 		return value;
 	}
 
+	/// <summary>Called every tick: drops the handler cache when it has grown well past the entity count, or every minute.</summary>
 	public static void FastTick(long n, int entities)
 	{
 		if (_handlers.Count > 2 * entities + 4096 || n % 1800 == 0L)
@@ -236,6 +257,7 @@ public static class Engine
 		return value;
 	}
 
+	/// <summary>A plain entity (no update of its own, no handlers): just the bookkeeping. False if it needs the full update.</summary>
 	public static bool TryPlainUpdate(DXEntity e)
 	{
 		if (!Info(e.GetType()).Plain || _eventOnUpdateEnt(e) != null)
@@ -246,6 +268,7 @@ public static class Engine
 		return true;
 	}
 
+	/// <summary>One entity's update in a tick: sprite progress, then OnUpdate and each update handler, each with its own reseed.</summary>
 	public static void EntityUpdateFast(DXEntity e)
 	{
 		TInfo tInfo = Info(e.GetType());
@@ -276,6 +299,7 @@ public static class Engine
 		e.LastH = _h(e);
 	}
 
+	/// <summary>The same with timing for --profile.</summary>
 	public static void EntityUpdateProfiled(DXEntity e, bool shared)
 	{
 		long t = Profiler.T;
@@ -351,6 +375,7 @@ public static class Engine
 		Profiler.Entity(e, shared, Profiler.T - t, num, onUpd, num2, nHandlers);
 	}
 
+	/// <summary>The same through reflection (no fast paths).</summary>
 	public static void EntityUpdate(DXEntity e)
 	{
 		if (Fast)
