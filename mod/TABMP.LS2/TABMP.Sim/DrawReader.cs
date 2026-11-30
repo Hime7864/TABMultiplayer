@@ -6,8 +6,10 @@ using System.Text;
 
 namespace TABMP.Sim;
 
+/// <summary>Reads draws.bin tick by tick (see <see cref="DrawTrace"/>).</summary>
 public sealed class DrawReader : IDisposable
 {
+	/// <summary>One tick: hashes of the draws, grid and noise grid, the draws per key, native draws and noise changes.</summary>
 	public sealed class TickRec
 	{
 		public long Tick;

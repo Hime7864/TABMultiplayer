@@ -11,6 +11,11 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Hashes of every field of every shared unit for the last 30 ticks (--verbose), so that after a desync each player
+/// can send the other the field hashes of the differing units and the report can name the fields that differ.
+/// Fields only the drawing writes are left out.
+/// </summary>
 public static class FieldTrace
 {
 	private const int Keep = 30;
@@ -23,6 +28,7 @@ public static class FieldTrace
 
 	private static readonly Dictionary<Type, PropertyInfo> _refId = new Dictionary<Type, PropertyInfo>();
 
+	/// <summary>Stops recording (after a desync, so the ticks around it are kept).</summary>
 	public static volatile bool Frozen;
 
 	private static HashSet<FieldInfo> _renderOnly;
@@ -228,6 +234,7 @@ public static class FieldTrace
 		}
 	}
 
+	/// <summary>Records a tick's field hashes.</summary>
 	public static void Record(long tick, List<DXEntity> shared)
 	{
 		if (Frozen)
@@ -273,6 +280,7 @@ public static class FieldTrace
 		}
 	}
 
+	/// <summary>The kept field hashes of the given units (to send to the other player).</summary>
 	public static byte[] Export(IList<ulong> ids)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -302,6 +310,7 @@ public static class FieldTrace
 		return memoryStream.ToArray();
 	}
 
+	/// <summary>Compares the other player's exported hashes with this PC's: the first tick and fields that differ.</summary>
 	public static string Diff(byte[] theirsBytes)
 	{
 		BinaryReader binaryReader = new BinaryReader(new MemoryStream(theirsBytes));

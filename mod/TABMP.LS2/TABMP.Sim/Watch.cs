@@ -11,6 +11,11 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// --watch: patches every game method that writes a simulation field (a list of method tokens for the GOG build) and
+/// counts, per method, how often it ran outside a tick and from where. A method that writes game state from
+/// outside a tick is a desync source. Written to watch.txt.
+/// </summary>
 public static class Watch
 {
 	private sealed class Info
@@ -66,6 +71,7 @@ public static class Watch
 		}
 	}
 
+	/// <summary>Patches the watched methods (GOG build only: the list is in GOG metadata tokens).</summary>
 	public static void Patch(Harmony h)
 	{
 		_module = G.Asm.ManifestModule;
@@ -173,6 +179,7 @@ public static class Watch
 		}
 	}
 
+	/// <summary>The most frequent outside-the-tick writers.</summary>
 	public static IEnumerable<string> Top(int n)
 	{
 		List<Info> source;

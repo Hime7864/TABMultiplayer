@@ -4,6 +4,11 @@ using DXVision;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The mod's implementation of the engine hooks (woven or rebuilt DXVision): each hook forwards to the same logic as
+/// the matching Harmony patch in <see cref="Patches"/> / <see cref="SimContext"/>, so both engine kinds behave alike.
+/// A hook returning true (or a value) means "handled - the engine skips its own code".
+/// </summary>
 internal sealed class SimHooks : DXSimHooks
 {
 	public override DXRandom HelperRandom

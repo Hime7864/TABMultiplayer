@@ -9,6 +9,10 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// --profile: times every part of every tick (physics, systems, local entities, shared entity updates per type, sprite
+/// steps, paths, checksum, ...) and writes profile.txt at the end. Used to find what makes ticks slow on big maps.
+/// </summary>
 public static class Profiler
 {
 	private sealed class TStat
@@ -32,6 +36,7 @@ public static class Profiler
 
 	public static bool On;
 
+	/// <summary>The tick phases, as indexes into the per-phase time sums (see Driver.RunTickBody).</summary>
 	public const int Physics = 0;
 
 	public const int SysStart = 1;
@@ -107,6 +112,7 @@ public static class Profiler
 		}
 	}
 
+	/// <summary>Adds the time since <paramref name="since"/> (a Stopwatch timestamp) to a phase.</summary>
 	public static void Add(int phase, long since)
 	{
 		if (!Sample || phase >= 14)
@@ -141,6 +147,7 @@ public static class Profiler
 		value[(!start) ? 1u : 0u] += num;
 	}
 
+	/// <summary>Adds one entity update's times to its type's statistics.</summary>
 	public static void Entity(DXEntity e, bool shared, long total, long sprite, long onUpd, long handlers, int nHandlers)
 	{
 		Type type = e.GetType();
@@ -179,6 +186,7 @@ public static class Profiler
 		return (double)t * 1000.0 / (double)Stopwatch.Frequency;
 	}
 
+	/// <summary>The profile: time per phase, per system and per entity type (slowest first).</summary>
 	public static string Report()
 	{
 		StringBuilder stringBuilder = new StringBuilder();

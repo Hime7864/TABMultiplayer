@@ -7,6 +7,12 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// ZXCommand.method_26 (a unit's attack hitting) runs the hit's game logic and also spawns effects - but only on cells
+/// this player can see, so the camera changed what happened (effects take ids and random numbers). In the tick it now
+/// runs with no cells visible (pure game logic); afterwards the effects are spawned again, in visual scope, for this
+/// player's view.
+/// </summary>
 public static class HitEffects
 {
 	private static FieldInfo _targetRef;
@@ -78,6 +84,7 @@ public static class HitEffects
 		Log.Info("Hit effects: ZXCommand.method_26 runs vmethod_16 without the camera's visible cells; effects re-spawned in visual scope");
 	}
 
+	/// <summary>In a tick: swaps the visible cells for an all-hidden grid (the real one is kept in __state).</summary>
 	private static void Prefix(out bool[,] __state)
 	{
 		__state = null;
@@ -97,6 +104,7 @@ public static class HitEffects
 		}
 	}
 
+	/// <summary>Puts the visible cells back and spawns the hit effect locally (visual scope) if the target is visible here.</summary>
 	private static Exception Finalizer(Exception __exception, bool[,] __state, object __instance, object __0, object __1)
 	{
 		if (__state == null)

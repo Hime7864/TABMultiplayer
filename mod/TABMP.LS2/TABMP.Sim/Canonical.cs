@@ -8,8 +8,16 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Puts the engine's entity collections in one canonical order at the start of a session. The game iterates them in
+/// places (the entity list, the per-type sets, each grid cell's list), and their order depends on how the level came to
+/// be (loaded, played, repaired). Rebuilding them in a fixed order - shared units by id first, then local entities by
+/// type and position - makes every PC iterate them the same way. (A HashSet keeps insertion order as long as nothing is
+/// removed, so clearing and refilling it in order works.)
+/// </summary>
 public static class Canonical
 {
+	/// <summary>Shared units first, by id; then local entities by type and position.</summary>
 	private sealed class Cmp : IComparer<DXEntity>
 	{
 		public static readonly Cmp I = new Cmp();
@@ -60,6 +68,7 @@ public static class Canonical
 		return false;
 	}
 
+	/// <summary>Reorders the entity list (and each entity's _Index), the per-type entity and component sets, and every grid cell's entity list.</summary>
 	public static void Apply(DXGame g)
 	{
 		try

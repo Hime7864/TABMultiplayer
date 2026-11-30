@@ -8,12 +8,19 @@ using TABMP.MP;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The colony's statistics (ZXLevelState.method_53: resources, production, population) were recomputed by the HUD every
+/// frame - the number of recomputes, and so the results that depend on timing, varied with the frame rate. In the
+/// lockstep the driver recomputes them once per tick at a fixed point and the HUD's call is suppressed
+/// (--frame-stats restores the per-frame way for A/B tests).
+/// </summary>
 public static class LevelStats
 {
 	private static MethodInfo _m53;
 
 	private static FieldInfo _enabledFlag;
 
+	/// <summary>The game's own "recompute" flag (ZXLevelState.bool_0), taken over by the driver while it runs.</summary>
 	private static bool _enabled;
 
 	public static long Recomputes;
@@ -22,6 +29,7 @@ public static class LevelStats
 
 	public static long CallSites;
 
+	/// <summary>The driver does the recomputes (lockstep running, tick stats on).</summary>
 	private static bool PerTick
 	{
 		get
@@ -42,6 +50,7 @@ public static class LevelStats
 		Log.Info("Colony stats: OnKeyUp call sites rewritten: " + CallSites);
 	}
 
+	/// <summary>The HUD's calls to method_53 go through <see cref="Gate53"/>.</summary>
 	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		MethodInfo g53 = AccessTools.Method(typeof(LevelStats), "Gate53");
@@ -57,6 +66,7 @@ public static class LevelStats
 		}
 	}
 
+	/// <summary>The HUD's recompute: skipped while the driver does them.</summary>
 	public static void Gate53(object ls)
 	{
 		if (PerTick)
@@ -69,6 +79,7 @@ public static class LevelStats
 		}
 	}
 
+	/// <summary>A session starts: the driver takes over the game's recompute flag.</summary>
 	public static void Begin()
 	{
 		if (!(_enabledFlag == null))
@@ -83,6 +94,7 @@ public static class LevelStats
 		}
 	}
 
+	/// <summary>Called by the driver before each tick: recomputes the colony stats (and re-applies the quick start's values).</summary>
 	public static void Tick()
 	{
 		if (_enabledFlag == null)
@@ -120,6 +132,7 @@ public static class LevelStats
 		}
 	}
 
+	/// <summary>A session ends: the game's flag is given back.</summary>
 	public static void End()
 	{
 		if (_enabledFlag != null && _enabled)

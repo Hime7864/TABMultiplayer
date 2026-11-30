@@ -5,8 +5,14 @@ using DXVision;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Work the game defers from game logic - to "the next frame", "after N ms" or a post-method queue - becomes an action
+/// due at a tick. <see cref="RunDue"/> runs the due actions (oldest tick first, then in the order they were added) at
+/// fixed points of the tick loop, so they run at the same game moment on every PC.
+/// </summary>
 public static class Deferred
 {
+	/// <summary>A deferred action, the tick it is due, its add order, and whether it was added from visual scope (then it runs in visual scope too).</summary>
 	private struct Item
 	{
 		public long Tick;
@@ -24,10 +30,12 @@ public static class Deferred
 
 	private static long _seq;
 
+	/// <summary>Per tick: how many actions with the same key ran so far (the n-th one gets its own stream).</summary>
 	private static readonly Dictionary<ulong, int> _ranks = new Dictionary<ulong, int>();
 
 	private static long _ranksTick = long.MinValue;
 
+	/// <summary>Per closure type: its fields that hold an entity or component (the action's owner, for its key).</summary>
 	private static readonly Dictionary<Type, FieldInfo[]> _ownerFields = new Dictionary<Type, FieldInfo[]>();
 
 	public static int Count
@@ -41,6 +49,7 @@ public static class Deferred
 		}
 	}
 
+	/// <summary>Defers an action to <paramref name="tick"/>. From a tile worker, the add is captured and done in tile order.</summary>
 	public static void Add(Action a, long tick)
 	{
 		if (TilePhase.InTile)
@@ -71,6 +80,7 @@ public static class Deferred
 		}
 	}
 
+	/// <summary>Runs every action due at or before <paramref name="tick"/>, including ones added while running, in simulation scope with its own random stream.</summary>
 	public static void RunDue(long tick)
 	{
 		while (true)
@@ -119,6 +129,7 @@ public static class Deferred
 				ulong num2 = KeyOf(item.Action, item.Tick);
 				_ranks.TryGetValue(num2, out var value);
 				_ranks[num2] = value + 1;
+				// The key: 0xDEF (deferred) in the top bits, the action's method, owner and tick hashed below.
 				SimContext.Reseed(0xDEF0000000000uL | (num2 & 0xFFFFFFFFFFuL), (ulong)value);
 				try
 				{
@@ -142,6 +153,7 @@ public static class Deferred
 		_ranks.Clear();
 	}
 
+	/// <summary>A key for an action from its method (token and module), its owner (the entity it belongs to, if any) and the tick - not from when it was added.</summary>
 	private static ulong KeyOf(Action a, long tick)
 	{
 		if (tick != _ranksTick)

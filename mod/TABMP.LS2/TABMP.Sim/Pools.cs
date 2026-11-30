@@ -4,6 +4,11 @@ using DXVision;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Empties the engine's object pools at a session start. Pooled entities and objects keep state from their last use,
+/// and which ones are in the pool depends on what this PC did before (menus, earlier games), so reusing them would make
+/// the PCs differ (--keep-pools to compare).
+/// </summary>
 public static class Pools
 {
 	private static readonly FieldInfo _pool = typeof(DXEntityTemplate).GetField("_Pool", BindingFlags.Instance | BindingFlags.NonPublic);

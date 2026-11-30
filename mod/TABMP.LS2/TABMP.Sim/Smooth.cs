@@ -8,10 +8,18 @@ using TABMP.MP;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Smooth drawing between ticks. The simulation runs at 30 ticks per second, but frames come faster: without this,
+/// units would move in 30-a-second steps. Just before the engine draws a frame (its visible-cells update), the game
+/// time is moved forward by the wall time since the last tick (at most one tick) and every moving unit's drawn position
+/// comes from its physics body's interpolation; after the frame, <see cref="End"/> puts every position, cell and time
+/// back exactly. Only the drawing sees the in-between state - never the simulation.
+/// </summary>
 public static class Smooth
 {
 	private static volatile bool _open;
 
+	/// <summary>The game and physics times before the frame, restored after it.</summary>
 	private static double _savedTime;
 
 	private static double _savedLast;
@@ -20,6 +28,7 @@ public static class Smooth
 
 	private static double _savedFactor;
 
+	/// <summary>The moving units and their real positions and cells, restored after the frame.</summary>
 	private static DXEntity[] _ents = new DXEntity[0];
 
 	private static PointF[] _pos = new PointF[0];
@@ -38,6 +47,7 @@ public static class Smooth
 
 	private static readonly AccessTools.FieldRef<DXEntity, Point> _cellRef = AccessTools.FieldRefAccess<DXEntity, Point>("_Cell");
 
+	/// <summary>Templates whose CacheWorldPosition was turned off for the frame (so an in-between position isn't written into the world grid).</summary>
 	private static readonly List<DXEntityTemplate> _templates = new List<DXEntityTemplate>();
 
 	public static long Skipped;
@@ -54,6 +64,7 @@ public static class Smooth
 		}
 	}
 
+	/// <summary>Interpolate as if physics steps were evenly spaced (in the lockstep they fall alternately 2 and 3 ticks apart).</summary>
 	public static bool EvenPhysics
 	{
 		get
@@ -71,6 +82,7 @@ public static class Smooth
 		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(Smooth), "Begin_Prefix"));
 	}
 
+	/// <summary>Before the frame is drawn: saves the state and moves the drawing time forward (see the class summary).</summary>
 	public static void Begin_Prefix()
 	{
 		try
@@ -156,6 +168,7 @@ public static class Smooth
 		}
 	}
 
+	/// <summary>After the frame (and before any tick runs): restores positions, cells, templates and times.</summary>
 	public static void End()
 	{
 		if (!_open)

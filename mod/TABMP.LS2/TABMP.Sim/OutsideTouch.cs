@@ -10,8 +10,15 @@ using TABMP.MP;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// A runtime check for code outside the simulation (drawing, UI, background threads) touching simulation state while
+/// the lockstep runs: the engine reports each such touch (DXSim.Touch, woven in at scene, physics and world-grid
+/// operations). They are counted by kind and call site, and the first few are logged - each one is a possible source
+/// of desyncs. The summary is written at the end of a run (touches.txt).
+/// </summary>
 public static class OutsideTouch
 {
+	/// <summary>The touch kinds, as numbered by the engine hook.</summary>
 	public static readonly string[] Names = new string[10] { "", "entity added to the scene", "entity removed from the scene", "physics action queued", "physics body changed", "pathfinding cell set", "entity moved between world-grid cells", "physics query", "physics body created/disposed", "entity's pathfinding block updated" };
 
 	private const int Kinds = 10;
@@ -33,6 +40,7 @@ public static class OutsideTouch
 	[ThreadStatic]
 	private static bool _busy;
 
+	/// <summary>True when the current code is outside the simulation while the lockstep runs (what the engine asks before reporting a touch).</summary>
 	public static bool Outside
 	{
 		get
@@ -69,6 +77,7 @@ public static class OutsideTouch
 		}
 	}
 
+	/// <summary>Records one touch (counted per kind and per call site; the first few logged with a stack).</summary>
 	public static void Note(int kind, object subject, Delegate action)
 	{
 		if (kind <= 0 || kind >= 10 || _busy)
@@ -182,6 +191,7 @@ public static class OutsideTouch
 		return stringBuilder.ToString();
 	}
 
+	/// <summary>The touches by kind and call site, most frequent first.</summary>
 	public static string Summary()
 	{
 		StringBuilder stringBuilder = new StringBuilder();

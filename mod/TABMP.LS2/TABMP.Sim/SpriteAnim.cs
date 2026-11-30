@@ -10,6 +10,11 @@ using TABMP.MP;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Game logic reads a unit's animation progress (CSprite.float_0) to time things like an attack's hit. The game sets
+/// it when drawing, so its value depends on the frame rate. Every read of that field outside CSprite is replaced by
+/// <see cref="Progress"/>, which computes it from game time while the lockstep runs.
+/// </summary>
 public static class SpriteAnim
 {
 	private static FieldInfo _progress;
@@ -20,6 +25,7 @@ public static class SpriteAnim
 
 	private static MethodInfo _start;
 
+	/// <summary>How many reads were replaced, and where (for the log).</summary>
 	public static int Sites;
 
 	public static string SiteNames = "";
@@ -38,6 +44,7 @@ public static class SpriteAnim
 		}
 	}
 
+	/// <summary>Finds every game method that reads CSprite.float_0 (IL scan for ldfld of its token) and transpiles it.</summary>
 	public static void Patch(Harmony h)
 	{
 		_progress = G.F("ZX.Components.CSprite::float_0");
@@ -122,6 +129,7 @@ public static class SpriteAnim
 		}
 	}
 
+	/// <summary>The animation progress at the current game time: SpriteAnimation.method_0(GameTimeInt - TimeAnimationStart).</summary>
 	public static float Progress(object sprite)
 	{
 		if (sprite == null)

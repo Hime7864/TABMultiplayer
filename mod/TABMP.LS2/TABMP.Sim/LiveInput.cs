@@ -4,6 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Autotest (--live-input): during a replay, moves and clicks the real mouse over the game window now and then, as if
+/// a player were there - to check that live input during a game can't change the simulation (it must only affect this
+/// player's view and commands, which a replay doesn't take).
+/// </summary>
 public static class LiveInput
 {
 	private struct POINT
@@ -88,6 +93,7 @@ public static class LiveInput
 	[DllImport("user32.dll")]
 	private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
 
+	/// <summary>Called every frame during such a replay: sometimes moves the mouse or clicks inside the window.</summary>
 	public static void Frame()
 	{
 		try

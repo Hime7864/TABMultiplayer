@@ -9,8 +9,14 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Writes the detail files of a --verbose run: tracedetail.bin (each tick's <see cref="Trace.TickTrace"/>), fields.bin
+/// (with --fields: changed field values per unit), gridhashes.bin and activity.bin (the zombie noise grid's changes).
+/// <see cref="DetailCompare"/> reads them.
+/// </summary>
 public static class TraceDump
 {
+	/// <summary>At most this many ticks of field / detail dumps per run (they get big).</summary>
 	public static int FieldTicks = 20000;
 
 	public static int DetailTicks = 20000;
@@ -143,6 +149,7 @@ public static class TraceDump
 		return value;
 	}
 
+	/// <summary>Writes one tick's detail (and its fields, grid hash and noise grid changes).</summary>
 	public static void Tick(long tick, List<DXEntity> shared)
 	{
 		lock (_lock)

@@ -8,8 +8,20 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The multi-core simulation's worker side: runs the tiles of one colour in parallel (see <see cref="Driver"/>) and
+/// keeps the result independent of which thread runs which tile and when:
+/// <list type="bullet">
+/// <item>Ids: tile r (of t tiles in the colour) gives its k-th new unit the id base + k x t + r + 1, so ids interleave
+/// by rank, whatever the timing; afterwards the counter jumps past the largest.</item>
+/// <item>Shared writes (physics actions, path requests, deferred work) made from a tile are captured as operations and
+/// run after the colour, tile by tile in rank order, on the tick thread.</item>
+/// </list>
+/// The workers are long-lived threads that spin briefly, then sleep, between jobs.
+/// </summary>
 public static class TilePhase
 {
+	/// <summary>A tile: its key (x | y &lt;&lt; 6), its rank in the colour, its units' range in the shared array, the ids it gave and its captured operations.</summary>
 	public sealed class Tile
 	{
 		public int Key;
@@ -28,8 +40,10 @@ public static class TilePhase
 	}
 
 	[ThreadStatic]
+	/// <summary>The tile this worker thread is running (null outside a tile).</summary>
 	private static Tile _cur;
 
+	/// <summary>The sim id counter at the colour's start, and the colour's tile count (the id stride).</summary>
 	private static long _base;
 
 	private static int _t;
@@ -68,6 +82,7 @@ public static class TilePhase
 
 	private static int _sleepers;
 
+	/// <summary>How long an idle worker spins before it sleeps (0.5 ms).</summary>
 	private static long _spinTicks = Stopwatch.Frequency / 2000;
 
 	private static readonly Action<int> _tileJob = delegate(int i)
@@ -79,6 +94,7 @@ public static class TilePhase
 
 	public static int Threads { get; private set; }
 
+	/// <summary>In a tile: the tile's next id (see the class summary). False outside a tile.</summary>
 	public static bool TryNextSimId(out long n)
 	{
 		Tile cur = _cur;
@@ -93,6 +109,7 @@ public static class TilePhase
 		return true;
 	}
 
+	/// <summary>Gives a tile's last id back (an effect that took it was moved to the local band).</summary>
 	public static bool TryGiveBack(long low, out bool handled)
 	{
 		Tile cur = _cur;
@@ -106,6 +123,7 @@ public static class TilePhase
 		return true;
 	}
 
+	/// <summary>In a tile: keeps <paramref name="op"/> to run after the colour. False outside a tile (the caller runs it now).</summary>
 	public static bool Capture(Action op)
 	{
 		Tile cur = _cur;
@@ -123,6 +141,7 @@ public static class TilePhase
 		h.Patch(AccessTools.Method(typeof(DXPhysicWorld), "Invoke", new Type[1] { typeof(Action) }), new HarmonyMethod(typeof(TilePhase), "PhysicsInvoke_Prefix"));
 	}
 
+	/// <summary>Physics actions from a tile are captured (the physics world isn't thread-safe and their order matters).</summary>
 	public static bool PhysicsInvoke_Prefix(Action action)
 	{
 		return !Capture(delegate
@@ -131,6 +150,7 @@ public static class TilePhase
 		});
 	}
 
+	/// <summary>Starts worker threads up to <paramref name="n"/>.</summary>
 	private static void EnsureWorkers(int n)
 	{
 		if (_workers.Length == n)
@@ -161,6 +181,7 @@ public static class TilePhase
 		Log.Info(string.Format("Tile updates: {0} worker thread{1} ({2} cores)", n, (n == 1) ? "" : "s", Environment.ProcessorCount));
 	}
 
+	/// <summary>A worker: takes the next job index until none are left, then waits for the next job.</summary>
 	private static void WorkerLoop(int me)
 	{
 		SimContext.Enter();
@@ -214,6 +235,7 @@ public static class TilePhase
 		}
 	}
 
+	/// <summary>Updates a tile's units in order, with the tile set as this thread's current tile.</summary>
 	private static void RunTile(Tile t)
 	{
 		_cur = t;
@@ -235,6 +257,7 @@ public static class TilePhase
 		Interlocked.Increment(ref TilesRun);
 	}
 
+	/// <summary>Runs body(0..count-1) on the workers and this thread; returns when all are done (rethrows a failure).</summary>
 	public static void ParallelFor(int count, Action<int> body, int threads)
 	{
 		if (count <= 0)
@@ -272,6 +295,7 @@ public static class TilePhase
 		throw new InvalidOperationException("work on a sim worker thread failed", _failure);
 	}
 
+	/// <summary>Runs one colour's tiles in parallel, then advances the id counter and runs the captured operations in rank order.</summary>
 	public static void RunColour(Tile[] tiles, int count, int[] runOrder, DXEntity[] ents, Action<DXEntity> update, int threads)
 	{
 		if (count == 0)

@@ -10,6 +10,11 @@ using TABMP.MP;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Building.UnderEnhancerBuilding (which enhancer buildings - e.g. a market or bank - cover this building) fills a list
+/// the building keeps. The HUD calls it at any time for tooltips; outside the simulation the prefix returns a fresh
+/// list computed the same way, so drawing never changes the building's state.
+/// </summary>
 public static class Enhancers
 {
 	private static MethodInfo _enhancers;
@@ -18,6 +23,7 @@ public static class Enhancers
 
 	private static PropertyInfo _cellArea;
 
+	/// <summary>How often a fresh list was made outside the simulation (for the log).</summary>
 	public static long FreshLists;
 
 	public static void Patch(Harmony h)
@@ -29,6 +35,7 @@ public static class Enhancers
 		h.Patch(AccessTools.PropertyGetter(type, "UnderEnhancerBuilding"), new HarmonyMethod(typeof(Enhancers), "Prefix"));
 	}
 
+	/// <summary>Outside a tick: the enhancers whose area contains this building, one per type, as a new list.</summary>
 	private static bool Prefix(object __instance, ref object __result)
 	{
 		if (!Session.LockstepRunning || (SimContext.InSim && SimContext.Active))

@@ -10,6 +10,11 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// --draw-trace: writes every tick's random draws per key (and the noise grid's changes) to draws.bin, compressed in
+/// blocks on a background thread. Cheap enough for normal play; --hunt compares two runs' draws to find the first
+/// differing draw (<see cref="DrawCompare"/>).
+/// </summary>
 public static class DrawTrace
 {
 	private static FileStream _fs;
@@ -159,6 +164,7 @@ public static class DrawTrace
 		w.Write((byte)v);
 	}
 
+	/// <summary>Combines a key's draw hash and count into the tick's draw hash.</summary>
 	public static ulong Mix(ulong ctx, ulong h, int n)
 	{
 		long num = ((long)ctx * -7046029254386353131L) ^ (long)h ^ ((long)n << 40);
@@ -167,6 +173,7 @@ public static class DrawTrace
 		return (ulong)num3 ^ ((ulong)num3 >> 33);
 	}
 
+	/// <summary>Queues one tick's draws for writing.</summary>
 	public static void Tick(long tick, Trace.TickTrace t, List<DXEntity> shared)
 	{
 		lock (_lock)

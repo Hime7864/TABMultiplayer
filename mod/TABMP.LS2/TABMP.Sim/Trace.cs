@@ -11,8 +11,15 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The per-tick trace (--verbose / --draw-trace): every random draw is hashed under the reseed key it was drawn in
+/// (the entity, command or system - see <see cref="SimContext.Reseed"/>), with the call site of draws from self-seeded
+/// randoms, and (in detail ticks) every shared unit's position, angle and animation state is hashed. Two runs' traces
+/// show the first tick and the first unit whose random numbers or state went apart - usually right at the cause.
+/// </summary>
 public static class Trace
 {
+	/// <summary>One tick's trace: draw hashes and counts per key, native draws per key with their site, state hashes per unit, names.</summary>
 	public sealed class TickTrace
 	{
 		public long Tick;
@@ -61,6 +68,7 @@ public static class Trace
 
 	private static readonly Dictionary<Type, FieldInfo[]> _animFields = new Dictionary<Type, FieldInfo[]>();
 
+	/// <summary>Sets the key the following draws belong to (called by Reseed).</summary>
 	public static void Context(ulong a, ulong b)
 	{
 		_ctx = a;
@@ -81,6 +89,7 @@ public static class Trace
 		}
 	}
 
+	/// <summary>Records a draw from the main stream under the current key.</summary>
 	public static void Draw(uint value)
 	{
 		TickTrace cur = _cur;
@@ -120,6 +129,7 @@ public static class Trace
 		return SiteOf(4, 3);
 	}
 
+	/// <summary>The calling game methods (up to <paramref name="max"/> frames, decompiled names) - where a draw or id came from.</summary>
 	public static string SiteOf(int max, int skip = 2)
 	{
 		try
@@ -149,6 +159,7 @@ public static class Trace
 		}
 	}
 
+	/// <summary>Records a draw from a self-seeded random, with its call site (in detail ticks).</summary>
 	public static void NativeDraw()
 	{
 		TickTrace cur = _cur;
@@ -176,6 +187,7 @@ public static class Trace
 		}
 	}
 
+	/// <summary>A unit or building of the player's (not a zombie or neutral).</summary>
 	public static bool IsPlayerEntity(DXEntity e)
 	{
 		if (!Hud.ZXEntityType.IsInstanceOfType(e))
@@ -196,6 +208,7 @@ public static class Trace
 		}
 	}
 
+	/// <summary>The unit is traced in detail (the --fields-player / --fields-active scope, or everything).</summary>
 	public static bool InScope(DXEntity e)
 	{
 		return PlayerScope?.Contains(e.ID) ?? true;
@@ -206,6 +219,7 @@ public static class Trace
 		return PlayerScope?.Contains(ctx) ?? true;
 	}
 
+	/// <summary>A detail tick ends: hashes every traced unit's state and makes the tick's trace hash.</summary>
 	public static void EndTick(List<DXEntity> shared)
 	{
 		TickTrace cur = _cur;
@@ -282,6 +296,7 @@ public static class Trace
 		}
 	}
 
+	/// <summary>A non-detail tick ends: only the draws.</summary>
 	public static TickTrace EndDraws()
 	{
 		lock (_lock)
@@ -406,6 +421,7 @@ public static class Trace
 		return $"{value}#{k:X}";
 	}
 
+	/// <summary>Where two traces of the same tick differ: keys whose draws, native draws or state differ.</summary>
 	public static string Diff(TickTrace mine, TickTrace theirs)
 	{
 		StringBuilder stringBuilder = new StringBuilder();

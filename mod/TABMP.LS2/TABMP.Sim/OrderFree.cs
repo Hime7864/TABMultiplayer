@@ -10,8 +10,19 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Experiment (--order-free, work in progress): makes the shared units' updates independent of their order, a step
+/// towards updating them on several cores without tiles. Two kinds of cross-unit effects are handled:
+/// <list type="bullet">
+/// <item>Damage to another unit (CLife pending/second damage, int_1 / int_3): during the update pass a unit that
+/// hasn't updated yet doesn't see damage added this tick until its own update (see <see cref="BeginEntity"/>).</item>
+/// <item>Zombie noise: reads during the pass see the grid as it was at the start of the pass.</item>
+/// </list>
+/// It changes the simulation slightly, so such runs are only compared with each other.
+/// </summary>
 public static class OrderFree
 {
+	/// <summary>Damage another unit added this pass to a unit that hasn't run its own update yet.</summary>
 	public sealed class Fresh
 	{
 		public object Life;
@@ -24,6 +35,7 @@ public static class OrderFree
 	public static bool On;
 
 	[ThreadStatic]
+	/// <summary>The unit whose update is running on this thread.</summary>
 	public static DXEntity Current;
 
 	private static readonly Dictionary<DXEntity, Fresh> _fresh = new Dictionary<DXEntity, Fresh>();
@@ -54,6 +66,7 @@ public static class OrderFree
 
 	private static int _tCount;
 
+	/// <summary>Transpiles the damage adds in CLife and the noise reads (only with --order-free).</summary>
 	public static void Patch(Harmony h)
 	{
 		On = Config.Current.OrderFree;
@@ -131,6 +144,7 @@ public static class OrderFree
 		return NoiseAt(levelState, cell.X, cell.Y);
 	}
 
+	/// <summary>A noise grid read: during the pass, the value from the pass's start.</summary>
 	public static int NoiseAt(object levelState, int x, int y)
 	{
 		try
@@ -148,6 +162,7 @@ public static class OrderFree
 		}
 	}
 
+	/// <summary>The update pass starts: snapshot of the noise grid.</summary>
 	public static void BeginPhase()
 	{
 		int[,] array = Checksum.Activity(Hud.LevelState());
@@ -191,6 +206,7 @@ public static class OrderFree
 		}
 	}
 
+	/// <summary>The replacement for CLife's Interlocked.Add of pending damage: records damage done to another unit during the pass.</summary>
 	public static int AddPending(ref int location, int value, object life)
 	{
 		Note(life, value, second: false);
@@ -240,6 +256,7 @@ public static class OrderFree
 		}
 	}
 
+	/// <summary>A unit's update starts: damage it received earlier in this pass is taken out again until the update has run...</summary>
 	public static Fresh BeginEntity(DXEntity e)
 	{
 		Current = e;
@@ -272,6 +289,7 @@ public static class OrderFree
 		};
 	}
 
+	/// <summary>...and put back after it, so the update sees the same state whatever order the units run in.</summary>
 	public static void EndEntity(Fresh f)
 	{
 		if (f != null)
@@ -287,6 +305,7 @@ public static class OrderFree
 		}
 	}
 
+	/// <summary>The pass ends: the recorded damage stays applied and the records are cleared.</summary>
 	public static void EndPhase()
 	{
 		Current = null;

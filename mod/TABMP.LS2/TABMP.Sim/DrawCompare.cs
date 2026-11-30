@@ -5,8 +5,10 @@ using System.Text;
 
 namespace TABMP.Sim;
 
+/// <summary>Compares two runs' draws.bin: the first tick whose draws differ, and which keys (units, commands, systems) drew differently there.</summary>
 public static class DrawCompare
 {
+	/// <summary>Names a draw key (a unit by its recorded name, or a system / command / deferred key by its range).</summary>
 	private static string Ctx(ulong k, DrawReader a, DrawReader b)
 	{
 		if (a.Names.TryGetValue(k, out var value) || b.Names.TryGetValue(k, out value))
@@ -34,6 +36,7 @@ public static class DrawCompare
 		return $"ctx {k:X}";
 	}
 
+	/// <summary>The first tick whose draw hashes differ, or -1.</summary>
 	public static long FirstDiff(string dirA, string dirB)
 	{
 		using DrawReader drawReader = new DrawReader(dirA);
@@ -66,6 +69,7 @@ public static class DrawCompare
 		return -1L;
 	}
 
+	/// <summary>The report of the first differing tick's draws, key by key (optionally only the <paramref name="focus"/> units).</summary>
 	public static string Compare(string dirA, string dirB, string nameA, string nameB, long stateDiv, ICollection<ulong> focus)
 	{
 		StringBuilder stringBuilder = new StringBuilder();

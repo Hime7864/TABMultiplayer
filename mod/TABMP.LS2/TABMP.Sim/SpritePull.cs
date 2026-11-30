@@ -8,6 +8,10 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// CSprite.method_1 ("pull": steps a pullable unit's sprite, which moves the unit) ran per drawn frame. It now runs once
+/// per tick for every shared unit whose type can be pulled, in id order (or by tile), and only inside the tick.
+/// </summary>
 public static class SpritePull
 {
 	private static MethodInfo _getSprite;
@@ -26,6 +30,7 @@ public static class SpritePull
 
 	private static Action<object> _fastPull;
 
+	/// <summary>The pull of one unit, for the tile passes.</summary>
 	public static readonly Action<DXEntity> OneAction = One;
 
 	private static readonly object _init = new object();
@@ -40,6 +45,7 @@ public static class SpritePull
 		_fastPull = Expression.Lambda<Action<object>>(Expression.Call(Expression.Convert(parameterExpression2, PullMethod.DeclaringType), PullMethod), new ParameterExpression[1] { parameterExpression2 }).Compile();
 	}
 
+	/// <summary>Pulls one unit's sprite if its type can be pulled (compiled accessors with the fast paths).</summary>
 	private static void One(DXEntity e)
 	{
 		if (_broken)
@@ -124,6 +130,7 @@ public static class SpritePull
 		}
 	}
 
+	/// <summary>Pulls every pullable shared unit, in the given (id) order.</summary>
 	public static void Run(List<DXEntity> sharedSorted)
 	{
 		if (_broken)

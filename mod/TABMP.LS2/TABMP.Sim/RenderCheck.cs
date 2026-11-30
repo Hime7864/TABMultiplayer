@@ -6,6 +6,11 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// A --verbose check that drawing doesn't change game state: every <see cref="Every"/> ticks the shared units' state is
+/// hashed right after the tick and again right before the next one; anything that changed in between was changed by
+/// frame code, and is reported (by type and field).
+/// </summary>
 public static class RenderCheck
 {
 	public static int Every = 15;
@@ -48,6 +53,7 @@ public static class RenderCheck
 		return dictionary;
 	}
 
+	/// <summary>After tick n: hashes the units' fields.</summary>
 	public static void AfterTick(long n, List<DXEntity> shared)
 	{
 		if (Every <= 0 || n % Every != 0L)
@@ -66,6 +72,7 @@ public static class RenderCheck
 		}
 	}
 
+	/// <summary>Before tick n + 1: hashes them again and reports the differences.</summary>
 	public static void BeforeTick(long n)
 	{
 		if (_after == null || n != _tick + 1)
