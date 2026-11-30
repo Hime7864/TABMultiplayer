@@ -165,6 +165,9 @@ public sealed class Config
 	/// <summary>0.13.0: a new map's 6 s intro is skipped when the game is hosted or recorded (--no-intro-skip).</summary>
 	public bool SkipIntro = true;
 
+	/// <summary>0.13.6: a repair also sends the moving units within 3 tiles of each unit that differs (--no-repair-neighbours).</summary>
+	public bool RepairNeighbours = true;
+
 	public string Window = "";
 
 	public string WindowPos = "";
@@ -275,6 +278,7 @@ public sealed class Config
 		if (k == "repair") { Repair = v != "0"; return; }
 		if (k == "bodyfix") { BodyFix = v != "0"; return; }
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
+		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
 		if (k == null)
 		{
 			return;
@@ -943,6 +947,7 @@ public sealed class Config
 		A("repair", Repair ? 1 : 0);
 		A("bodyfix", BodyFix ? 1 : 0);
 		A("skipintro", SkipIntro ? 1 : 0);
+		A("repairneighbours", RepairNeighbours ? 1 : 0);
 		A("showpings", ShowPings ? 1 : 0);
 		A("showinfo", ShowInfo ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);

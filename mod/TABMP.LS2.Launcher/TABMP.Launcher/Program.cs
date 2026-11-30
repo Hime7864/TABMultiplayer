@@ -350,6 +350,9 @@ internal static class Program
 			case "--no-intro-skip":
 				config.SkipIntro = false;
 				break;
+			case "--no-repair-neighbours":
+				config.RepairNeighbours = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

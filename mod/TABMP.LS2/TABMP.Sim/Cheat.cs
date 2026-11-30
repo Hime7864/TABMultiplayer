@@ -99,7 +99,27 @@ public static class Cheat
 					S(obj, n, 999);
 				}
 			}
-			Log.Info($"Quick start: {20000} gold, {999} of the other resources, {999} extra food and workers");
+			// 0.13.6: the command center's supply (food, workers) is worked out when it changes - the game does this after
+			// a pickup adds to the extras (Building.method_47); without it the extras only counted after a reload
+			string cc = "";
+			try
+			{
+				object center = P(obj, "CurrentCommandCenter");
+				if (center != null)
+				{
+					G.M("ZX.Entities.Building::method_47").Invoke(center, null);
+					cc = "; command center supply updated";
+				}
+				else
+				{
+					cc = "; no command center to update";
+				}
+			}
+			catch (Exception e3)
+			{
+				cc = "; command center supply not updated (" + (e3.InnerException ?? e3).Message + ")";
+			}
+			Log.Info($"Quick start: {20000} gold, {999} of the other resources, {999} extra food and workers" + cc);
 			if (20000 > (int)_storage.GetValue(obj) * 40)
 			{
 				Log.Warn($"Quick start: the gold cap (40 x storage {_storage.GetValue(obj)}) is below {20000}");

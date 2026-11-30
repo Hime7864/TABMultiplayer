@@ -324,6 +324,7 @@ public sealed partial class Session
 		{
 			Log.Info($"Repair: {visualOnly} more entities differ only in presentation state (sprites, animation scripts) - left as they are");
 		}
+		int neighbours = Cfg.RepairNeighbours ? AddNeighbours(ids) : 0;
 		var sw = System.Diagnostics.Stopwatch.StartNew();
 		byte[] state, level, grid;
 		try
@@ -339,7 +340,7 @@ public sealed partial class Session
 			return;
 		}
 		_repairCount = ids.Count;
-		Log.Info($"Repair: {ids.Count} entities differ ({string.Join(", ", ids.Take(8).Select(i => i.ToString("X")))}{(ids.Count > 8 ? ", ..." : "")}); sending their state ({state.Length / 1024} KB), the level state and the grid (captured in {sw.ElapsedMilliseconds} ms)" + ResyncT);
+		Log.Info($"Repair: {ids.Count - neighbours} entities differ, {neighbours} units next to them sent too ({string.Join(", ", ids.Take(8).Select(i => i.ToString("X")))}{(ids.Count > 8 ? ", ..." : "")}); sending their state ({state.Length / 1024} KB), the level state and the grid (captured in {sw.ElapsedMilliseconds} ms)" + ResyncT);
 		using (var ms = new MemoryStream())
 		{
 			using (var w = new BinaryWriter(ms))
@@ -456,6 +457,60 @@ public sealed partial class Session
 			_levelFields = list.OrderBy(f => f.DeclaringType.FullName + "::" + f.Name, StringComparer.Ordinal).ToArray();
 		}
 		return _levelFields;
+	}
+
+	/// <summary>0.13.6: the units within 3 tiles of a unit that differs are sent too: they touch it (physics pushes,
+	/// targets), so a difference too small to show yet can be in them. Only units that move.</summary>
+	private int AddNeighbours(List<ulong> ids)
+	{
+		const int R = 3;
+		var cells = new HashSet<long>();
+		DXGame g = DXGame.Current;
+		foreach (ulong id in ids)
+		{
+			DXEntity e = g.GetEntityByID(id);
+			if (e == null || e.Disposed)
+			{
+				continue;
+			}
+			int cx = (int)Math.Floor(e.Position.X), cy = (int)Math.Floor(e.Position.Y);
+			for (int dx = -R; dx <= R; dx++)
+			{
+				for (int dy = -R; dy <= R; dy++)
+				{
+					cells.Add(((long)(cx + dx) << 32) | (uint)(cy + dy));
+				}
+			}
+		}
+		if (cells.Count == 0)
+		{
+			return 0;
+		}
+		var have = new HashSet<ulong>(ids);
+		int added = 0;
+		foreach (DXEntity e in Engine.Entities(g))
+		{
+			if (e == null || e.Disposed || have.Contains(e.ID) || SimContext.IsPrivate(e.ID) || !Hud.ZXEntityType.IsInstanceOfType(e) || !_repairMine.ContainsKey(e.ID))
+			{
+				continue;
+			}
+			if (e.PhysicalType == DXBodyType.Static || e.PhysicalType == 0)
+			{
+				continue;
+			}
+			long key = ((long)(int)Math.Floor(e.Position.X) << 32) | (uint)(int)Math.Floor(e.Position.Y);
+			if (cells.Contains(key))
+			{
+				ids.Add(e.ID);
+				have.Add(e.ID);
+				added++;
+				if (added >= 500)
+				{
+					break;
+				}
+			}
+		}
+		return added;
 	}
 
 	/// <summary>The colony's numbers (every primitive field of the level state), its noise grid and the next id.</summary>

@@ -174,6 +174,11 @@ The original engine (Smoke Test - Original engine) still gets the Harmony patche
 stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
+0.13.6 (built on 0.13.0; 0.13.1-0.13.5 were tried and set aside): a repair now also sends the moving units within 3
+tiles of each unit that differs - they touch it, so they can carry a difference too small to show yet (seen after a
+Ctrl+Shift+O test: a second desync a few seconds after the repair, then a full resync). --no-repair-neighbours: only
+the units that differ, as before. The launcher's quick start now also updates the command center's food and workers
+supply, so its 999 extra food and workers count from the start (before, only after a reload or resync).
 0.13.0: QUICKER GAME START (1) AND THE MAP TEST. When you host (or record) a new map, its 6-second opening camera
 flight is skipped: the map is saved for the other player straight away (--no-intro-skip: as before). With the
 launcher's "Test keys" on, every new game also runs the map test, for a later, bigger speed-up: it compares the
