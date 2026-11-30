@@ -98,6 +98,17 @@ public sealed partial class Session
 
 	public long CoopFirstDesync = -1L;
 
+	/// <summary>0.13.7: a desync, its dumps and a repair stall both games for a few seconds; round trips and waits measured
+	/// then aren't the network, so the automatic input delay ignores them (it went to 400 ms after every repair).</summary>
+	private double _autoQuietUntil = -1.0;
+
+	private bool AutoQuiet => _repairR >= 0 || Now < _autoQuietUntil;
+
+	private void QuietAutoDelay()
+	{
+		_autoQuietUntil = Math.Max(_autoQuietUntil, Now + 4000.0);
+	}
+
 	/// <summary>0.12.0: after a repair, ticks before it aren't compared (their checksums were the out-of-step ones).</summary>
 	private long _compareFrom;
 
@@ -904,7 +915,7 @@ public sealed partial class Session
 			if (State == SessionState.Running && _peer.Connected && Now - _lastPing > (double)((_auto != null) ? 500 : 2000))
 			{
 				_lastPing = Now;
-				int ep = _waitEpisodes;
+				int ep = (AutoQuiet ? 0 : _waitEpisodes);
 				_waitEpisodes = 0;
 				_peer.Send(MsgType.Ping, delegate(BinaryWriter w)
 				{
@@ -1191,13 +1202,18 @@ public sealed partial class Session
 			});
 			if (r.BaseStream.Position + 4 <= r.BaseStream.Length)
 			{
-				_auto?.OnPartnerWaits(r.ReadInt32(), Now);
+				int waits = r.ReadInt32();
+				if (!AutoQuiet)
+				{
+					_auto?.OnPartnerWaits(waits, Now);
+				}
 			}
 			break;
 		}
 		case MsgType.Pong:
-			_rttMs = Now - r.ReadDouble();
-			if (_auto != null && Lock is Lockstep lockstep && State == SessionState.Running)
+			double pingSent = r.ReadDouble();
+			_rttMs = Now - pingSent;
+			if (_auto != null && Lock is Lockstep lockstep && State == SessionState.Running && !AutoQuiet && pingSent > _autoQuietUntil)
 			{
 				int delay = lockstep.Delay;
 				int num6 = _auto.OnRoundTrip(_rttMs, Now);
@@ -1686,6 +1702,7 @@ public sealed partial class Session
 		if (value != value2 && CoopFirstDesync < 0)
 		{
 			CoopFirstDesync = tick;
+			QuietAutoDelay();
 			string text = $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
 			CoopNote(text);
 			Log.Warn("Co-op: " + text);
@@ -1846,6 +1863,7 @@ public sealed partial class Session
 			Dictionary<ulong, string> dictionary;
 			try
 			{
+				QuietAutoDelay();
 				dictionary = StateDump.Take();
 			}
 			catch (Exception e)
@@ -2919,6 +2937,7 @@ public sealed partial class Session
 		if (CoopFirstDesync < 0)
 		{
 			CoopFirstDesync = tick;
+			QuietAutoDelay();
 		}
 		string text = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
 		CoopNote(text);

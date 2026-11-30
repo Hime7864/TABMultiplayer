@@ -174,6 +174,9 @@ The original engine (Smoke Test - Original engine) still gets the Harmony patche
 stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
+0.13.7: the automatic input delay no longer jumps to 400 ms after a desync. A desync's dumps and a repair stop both
+games for a couple of seconds, and the round trips and waits measured then were taken for a slow network. They are
+now ignored from the desync until a few seconds after the repair (or the resync) is done.
 0.13.6 (built on 0.13.0; 0.13.1-0.13.5 were tried and set aside): a repair now also sends the moving units within 3
 tiles of each unit that differs - they touch it, so they can carry a difference too small to show yet (seen after a
 Ctrl+Shift+O test: a second desync a few seconds after the repair, then a full resync). --no-repair-neighbours: only

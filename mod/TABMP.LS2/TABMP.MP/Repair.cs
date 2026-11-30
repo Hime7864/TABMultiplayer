@@ -134,6 +134,11 @@ public sealed partial class Session
 
 	private void RepairReset()
 	{
+		if (_repairR >= 0)
+		{
+			QuietAutoDelay();
+		}
+		QuietAutoDelay();
 		_repairR = -1L;
 		_repairDumped = false;
 		_repairMine = null;
@@ -254,6 +259,7 @@ public sealed partial class Session
 			if (IsClient)
 			{
 				long from = _repairR;
+				QuietAutoDelay();
 				_repairR = -1L;
 				Driver.RebuildPhysicsAt = from;
 				_compareFrom = from;
@@ -274,6 +280,7 @@ public sealed partial class Session
 		case RepAbort:
 			if (IsClient)
 			{
+				QuietAutoDelay();
 				_repairR = -1L;
 				Log.Info("Co-op: the repair was given up - the host resyncs" + ResyncT);
 			}
