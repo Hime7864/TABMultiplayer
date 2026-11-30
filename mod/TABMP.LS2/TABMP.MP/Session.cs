@@ -19,14 +19,33 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// The multiplayer session: one per game run, owning everything between the game and the lockstep. It is a partial
+/// class: this file holds the session itself; Repair.cs (desync repair) and GenTest.cs (map test) add to it.
+/// <para>Modes (<see cref="Config.Mode"/>): <b>Host</b> and <b>Join</b> are co-op (2 players over one <see cref="Peer"/>;
+/// with 3+ players the host runs a "party" of <see cref="PartyPeer"/>s and <see cref="LockstepN"/>); <b>Record</b> plays
+/// single-player through the lockstep and writes the commands to a run folder; <b>Replay</b> loads a recording and runs
+/// it again, comparing every tick's checksum with the recorded ones (the determinism test harness).</para>
+/// <para>Life of a co-op game: the host starts or loads a game; when the level is ready it saves it, reloads that save
+/// (so its own game starts from exactly what the other player will load) and captures the start state (entity
+/// states, grid); the files go to the client (the save can go early, while the host reloads); the client loads them,
+/// applies the start state and says Loaded; the host sends Begin and both start the lockstep at tick 0, paused.
+/// While running, every tick's checksum is exchanged and compared; at a difference the host repairs in place
+/// (Repair.cs) or, failing that, resyncs: the whole start sequence again from the host's current game.</para>
+/// <para>Everything here runs on the game thread from <see cref="Pump"/> (every frame) and the lockstep callbacks,
+/// except network receives (queued by <see cref="Peer"/>) and a few background sends.</para>
+/// </summary>
 public sealed partial class Session
 {
+	/// <summary>One connected player in a 3+ player game (host side): its connection, slot and progress through the start.</summary>
 	private sealed class PartyPeer
 	{
 		public Peer P;
 
+		/// <summary>The player number (1-7) given at the welcome; -1 until then.</summary>
 		public int Slot = -1;
 
+		/// <summary>Start progress: welcomed (versions match), start state sent, loaded, and playing in the current game.</summary>
 		public bool Welcomed;
 
 		public bool Sent;
@@ -35,6 +54,7 @@ public sealed partial class Session
 
 		public bool InGame;
 
+		/// <summary>The connection the save was sent to early (the rest goes to the same connection only).</summary>
 		public Peer Early;
 
 		public string Name = "?";
@@ -45,6 +65,7 @@ public sealed partial class Session
 
 		public double LastPing;
 
+		/// <summary>This player's checksums by tick, compared with the host's.</summary>
 		public readonly Dictionary<long, ulong> Hashes = new Dictionary<long, ulong>();
 
 		public long Compared;
@@ -64,46 +85,62 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The co-op connection (2-player game): the listener on the host, the outgoing connection on the client.</summary>
 	private Peer _peer;
 
+	/// <summary>Versions checked: host - the client's hello was accepted; client - the host welcomed it.</summary>
 	private bool _helloDone;
 
+	/// <summary>Client: the host's save is on disk, so it can be loaded.</summary>
 	private bool _coopFilesReady;
 
+	/// <summary>Client: the save came early (before the host's reload); the rest of the start state follows separately.</summary>
 	private bool _coopEarly;
 
+	/// <summary>Client: the rest of the start state (header with the seed, start.bin, grid.bin) is on disk.</summary>
 	private bool _coopRestReady;
 
+	/// <summary>Client: between SyncRest and SyncEnd, i.e. the files arriving are the rest, not a new save.</summary>
 	private bool _receivingRest;
 
+	/// <summary>Client: its save is loaded but the rest of the start state hasn't arrived yet; applied when it does.</summary>
 	private bool _beginPending;
 
+	/// <summary>Host: the connection the save went to early (if it reconnected since, everything is sent again).</summary>
 	private Peer _earlyPeer;
 
+	/// <summary>The only file names a client accepts from the host (written into its run folder).</summary>
 	private static readonly HashSet<string> StartFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" };
 
+	/// <summary>Start handshake: 0 none; host 1 = start state ready, waiting to send it; 2 = sent, waiting for Loaded (client: loaded, waiting for Begin).</summary>
 	private int _coopWait;
 
+	/// <summary>The start parameters for <see cref="BeginLockstep"/>: random seed, next entity id and input delay.</summary>
 	private ulong _cSeed;
 
 	private long _cNextId;
 
 	private int _cDelay;
 
+	/// <summary>Checksums by tick of this game and of the other player's, kept for the last 600 ticks.</summary>
 	private readonly Dictionary<long, ulong> _myHashes = new Dictionary<long, ulong>();
 
 	private readonly Dictionary<long, ulong> _theirHashes = new Dictionary<long, ulong>();
 
+	/// <summary>This game's checksum buckets for the last 60 ticks (to see what part of the state differs first).</summary>
 	private readonly Dictionary<long, ulong[]> _myBuckets = new Dictionary<long, ulong[]>();
 
+	/// <summary>The first tick whose checksums differed, or -1 while in sync.</summary>
 	public long CoopFirstDesync = -1L;
 
 	/// <summary>0.13.7: a desync, its dumps and a repair stall both games for a few seconds; round trips and waits measured
 	/// then aren't the network, so the automatic input delay ignores them (it went to 400 ms after every repair).</summary>
 	private double _autoQuietUntil = -1.0;
 
+	/// <summary>True while a repair runs or shortly after a desync event.</summary>
 	private bool AutoQuiet => _repairR >= 0 || Now < _autoQuietUntil;
 
+	/// <summary>Makes the automatic input delay ignore measurements for the next 4 s.</summary>
 	private void QuietAutoDelay()
 	{
 		_autoQuietUntil = Math.Max(_autoQuietUntil, Now + 4000.0);
@@ -112,71 +149,95 @@ public sealed partial class Session
 	/// <summary>0.12.0: after a repair, ticks before it aren't compared (their checksums were the out-of-step ones).</summary>
 	private long _compareFrom;
 
+	/// <summary>Ticks whose checksums were compared this game.</summary>
 	public long CoopCompared;
 
+	/// <summary>The co-op notes of this game (written to coop.txt in the run folder at the end).</summary>
 	private readonly List<string> _coopLog = new List<string>();
 
+	/// <summary>When the last ping was sent, and the last measured round trip (-1 = none yet).</summary>
 	private double _lastPing;
 
 	private double _rttMs = -1.0;
 
+	/// <summary>The automatic input delay (null when it's off or in a 3+ player game).</summary>
 	private AutoDelay _auto;
 
+	/// <summary>Times this game waited for the other player's input since the last ping (reported to the other player).</summary>
 	private int _waitEpisodes;
 
+	/// <summary>When the current wait for the other player started (-1 = not waiting).</summary>
 	private double _waitStart = -1.0;
 
 	private string _peerVersion = "";
 
+	/// <summary>Frames in which the game couldn't run a tick for lack of the other player's input.</summary>
 	private long _coopStalls;
 
+	/// <summary>UPnP port mapping started (once per process), and its result shown.</summary>
 	private static bool _upnpStarted;
 
 	private bool _upnpAnnounced;
 
+	/// <summary>Client: the last handshake error shown (each is shown once).</summary>
 	private string _lastAuthError;
 
+	/// <summary>Client: hello sent on this connection.</summary>
 	private bool _sentHello;
 
 	private bool _announcedConnect;
 
+	/// <summary>Frames the host has been out of the level while a start is pending (it gives up after 60).</summary>
 	private int _coopOutFrames;
 
+	/// <summary>Client: when to repeat the "return to the main menu to join" hint.</summary>
 	private double _nextMenuHint;
 
+	/// <summary>Host: when to start the full resync after a desync (0 = none planned).</summary>
 	private double _resyncAt;
 
+	/// <summary>Key states in the previous frame (Ctrl+Shift+R and the test keys D, G, O), to react to presses only.</summary>
 	private bool _resyncKey;
 
 	private bool _testKeyD, _testKeyG, _testKeyO;
 
+	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
 
+	/// <summary>After a resync: when the game unpauses by itself, and the countdown second last shown.</summary>
 	private double _autoResumeAt;
 
 	private int _autoResumeShown;
 
 	/// <summary>0.11.2: resync timing (Stopwatch from the desync's detection or the resync's start).</summary>
+	/// <summary>Time since the desync, for the resync/repair log lines (<see cref="ResyncT"/>).</summary>
 	private readonly Stopwatch _resyncClock = new Stopwatch();
 
 	private string ResyncT => _resyncClock.IsRunning ? $" [resync +{_resyncClock.Elapsed.TotalSeconds:F1} s]" : "";
 
+	/// <summary>Client: the start state coming is a resync (the client is in a level and loads it by itself).</summary>
 	private bool _incomingResync;
 
+	/// <summary>Full resyncs this session.</summary>
 	public int Resyncs;
 
 	private const int DumpLag = 20;   // 0.11.5: was 45 (the detection takes a few ticks); the resync waits for the dump
 
+	/// <summary>How long a resync waits for the desync report's dumps.</summary>
 	private const double ReportWaitMs = 8000.0;
 
+	/// <summary>Desync report message kinds: 1 the checksum snapshot (positions) at the desync tick, 2 the field dump.</summary>
 	private const byte DumpSnap = 1;
 
 	private const byte DumpDeep = 2;
 
+	/// <summary>The tick at whose end the desync report's field dump is taken (-1 = none).</summary>
 	private long _dumpTick = -1L;
 
+	/// <summary>The tick the desync report is about.</summary>
 	private long _desyncTick = -1L;
 
+	/// <summary>The desync report's material: both games' snapshots of the desync tick and field dumps (with their ticks).</summary>
 	private byte[] _mySnapD;
 
 	private byte[] _theirSnapD;
@@ -189,80 +250,110 @@ public sealed partial class Session
 
 	private long _theirSnapTick = -1L;
 
+	/// <summary>The desync report has been written (or will come from a repair).</summary>
 	private bool _reportDone;
 
 	private long _myDeepTick = -1L;
 
+	/// <summary>Host setup: the theme list was written to the log once.</summary>
 	private bool _infoWritten;
 
+	/// <summary>Host setup: the automatic new game was started, and frames waited for the menu to settle before it.</summary>
 	private bool _autoDone;
 
 	private int _autoSettle;
 
+	/// <summary>The map the host is about to start, cached for the status server's answer.</summary>
 	private SeedEntry _lobbyMap;
 
 	private double _lobbyMapAt = -1.0;
 
+	/// <summary>Host of a 3+ player game: the listener accepting players.</summary>
 	private PeerListener _pl;
 
+	/// <summary>Player names by slot.</summary>
 	private readonly Dictionary<int, string> _names = new Dictionary<int, string>();
 
+	/// <summary>Host of a 3+ player game: the connected players.</summary>
 	private readonly List<PartyPeer> _pp = new List<PartyPeer>();
 
+	/// <summary>The slots in the current game, in order.</summary>
 	private int[] _roster = new int[2] { 0, 1 };
 
+	/// <summary>Client: the host runs a 3+ player game, and this player's slot in it.</summary>
 	private bool _clientParty;
 
 	private int _slot = 1;
 
+	/// <summary>Host of a 3+ player game: the start key's state in the previous frame.</summary>
 	private bool _startKey;
 
+	/// <summary>When the status server's text was last refreshed.</summary>
 	private double _statusAt;
 
+	/// <summary>The game exe's MD5, computed once for the recording header.</summary>
 	private static string _gameMd5;
 
+	/// <summary>The current session (null when the mod runs in the menu mode without one).</summary>
 	public static Session Instance;
 
+	/// <summary>Set by the game patches: the level has finished setting up, and the main menu has been shown.</summary>
 	public static volatile bool LevelSetupDone;
 
 	public static volatile bool MenuShown;
 
+	/// <summary>The session's settings (from the launcher's command line; some are adjusted from the recording or host).</summary>
 	public readonly Config Cfg;
 
+	/// <summary>The status line on the overlay.</summary>
 	public string Status = "";
 
+	/// <summary>A message shown on the overlay until <see cref="NoticeUntil"/>.</summary>
 	public string Notice;
 
 	public DateTime NoticeUntil;
 
+	/// <summary>True while applying the other player's pause, so the pause patch doesn't send it back.</summary>
 	public bool ApplyingRemotePause;
 
 	private readonly Stopwatch _clock = Stopwatch.StartNew();
 
+	/// <summary>Writes this game's recording (commands, checksums) to <see cref="_runDir"/>.</summary>
 	private RunWriter _w;
 
+	/// <summary>This game's run folder (the recording, logs and reports).</summary>
 	private string _runDir;
 
+	/// <summary>Sequence number for between-ticks commands.</summary>
 	private uint _betweenSeq;
 
+	/// <summary>The level was shown; waiting for it to be ready (entities settled) before starting.</summary>
 	private bool _levelShownPending;
 
+	/// <summary>A save load requested by the session is under way (so the level that appears is the session's).</summary>
 	private bool _expectingLoad;
 
+	/// <summary>The start state being made is for a resync (and the start that follows, <see cref="_startIsResync"/>).</summary>
 	private bool _resync;
 
 	private bool _startIsResync;
 
+	/// <summary>Frames since the level was shown.</summary>
 	private int _framesSinceShown;
 
+	/// <summary>Replay / client: the recording (or received start state) folder being loaded.</summary>
 	private string _recDir;
 
+	/// <summary>The recording's header (key=value).</summary>
 	private Dictionary<string, string> _ref;
 
+	/// <summary>Replay: the recording has trace hashes to compare too.</summary>
 	private bool _traceCmp;
 
+	/// <summary>Replay: the first tick whose private (non-hashed) state differed.</summary>
 	private long _firstPrivDiff = -1L;
 
+	/// <summary>Replay: the recording's checksums, trace hashes, snapshots and commands by tick.</summary>
 	private Dictionary<long, RunFiles.HashRow> _refHashes;
 
 	private Dictionary<long, ulong> _refTraces;
@@ -271,70 +362,92 @@ public sealed partial class Session
 
 	private Dictionary<long, List<NetCommand>[]> _refCmds;
 
+	/// <summary>The last tick run.</summary>
 	private long _lastTick = -1L;
 
+	/// <summary>Replay: the first tick whose checksum (or trace hash) differed from the recording.</summary>
 	private long _firstDiff = -1L;
 
 	private long _firstTraceDiff = -1L;
 
+	/// <summary>Replay: the tick to stop at (the recording's end, or --stop-at).</summary>
 	private long _stopAt = long.MaxValue;
 
+	/// <summary>Replay: ticks compared with the recording.</summary>
 	private long _compared;
 
+	/// <summary>Replay: the last between-ticks point (tick, phase) whose recorded events have run.</summary>
 	private long _betweenDone = -1L;
 
 	private int _betweenPhaseDone;
 
+	/// <summary>Replay: snapshot diffs written (limited).</summary>
 	private int _snapReports;
 
+	/// <summary>The recording's (or host's) save load has been started.</summary>
 	private bool _replayLoadStarted;
 
+	/// <summary>The session report written at the end.</summary>
 	private readonly StringBuilder _report = new StringBuilder();
 
+	/// <summary>Replay: random camera moves (fixed seed, so a replay's camera is the same every time) - to test that the view doesn't change the simulation.</summary>
 	private double _nextCamera;
 
 	private readonly Random _camRng = new Random(1234);
 
+	/// <summary>Replay camera jitter: the last position set (to see if something moved it) and moves made.</summary>
 	private RectangleF? _camSet;
 
 	private int _camMoves;
 
+	/// <summary>For the speed figures in the report: ticks and time when the lockstep began.</summary>
 	private long _ticksAtStart;
 
 	private double _startedAt;
 
+	/// <summary>The game's "changing scene" flag (a load in progress).</summary>
 	private static FieldInfo _changingScene;
 
+	/// <summary>Level readiness: the entity count in the previous frame and how many frames it has been stable.</summary>
 	private int _lastEntityCount;
 
 	private int _stableFrames;
 
+	/// <summary>Class54.bool_8: the HUD's "intro running" flag.</summary>
 	private static FieldInfo _introFlag;
 
+	/// <summary>The checksum right after loading the start state (compared with the host's).</summary>
 	private ulong _loadHash;
 
+	/// <summary>A census of the loaded entities (hash and text), for the log.</summary>
 	private ulong _census;
 
 	private string _censusText = "";
 
+	/// <summary>The next entity id right after the load.</summary>
 	private long _loadIds;
 
+	/// <summary>Load watchdog: when the load was requested, retries so far, and preloads still to wait for.</summary>
 	private int _preloadsLeft;
 
 	private double _loadRequestedAt = -1.0;
 
 	private int _loadRetries;
 
+	/// <summary>What was done with the grid of the start state (for the log).</summary>
 	private string _gridLoaded = "";
 
+	/// <summary>A save to load once the game is back in the main menu (<see cref="PumpPendingLoad"/>).</summary>
 	private string _pendingLoad;
 
+	/// <summary>Pending load: frames the main menu has been steady, when the wait started, and when it was last logged.</summary>
 	private int _menuFrames;
 
 	private double _pendingSince = -1.0;
 
 	private double _pendingLastLog;
 
+	/// <summary>Graphics-device health: last log, rendering errors seen, when waiting for it started, last attempt to wake it.</summary>
 	private double _gpuLastLog;
 
 	private long _renderErrPrev;
@@ -345,32 +458,40 @@ public sealed partial class Session
 
 	private double _gpuLastKick;
 
+	/// <summary>The last result of <see cref="RenderHealthy"/>.</summary>
 	private bool _renderOk = true;
 
+	/// <summary>The level whose intro is being skipped, and frames waited.</summary>
 	private string _waitIntroFor;
 
 	private int _waitIntroFrames;
 
+	/// <summary>This load is a seamless reload (the level isn't torn down visibly).</summary>
 	private bool _seamless;
 
+	/// <summary>Update order and tile settings given on the command line (they override the recording's).</summary>
 	private string _orderExplicit = "";
 
 	private int _tileCellsExplicit;
 
 	private int _tileColoursExplicit;
 
+	/// <summary>Replay: the recording's camera positions and colony numbers by tick.</summary>
 	private Dictionary<long, float[]> _refCamera;
 
 	private Dictionary<long, long[]> _refGlobals;
 
+	/// <summary>Replay: camera-follow progress (last tick, moves followed, moves overridden).</summary>
 	private long _camTickDone = -1L;
 
 	private int _camFollowed;
 
 	private int _camOverridden;
 
+	/// <summary>Frames waited for the other player (for the overlay).</summary>
 	public long StallFramesCoop => _coopStalls;
 
+	/// <summary>"HOST" or "CLIENT" (for the log).</summary>
 	public string CoopRole
 	{
 		get
@@ -383,6 +504,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The player name from the config, or the computer name.</summary>
 	public string MyName
 	{
 		get
@@ -395,6 +517,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>A 3+ player game (host: from the config; client: told at the welcome).</summary>
 	public bool Party
 	{
 		get
@@ -411,6 +534,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Players in the game: 2, or the 3+ player game's roster.</summary>
 	public int PlayerCount
 	{
 		get
@@ -428,8 +552,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The connected players taking part in the current game.</summary>
 	private IEnumerable<PartyPeer> InGame => _pp.Where((PartyPeer p) => p.InGame && p.P.Connected);
 
+	/// <summary>True while a session's lockstep is running (the commands go through it).</summary>
 	public static bool LockstepRunning
 	{
 		get
@@ -442,8 +568,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>True when this game's state is the authority (host, record or replay): everything but a client.</summary>
 	public bool IsHost => Cfg.Mode != Mode.Join;
 
+	/// <summary>This player's number: 0 host, 1 client of a 2-player game, the slot in a 3+ player game.</summary>
 	public int Me
 	{
 		get
@@ -460,6 +588,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The commands are written to a recording (record mode, and the host of a co-op game).</summary>
 	public bool Recording
 	{
 		get
@@ -472,10 +601,13 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Co-op host.</summary>
 	public bool HostMode => Cfg.Mode == Mode.Host;
 
+	/// <summary>Co-op client (the joining player).</summary>
 	public bool IsClient => Cfg.Mode == Mode.Join;
 
+	/// <summary>A co-op game (host or client).</summary>
 	public bool Coop
 	{
 		get
@@ -488,8 +620,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Replaying a recording.</summary>
 	public bool Replaying => Cfg.Mode == Mode.Replay;
 
+	/// <summary>Replay with --fast: ticks run as fast as possible instead of at game speed.</summary>
 	public bool Unpaced
 	{
 		get
@@ -502,12 +636,16 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Where the session is: idle, saving or loading a start state, running, finished.</summary>
 	public SessionState State { get; private set; }
 
+	/// <summary>The running lockstep (null outside a game).</summary>
 	public ILockstep Lock { get; private set; }
 
+	/// <summary>Milliseconds since the session started (monotonic).</summary>
 	public double Now => _clock.Elapsed.TotalMilliseconds;
 
+	/// <summary>The replay's comparison status for the overlay.</summary>
 	public string ReplayStatus
 	{
 		get
@@ -520,6 +658,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Replay: the camera follows the recorded camera (unless random camera moves are on).</summary>
 	private bool CameraFollow
 	{
 		get
@@ -532,6 +671,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>A player name cut to 24 characters.</summary>
 	private static string PlayerName(string s)
 	{
 		if (s.Length <= 24)
@@ -541,6 +681,10 @@ public sealed partial class Session
 		return s.Substring(0, 24);
 	}
 
+	/// <summary>
+	/// Starts the network: the password, UPnP and the status server on the host; then the listener (host) or the
+	/// connection (client), or the party listener for 3+ players. The input delay is at least 3 ticks in co-op.
+	/// </summary>
 	private void CoopInit()
 	{
 		Secure.Password = Cfg.Password ?? "";
@@ -583,6 +727,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Host: sends its current game to the other player(s) again: tells them, ends the running lockstep and makes a new
+	/// start state from the current game (<see cref="StartRecordingSave"/>).
+	/// </summary>
 	private void HostResync(string why)
 	{
 		if (!HostMode || !InLevel() || EndGame.Active)
@@ -622,6 +770,7 @@ public sealed partial class Session
 		StartRecordingSave();
 	}
 
+	/// <summary>Clears the per-game co-op state, keeping the connection, so the next game (or resync) can start.</summary>
 	private void CoopResetForNextGame()
 	{
 		_coopWait = 0;
@@ -651,6 +800,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Abandons the game being set up (or ends the running one); <paramref name="tell"/> sends Bye to the other player.</summary>
 	private void CoopAbort(string why, bool tell = false)
 	{
 		if (State == SessionState.Idle)
@@ -669,6 +819,7 @@ public sealed partial class Session
 		End(why);
 	}
 
+	/// <summary>Closes the connection and starts the network again (listen again / reconnect).</summary>
 	private void CoopRestartNetwork()
 	{
 		try
@@ -686,6 +837,11 @@ public sealed partial class Session
 		CoopInit();
 	}
 
+	/// <summary>
+	/// Every frame in co-op: handshake and messages, connection loss (the host keeps the game and resyncs when the
+	/// player is back), the planned resync, the resync and test keys, the automatic resume after a resync, the start
+	/// sequence's next step, waits for the other player and pings.
+	/// </summary>
 	private void CoopPump()
 	{
 		if (HostMode && Now - _statusAt > 1000.0)
@@ -725,6 +881,7 @@ public sealed partial class Session
 			{
 				if (_peer.ReplaceRequested)
 				{
+					// The same player connected again (e.g. its game restarted): the new connection replaces the old one.
 					_peer.ReplaceRequested = false;
 					Log.Warn($"Co-op: {_peer.ReplacedBy} is connecting again (or the current connection has been silent {(double)_peer.SilentMs / 1000.0:0.0} s) - dropping the old connection ({_peer.Remote}) so it can join");
 					_peer.Drop("replaced by a new connection from the other player");
@@ -746,6 +903,7 @@ public sealed partial class Session
 				_sentHello = true;
 				_peer.Send(MsgType.Hello, delegate(BinaryWriter w)
 				{
+					// The protocol version: the host refuses any other.
 					w.Write(10);
 					w.Write((TABMP.ModInfo.Version));
 					w.Write(Embedded.DXVisionMd5 ?? "");
@@ -899,6 +1057,7 @@ public sealed partial class Session
 				_ref = RunFiles.ReadHeader(_recDir);
 				BeginReplay();
 			}
+			// Wait episodes (waits over 50 ms) are counted and sent with the ping: the other player's automatic delay uses them.
 			bool flag4 = State == SessionState.Running && Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick);
 			if (flag4 && _waitStart < 0.0)
 			{
@@ -934,10 +1093,12 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Handles one co-op message (2-player game, both sides; the party code handles 3+ player messages).</summary>
 	private void CoopHandle(MsgType type, BinaryReader r)
 	{
 		switch (type)
 		{
+		// Host: the client's protocol, TABMP version, engine MD5 and name; it is refused if any differs.
 		case MsgType.Hello:
 		{
 			int num12 = r.ReadInt32();
@@ -998,6 +1159,7 @@ public sealed partial class Session
 			}
 			break;
 		}
+		// Client: a start state is coming (a new game or a resync, and whether the save comes early).
 		case MsgType.SyncStart:
 		{
 			string text3 = Secure.NamePart(Secure.Str(r));
@@ -1025,6 +1187,7 @@ public sealed partial class Session
 			string fileName = Path.GetFileName(Secure.Str(r));
 			int num5 = r.ReadInt32();
 			byte[] bytes = r.ReadBytes(num5);
+			// Only the expected names, without folders: the host can't write anywhere else on this PC.
 			if (_recDir == null || !StartFiles.Contains(fileName))
 			{
 				Log.Warn("Co-op: ignored a file from the host: \"" + fileName + "\"");
@@ -1038,6 +1201,7 @@ public sealed partial class Session
 			_receivingRest = true;
 			Log.Info("Co-op: receiving the rest of the start state");
 			break;
+		// Either the end of the rest of the start state, or the end of the save (and everything else unless it came early).
 		case MsgType.SyncEnd:
 			if (_receivingRest)
 			{
@@ -1083,6 +1247,7 @@ public sealed partial class Session
 				}
 			}
 			break;
+		// Client: the host has started the lockstep; the host's start parameters win over the header's.
 		case MsgType.Begin:
 			if (IsClient && _coopWait == 2)
 			{
@@ -1168,6 +1333,7 @@ public sealed partial class Session
 			}
 			break;
 		}
+		// An event the host applied between two ticks (e.g. a mayor choice): applied here at the same point.
 		case MsgType.Between:
 		{
 			long num14 = r.ReadInt64();
@@ -1210,6 +1376,7 @@ public sealed partial class Session
 			}
 			break;
 		}
+		// Round trips: sent while the automatic delay is quiet don't count (they measure the stall, not the network).
 		case MsgType.Pong:
 			double pingSent = r.ReadDouble();
 			_rttMs = Now - pingSent;
@@ -1224,6 +1391,7 @@ public sealed partial class Session
 				}
 			}
 			break;
+		// "process exit" on a running game: the other player's game closed (e.g. crashed) - keep the game and wait for it.
 		case MsgType.Bye:
 		{
 			string text5 = Secure.Str(r);
@@ -1315,6 +1483,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host: the start state is ready; it is sent once the other player is connected (<see cref="CoopPump"/>).</summary>
 	private void CoopHostReady(ulong seed, long nextId, int delay)
 	{
 		_cSeed = seed;
@@ -1327,6 +1496,10 @@ public sealed partial class Session
 		ShowNotice("CO-OP HOST - " + Status, 15000);
 	}
 
+	/// <summary>
+	/// Host: sends the save (with an "early" header) before its own reload, so the other player loads it in parallel.
+	/// The rest of the start state follows once the host has reloaded and captured it.
+	/// </summary>
 	private void CoopSendEarly()
 	{
 		try
@@ -1401,6 +1574,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host: sends the start state: just the rest if the save went early on this connection, otherwise all five files.</summary>
 	private void CoopSendStartState()
 	{
 		_coopWait = 2;
@@ -1465,6 +1639,7 @@ public sealed partial class Session
 		Log.Info($"Co-op: start state sent ({num2 / 1024} KB)");
 	}
 
+	/// <summary>Client: the start state is loaded and applied; tells the host (with the load checksum) and waits for Begin.</summary>
 	private void CoopClientReady(ulong seed, long nextId, int delay)
 	{
 		_cSeed = seed;
@@ -1481,6 +1656,7 @@ public sealed partial class Session
 		Log.Info($"Co-op: start state loaded (hash {_loadHash:X16}); waiting for Begin");
 	}
 
+	/// <summary>Both: the lockstep has begun; clears the comparison state and sets up the automatic input delay.</summary>
 	private void CoopBegin()
 	{
 		_myHashes.Clear();
@@ -1505,6 +1681,7 @@ public sealed partial class Session
 		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
 	}
 
+	/// <summary>Sends this player's commands for a tick (2 players: Input; 3+: InputN with the player number, relayed by the host).</summary>
 	private void CoopSendInput(long tick, List<NetCommand> cmds)
 	{
 		if (Party)
@@ -1539,6 +1716,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host: sends a between-ticks event to the other player(s).</summary>
 	private void CoopSendBetween(long tick, byte phase, NetCommand c)
 	{
 		if (Party && HostMode)
@@ -1561,6 +1739,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends this player's building ghost (<see cref="Ghosts"/>).</summary>
 	public void CoopSendGhost(int player, bool on, string type, RectangleF area, bool valid, ulong bad0, ulong bad1)
 	{
 		if (Party && HostMode)
@@ -1579,6 +1758,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends a map ping (<see cref="Pings"/>).</summary>
 	public void CoopSendPing(int player, float x, float y)
 	{
 		if (Party && HostMode)
@@ -1601,6 +1781,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends this player's mayor vote (<see cref="Mayors"/>).</summary>
 	public void CoopSendMayorVote(int round, int player, string id, string name)
 	{
 		if (Party && HostMode)
@@ -1625,6 +1806,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends this player's pause or unpause.</summary>
 	private void CoopSendPause(bool paused)
 	{
 		if (Lock == null)
@@ -1647,6 +1829,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>A tick's checksum here: keeps it, sends it to the other player(s) and compares. Old ticks are dropped.</summary>
 	private void CoopChecksum(long tick, ulong hash, ulong[] buckets)
 	{
 		_myHashes[tick] = hash;
@@ -1692,6 +1875,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Compares a tick once both checksums are here. The first difference is a desync: the desync report starts and the
+	/// host tries a repair, else plans a full resync (or, with automatic resync off, tells the players).
+	/// </summary>
 	private void CoopCompare(long tick)
 	{
 		if (tick < _compareFrom || !_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
@@ -1724,12 +1911,14 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Adds a timestamped line to the co-op notes (coop.txt) and the log.</summary>
 	public void CoopNote(string line)
 	{
 		_coopLog.Add(DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " " + line);
 		Log.Info("Co-op: " + line);
 	}
 
+	/// <summary>The co-op game ended: writes the summary and coop.txt, says Bye (unless the other player left or it's a resync), resets.</summary>
 	private void CoopEnd(string why)
 	{
 		if (State == SessionState.Running)
@@ -1778,6 +1967,7 @@ public sealed partial class Session
 		CoopResetForNextGame();
 	}
 
+	/// <summary>The co-op line on the overlay: link, sync state, waits, input delay, mayor vote.</summary>
 	public string CoopStatus()
 	{
 		if (Party && HostMode)
@@ -1804,6 +1994,7 @@ public sealed partial class Session
 		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
 	}
 
+	/// <summary>Forgets the desync report's state.</summary>
 	private void DesyncReset()
 	{
 		_dumpTick = -1L;
@@ -1815,6 +2006,10 @@ public sealed partial class Session
 		_reportDone = false;
 	}
 
+	/// <summary>
+	/// Starts the desync report (2-player games): keeps this game's snapshot of the desync tick (the client sends it to
+	/// the host) and plans a field dump <see cref="DumpLag"/> ticks later (or now, if that tick has already run).
+	/// </summary>
 	private void DesyncDetected(long tick)
 	{
 		if (!Party && _peer != null)
@@ -1844,6 +2039,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>After every tick: runs a pending desync test, and takes the desync report's field dump when its tick is reached.</summary>
 	private void DesyncAfterTick(long tick)
 	{
 		if (IsClient && Cfg.TestDesync >= 0 && tick == Cfg.TestDesync)
@@ -1945,6 +2141,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Ctrl+Shift+D / --test-desync: moves the lowest-id zombie on this machine only (a forced desync).</summary>
 	private void TestNudge(long tick)
 	{
 		try
@@ -1977,6 +2174,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends a desync report or repair message (kind, tick, bytes) on a background thread (dumps can be megabytes).</summary>
 	private void SendDump(byte kind, long tick, byte[] bytes)
 	{
 		Peer p = _peer;
@@ -1999,6 +2197,7 @@ public sealed partial class Session
 		});
 	}
 
+	/// <summary>A DesyncDump message: kinds 1-2 are the desync report's material (host), 3 and up the repair's.</summary>
 	private void OnDesyncDump(BinaryReader r)
 	{
 		byte b = r.ReadByte();
@@ -2032,6 +2231,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host: the resync waits for the desync report, at most <see cref="ReportWaitMs"/> after its planned time.</summary>
 	private bool DesyncReportPending(double resyncAt)
 	{
 		if (HostMode && !Party && _desyncTick >= 0 && !_reportDone)
@@ -2041,6 +2241,7 @@ public sealed partial class Session
 		return false;
 	}
 
+	/// <summary>Host: writes the desync report once both field dumps are here (and the snapshots, unless the resync is due).</summary>
 	private void TryReport()
 	{
 		if (!HostMode || _reportDone || _desyncTick < 0 || _myDeep == null || _theirDeep == null || (_theirSnapD == null && _mySnapD != null && Now < _resyncAt))
@@ -2058,6 +2259,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Writes desync-report-&lt;tick&gt;.txt: the snapshot diff at the desync tick and the field diff at the dump tick.</summary>
 	private void WriteReport()
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -2090,6 +2292,7 @@ public sealed partial class Session
 		CoopNote("desync report written: " + text + " (" + source.FirstOrDefault((string l) => l.StartsWith("Deep state diff"))?.Trim() + ")");
 	}
 
+	/// <summary>Short-hands for reflection on the game's types.</summary>
 	private static Type T(string n)
 	{
 		return G.T(n);
@@ -2105,11 +2308,13 @@ public sealed partial class Session
 		o.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).SetValue(o, v);
 	}
 
+	/// <summary>The game's map themes (ZXMapTheme::smethod_2), by theme type.</summary>
 	private static IDictionary Themes()
 	{
 		return G.M("ZX.GameSystems.ZXMapTheme::smethod_2").Invoke(null, null) as IDictionary;
 	}
 
+	/// <summary>A theme's name, or "map N".</summary>
 	private static string ThemeName(int type)
 	{
 		try
@@ -2128,6 +2333,10 @@ public sealed partial class Session
 		return "map " + type;
 	}
 
+	/// <summary>
+	/// Every frame in the menu: writes the game info for the launcher once (save folder, map themes), and on a host
+	/// started with a game to host (--host-game new/load) starts it once the main menu has settled for 60 frames.
+	/// </summary>
 	private void HostSetupPump()
 	{
 		if (MenuShown && !_infoWritten && !InLevel())
@@ -2193,6 +2402,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host setup: loads the save named in the config.</summary>
 	private void HostLoadSave()
 	{
 		string hostSave = Cfg.HostSave;
@@ -2209,6 +2419,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Host setup: starts a new survival game with the launcher's theme, duration, population, name and (optional) seed,
+	/// doing what the game's survival window does (game state, level state, random-level parameters, then the map
+	/// generation inside the game's loading screen).
+	/// </summary>
 	private void HostNewSurvival()
 	{
 		try
@@ -2281,6 +2496,7 @@ public sealed partial class Session
 				SetProp(p, "Seed", usedSeed);
 				SetProp(p, "Name", name);
 				SetProp(p, "NCells", 256);
+				// The game's difficulty is the lower of the duration and population steps.
 				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
@@ -2303,6 +2519,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The current survival game's map (theme, seed, duration, population, name), or null if it isn't one.</summary>
 	private static SeedEntry CurrentMap()
 	{
 		try
@@ -2336,6 +2553,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The current map for the status server, re-read at most every 5 s.</summary>
 	private SeedEntry LobbyMap()
 	{
 		if (!InLevel())
@@ -2350,6 +2568,7 @@ public sealed partial class Session
 		return _lobbyMap;
 	}
 
+	/// <summary>Adds the current map to the map list (<see cref="SeedBook"/>) so it can be played again.</summary>
 	private void RecordSeed()
 	{
 		SeedEntry seedEntry = CurrentMap();
@@ -2362,6 +2581,7 @@ public sealed partial class Session
 		Log.Info($"Map list: {seedEntry.ThemeName}, {SeedBook.DurationText(seedEntry.Duration)}, {SeedBook.PopulationText(seedEntry.Population)}, seed {seedEntry.Seed} (\"{seedEntry.GameName}\") added");
 	}
 
+	/// <summary>A player's name (for this player's own slot, <see cref="MyName"/>), or null if unknown.</summary>
 	public string PlayerNameOf(int slot)
 	{
 		if (slot != Me)
@@ -2375,6 +2595,10 @@ public sealed partial class Session
 		return MyName;
 	}
 
+	/// <summary>
+	/// The status server's answer (TABMP-STATUS 1): version, protocol, game exe MD5, players, state, map and the
+	/// player list, as key=value lines. The launcher's lobby view and invite checks read it.
+	/// </summary>
 	private string StatusText()
 	{
 		if (_gameMd5 == null)
@@ -2435,6 +2659,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host of a 3+ player game: starts the listener that accepts the players.</summary>
 	private void PartyInit()
 	{
 		if (Cfg.InputDelay < 3)
@@ -2454,6 +2679,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends a message to one player if it is connected.</summary>
 	private void PartySendTo(PartyPeer pp, MsgType t, Action<BinaryWriter> w)
 	{
 		if (pp.P.Connected)
@@ -2462,6 +2688,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Sends a message to every player in the game (except <paramref name="skip"/>, usually its sender);
+	/// <paramref name="welcomedToo"/> includes the players connected but not in the current game.
+	/// </summary>
 	private void PartyBroadcast(MsgType t, Action<BinaryWriter> w, PartyPeer skip = null, bool welcomedToo = false)
 	{
 		byte[] payload;
@@ -2481,6 +2711,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Every frame on the host of a 3+ player game: accepts connections, handles messages and lost players, the planned
+	/// resync and the resync key, sends the start state when enough players are connected (all, or Ctrl+Shift+Enter
+	/// to start with those connected), begins when all have loaded, and pings.
+	/// </summary>
 	private void PartyPump()
 	{
 		if (_pl == null)
@@ -2616,6 +2851,10 @@ public sealed partial class Session
 		Mayors.Frame();
 	}
 
+	/// <summary>
+	/// Handles one message from a player in a 3+ player game. The host relays what the others need (inputs, pauses,
+	/// ghosts, pings, votes) since the players are only connected to the host.
+	/// </summary>
 	private void PartyHandle(PartyPeer pp, MsgType type, BinaryReader r)
 	{
 		switch (type)
@@ -2665,6 +2904,7 @@ public sealed partial class Session
 			_names[slot] = PlayerName(text3);
 			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
 			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);
+			// A player joining a running game gets in through a resync.
 			if (State == SessionState.Running && InLevel() && !EndGame.Active)
 			{
 				HostResync(pp.Label + " joined");
@@ -2794,6 +3034,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>A player's connection is gone: in a running game it is dropped after its last committed tick, and the others go on without it.</summary>
 	private void PartyLost(PartyPeer pp, string why)
 	{
 		if (!_pp.Remove(pp))
@@ -2831,6 +3072,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Sends the start state to one player (just the rest if its save went early on this connection).</summary>
 	private void PartySendStartState(PartyPeer pp)
 	{
 		pp.Sent = true;
@@ -2877,6 +3119,7 @@ public sealed partial class Session
 		Log.Info(string.Format("Co-op: {0} sent to {1} ({2} KB)", flag ? "the rest of the start state" : "start state", pp.Label, num / 1024));
 	}
 
+	/// <summary>Every player has loaded: fixes the roster, begins the lockstep and sends the roster and Begin.</summary>
 	private void PartyBegin(List<PartyPeer> players)
 	{
 		_coopWait = 0;
@@ -2914,6 +3157,7 @@ public sealed partial class Session
 		ShowNotice($"CO-OP HOST - {roster.Length} players are in. Press Space to unpause and play (anyone can pause).", 15000);
 	}
 
+	/// <summary>Compares a player's checksum with the host's; a difference plans a full resync in 3 s (no repair with 3+ players).</summary>
 	private void PartyCompare(PartyPeer pp, long tick)
 	{
 		if (!_myHashes.TryGetValue(tick, out var value) || !pp.Hashes.TryGetValue(tick, out var value2))
@@ -2956,6 +3200,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The co-op line on the overlay in a 3+ player game: each player's link and sync state.</summary>
 	private string PartyStatus()
 	{
 		List<string> list = new List<string>();
@@ -2981,6 +3226,7 @@ public sealed partial class Session
 		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
 	}
 
+	/// <summary>The player list panel's text: each player with role and link, and the sync state.</summary>
 	public string PlayerListText()
 	{
 		if (!Coop)
@@ -3017,6 +3263,7 @@ public sealed partial class Session
 		return stringBuilder.ToString();
 	}
 
+	/// <summary>A player's link state as this PC sees it (round trip, not connected, or "via the host" for another client).</summary>
 	private string Link(int slot)
 	{
 		if (HostMode && Party)
@@ -3043,6 +3290,11 @@ public sealed partial class Session
 		return "via the host";
 	}
 
+	/// <summary>
+	/// Creates the session for the configured mode: starts the network for co-op, finds the recording for a replay.
+	/// Multi-core (tiles) is the default update order for a host or recording when --multicore is on; a replay or
+	/// client takes it from the recording / host instead (<see cref="AdoptSimulationMode"/>).
+	/// </summary>
 	public Session(Config cfg)
 	{
 		Cfg = cfg;
@@ -3053,6 +3305,7 @@ public sealed partial class Session
 		_orderExplicit = cfg.UpdateOrder ?? "";
 		_tileCellsExplicit = cfg.TileCells;
 		_tileColoursExplicit = cfg.TileColours;
+		// The host and the client hand out local (non-shared) ids from different bands, so they can never collide.
 		SimContext.SetRole(Replaying || IsClient);
 		Instance = this;
 		if (Coop)
@@ -3071,11 +3324,13 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The runs folder (recordings, co-op start states, reports) in the mod folder.</summary>
 	private string RunsDir()
 	{
 		return Path.Combine(Cfg.ModDir, "runs");
 	}
 
+	/// <summary>A recording folder: "latest" (the newest rec-* with ticks), or a path / name in the runs or mod folder.</summary>
 	private string ResolveRecording(string r)
 	{
 		if (string.IsNullOrEmpty(r) || r == "latest")
@@ -3106,6 +3361,7 @@ public sealed partial class Session
 		return null;
 	}
 
+	/// <summary>Shows a notice on the overlay for <paramref name="ms"/> milliseconds (and logs it).</summary>
 	public void ShowNotice(string text, int ms = 6000)
 	{
 		Notice = text;
@@ -3113,6 +3369,10 @@ public sealed partial class Session
 		Log.Info("NOTICE: " + text);
 	}
 
+	/// <summary>
+	/// Called every frame from the game's update: the network, pending loads and setup, level readiness, and while a
+	/// game runs the per-frame helpers (end-game keys, pings, markers, ghosts) and the replay's end.
+	/// </summary>
 	public void Pump()
 	{
 		Diag.Heartbeat();
@@ -3164,6 +3424,7 @@ public sealed partial class Session
 				MoveCamera();
 			}
 			long num = Math.Min(_lastTick, _stopAt);
+			// The replay ends once the last recorded tick (or the stop tick) has fully run, deferred work included.
 			if (Driver.DeferredRanFor > num)
 			{
 				FinishReplay((_stopAt < _lastTick) ? "stopped 2 snapshots after the divergence" : "end of the recording");
@@ -3171,10 +3432,12 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Called after the game's update (nothing to do at present).</summary>
 	public void LateUpdate()
 	{
 	}
 
+	/// <summary>A level is loaded and shown (there is a level state and the scene is the isometric map).</summary>
 	private static bool InLevel()
 	{
 		if (Hud.LevelState() != null)
@@ -3184,6 +3447,7 @@ public sealed partial class Session
 		return false;
 	}
 
+	/// <summary>Called by the game patches when a level is shown: ends a running game and starts waiting for the level to be ready.</summary>
 	public void OnLevelShown()
 	{
 		if (State == SessionState.Running)
@@ -3199,6 +3463,10 @@ public sealed partial class Session
 		Log.Info("Level shown (expecting our load: " + _expectingLoad + ")");
 	}
 
+	/// <summary>
+	/// Every frame after a level is shown: the level is ready when the scene isn't changing, the setup is done, any intro
+	/// has finished (or been skipped) and the entity count has been stable for 15 frames.
+	/// </summary>
 	private void CheckLevelReady()
 	{
 		_framesSinceShown++;
@@ -3234,6 +3502,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The intro of the current map has been skipped (once per start).</summary>
 	private bool _introSkipped;
 
 	/// <summary>0.13.0: a new map's intro (6 s camera flight, Class54.OnSetCamera) is ended at once when the game is
@@ -3264,6 +3533,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The level's intro camera flight is running (the HUD's flag, or game input still disabled).</summary>
 	private static bool IntroRunning()
 	{
 		try
@@ -3285,6 +3555,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Turns the game's input back on if a load or intro left it off.</summary>
 	private static void EnsureInputEnabled(string where)
 	{
 		DXGame current = DXGame.Current;
@@ -3295,6 +3566,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Clears the game's busy cursor (its nesting counter), which a load can leave behind.</summary>
 	private static void ResetWaitCursor()
 	{
 		try
@@ -3312,6 +3584,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// The level is ready. After the session's own load: checksums the loaded state, then (replay preloads aside) starts
+	/// the recording or applies the start state. After any other level (the player started or loaded a game): makes a
+	/// start state from it when recording or hosting.
+	/// </summary>
 	private void OnLevelReady()
 	{
 		if (_expectingLoad)
@@ -3351,11 +3628,17 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The game's save folder.</summary>
 	public static string SaveDir()
 	{
 		return (string)G.M("Class39::smethod_13").Invoke(null, null);
 	}
 
+	/// <summary>
+	/// Makes a start state from the current game: saves it as TABMP_Rec (copied to a new run folder), sends the save
+	/// early to the other player(s), then reloads it (or, with --two-process, restarts the game to load it) so this game
+	/// starts from exactly what the others load. The quick-start resources and the map test happen before the save.
+	/// </summary>
 	private void StartRecordingSave()
 	{
 		if (!InLevel())
@@ -3422,6 +3705,7 @@ public sealed partial class Session
 		LoadHarnessSave();
 	}
 
+	/// <summary>--two-process: starts a new game process with --continue and this run folder (passing on the settings), then exits.</summary>
 	private void RestartToContinue()
 	{
 		Config cfg = Cfg;
@@ -3529,6 +3813,7 @@ public sealed partial class Session
 		Environment.Exit(0);
 	}
 
+	/// <summary>--continue: the new process loads the start state saved by the previous one and records on.</summary>
 	private void StartContinueLoad()
 	{
 		_replayLoadStarted = true;
@@ -3553,6 +3838,11 @@ public sealed partial class Session
 		QueueMenuLoad();
 	}
 
+	/// <summary>
+	/// After the start save has been reloaded: captures the start state (static walls of the physics world, the shared
+	/// entities' state into start.bin, the world grid into grid.bin), writes the header with a new random seed and the
+	/// next id, and begins the lockstep (record) or waits for the other player (host).
+	/// </summary>
 	private void BeginRecording()
 	{
 		if (Cheat.Active && !_resync)
@@ -3562,6 +3852,7 @@ public sealed partial class Session
 		}
 		_startIsResync = _resync;
 		_resync = false;
+		// The session seed: any value will do, as long as every player gets the same one (it is in the header and Begin).
 		ulong seed = (ulong)(DateTime.UtcNow.Ticks * 6364136223846793005L + 1442695040888963407L);
 		long nextId = Math.Max(SimContext.NextId, SimContext.NextIdAfter(Engine.Entities(DXGame.Current)));
 		int delay = Math.Max(1, Cfg.InputDelay);
@@ -3597,6 +3888,7 @@ public sealed partial class Session
 			num2 = array.Length / 1024;
 			long tWrite = sw.ElapsedMilliseconds;
 			File.WriteAllBytes(Path.Combine(_runDir, "grid.bin"), GridSync.Capture());
+			// From here the grid's resource cells must change only inside the simulation.
 			GridSync.FreezeResources("captured for the recording");
 			// 0.11.2: where the start state's capture spends its time (a resync waits for it)
 			Log.Info($"Start state captured in {sw.ElapsedMilliseconds} ms: physics queue {tQueue}, static walls {tWalls - tQueue}, entity state {tState - tWalls}, start.bin {tWrite - tState}, grid {sw.ElapsedMilliseconds - tWrite}" + ResyncT);
@@ -3663,6 +3955,7 @@ public sealed partial class Session
 		ShowNotice("TABMP RECORDING - press Space to unpause and play. Quit to the menu or exit the game to finish.", 15000);
 	}
 
+	/// <summary>Writes header.txt: the version, settings and start parameters a replay or client needs, plus the load checksums.</summary>
 	private void WriteHeader(string dir, ulong seed, long nextId, int delay, Dictionary<string, string> extra)
 	{
 		List<KeyValuePair<string, string>> list = new List<KeyValuePair<string, string>>
@@ -3699,6 +3992,10 @@ public sealed partial class Session
 		RunFiles.WriteHeader(dir, list);
 	}
 
+	/// <summary>
+	/// Replay / client: reads the recording (header, checksums, commands, camera; or a reference run's checksums to
+	/// compare with instead) and loads its save: from the level directly for a client's resync, else from the menu.
+	/// </summary>
 	private void StartReplayLoad()
 	{
 		_replayLoadStarted = true;
@@ -3761,6 +4058,7 @@ public sealed partial class Session
 			Log.Info($"Recording {Path.GetFileName(_recDir)}: {_refHashes.Count} ticks (last {_lastTick}), {num} commands, {_refSnaps.Count} snapshots, {_refTraces.Count} trace hashes; " + "recorded with " + (_ref.TryGetValue("engine", out var value7) ? value7 : "?") + ", " + (_ref.TryGetValue("mode", out var value8) ? value8 : "?"));
 			if (IsClient)
 			{
+				// A client has no recorded ticks: it runs for as long as the host does.
 				_lastTick = long.MaxValue;
 			}
 			if (_lastTick < 0)
@@ -3808,6 +4106,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Loads the start save once the main menu has settled (<see cref="PumpPendingLoad"/>).</summary>
 	private void QueueMenuLoad()
 	{
 		_expectingLoad = true;
@@ -3819,6 +4118,7 @@ public sealed partial class Session
 		Log.Info("Waiting for the main menu to settle before loading");
 	}
 
+	/// <summary>Retries a load the game ignored (no level 45 s after the request), up to 3 attempts.</summary>
 	private void LoadWatchdog()
 	{
 		if (State != SessionState.Loading || _loadRequestedAt < 0.0 || _levelShownPending || _pendingLoad != null || Now - _loadRequestedAt < 45000.0)
@@ -3844,6 +4144,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Replay / client, after the start save is loaded: applies the recorded start state (walls, entity states, grid),
+	/// opens the replay's run folder and report, and begins the lockstep (replay) or tells the host it is ready (client).
+	/// A client whose save came early waits here for the rest of the start state.
+	/// </summary>
 	private void BeginReplay()
 	{
 		if (IsClient && !_coopRestReady)
@@ -3981,6 +4286,7 @@ public sealed partial class Session
 		ShowNotice($"TABMP REPLAY of {Path.GetFileName(_recDir)} ({_lastTick + 1} ticks). Don't click in this window - input is ignored.", 10000);
 	}
 
+	/// <summary>The world grid's hash (for the header and the log).</summary>
 	private static string GridHash()
 	{
 		try
@@ -3993,6 +4299,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>A value from the recording's header, or "".</summary>
 	private string Get(string k)
 	{
 		if (_ref == null || !_ref.TryGetValue(k, out var value))
@@ -4002,6 +4309,7 @@ public sealed partial class Session
 		return value;
 	}
 
+	/// <summary>The game's window (from the renderer, else the first open form).</summary>
 	private static Form MainForm()
 	{
 		try
@@ -4034,6 +4342,7 @@ public sealed partial class Session
 		return null;
 	}
 
+	/// <summary>The Direct3D device's cooperative level (e.g. Ok, DeviceLost), for the log.</summary>
 	public static string GpuState()
 	{
 		try
@@ -4053,6 +4362,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>False while rendering errors keep coming (20 or more a second): the graphics device is lost.</summary>
 	private bool RenderHealthy()
 	{
 		if (Now - _renderErrAt >= 1000.0)
@@ -4066,6 +4376,7 @@ public sealed partial class Session
 		return _renderOk;
 	}
 
+	/// <summary>Reloads the start save (TABMP_Rec), after the level's intro if one is running.</summary>
 	private void LoadHarnessSave()
 	{
 		Lock = null;
@@ -4086,6 +4397,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Loads a save from a level: seamlessly (without the main menu) when possible, otherwise by returning to the main
+	/// menu first (<see cref="PumpPendingLoad"/> loads it there).
+	/// </summary>
 	private void LeaveLevelThenLoad(string name)
 	{
 		_expectingLoad = true;
@@ -4130,6 +4445,10 @@ public sealed partial class Session
 		DoLoad(name);
 	}
 
+	/// <summary>
+	/// Every frame: starts a pending load once the intro has finished, the graphics device is healthy (it is nudged by
+	/// minimising and restoring the window; up to 60 s) and the main menu has been steady for 45 frames (up to 20 s).
+	/// </summary>
 	private void PumpPendingLoad()
 	{
 		if (_waitIntroFor != null)
@@ -4222,10 +4541,12 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Loads a save with the game's own load (Class39::method_30); a client's load goes through the save filter.</summary>
 	private void DoLoad(string name)
 	{
 		Log.Info("Loading " + name);
 		SaveFilter.Enforce = IsClient && Cfg.SaveFilter;
+		// The load counter restarts at 0, so the ids handed out while loading are the same on every PC.
 		SimContext.StartLoad();
 		LevelSetupDone = false;
 		_expectingLoad = true;
@@ -4245,6 +4566,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Replay / client: the update order and tile layout of the recording / host, unless given on the command line.</summary>
 	private void AdoptSimulationMode()
 	{
 		if (!string.IsNullOrEmpty(_orderExplicit))
@@ -4264,6 +4586,10 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Starts the lockstep: the session seed and next id, clears every per-game cache (deferred work, paths, checksums,
+	/// pools) so all players start equal, creates the lockstep (2 players or a 3+ player roster) and starts the driver.
+	/// </summary>
 	private void BeginLockstep(ulong seed, long nextId, int delay, bool paused, bool replay)
 	{
 		Driver.ResetOrder();
@@ -4324,6 +4650,7 @@ public sealed partial class Session
 		Log.Info(string.Format("Lockstep begin ({0}): seed {1:X} nextId {2} delay {3}", replay ? "replay" : "record", seed, nextId, delay));
 	}
 
+	/// <summary>Queues a command from this player for the lockstep (ignored in a replay, which runs the recorded ones).</summary>
 	public void QueueCommand(CmdKind kind, byte[] data)
 	{
 		if (Lock != null && !Replaying)
@@ -4332,6 +4659,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The lockstep committed this player's commands for a tick: sends them to the other player(s).</summary>
 	public void SendCommit(long tick, List<NetCommand> cmds)
 	{
 		if (Coop)
@@ -4340,6 +4668,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The commands that run in tick <paramref name="n"/>: written to the recording.</summary>
 	public void OnTickCommands(long n, List<NetCommand> cmds)
 	{
 		if (Recording)
@@ -4348,6 +4677,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Runs an event between two ticks instead of in one (e.g. the host's mayor choice), recording it with its position:
+	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
+	/// other player(s), who apply it at the same point.
+	/// </summary>
 	public void RecordBetweenTicks(CmdKind kind, byte[] data)
 	{
 		if (Lock != null)
@@ -4372,6 +4706,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Runs a between-ticks event inside the simulation scope with its own random seed, then (BetweenFlush) the deferred work it made.</summary>
 	private void ExecuteBetween(NetCommand c)
 	{
 		Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
@@ -4397,6 +4732,7 @@ public sealed partial class Session
 		Log.Info(string.Format("Between-ticks event {0}: NextId {1} after (deferred {2}, {3} pending)", (CmdKind)c.Kind, SimContext.NextId, Cfg.BetweenFlush ? "run" : "left", Deferred.Count));
 	}
 
+	/// <summary>Called by the driver between ticks: records / follows the camera, and in a replay runs the recorded events for this point.</summary>
 	public void BetweenTicks(long n, int phase)
 	{
 		if (phase == 2)
@@ -4420,6 +4756,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Recording: writes the camera position of each tick. Replay with camera follow: moves the camera as recorded.</summary>
 	private void CameraTick(long n)
 	{
 		if (_camTickDone == n)
@@ -4459,6 +4796,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Whether a world point was on the recorded screen at a tick (to tell if a divergence could come from the view).</summary>
 	private string OnScreenInRecording(float wx, float wy, long tick)
 	{
 		if (_refCamera == null || _refCamera.Count == 0)
@@ -4470,6 +4808,7 @@ public sealed partial class Session
 			return "no camera for that tick";
 		}
 		float nCellsDiv2F = DXWorldGrid.NCellsDiv2F;
+		// World to scene coordinates (the isometric projection).
 		float num = (wx - wy) * 0.70710677f + nCellsDiv2F;
 		float num2 = (wx + wy) * 0.5f;
 		float num3 = Math.Max(0f, Math.Max(value[0] - num, num - (value[0] + value[2])));
@@ -4481,11 +4820,13 @@ public sealed partial class Session
 		return "ON SCREEN in the recording";
 	}
 
+	/// <summary>Part of the lockstep's callbacks; no per-tick state is kept, so always false.</summary>
 	public bool HasTickState(long tick)
 	{
 		return false;
 	}
 
+	/// <summary>Handlers for the reserved command kinds SyncState, Correct and DebugDump: ignored (see <see cref="CmdKind"/>).</summary>
 	public void OnSyncStateCommand()
 	{
 	}
@@ -4498,6 +4839,7 @@ public sealed partial class Session
 	{
 	}
 
+	/// <summary>The checksum split into 64 buckets by entity id (FNV-1a), so a difference can be narrowed to some ids.</summary>
 	private static ulong[] Buckets(Checksum.Snapshot s)
 	{
 		ulong[] array = new ulong[64];
@@ -4520,6 +4862,11 @@ public sealed partial class Session
 		return array;
 	}
 
+	/// <summary>
+	/// After every tick: records the checksum (with buckets, colony numbers and every 30th tick's snapshot), compares it
+	/// with the other player(s) in co-op, and in a replay with the recording: the first difference is reported with
+	/// the differing buckets, colony numbers and entity positions, and the replay stops two snapshots later.
+	/// </summary>
 	public void OnChecksum(long tick, ulong hash)
 	{
 		if (_w == null || State != SessionState.Running)
@@ -4639,6 +4986,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Verbose mode: records the tick's trace hash and, in a replay, compares it with the recording's.</summary>
 	public void OnTraceHash(long tick, ulong hash)
 	{
 		if (_w == null || State != SessionState.Running)
@@ -4664,6 +5012,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Writes types.txt: the checksum's type ids and names (to read snapshots).</summary>
 	private void WriteTypes()
 	{
 		if (_runDir == null)
@@ -4680,6 +5029,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Replay with camera jitter: centres the camera on a random entity (to test that the view doesn't affect the simulation).</summary>
 	private void MoveCamera()
 	{
 		try
@@ -4721,6 +5071,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The replay is over: writes report.txt with the comparison and statistics; with --quit-at-end exits (code 2 if it diverged).</summary>
 	private void FinishReplay(string why)
 	{
 		if (State != SessionState.Running)
@@ -4803,6 +5154,10 @@ public sealed partial class Session
 		Environment.Exit((_firstDiff >= 0) ? 2 : 0);
 	}
 
+	/// <summary>
+	/// Ends the running game: co-op summary, statistics and diagnostics files, the recording's header lines, closes the
+	/// writers and stops the lockstep. The session goes back to idle (a replay to finished).
+	/// </summary>
 	private void End(string why)
 	{
 		Ghosts.Reset();
@@ -4894,6 +5249,7 @@ public sealed partial class Session
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
 	}
 
+	/// <summary>This player paused or unpaused: sent to the other player(s); a pending automatic resume is cancelled.</summary>
 	public void OnLocalPauseChanged(bool paused)
 	{
 		if (_autoResumeAt > 0.0) { _autoResumeAt = 0.0; Log.Info("Co-op: the automatic resume is off (a player paused or unpaused)"); }
@@ -4903,6 +5259,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Pauses or unpauses this game without sending it to the others (<see cref="ApplyingRemotePause"/>).</summary>
 	public void SetLocalPaused(bool paused)
 	{
 		ApplyingRemotePause = true;
@@ -4919,6 +5276,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The game is closing: finishes a running replay (writing its report) or ends the game.</summary>
 	public void Shutdown(string reason)
 	{
 		if (State == SessionState.Running && Replaying)
@@ -4931,6 +5289,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Finishes the replay without exiting (the game is already closing).</summary>
 	private void FinishReplayNoExit(string why)
 	{
 		bool quitAtEnd = Cfg.QuitAtEnd;
