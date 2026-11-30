@@ -174,6 +174,9 @@ The original engine (Smoke Test - Original engine) still gets the Harmony patche
 stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
+0.13.8: a repair also makes both games forget their recent paths. A unit's path found on one PC only (the unit that
+went out of step) was reused there for the next nearby path request but worked out afresh on the other PC, so units
+near it drifted apart again a few seconds after the repair and the game resynced.
 0.13.7: the automatic input delay no longer jumps to 400 ms after a desync. A desync's dumps and a repair stop both
 games for a couple of seconds, and the round trips and waits measured then were taken for a slow network. They are
 now ignored from the desync until a few seconds after the repair (or the resync) is done.

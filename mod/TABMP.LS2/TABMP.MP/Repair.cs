@@ -262,6 +262,10 @@ public sealed partial class Session
 				QuietAutoDelay();
 				_repairR = -1L;
 				Driver.RebuildPhysicsAt = from;
+		// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
+		// there for a nearby request and worked out afresh on the other PC - both forget them at the same point
+		int forgotten = Paths.ClearCache();
+		Log.Info($"Repair: {forgotten} recent paths forgotten (both games)");
 				_compareFrom = from;
 				CoopFirstDesync = -1L;
 				DesyncReset();
@@ -404,6 +408,10 @@ public sealed partial class Session
 		_lastRepairAt = Now;
 		RepairReset();
 		Driver.RebuildPhysicsAt = from;
+		// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
+		// there for a nearby request and worked out afresh on the other PC - both forget them at the same point
+		int forgotten = Paths.ClearCache();
+		Log.Info($"Repair: {forgotten} recent paths forgotten (both games)");
 		_compareFrom = from;
 		CoopFirstDesync = -1L;
 		DesyncReset();

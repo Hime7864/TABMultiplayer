@@ -139,6 +139,20 @@ public static class Paths
 		Clear();
 	}
 
+	/// <summary>0.13.8: forgets the recent paths and resets the path finders' search state, as at a session start (a repair:
+	/// both games at the same point between ticks; no requests are queued then).</summary>
+	public static int ClearCache()
+	{
+		int n;
+		lock (_cache)
+		{
+			n = _cache.Count;
+			_cache.Clear();
+		}
+		ResetFinders();
+		return n;
+	}
+
 	public static void Clear()
 	{
 		lock (_lock)

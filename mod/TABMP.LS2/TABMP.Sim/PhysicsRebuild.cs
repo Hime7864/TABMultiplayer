@@ -147,6 +147,12 @@ public static class PhysicsRebuild
 			if (e == null || e.Disposed || e.Body != b || e.PhysicalType == 0 || e.PhysicsDisabled || !e.InScene || e.Size.IsEmpty)
 			{
 				skipped++;
+				if (skipped <= 3)
+				{
+					// 0.13.8: which body, and why (one more on one PC only was seen after a repair)
+					string why = b == null ? "no body" : e == null ? "no entity" : e.Disposed ? "disposed" : e.Body != b ? "the entity has another body" : e.PhysicalType == 0 ? "no physical type" : e.PhysicsDisabled ? "physics disabled" : !e.InScene ? "not in the scene" : "no size";
+					Log.Info($"Physics: body left as it was: {(e == null ? "-" : e.GetType().Name + " #" + e.ID.ToString("X"))} ({why})");
+				}
 				continue;
 			}
 			try
