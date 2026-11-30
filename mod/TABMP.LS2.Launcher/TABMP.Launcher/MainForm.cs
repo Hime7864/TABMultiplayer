@@ -18,8 +18,18 @@ using TABMP.Net;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The launcher window. Pages: Play (host or join: name, port, password, input delay, firewall and addresses, the
+/// host's lobby), Game setup (what the host starts, and the list of maps played), Options (co-op display), Diagnostics
+/// (record / replay tools, logs, bug report) and About / install (game folder, updates).
+/// <para>Closing with Launch sets <see cref="Result"/> to the config to start the game with; <see cref="Program"/>
+/// then starts it. Settings are kept in <see cref="LauncherSettings"/> and saved when the window closes.</para>
+/// <para>The layout is written in 96-dpi units; the form scales itself (AutoScaleMode.Dpi). Controls added later at
+/// run time (list rows, prompts) are scaled by hand with <see cref="S"/>.</para>
+/// </summary>
 internal sealed class MainForm : Form
 {
+	// ---- Game setup page: what the host starts (new map / save / by hand), the saves, and the map list.
 	private Label _hostGameSummary;
 
 	private Button _gNew;
@@ -54,18 +64,24 @@ internal sealed class MainForm : Form
 
 	private Label _gSavesNote;
 
+	/// <summary>What the game reported last time it ran (save folder, map themes and which are locked), see <see cref="LoadGameInfo"/>.</summary>
 	private GameInfo _info = new GameInfo();
 
+	/// <summary>The theme type of each entry in the theme list.</summary>
 	private List<int> _themeTypes = new List<int>();
 
+	/// <summary>The maps played (<see cref="SeedBook"/>) and the one selected.</summary>
 	private List<SeedEntry> _seeds = new List<SeedEntry>();
 
 	private SeedEntry _seedSel;
 
+	/// <summary>True while the game setup page is being filled (its change handlers do nothing).</summary>
 	private bool _gLoading;
 
+	/// <summary>Short names for theme types, for a map in the list when the game's names aren't known.</summary>
 	private static readonly string[] FallbackThemes = new string[7] { "", "BR", "TM", "AL", "DS", "FA", "VO" };
 
+	/// <summary>The game's map themes (type, name, menu order), used until the game has run once and reported its own.</summary>
 	private static readonly (int type, string name, int order)[] KnownThemes = new(int, string, int)[6]
 	{
 		(5, "The Deep Forest", 1),
@@ -76,24 +92,32 @@ internal sealed class MainForm : Form
 		(6, "Caustic Lands", 6)
 	};
 
+	/// <summary>The themes came from the game (so locked maps are known).</summary>
 	private bool _themesFromGame;
 
+	/// <summary>An invite from the command line, applied to the Join page when the window opens.</summary>
 	public static Invite PendingInvite;
 
+	/// <summary>True while an invite is being filled in (the address box's change handler does nothing).</summary>
 	private bool _applyingInvite;
 
+	// ---- Updates
 	private Label _updLabel;
 
 	private Label _updStatus;
 
 	private Button _updInstall;
 
+	/// <summary>The newer release found, if any.</summary>
 	private Updater.Release _update;
 
+	/// <summary>The UPnP test's log has been opened.</summary>
 	private bool _upnpLog;
 
+	/// <summary>The config to start the game with, set by Launch (null if the window was closed).</summary>
 	public Config Result;
 
+	/// <summary>The config read at start; the launcher's choices are applied to it.</summary>
 	private readonly Config _cfg;
 
 	private readonly LauncherSettings _s;
@@ -102,21 +126,25 @@ internal sealed class MainForm : Form
 
 	private readonly string _settingsPath;
 
+	/// <summary>This exe (to start the test tools and to register the tabmp:// link type).</summary>
 	private readonly string _exe;
 
 	private string _gameDir;
 
+	/// <summary>The page area, the pages by key (play, game, options, diag, about) and their navigation buttons.</summary>
 	private readonly Panel _content = new Panel();
 
 	private readonly Dictionary<string, Panel> _pages = new Dictionary<string, Panel>();
 
 	private readonly Dictionary<string, Button> _nav = new Dictionary<string, Button>();
 
+	/// <summary>Every 3 s: refreshes the host's lobby while the Join page is shown.</summary>
 	private readonly Timer _timer = new Timer
 	{
 		Interval = 3000
 	};
 
+	// ---- Play page
 	private TextBox _name;
 
 	private Button _bHost;
@@ -167,10 +195,13 @@ internal sealed class MainForm : Form
 
 	private Panel _lobbyRows;
 
+	/// <summary>This PC's public address (for the invite link), found in the background.</summary>
 	private string _publicIp;
 
+	/// <summary>The screen's scale (DPI / 96), for controls made after the form has scaled.</summary>
 	private float _k = 1f;
 
+	// ---- Options page
 	private DarkCheck _oMove;
 
 	private DarkCheck _oBuild;
@@ -187,8 +218,10 @@ internal sealed class MainForm : Form
 
 	private ComboBox _oThreads;
 
+	/// <summary>The thread counts offered for the multi-core simulation (0 = automatic).</summary>
 	private static readonly int[] ThreadChoices = new int[6] { 0, 2, 3, 4, 6, 8 };
 
+	// ---- Diagnostics page
 	private DarkCheck _dCoop;
 
 	private DarkCheck _dEnd;
@@ -211,18 +244,24 @@ internal sealed class MainForm : Form
 
 	private TextBox _dLog;
 
+	/// <summary>The launcher's firewall rule was removed this session (to explain ports still open through another rule).</summary>
 	private bool _removedOnce;
 
+	/// <summary>A lobby query is under way.</summary>
 	private bool _querying;
 
 	private const string GitHubUrl = "https://github.com/Tanaille/TABMultiplayer";
 
+	/// <summary>The bug report being made anonymizes its text files (<see cref="Scrub"/>).</summary>
 	private static bool _scrub;
 
+	/// <summary>File types the bug report treats as text (and so anonymizes).</summary>
 	private static readonly string[] TextTypes = new string[5] { ".log", ".txt", ".ini", ".csv", ".json" };
 
+	/// <summary>The game folder chosen (it can be changed on the About page).</summary>
 	public string GameDir => _gameDir;
 
+	/// <summary>The game info the mod wrote (TABMP_gameinfo.txt), with the known themes and the usual save folder as defaults.</summary>
 	private GameInfo LoadGameInfo()
 	{
 		GameInfo gameInfo = GameInfo.Load(_modDir);
@@ -244,6 +283,7 @@ internal sealed class MainForm : Form
 		return gameInfo;
 	}
 
+	/// <summary>Builds the Game setup page.</summary>
 	private Panel BuildGameSetup()
 	{
 		_info = LoadGameInfo();
@@ -451,6 +491,7 @@ internal sealed class MainForm : Form
 		return panel;
 	}
 
+	/// <summary>Chooses what the host starts ("new", "load" or "" by hand) and shows its panel.</summary>
 	private void SetHostGame(string what)
 	{
 		_s.HostGame = what;
@@ -479,6 +520,7 @@ internal sealed class MainForm : Form
 		UpdateHostGameSummary();
 	}
 
+	/// <summary>Refills the Game setup page from the game info and the settings.</summary>
 	private void RefreshGameSetup()
 	{
 		_info = LoadGameInfo();
@@ -499,6 +541,7 @@ internal sealed class MainForm : Form
 		LoadSeeds();
 	}
 
+	/// <summary>The note under the theme list: the map's description, or that it is locked.</summary>
 	private void ThemeNote()
 	{
 		if (!_themesFromGame)
@@ -512,6 +555,7 @@ internal sealed class MainForm : Form
 		_gThemeNote.ForeColor = (tuple.Item3 ? Theme.Bad : Theme.Sub);
 	}
 
+	/// <summary>A theme's name (from the game info, the given fallback, or a short name).</summary>
 	private string ThemeLabel(int type, string fallback = null)
 	{
 		string text = _info.Themes.FirstOrDefault(((int type, string name, bool locked, int order, string description) x) => x.type == type).name;
@@ -530,6 +574,7 @@ internal sealed class MainForm : Form
 		return text;
 	}
 
+	/// <summary>The line on the Play page saying what the host will start.</summary>
 	private void UpdateHostGameSummary()
 	{
 		if (_hostGameSummary != null)
@@ -541,6 +586,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Lists the saves in the game's save folder (not the mod's own TABMP_ saves), newest first; a click picks one.</summary>
 	private void RefreshSaves()
 	{
 		_gSaves.Controls.Clear();
@@ -577,6 +623,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Loads the map list (trimmed to its maximum) and shows it.</summary>
 	private void LoadSeeds()
 	{
 		_seeds = SeedBook.Trim(SeedBook.Load(_modDir));
@@ -587,12 +634,14 @@ internal sealed class MainForm : Form
 		DrawSeeds();
 	}
 
+	/// <summary>Saves the map list.</summary>
 	private void SaveSeeds()
 	{
 		SeedBook.Save(_modDir, _seeds);
 		LoadSeeds();
 	}
 
+	/// <summary>Shows the map list, favourites first then newest: each map with its theme, duration, population and seed; a click selects it, the star marks a favourite.</summary>
 	private void DrawSeeds()
 	{
 		_gSeeds.Controls.Clear();
@@ -632,6 +681,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Sets up a new game with the selected map's theme, duration, population and seed.</summary>
 	private void UseSeed()
 	{
 		if (_seedSel == null)
@@ -659,6 +709,7 @@ internal sealed class MainForm : Form
 		SaveSettings();
 	}
 
+	/// <summary>Copies an invite link (public and LAN addresses, port, password, host name) to the clipboard.</summary>
 	private void CopyInvite(Button b)
 	{
 		Invite invite = new Invite
@@ -698,6 +749,10 @@ internal sealed class MainForm : Form
 		t.Start();
 	}
 
+	/// <summary>
+	/// Fills the Join page from an invite. With several addresses, each is asked for the status in the background (LAN
+	/// addresses first) and the first that answers is used.
+	/// </summary>
 	private void ApplyInvite(Invite inv)
 	{
 		if (_applyingInvite)
@@ -763,6 +818,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Asks GitHub for the latest release in the background and shows whether it is newer.</summary>
 	private void CheckForUpdate(bool userAsked)
 	{
 		if (_updStatus != null)
@@ -801,6 +857,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Installs the newer release (<see cref="Updater.Install"/>) and restarts the launcher.</summary>
 	private void InstallUpdate()
 	{
 		Updater.Release r = _update;
@@ -854,6 +911,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Tries to open the host port with UPnP (and closes it again), showing the result; logged to TABMP_upnp_test.log.</summary>
 	private void TestUpnp(Button b)
 	{
 		if (!b.Enabled)
@@ -908,6 +966,7 @@ internal sealed class MainForm : Form
 		t.Start();
 	}
 
+	/// <summary>A clickable list row (highlighted when selected), scaled by hand.</summary>
 	private Panel Row(int y, bool selected, int h = 26)
 	{
 		return new Panel
@@ -919,6 +978,7 @@ internal sealed class MainForm : Form
 		};
 	}
 
+	/// <summary>A one-line label in a row, cut with an ellipsis.</summary>
 	private Label RowLabel(string text, int x, int y, Font f, Color c, int w, Panel row)
 	{
 		Label label = Theme.L(text, S(x), S(y), f, c, S(w));
@@ -929,6 +989,7 @@ internal sealed class MainForm : Form
 		return label;
 	}
 
+	/// <summary>Makes a whole row clickable; a one-character hand-cursor label (the favourite star) keeps its own action.</summary>
 	private new static void Click(Panel row, EventHandler h)
 	{
 		row.Click += h;
@@ -941,6 +1002,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>A small dark text-input dialog (up to 40 characters); null if cancelled.</summary>
 	private string Prompt(string title, string text, string value)
 	{
 		Form f = new Form
@@ -985,11 +1047,16 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Scales a 96-dpi layout value to the screen.</summary>
 	private int S(int v)
 	{
 		return (int)Math.Round((float)v * _k);
 	}
 
+	/// <summary>
+	/// Builds the window: loads the settings, registers the tabmp:// link type, removes files left by an update, builds
+	/// the pages, then (when shown) applies a pending invite, checks for updates and cleans old runs.
+	/// </summary>
 	public MainForm(Config cfg, string modDir, string gameDir)
 	{
 		_cfg = cfg;
@@ -1171,12 +1238,14 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Dark title bar.</summary>
 	protected override void OnHandleCreated(EventArgs e)
 	{
 		base.OnHandleCreated(e);
 		Theme.DarkTitleBar(base.Handle);
 	}
 
+	/// <summary>Shows a page and refreshes what it shows (firewall or lobby, game setup, runs).</summary>
 	private void Show(string key)
 	{
 		foreach (KeyValuePair<string, Panel> page in _pages)
@@ -1211,6 +1280,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>A page with its title and subtitle.</summary>
 	private Panel Page(string title, string sub)
 	{
 		Panel panel = new Panel
@@ -1226,6 +1296,7 @@ internal sealed class MainForm : Form
 		return panel;
 	}
 
+	/// <summary>Builds the Play page.</summary>
 	private Panel BuildPlay()
 	{
 		Panel panel = Page("Play", "Host a co-op game or join one. Everyone needs the same TABMP version.");
@@ -1526,6 +1597,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Shows the host or join panel and sets the launch button's text.</summary>
 	private void UpdateHostJoin()
 	{
 		_hostPanel.Visible = _s.Hosting;
@@ -1547,6 +1619,7 @@ internal sealed class MainForm : Form
 		_launch.Text = (_s.Hosting ? "HOST GAME" : "JOIN GAME");
 	}
 
+	/// <summary>This PC's LAN IPv4 addresses (no loopback or link-local), 192.168.x first.</summary>
 	private static IEnumerable<string> LanAddresses()
 	{
 		try
@@ -1565,6 +1638,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Copies text to the clipboard and shows "Copied" on the button for a moment.</summary>
 	private static void Copy(string text, Button b)
 	{
 		if (string.IsNullOrEmpty(text))
@@ -1591,6 +1665,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Finds this PC's public IPv4 address from the first "what is my IP" service that answers.</summary>
 	private void FetchPublicIp()
 	{
 		Task.Run(delegate
@@ -1640,6 +1715,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Checks in the background whether the host port is open in the firewall, and shows it with the add / remove buttons.</summary>
 	private void CheckFirewall(string note = null)
 	{
 		if (_fwStatus == null)
@@ -1683,6 +1759,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Shows the firewall status (and the rules that allow the port).</summary>
 	private void SetFwStatus(string text, List<string> rules)
 	{
 		TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding;
@@ -1715,6 +1792,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Asks the host's status server what it is doing (in the background); <paramref name="userAsked"/> shows progress and errors.</summary>
 	private void QueryLobby(bool userAsked)
 	{
 		string host = _joinAddr.Text.Trim();
@@ -1746,6 +1824,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Shows the host's status: its version (warning if it differs), state, map and players.</summary>
 	private void ShowLobby(string host, string text, string err)
 	{
 		_lobbyRows.Controls.Clear();
@@ -1814,11 +1893,13 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>The MD5 of the game exe.</summary>
 	private string GameMd5()
 	{
 		return GameFolder.Md5(_gameDir);
 	}
 
+	/// <summary>Reads the controls into the settings and saves them.</summary>
 	private void SaveSettings()
 	{
 		_s.Name = new string((from ch in _name.Text.Trim()
@@ -1855,11 +1936,13 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Puts the display options into a config.</summary>
 	private void ApplyOptions(Config c)
 	{
 		ApplyOptions(c, _s);
 	}
 
+	/// <summary>Puts the settings every mode shares (name, display options, window, engine, threads) into a config.</summary>
 	internal static void ApplyOptions(Config c, LauncherSettings _s)
 	{
 		c.PlayerName = _s.Name;
@@ -1880,6 +1963,7 @@ internal sealed class MainForm : Form
 		c.Smooth = true;
 	}
 
+	/// <summary>The launch button: checks the name, game folder and choices, then closes with the host or join config.</summary>
 	private void Launch()
 	{
 		SaveSettings();
@@ -1924,6 +2008,7 @@ internal sealed class MainForm : Form
 		Close();
 	}
 
+	/// <summary>Starts the game in the menu mode (host or join from the game's own menu).</summary>
 	private void LaunchMenu()
 	{
 		SaveSettings();
@@ -1946,6 +2031,10 @@ internal sealed class MainForm : Form
 		Close();
 	}
 
+	/// <summary>
+	/// The menu mode's config: both the host and the join config are prepared (base64 in MenuHost / MenuJoin), so the
+	/// in-game menu can start either without the launcher.
+	/// </summary>
 	internal static void ApplyMenu(Config c, LauncherSettings s)
 	{
 		bool hosting = s.Hosting;
@@ -1974,6 +2063,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>The host or join config from the settings (the host runs the multi-core simulation; the client follows the host's).</summary>
 	internal static void ApplyPlay(Config c, LauncherSettings _s)
 	{
 		ApplyOptions(c, _s);
@@ -2003,6 +2093,7 @@ internal sealed class MainForm : Form
 		c.EndTest = _s.EndTestKeys;
 	}
 
+	/// <summary>Builds the Options page.</summary>
 	private Panel BuildOptions()
 	{
 		Panel panel = Page("Game options", "Every player sets their own.");
@@ -2071,6 +2162,7 @@ internal sealed class MainForm : Form
 		return panel;
 	}
 
+	/// <summary>Builds the Diagnostics page.</summary>
 	private Panel BuildDiagnostics()
 	{
 		Panel panel = Page("Diagnostics", "For tracking down bugs: recordings, replays, detailed logs and bug reports.");
@@ -2239,6 +2331,7 @@ internal sealed class MainForm : Form
 		return panel;
 	}
 
+	/// <summary>The recording picked for the test tools: a quoted path, or "latest".</summary>
 	private string RecArg()
 	{
 		if (_dRec.SelectedIndex > 0)
@@ -2248,6 +2341,7 @@ internal sealed class MainForm : Form
 		return "latest";
 	}
 
+	/// <summary>Lists the recordings and measures the runs folder (in the background).</summary>
 	private void RefreshRuns()
 	{
 		string runs = Path.Combine(_modDir, "runs");
@@ -2287,6 +2381,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Starts a recorded solo game.</summary>
 	private void LaunchRecord()
 	{
 		SaveSettings();
@@ -2303,6 +2398,7 @@ internal sealed class MainForm : Form
 		Close();
 	}
 
+	/// <summary>Runs a test tool (this exe with tool arguments, one step after another) in the background and shows the first lines of its result.</summary>
 	private void RunTool(string what, string[] steps, string resultFile)
 	{
 		SaveSettings();
@@ -2344,6 +2440,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>Deletes old run folders: keeps the newest <paramref name="keep"/>, plus up to 10 that had a desync (for bug reports).</summary>
 	private void CleanRuns(int keep)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(_modDir, "runs"));
@@ -2369,6 +2466,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>True if a run's coop.txt mentions a desync.</summary>
 	private static bool HadDesync(DirectoryInfo d)
 	{
 		try
@@ -2388,6 +2486,10 @@ internal sealed class MainForm : Form
 		return false;
 	}
 
+	/// <summary>
+	/// Makes a bug report zip on the desktop: the logs, the settings, the 3 newest runs and an about.txt (versions, install
+	/// state, folders), anonymized if chosen. The files on the PC are not changed.
+	/// </summary>
 	private void BugReport()
 	{
 		SaveSettings();
@@ -2472,6 +2574,7 @@ internal sealed class MainForm : Form
 		});
 	}
 
+	/// <summary>The role of the last game from the newest log's name (host, client, solo), for the report's name.</summary>
 	private string LastRole()
 	{
 		try
@@ -2514,6 +2617,10 @@ internal sealed class MainForm : Form
 		return "unknown role";
 	}
 
+	/// <summary>
+	/// Anonymizes text: the user folder, user name and PC name, and public IPv4 addresses (private, loopback, link-local
+	/// and carrier-grade NAT addresses are kept, since they help with connection problems).
+	/// </summary>
 	private static string Scrub(string t)
 	{
 		string userName = Environment.UserName;
@@ -2546,6 +2653,7 @@ internal sealed class MainForm : Form
 		return t;
 	}
 
+	/// <summary>Adds a file to the report (text files anonymized when <see cref="_scrub"/> is on); files in use are read shared.</summary>
 	private static void Add(ZipArchive z, string path, string name)
 	{
 		try
@@ -2571,6 +2679,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>A line on the install: missing mod files, an unsupported game build, or OK with the versions.</summary>
 	private string InstallSummary(out bool ok)
 	{
 		List<string> list = new List<string>();
@@ -2603,6 +2712,7 @@ internal sealed class MainForm : Form
 		return "Install OK  ·  They Are Billions " + text2 + ("  ·  TABMP " + TABMP.ModInfo.Version + "  ·  game folder ") + _gameDir;
 	}
 
+	/// <summary>Changes the game folder, saves it and rebuilds the About page.</summary>
 	private void SetGameDir(string d)
 	{
 		if (d != null)
@@ -2627,6 +2737,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>Builds the About / install page.</summary>
 	private Panel BuildAbout()
 	{
 		Panel panel = Page("About / install", null);

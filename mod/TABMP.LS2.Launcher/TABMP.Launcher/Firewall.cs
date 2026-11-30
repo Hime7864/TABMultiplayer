@@ -8,12 +8,20 @@ using System.Reflection;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The Windows firewall: checks whether incoming connections to the game reach it (a host must accept the other
+/// players' connections) and adds or removes the launcher's own rule. Reading uses the firewall's COM API
+/// (HNetCfg.FwPolicy2) late-bound; changes go through netsh, run elevated.
+/// </summary>
 internal static class Firewall
 {
+	/// <summary>The name of the rule the launcher creates.</summary>
 	public const string RuleName = "They Are Billions Multiplayer";
 
+	/// <summary>Names the rule had in earlier versions (still recognised and removed).</summary>
 	private static readonly string[] OldNames = new string[1] { "TABMP LS2 co-op" };
 
+	/// <summary>True if the launcher's rule (under its current or an old name) exists.</summary>
 	public static bool OurRuleExists()
 	{
 		try
@@ -44,17 +52,25 @@ internal static class Firewall
 		return false;
 	}
 
+	/// <summary>Reads a property of a late-bound COM object.</summary>
 	private static object Get(object o, string p, params object[] a)
 	{
 		return o.GetType().InvokeMember(p, BindingFlags.GetProperty, null, o, a);
 	}
 
+	/// <summary>Whether incoming TCP connections to <paramref name="exe"/> on <paramref name="port"/> are allowed (see the overload).</summary>
 	public static bool? Check(int port, string exe, out string why)
 	{
 		List<string> rules;
 		return Check(port, exe, out why, out rules);
 	}
 
+	/// <summary>
+	/// Whether incoming TCP connections to <paramref name="exe"/> on <paramref name="port"/> are allowed on the
+	/// current network profile: true if the firewall is off or an enabled allow rule matches (program and port); false
+	/// if a block rule matches (block wins, as in the firewall) or no rule allows it; null if the firewall can't be
+	/// queried. <paramref name="why"/> explains; <paramref name="rules"/> names the allow rules.
+	/// </summary>
 	public static bool? Check(int port, string exe, out string why, out List<string> rules)
 	{
 		why = "";
@@ -90,6 +106,7 @@ internal static class Firewall
 			{
 				try
 				{
+					// Direction 1 = inbound; Protocol 6 = TCP, 256 = any; Action 1 = allow (0 = block). A rule with no program applies to every program.
 					if (Convert.ToInt32(Get(item2, "Direction")) != 1 || !Convert.ToBoolean(Get(item2, "Enabled")) || (Convert.ToInt32(Get(item2, "Profiles")) & num) == 0)
 					{
 						continue;
@@ -142,6 +159,7 @@ internal static class Firewall
 		}
 	}
 
+	/// <summary>True if a rule's port list ("*", "8000", "8000-8100", comma-separated) includes the port.</summary>
 	private static bool PortIn(string spec, int port)
 	{
 		if (string.IsNullOrEmpty(spec) || spec == "*")
@@ -169,6 +187,7 @@ internal static class Firewall
 		return false;
 	}
 
+	/// <summary>Runs a command line elevated (UAC prompt) and hidden; true if it succeeded within 20 s.</summary>
 	public static bool Run(string netshArgs)
 	{
 		try
@@ -188,11 +207,13 @@ internal static class Firewall
 		}
 	}
 
+	/// <summary>Replaces the launcher's rule with one allowing incoming TCP on <paramref name="port"/> on every profile.</summary>
 	public static bool Create(int port)
 	{
 		return Run(string.Format("netsh advfirewall firewall delete rule name=\"{0}\" >nul & netsh advfirewall firewall add rule name=\"{1}\" dir=in action=allow protocol=TCP localport={2} profile=any", "They Are Billions Multiplayer", "They Are Billions Multiplayer", port));
 	}
 
+	/// <summary>Removes the launcher's rule (and rules under its old names).</summary>
 	public static bool Remove()
 	{
 		return Run(string.Join(" & ", from n in new string[1] { "They Are Billions Multiplayer" }.Concat(OldNames)

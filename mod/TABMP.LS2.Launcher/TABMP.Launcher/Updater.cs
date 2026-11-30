@@ -11,8 +11,13 @@ using System.Web.Script.Serialization;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// Updates from the project's GitHub releases: finds the latest release, downloads its .zip, checks its SHA-256 and
+/// installs it over the mod folder, keeping the player's settings, map list and runs.
+/// </summary>
 internal static class Updater
 {
+	/// <summary>A GitHub release: tag, name, page, notes, its .zip (URL, name, size, SHA-256 if published) and version.</summary>
 	public sealed class Release
 	{
 		public string Tag;
@@ -34,8 +39,10 @@ internal static class Updater
 		public Version Version;
 	}
 
+	/// <summary>The GitHub repository (owner/name) the releases come from.</summary>
 	public const string Repo = "Tanaille/TABMultiplayer";
 
+	/// <summary>The first version number (2 to 4 parts) in a string such as "v0.13.8" or "TABMP 0.13.8", or null.</summary>
 	public static Version Parse(string v)
 	{
 		Match j = Regex.Match(v ?? "", "(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?");
@@ -54,6 +61,7 @@ internal static class Updater
 		}
 	}
 
+	/// <summary>A web client for the GitHub API (TLS 1.2 on, which .NET 4.8 doesn't always enable by default).</summary>
 	private static WebClient Client()
 	{
 		try
@@ -73,6 +81,10 @@ internal static class Updater
 		};
 	}
 
+	/// <summary>
+	/// The latest release, or null with the reason. The .zip's SHA-256 comes from the asset's digest, or else from a
+	/// line of the release notes that mentions sha256 (and the zip's name, if the notes name any zip).
+	/// </summary>
 	public static Release Latest(out string why)
 	{
 		why = null;
@@ -162,6 +174,7 @@ internal static class Updater
 		}
 	}
 
+	/// <summary>True if the release is newer than this version.</summary>
 	public static bool IsNewer(Release r)
 	{
 		if (r?.Version != null)
@@ -171,6 +184,13 @@ internal static class Updater
 		return false;
 	}
 
+	/// <summary>
+	/// Downloads and installs a release; returns null on success, else the reason. Safety checks: the download must
+	/// be on GitHub and not oversized, its SHA-256 must match (or the player accepts an unverified one), no zip entry
+	/// may point outside the unpack folder, and it must contain the launcher exe and TABMP.Multiplayer.dll.
+	/// <para>Files being replaced are moved to _old\&lt;time&gt; first rather than overwritten: Windows lets a running
+	/// exe (this launcher) be moved but not overwritten. <see cref="CleanOld"/> removes them at the next start.</para>
+	/// </summary>
 	public static string Install(Release r, string modDir, Func<bool> askUnverified, Action<string> progress)
 	{
 		if (r.ZipUrl == null)
@@ -255,6 +275,7 @@ internal static class Updater
 		}
 		progress("Installing...");
 		string path = Path.Combine(modDir, "_old", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+		// The player's own files (settings, game folder, map list, game info) and the runs and logs folders are never replaced.
 		HashSet<string> hashSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "TABMP.ini", "TABMP_launcher.ini", "TABMP_gamedir.txt", "TABMP_seeds.txt", "TABMP_gameinfo.txt" };
 		string[] files = Directory.GetFiles(directoryName, "*", SearchOption.AllDirectories);
 		foreach (string text6 in files)
@@ -284,6 +305,7 @@ internal static class Updater
 		return null;
 	}
 
+	/// <summary>Deletes the files an earlier update moved aside (_old).</summary>
 	public static void CleanOld(string modDir)
 	{
 		try

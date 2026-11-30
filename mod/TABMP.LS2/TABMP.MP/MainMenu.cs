@@ -394,7 +394,7 @@ public static class MainMenu
 
 	/// <summary>
 	/// Fills the join address and port (and password, from an invite) from what the player entered. For an invite with
-	/// several addresses, the first that answers a status query is used, public ones tried before LAN ones.
+	/// several addresses, the first that answers a status query is used, LAN addresses tried first (they answer when both PCs are on the same network).
 	/// </summary>
 	private static bool Resolve(string t, Config c)
 	{

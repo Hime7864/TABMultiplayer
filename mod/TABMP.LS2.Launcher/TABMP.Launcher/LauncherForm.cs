@@ -6,6 +6,10 @@ using System.Windows.Forms;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The first launcher window (engine smoke test: choose the engine and play / record / replay). Superseded by
+/// <see cref="MainForm"/> and no longer opened; kept for reference.
+/// </summary>
 internal sealed class LauncherForm : Form
 {
 	private readonly RadioButton _rebuilt = new RadioButton
@@ -38,6 +42,7 @@ internal sealed class LauncherForm : Form
 		AutoSize = true
 	};
 
+	/// <summary>Builds the window from <paramref name="cfg"/>; Launch writes the choices back into it.</summary>
 	public LauncherForm(Config cfg, string modDir, string gameDir)
 	{
 		LauncherForm launcherForm = this;

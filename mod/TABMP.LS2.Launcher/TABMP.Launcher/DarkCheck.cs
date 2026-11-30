@@ -5,14 +5,20 @@ using System.Windows.Forms;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// A check box drawn in the launcher's dark colours (the WinForms CheckBox can't be recoloured with visual styles on).
+/// Its text wraps at a maximum width and the control sizes itself to fit; Space or Enter toggles it.
+/// </summary>
 internal sealed class DarkCheck : Control
 {
 	private bool _checked;
 
 	private bool _hover;
 
+	/// <summary>The width the text wraps at (scaled with the form's DPI).</summary>
 	private int _maxW;
 
+	/// <summary>The check state; setting it raises <see cref="CheckedChanged"/> when it changes.</summary>
 	public bool Checked
 	{
 		get
@@ -30,6 +36,7 @@ internal sealed class DarkCheck : Control
 		}
 	}
 
+	/// <summary>The box's size, from the font.</summary>
 	private int Box => Math.Max(14, Font.Height - 2);
 
 	public event EventHandler CheckedChanged;
@@ -46,6 +53,7 @@ internal sealed class DarkCheck : Control
 		Fit();
 	}
 
+	/// <summary>Sizes the control to the box plus the wrapped text.</summary>
 	private void Fit()
 	{
 		int box = Box;
@@ -74,6 +82,7 @@ internal sealed class DarkCheck : Control
 		Invalidate();
 	}
 
+	/// <summary>Scales the wrap width with the form (DPI), then refits.</summary>
 	protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
 	{
 		base.ScaleControl(factor, specified);
@@ -127,6 +136,7 @@ internal sealed class DarkCheck : Control
 		base.OnKeyDown(e);
 	}
 
+	/// <summary>Space and Enter reach <see cref="OnKeyDown"/> instead of the form (Enter would press the accept button).</summary>
 	protected override bool IsInputKey(Keys k)
 	{
 		if (k != Keys.Space && k != Keys.Return)
@@ -136,6 +146,7 @@ internal sealed class DarkCheck : Control
 		return true;
 	}
 
+	/// <summary>Draws the box (accent when checked, accent border on hover or focus), the tick, and the text.</summary>
 	protected override void OnPaint(PaintEventArgs e)
 	{
 		Graphics graphics = e.Graphics;

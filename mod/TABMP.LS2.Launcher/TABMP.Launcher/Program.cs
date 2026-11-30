@@ -14,13 +14,21 @@ using TABMP.Sim;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The entry point of "They Are Billions Multiplayer.exe". Normally it shows the launcher window
+/// (<see cref="MainForm"/>) and then starts the game with the mod; it also runs straight from the command line
+/// (--auto and the many test options), restarts the game from the in-game menu (--from-menu), and runs the
+/// determinism test tools (--compare, --compare-all, --compare-coop, --hunt, --order-test, --autotest).
+/// </summary>
 internal static class Program
 {
 	[STAThread]
+	/// <summary>Finds the game, tidies the mod folder, reads the config and the command line, then runs the chosen tool or the game.</summary>
 	private static int Main(string[] args)
 	{
 		Application.EnableVisualStyles();
 		Application.SetCompatibleTextRenderingDefault(defaultValue: false);
+		// text: the mod folder (where this exe is). text2: the game folder.
 		string text = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
 		string fromArgs = null;
 		for (int j = 0; j + 1 < args.Length; j++)
@@ -30,6 +38,7 @@ internal static class Program
 				fromArgs = args[j + 1];
 			}
 		}
+		// Unattended runs (no launcher window) don't ask for the game folder.
 		bool flag = args.Contains("--auto") || args.Any((string x) => x.StartsWith("--compare") || x == "--hunt" || x == "--order-test" || x == "--autotest");
 		string source;
 		string text2 = GameFolder.Resolve(text, fromArgs, out source);
@@ -49,6 +58,7 @@ internal static class Program
 		}
 		try
 		{
+			// Old versions made "Logs": rename it to "logs" (in two steps, since Windows ignores a change of case alone).
 			DirectoryInfo directoryInfo = new DirectoryInfo(text).GetDirectories().FirstOrDefault((DirectoryInfo d) => d.Name == "Logs");
 			if (directoryInfo != null)
 			{
@@ -62,6 +72,7 @@ internal static class Program
 		}
 		try
 		{
+			// Files that older versions kept in the logs folder move back to the mod folder, and loose logs move into it.
 			string[] array = new string[2] { "TABMP_seeds.txt", "TABMP_gameinfo.txt" };
 			foreach (string text4 in array)
 			{
@@ -103,6 +114,7 @@ internal static class Program
 		catch
 		{
 		}
+		// Settings files from before the rename (TABMP_LS2*.ini) are copied to the new names once.
 		(string, string)[] array2 = new(string, string)[2]
 		{
 			("TABMP_LS2.ini", "TABMP.ini"),
@@ -126,6 +138,7 @@ internal static class Program
 		}
 		string text11 = Config.DefaultPath(text);
 		Config config = Config.Load(text11);
+		// --auto: the command line alone decides the test settings; the ones saved by the launcher are reset to their defaults.
 		if (args.Any((string x) => x.Equals("--auto", StringComparison.OrdinalIgnoreCase)))
 		{
 			Config config2 = new Config();
@@ -178,6 +191,8 @@ internal static class Program
 		string text14 = null;
 		Dictionary<string, string> dictionary = new Dictionary<string, string>();
 		int i;
+		// The command line: flag2 = run without the launcher window; text12 = a compare tool to run; text13 = its
+		// recording; text14 = the --from-menu action, with its options in dictionary.
 		for (i = 0; i < args.Length; i++)
 		{
 			string text15 = args[i].ToLowerInvariant();
@@ -578,6 +593,7 @@ internal static class Program
 				break;
 			}
 		}
+		// A test tool, or (null) the game.
 		switch (text12)
 		{
 		case "hunt":
@@ -593,6 +609,7 @@ internal static class Program
 		default:
 			return Compare(text, text12, text13);
 		case null:
+			// Restarted from the in-game Multiplayer menu: host / join / load as chosen there, without the launcher window.
 			if (text14 != null && text14 != "launcher" && !flag2)
 			{
 				int num3 = FromMenu(text2, text, text11, config, text14, dictionary);
@@ -601,6 +618,7 @@ internal static class Program
 					return num3;
 				}
 			}
+			// Only --menu options: start the game in the menu mode (the in-game Multiplayer menu) without the launcher.
 			if (config.Mode == Mode.Menu && !flag2 && text14 == null && args.All((string x) => x.StartsWith("--menu", StringComparison.OrdinalIgnoreCase)))
 			{
 				LauncherSettings s2 = LauncherSettings.Load(Path.Combine(text, "TABMP_launcher.ini"));
@@ -610,6 +628,7 @@ internal static class Program
 			}
 			if (!flag2)
 			{
+				// An invite link on the command line (e.g. opened from a tabmp:// link) is filled into the Join page.
 				MainForm.PendingInvite = args.Select(Invite.Find).FirstOrDefault((Invite x) => x != null);
 				using (MainForm mainForm = new MainForm(config, text, text2))
 				{
@@ -649,6 +668,10 @@ internal static class Program
 		}
 	}
 
+	/// <summary>
+	/// --autotest: replays a recording once as the reference, then <paramref name="runsN"/> pairs of slow replays with
+	/// live input (overlapping ticks / waiting ticks), each compared with the reference. Writes TABMP_autotest.txt.
+	/// </summary>
 	private static int AutoTest(string modDir, string recArg, int runsN, long maxTicks)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(modDir, "runs"));
@@ -736,6 +759,7 @@ internal static class Program
 		}
 	}
 
+	/// <summary>--order-test: replays a recording with the multi-core (tiles) update on 1 thread, then on 2, 4, 8 and all threads, comparing each with the first.</summary>
 	private static int OrderTest(string modDir, string recArg)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(modDir, "runs"));
@@ -881,6 +905,7 @@ internal static class Program
 		}
 	}
 
+	/// <summary>--hunt: replays a recording in several ways (fast, with random camera moves and one core, with a preload) to see which conditions make a replay diverge.</summary>
 	private static int Hunt(string modDir, string recArg)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(modDir, "runs"));
@@ -1009,6 +1034,7 @@ internal static class Program
 		}
 	}
 
+	/// <summary>--compare-all: compares every replay of a recording (made by this version) with the recording and with the first replay.</summary>
 	private static int CompareAll(string modDir, string recArg, bool quiet = false)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(modDir, "runs"));
@@ -1104,6 +1130,7 @@ internal static class Program
 		return 0;
 	}
 
+	/// <summary>--compare-coop: compares the latest co-op host recording with the client's run of the same game (and shows both coop.txt files).</summary>
 	private static int CompareCoop(string modDir)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(modDir, "runs"));
@@ -1164,6 +1191,7 @@ internal static class Program
 		return 0;
 	}
 
+	/// <summary>Up to 4 entity ids whose position or type differs between two runs at the first snapshot at or after tick <paramref name="fd"/>.</summary>
 	private static List<ulong> MovedIds(string a, string b, long fd)
 	{
 		List<ulong> list = new List<ulong>();
@@ -1203,6 +1231,7 @@ internal static class Program
 		return list;
 	}
 
+	/// <summary>--compare: compares two runs tick by tick (a replay with its recording when only one is given) and writes the result.</summary>
 	private static int Compare(string modDir, string a, string b)
 	{
 		string text = R(a);
@@ -1270,6 +1299,7 @@ internal static class Program
 		}
 	}
 
+	/// <summary>The first folder from <paramref name="start"/> upwards that contains TheyAreBillions.exe (unused: <see cref="GameFolder"/> does this now).</summary>
 	private static string FindGameDir(string start)
 	{
 		DirectoryInfo directoryInfo = new DirectoryInfo(start);
@@ -1286,6 +1316,11 @@ internal static class Program
 		return null;
 	}
 
+	/// <summary>
+	/// --from-menu &lt;action&gt;: the in-game Multiplayer menu restarted the game. Puts the choice (host-new with the map
+	/// options, host-load with a save, join with an address or invite, or menu) into the launcher settings and starts
+	/// the game with them. Returns -1 if the options are incomplete, so the launcher window opens instead.
+	/// </summary>
 	private static int FromMenu(string gameDir, string modDir, string iniPath, Config cfg, string action, Dictionary<string, string> o)
 	{
 		string path = Path.Combine(modDir, "TABMP_launcher.ini");
@@ -1420,6 +1455,11 @@ internal static class Program
 		}
 	}
 
+	/// <summary>
+	/// Starts the game with the mod: a new AppDomain based in the game folder (so the game finds its files and its
+	/// .config) runs <see cref="Boot.Run"/>, which loads the game and the mod's patches. A start failure is written to
+	/// TABMP_crash.txt and shown.
+	/// </summary>
 	private static int RunGame(string gameDir, string modDir, Config cfg)
 	{
 		AppDomainSetup info = new AppDomainSetup

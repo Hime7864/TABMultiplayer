@@ -5,32 +5,47 @@ using System.Linq;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The launcher's remembered choices, kept in TABMP_launcher.ini in the mod folder (key=value lines, ; comments).
+/// Unknown keys are ignored and missing ones keep their defaults, so files from other versions load.
+/// </summary>
 internal sealed class LauncherSettings
 {
+	/// <summary>The player name shown to the other players.</summary>
 	public string Name = Environment.UserName;
 
+	/// <summary>The last choice on the Play page: host (true) or join.</summary>
 	public bool Hosting = true;
 
+	/// <summary>Players in a hosted game (2-8; 3+ is a party game).</summary>
 	public int Players = 2;
 
+	/// <summary>The port to host on, and the port to join when the address doesn't give one.</summary>
 	public int Port = 27077;
 
 	public int JoinPort = 27077;
 
+	/// <summary>Input delay in ticks: 0 = automatic, else 3, 6 or 9 (100, 200, 300 ms).</summary>
 	public int Delay;
 
+	/// <summary>The monitor to open the game on (0 = the game's choice).</summary>
 	public int Monitor;
 
+	/// <summary>The last address or invite link joined, and up to 8 recent hosts (; separated).</summary>
 	public string JoinAddress = "";
 
 	public string Recent = "";
 
+	/// <summary>Window size ("1280x720", "1600x900", "1920x1080"; "" = the game's setting).</summary>
 	public string Window = "";
 
+	/// <summary>Quick start: the colony starts with 999 of every resource (for testing).</summary>
 	public bool QuickStart;
 
+	/// <summary>Repair or resync automatically after a desync.</summary>
 	public bool AutoResync = true;
 
+	/// <summary>Co-op display: the other players' order and building markers, map pings (with sound and duration), the info panel and building ghosts.</summary>
 	public bool ShowMoveMarkers = true;
 
 	public bool ShowBuildMarkers = true;
@@ -45,24 +60,32 @@ internal sealed class LauncherSettings
 
 	public int PingSeconds = 5;
 
+	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug).</summary>
 	public bool CoopDiagnostics;
 
+	/// <summary>The test keys: Ctrl+Shift+F11 / F12 end the game, D / G / O force a desync.</summary>
 	public bool EndTestKeys;
 
+	/// <summary>Delete old run folders automatically, keeping the newest <see cref="KeepRuns"/>.</summary>
 	public bool AutoClean = true;
 
 	public int KeepRuns = 3;
 
+	/// <summary>Bug reports: anonymize the logs (user and PC names, user folder path, public IP addresses).</summary>
 	public bool BugPrivacy = true;
 
+	/// <summary>The engine to run: "woven" (the game's DXVision with the hooks woven in) is the only one offered.</summary>
 	public string Engine = "woven";
 
+	/// <summary>What the host starts: "new" survival map, "load" a save, or "" (the player starts one in the game).</summary>
 	public string HostGame = "";
 
+	/// <summary>A new map's name, seed (if not random), theme, and duration and population as indexes into <see cref="SeedBook"/>'s steps.</summary>
 	public string NewName = "TABMP co-op";
 
 	public string NewSeed = "";
 
+	/// <summary>The save to host.</summary>
 	public string HostSave = "";
 
 	public int NewTheme = 1;
@@ -73,22 +96,30 @@ internal sealed class LauncherSettings
 
 	public bool SeedRandom = true;
 
+	/// <summary>The game password set when hosting, and the one used to join.</summary>
 	public string HostPassword = "";
 
 	public string JoinPassword = "";
 
+	/// <summary>Open the host's port on the router with UPnP.</summary>
 	public bool Upnp = true;
 
+	/// <summary>Check GitHub for a newer release at start.</summary>
 	public bool CheckUpdates = true;
 
+	/// <summary>Not used any more: a host always runs the multi-core simulation (kept so the file keeps its key).</summary>
 	public bool MultiCore;
 
+	/// <summary>Worker threads for the multi-core simulation (0 = automatic).</summary>
 	public int Threads;
 
+	/// <summary>Not used any more: smooth frames between ticks are always on.</summary>
 	public bool Smooth = true;
 
+	/// <summary>The recent hosts, newest first.</summary>
 	public IEnumerable<string> RecentHosts => Recent.Split(new char[1] { ';' }, StringSplitOptions.RemoveEmptyEntries);
 
+	/// <summary>Puts a host first in the recent list (no duplicates, at most 8).</summary>
 	public void AddRecent(string host)
 	{
 		if (!string.IsNullOrWhiteSpace(host))
@@ -98,6 +129,7 @@ internal sealed class LauncherSettings
 		}
 	}
 
+	/// <summary>Reads the settings file (defaults if it doesn't exist); numbers are clamped where a range applies.</summary>
 	public static LauncherSettings Load(string path)
 	{
 		LauncherSettings launcherSettings = new LauncherSettings();
@@ -255,6 +287,7 @@ internal sealed class LauncherSettings
 		return launcherSettings;
 	}
 
+	/// <summary>Writes every setting to the file.</summary>
 	public void Save(string path)
 	{
 		File.WriteAllLines(path, new string[41]

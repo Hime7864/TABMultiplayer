@@ -5,8 +5,13 @@ using System.Windows.Forms;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// The launcher's dark look: its colours and fonts, and factory methods for controls already styled with them
+/// (positioned in the launcher's 96-dpi layout units; the form scales them).
+/// </summary>
 internal static class Theme
 {
+	/// <summary>A panel with a 1-pixel border, for the "cards" that group settings.</summary>
 	private sealed class CardBox : Panel
 	{
 		public CardBox()
@@ -22,30 +27,40 @@ internal static class Theme
 		}
 	}
 
+	/// <summary>Window background.</summary>
 	public static readonly Color Bg = Color.FromArgb(23, 24, 28);
 
+	/// <summary>Navigation bar background.</summary>
 	public static readonly Color Nav = Color.FromArgb(18, 19, 22);
 
+	/// <summary>Card background.</summary>
 	public static readonly Color Card = Color.FromArgb(34, 36, 42);
 
+	/// <summary>Input field and normal button background.</summary>
 	public static readonly Color Field = Color.FromArgb(44, 47, 54);
 
+	/// <summary>Borders and separators.</summary>
 	public static readonly Color Border = Color.FromArgb(58, 61, 70);
 
+	/// <summary>Main text.</summary>
 	public static readonly Color Text = Color.FromArgb(232, 232, 236);
 
+	/// <summary>Secondary text (hints, disabled).</summary>
 	public static readonly Color Sub = Color.FromArgb(150, 156, 166);
 
+	/// <summary>The accent (orange): primary buttons, checked boxes, focus.</summary>
 	public static readonly Color Accent = Color.FromArgb(232, 163, 60);
 
 	public static readonly Color AccentDark = Color.FromArgb(180, 120, 35);
 
+	/// <summary>Status colours: OK, error, warning.</summary>
 	public static readonly Color Good = Color.FromArgb(76, 195, 138);
 
 	public static readonly Color Bad = Color.FromArgb(229, 83, 75);
 
 	public static readonly Color Warn = Color.FromArgb(227, 179, 65);
 
+	/// <summary>The launcher's fonts (Segoe UI).</summary>
 	public static readonly Font Body = new Font("Segoe UI", 9.75f);
 
 	public static readonly Font Small = new Font("Segoe UI", 8.75f);
@@ -58,6 +73,7 @@ internal static class Theme
 
 	public static readonly Font Big = new Font("Segoe UI Semibold", 12.5f);
 
+	/// <summary>The shared tooltip for every control (long display time for the longer hints).</summary>
 	public static readonly ToolTip Tip = new ToolTip
 	{
 		AutoPopDelay = 15000,
@@ -66,6 +82,7 @@ internal static class Theme
 		ShowAlways = true
 	};
 
+	/// <summary>A transparent auto-sized label; <paramref name="w"/> &gt; 0 wraps it at that width.</summary>
 	public static Label L(string t, int x, int y, Font f = null, Color? c = null, int w = 0)
 	{
 		Label label = new Label
@@ -84,6 +101,7 @@ internal static class Theme
 		return label;
 	}
 
+	/// <summary>A flat button; <paramref name="primary"/> makes it the accent-coloured main action.</summary>
 	public static Button Btn(string t, int x, int y, int w, int h = 32, bool primary = false)
 	{
 		Button button = new Button();
@@ -103,6 +121,7 @@ internal static class Theme
 		return button;
 	}
 
+	/// <summary>A dark text box.</summary>
 	public static TextBox Box(string t, int x, int y, int w)
 	{
 		return new TextBox
@@ -117,6 +136,7 @@ internal static class Theme
 		};
 	}
 
+	/// <summary>A dark number box; the value is clamped to the range.</summary>
 	public static NumericUpDown Num(int v, int min, int max, int x, int y, int w = 90)
 	{
 		return new NumericUpDown
@@ -133,6 +153,7 @@ internal static class Theme
 		};
 	}
 
+	/// <summary>A dark drop-down list (or an editable combo box).</summary>
 	public static ComboBox Combo(int x, int y, int w, bool editable = false)
 	{
 		return new ComboBox
@@ -147,6 +168,7 @@ internal static class Theme
 		};
 	}
 
+	/// <summary>A dark check box whose text wraps at <paramref name="maxWidth"/>.</summary>
 	public static DarkCheck Check(string t, bool v, int x, int y, int maxWidth = 660)
 	{
 		return new DarkCheck(t, v, maxWidth)
@@ -157,6 +179,7 @@ internal static class Theme
 		};
 	}
 
+	/// <summary>A bordered card with an optional title.</summary>
 	public static Panel CardPanel(string title, int x, int y, int w, int h)
 	{
 		CardBox cardBox = new CardBox
@@ -175,6 +198,10 @@ internal static class Theme
 	[DllImport("dwmapi.dll")]
 	private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
 
+	/// <summary>
+	/// Asks Windows for a dark title bar (DWMWA_USE_IMMERSIVE_DARK_MODE: attribute 20, or 19 on Windows 10 builds
+	/// before 20H1). Ignored where it isn't supported.
+	/// </summary>
 	public static void DarkTitleBar(IntPtr h)
 	{
 		try

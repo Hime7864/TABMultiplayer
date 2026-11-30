@@ -9,14 +9,23 @@ using Microsoft.Win32;
 
 namespace TABMP.Launcher;
 
+/// <summary>
+/// Finding the They Are Billions installation: the folder given on the command line, the one saved in
+/// TABMP_gamedir.txt, or a search (the mod folder and its parents, GOG and Steam registry entries and Steam
+/// libraries, uninstall entries, and the usual install paths on every fixed drive). Supported builds are
+/// recognised by the MD5 of TheyAreBillions.exe.
+/// </summary>
 internal static class GameFolder
 {
+	/// <summary>The file in the mod folder that remembers the game folder.</summary>
 	public const string FileName = "TABMP_gamedir.txt";
 
 	public const string Exe = "TheyAreBillions.exe";
 
+	/// <summary>The exe's MD5 by game folder (hashing takes a moment, so it is done once).</summary>
 	private static readonly Dictionary<string, string> _md5 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+	/// <summary>True if the folder contains TheyAreBillions.exe.</summary>
 	public static bool IsGameDir(string d)
 	{
 		try
@@ -29,6 +38,7 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>A full path without quotes or a trailing separator.</summary>
 	public static string Normalize(string d)
 	{
 		try
@@ -41,6 +51,7 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>The saved game folder (the first line that isn't empty or a # comment), or null.</summary>
 	public static string LoadSaved(string modDir)
 	{
 		try
@@ -60,6 +71,7 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>Remembers the game folder.</summary>
 	public static void Save(string modDir, string gameDir)
 	{
 		try
@@ -71,6 +83,7 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>The game folder: from --game-dir, else the saved one, else the first found (which is then saved). <paramref name="source"/> says which.</summary>
 	public static string Resolve(string modDir, string fromArgs, out string source)
 	{
 		source = "";
@@ -98,6 +111,7 @@ internal static class GameFolder
 		return text3;
 	}
 
+	/// <summary>Every game folder that can be found, supported builds first.</summary>
 	public static List<string> Detect(string modDir)
 	{
 		List<string> list = new List<string>();
@@ -207,6 +221,7 @@ internal static class GameFolder
 			select d).ToList();
 	}
 
+	/// <summary>The MD5 of the folder's TheyAreBillions.exe (cached), or null.</summary>
 	public static string Md5(string gameDir)
 	{
 		lock (_md5)
@@ -231,11 +246,13 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>True if the folder holds a game build TABMP supports.</summary>
 	public static bool IsSupported(string gameDir)
 	{
 		return Build(gameDir) != null;
 	}
 
+	/// <summary>The supported build (GOG, Steam, ...) in the folder, or null.</summary>
 	public static GameBuild Build(string gameDir)
 	{
 		string text = ((gameDir == null) ? null : Md5(gameDir));
@@ -246,6 +263,7 @@ internal static class GameFolder
 		return null;
 	}
 
+	/// <summary>The game's folder in each Steam library (the Steam folder from the registry plus the libraries in libraryfolders.vdf).</summary>
 	private static IEnumerable<string> SteamFolders()
 	{
 		List<string> list = new List<string>();
@@ -308,6 +326,7 @@ internal static class GameFolder
 		}
 	}
 
+	/// <summary>A one-line description of the folder for the launcher; <paramref name="good"/> if it is a supported build.</summary>
 	public static string Describe(string gameDir, out bool good)
 	{
 		good = false;
@@ -324,6 +343,7 @@ internal static class GameFolder
 		return "They Are Billions found, but not a build TABMP knows (" + ModInfo.SupportedList + ", 64-bit; fingerprint " + (Md5(gameDir) ?? "?").Substring(0, Math.Min(12, (Md5(gameDir) ?? "?").Length)) + "...). The game won't start with it.";
 	}
 
+	/// <summary>Lets the player pick the game folder (asks again if the folder has no TheyAreBillions.exe); null if cancelled.</summary>
 	public static string Browse(IWin32Window owner, string start, string why)
 	{
 		while (true)
