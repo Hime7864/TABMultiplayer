@@ -10,6 +10,15 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Copies the exact state of the shared units from one PC to another - the "start state" a joining player applies
+/// after loading the host's save (the save rounds floats and drops some fields), and the data a repair sends for the
+/// units that differ. For every shared unit (by id) it writes: every field of the entity and its components whose type
+/// is plain data (primitives, enums, structs of them), the physics body (position, velocities, force) and, through
+/// <see cref="DeepState"/>, the fields that hold objects (lists, orders, references to other units).
+/// <para>Format (gzip): count, then per unit: id, layout hash (the field list, to catch a different component set),
+/// plain fields as (index, value), the body, the deep fields as (index, bytes).</para>
+/// </summary>
 public static class StateSync
 {
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> _supported = new System.Collections.Concurrent.ConcurrentDictionary<Type, bool>();
@@ -18,12 +27,14 @@ public static class StateSync
 
 	private static readonly Type _native = typeof(DXGame).Assembly.GetType("DXVision.DXPhysicsNative");
 
+	/// <summary>The physics body's force isn't exposed by DXPhysicBody: read/written through the native physics API.</summary>
 	private static readonly Func<IntPtr, PointF> _getForce = (Func<IntPtr, PointF>)Delegate.CreateDelegate(typeof(Func<IntPtr, PointF>), _native.GetMethod("Body_GetForce", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
 
 	private static readonly Action<IntPtr, float, float> _setForce = (Action<IntPtr, float, float>)Delegate.CreateDelegate(typeof(Action<IntPtr, float, float>), _native.GetMethod("Body_SetForce", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
 
 	private static int _deepErrors;
 
+	/// <summary>Deep fields over 64 KB aren't copied (logged once each).</summary>
 	private static readonly HashSet<string> _bigLogged = new HashSet<string>();
 
 	internal static FieldInfo[] StructFields(Type t)
@@ -35,6 +46,7 @@ public static class StateSync
 		return value;
 	}
 
+	/// <summary>Plain data: primitives, enums, nullables and structs of those (3 levels deep at most); not pointers.</summary>
 	public static bool IsPlain(Type t)
 	{
 		return Supported(t);
@@ -190,6 +202,7 @@ public static class StateSync
 		}
 	}
 
+	/// <summary>Never copied: the entity's list index, its id and hash code (identity, not state) and selection (this player's UI).</summary>
 	private static bool Skip(string name)
 	{
 		if (!(name == "_Index") && !(name == "_ID") && !name.Contains("HashCode"))
@@ -199,6 +212,7 @@ public static class StateSync
 		return true;
 	}
 
+	/// <summary>Every field of the entity and of each component, in a fixed order, named "[Component] field" for the log.</summary>
 	private static List<(object owner, FieldInfo f, string name)> Fields(DXEntity e)
 	{
 		List<(object, FieldInfo, string)> list = new List<(object, FieldInfo, string)>();
@@ -230,6 +244,7 @@ public static class StateSync
 		return list;
 	}
 
+	/// <summary>A hash of the field names: two PCs' units only take each other's fields if their layouts match.</summary>
 	private static int LayoutHash(List<(object owner, FieldInfo f, string name)> l)
 	{
 		int num = 17;
@@ -240,6 +255,7 @@ public static class StateSync
 		return num;
 	}
 
+	/// <summary>The shared units (ZXEntity, not private), by id.</summary>
 	private static List<DXEntity> Shared()
 	{
 		List<DXEntity> list = new List<DXEntity>();
@@ -254,6 +270,7 @@ public static class StateSync
 		return list;
 	}
 
+	/// <summary>The fields that aren't plain data, each as DeepState bytes (skipped: delegates, and values DeepState can't write).</summary>
 	private static void WriteDeep(BinaryWriter w, List<(object owner, FieldInfo f, string name)> fl)
 	{
 		List<(int, byte[])> list = new List<(int, byte[])>();
@@ -312,6 +329,7 @@ public static class StateSync
 		return list;
 	}
 
+	/// <summary>The physics body's state, if the unit has a native body.</summary>
 	private static void WriteBody(BinaryWriter w, DXEntity e)
 	{
 		DXPhysicBody body = e.Body;
@@ -347,6 +365,7 @@ public static class StateSync
 		return array;
 	}
 
+	/// <summary>Sets a body's state; true if anything changed.</summary>
 	private static bool ApplyBody(DXEntity e, PointF[] a)
 	{
 		DXPhysicBody body = e.Body;
@@ -393,6 +412,7 @@ public static class StateSync
 		return Capture(null);
 	}
 
+	/// <summary>Captures the shared units' state (only those in <paramref name="only"/> if given). The game logic must be stopped.</summary>
 	public static byte[] Capture(ICollection<ulong> only)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -483,6 +503,11 @@ public static class StateSync
 		return Apply(data, complete: true, out missing, out extra);
 	}
 
+	/// <summary>
+	/// Applies a capture to this PC's units; returns a summary of what was corrected. A field is only set if its value
+	/// differs. Units this PC doesn't have are counted as <paramref name="missing"/>; with <paramref name="complete"/>,
+	/// units only this PC has are counted as <paramref name="extra"/> (a capture of everything should match exactly).
+	/// </summary>
 	public static string Apply(byte[] data, bool complete, out int missing, out int extra)
 	{
 		int num = 0;
@@ -586,6 +611,7 @@ public static class StateSync
 					}
 					try
 					{
+						// Size and Position go through their setters (they update the area, cell and world grid), the rest is set directly.
 						if (item == entityByID && item3 == "_Size")
 						{
 							entityByID.Size = (SizeF)obj3;

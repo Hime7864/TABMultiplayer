@@ -10,8 +10,16 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The per-tick state checksum the players compare to detect a desync. It hashes (FNV-1a, 64-bit) every shared unit's
+/// id, type and exact position (the float's bits), in id order, plus the "globals": the next sim id and the colony's
+/// public numbers (ZXLevelState properties: resources, production, counters). The colony's private fields and the
+/// zombie noise grid are recorded with each snapshot for the desync report but not hashed.
+/// The last 12 snapshots are kept, so a late-arriving checksum can still be compared and reported.
+/// </summary>
 public static class Checksum
 {
+	/// <summary>One entity in a snapshot: id, type hash and position bits (Extra is unused, always 0).</summary>
 	public struct Row
 	{
 		public ulong Id;
@@ -25,12 +33,14 @@ public static class Checksum
 		public int Extra;
 	}
 
+	/// <summary>One tick's checksum, its entity rows and its globals.</summary>
 	public sealed class Snapshot
 	{
 		public long Tick;
 
 		public ulong Hash;
 
+		/// <summary>The rows, in a buffer that may be longer than <see cref="Count"/> (buffers are reused).</summary>
 		public Row[] Buf;
 
 		public int Count;
@@ -62,6 +72,7 @@ public static class Checksum
 			}
 		}
 
+		/// <summary>Detaches the reusable buffer (the snapshot keeps an exact copy if <see cref="Rows"/> was read) and returns it for reuse.</summary>
 		internal Row[] Release()
 		{
 			Row[] buf = Buf;
@@ -86,6 +97,7 @@ public static class Checksum
 
 	private static readonly ById _byId = new ById();
 
+	/// <summary>Row buffers for reuse (a 9k-unit map makes a 300 KB buffer every tick otherwise).</summary>
 	private static readonly Stack<Row[]> _free = new Stack<Row[]>();
 
 	private static readonly Dictionary<long, Snapshot> _recent = new Dictionary<long, Snapshot>();
@@ -100,10 +112,12 @@ public static class Checksum
 
 	private static FieldInfo[] _privateFields;
 
+	/// <summary>How many of the globals go into the hash: the next id and the public numbers.</summary>
 	public static int HashedGlobals = int.MaxValue;
 
 	private static PropertyInfo _activity;
 
+	/// <summary>The names of the globals, for reports ("Wood: host 1009, client 999").</summary>
 	public static string[] GlobalNames = new string[0];
 
 	private const int FillChunk = 4096;
@@ -114,6 +128,7 @@ public static class Checksum
 
 	private static List<DXEntity> _fillList;
 
+	// The multi-core simulation fills the rows in 4096-entity chunks on worker threads.
 	private static readonly Action<int> _fillChunk = delegate(int ci)
 	{
 		List<DXEntity> fillList = _fillList;
@@ -146,11 +161,13 @@ public static class Checksum
 		_chunkN[ci] = num3;
 	};
 
+	/// <summary>A float's raw bits: positions are compared exactly, not rounded.</summary>
 	private unsafe static uint Bits(float f)
 	{
 		return *(uint*)(&f);
 	}
 
+	/// <summary>ZXLevelState.LayerActivity: the noise grid (building, fighting) that draws zombies.</summary>
 	public static int[,] Activity(object ls)
 	{
 		if (ls == null)
@@ -187,6 +204,7 @@ public static class Checksum
 		return num;
 	}
 
+	/// <summary>A type's hash from its decompiled name (the same on GOG and Steam); the names are kept for reports.</summary>
 	private static int TypeHash(Type t)
 	{
 		lock (_typeHash)
@@ -207,6 +225,7 @@ public static class Checksum
 		return G.ReadableTypeName(t) ?? t.FullName;
 	}
 
+	/// <summary>FNV-1a of a string: stable across runs and machines (string.GetHashCode isn't).</summary>
 	public static int StableHash(string s)
 	{
 		int num = -2128831035;
@@ -218,6 +237,7 @@ public static class Checksum
 		return num;
 	}
 
+	/// <summary>An entity only this PC has (see <see cref="SimContext.IsPrivate"/>).</summary>
 	private static bool IsLocal(DXEntity e)
 	{
 		return SimContext.IsPrivate(e.ID);
@@ -258,6 +278,7 @@ public static class Checksum
 		return num3;
 	}
 
+	/// <summary>Takes the checksum of the current state as tick <paramref name="tick"/>'s and keeps it with the recent ones.</summary>
 	public static Snapshot Take(long tick)
 	{
 		DXGame current = DXGame.Current;
@@ -359,6 +380,10 @@ public static class Checksum
 		}
 	}
 
+	/// <summary>
+	/// The globals, in a fixed order: next id, the level state's public numeric properties by name, its private numeric
+	/// fields by name, then the noise grid's hash. Floats are taken as bits.
+	/// </summary>
 	private static long[] Globals()
 	{
 		List<long> list = new List<long> { SimContext.NextId };
@@ -369,6 +394,8 @@ public static class Checksum
 			{
 				if (_resourceProps == null)
 				{
+					// Properties about the real clock or the platform, not the game state; their backing fields are found from the
+					// getter's IL (ldarg.0; ldfld) and left out of the private fields too.
 					string[] skip = new string[4] { "Paused", "Steam", "Time", "Seconds" };
 					_resourceProps = (from p in obj.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
 						where p.GetIndexParameters().Length == 0 && p.CanRead && (p.PropertyType == typeof(int) || p.PropertyType == typeof(long) || p.PropertyType == typeof(float) || p.PropertyType == typeof(double) || p.PropertyType == typeof(bool)) && !skip.Any((string k) => p.Name.Contains(k)) && !p.Name.StartsWith("#")
@@ -446,6 +473,7 @@ public static class Checksum
 		}
 	}
 
+	/// <summary>A recent snapshot, or null if it is no longer kept.</summary>
 	public static Snapshot Get(long tick)
 	{
 		lock (_recent)
@@ -465,6 +493,7 @@ public static class Checksum
 		}
 	}
 
+	/// <summary>A snapshot as bytes (sent with a desync report, kept in snaps.bin).</summary>
 	public static byte[] Serialize(Snapshot s)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -531,6 +560,7 @@ public static class Checksum
 		return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
 	}
 
+	/// <summary>How two snapshots of the same tick differ (for logs; see also RunFiles.DiffSnaps).</summary>
 	public static string Diff(Snapshot mine, Snapshot theirs, int max = 60)
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -581,6 +611,7 @@ public static class Checksum
 		return stringBuilder.ToString();
 	}
 
+	/// <summary>The ids of the entities that differ between two snapshots (or are only in one).</summary>
 	public static HashSet<ulong> DiffIds(Snapshot mine, Snapshot theirs)
 	{
 		Dictionary<ulong, Row> dictionary = mine.Rows.ToDictionary((Row r) => r.Id);

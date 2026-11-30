@@ -9,9 +9,25 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The simulation context: whether the current thread is running game logic inside a lockstep tick ("in sim"),
+/// and the deterministic sources that logic must use there - random numbers and entity ids.
+/// <para><b>Random numbers.</b> Every DXRandom draw in a tick goes through <see cref="TryNext"/>. Before each entity
+/// update, command and system update the driver calls <see cref="Reseed"/>(key) with a key for what runs next
+/// (entity id and handler, command sequence, ...), so a unit's random numbers depend only on the session seed, the
+/// tick and the unit - not on what ran before it or on which PC. Randoms a game object made with its own seed
+/// ("native") keep a stream of their own derived from that seed and the current key.</para>
+/// <para><b>Ids.</b> DXGuid ids are 64-bit: the high half is a band, the low half a counter. Entities made in a tick
+/// get the simulation band (<see cref="SimHi"/>) with the shared <see cref="NextId"/>; entities read from a save get the
+/// load band with their own counter (the same on every PC); anything else - drawing, UI, effects - gets this PC's local
+/// band (host and client differ), so local objects never shift the shared ids.</para>
+/// <para><b>Visual scope.</b> Code marked as presentation (<see cref="EnterVisual"/>) inside a tick uses the engine's
+/// normal randoms and local ids.</para>
+/// </summary>
 public static class SimContext
 {
 	[StructLayout(LayoutKind.Sequential, Size = 1)]
+	/// <summary>Returned by <see cref="Enter"/>; disposing it leaves the simulation scope.</summary>
 	public struct Scope : IDisposable
 	{
 		public void Dispose()
@@ -20,6 +36,7 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>A self-seeded DXRandom's stream: its seed, the reseed key it last drew under and how many it drew under that key.</summary>
 	private sealed class NativeState
 	{
 		public ulong Seed;
@@ -30,25 +47,33 @@ public static class SimContext
 	}
 
 	[ThreadStatic]
+	/// <summary>Simulation scope nesting on this thread (the tile workers have their own).</summary>
 	private static int _depth;
 
 	[ThreadStatic]
+	/// <summary>This thread's stand-in for DXRandom.Global while in sim (fixed seed; its draws are replaced anyway).</summary>
 	private static DXRandom _rng;
 
 	[ThreadStatic]
+	/// <summary>The current draw stream's state (a SplitMix64-style counter), set by <see cref="Reseed"/>.</summary>
 	private static ulong _rngState;
 
+	/// <summary>The session's random seed (from the host's start state header).</summary>
 	public static ulong SessionSeed;
 
+	/// <summary>The tick being run (or last run).</summary>
 	public static long Tick;
 
+	/// <summary>The last id given in the simulation band; part of the checked state (a desync if it differs).</summary>
 	public static long NextId = 1L;
 
 	private static long _localId = 1L;
 
+	/// <summary>The lockstep is running (false while loading or before the start).</summary>
 	public static bool Active;
 
 	[ThreadStatic]
+	/// <summary>Visual scope nesting on this thread.</summary>
 	private static int _visual;
 
 	private static readonly FieldInfo _globalField = typeof(DXRandom).GetField("_Global", BindingFlags.Static | BindingFlags.NonPublic);
@@ -60,17 +85,22 @@ public static class SimContext
 	private static int _behaviourInstalls;
 
 	[ThreadStatic]
+	/// <summary>This thread has the shared global/behaviour randoms installed (checked on every reseed when FastReseed is off).</summary>
 	private static bool _installed;
 
 	public static bool FastReseed = true;
 
+	/// <summary>Engine randoms that are shared state (see Driver.RegisterSharedRandoms): their draws use the main stream, not a native one.</summary>
 	private static DXRandom[] _shared = new DXRandom[0];
 
 	[ThreadStatic]
+	/// <summary>The current reseed key, mixed; native randoms restart their count when it changes.</summary>
 	private static ulong _ctxKey;
 
+	/// <summary>Self-seeded randoms made in a tick (weak: they go away with their owners).</summary>
 	private static readonly ConditionalWeakTable<DXRandom, NativeState> _native = new ConditionalWeakTable<DXRandom, NativeState>();
 
+	/// <summary>Id bands (the high 32 bits): 0x7FFFFFFE simulation, 0x7FFFFFFD host-local, 0x7FFFFFFC client-local, 0x7FFFFFFB loaded from a save.</summary>
 	public const uint SimHi = 2147483646u;
 
 	public const uint HostLocalHi = 2147483645u;
@@ -79,35 +109,44 @@ public static class SimContext
 
 	public const uint LoadHi = 2147483643u;
 
+	/// <summary>This PC's local band (host or client, <see cref="SetRole"/>).</summary>
 	public static uint LocalHi = 2147483645u;
 
 	private static readonly object _idLock = new object();
 
+	/// <summary>DXGuid.New asks for two 32-bit halves in a row: the high half is returned first and the low half kept here for the second call.</summary>
 	private static bool _haveLow;
 
 	private static int _pendingLow;
 
 	private static long _loadId;
 
+	/// <summary>Diagnostics: the first few thousand sim ids are logged with their call site.</summary>
 	public static long IdTraceUntil = -1L;
 
 	private static int IdTraceLogged;
 
+	/// <summary>Counters for effects whose sim id was moved to the local band (see Patches.EntityId_Postfix).</summary>
 	public static long EffectIdsRebanded;
 
 	public static long EffectIdsNotRolledBack;
 
+	/// <summary>A load of the start state is running: entities read from the save get load-band ids.</summary>
 	public static volatile bool DeterministicLoad;
 
 	[ThreadStatic]
 	private static int _deserializing;
 
+	/// <summary>The local id counter when the start state was ready: local ids up to it belong to the loaded level (shared), later ones are this PC's own.</summary>
 	private static long _localAtReady = long.MaxValue;
 
+	/// <summary>This thread is running simulation code.</summary>
 	public static bool InSim => _depth > 0;
 
+	/// <summary>This thread is in visual (presentation) scope.</summary>
 	public static bool InVisual => _visual > 0;
 
+	/// <summary>How many load-band ids the last load gave out (equal on every PC loading the same save).</summary>
 	public static long LoadIdsAllocated
 	{
 		get
@@ -119,6 +158,7 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>Enters visual scope: until <see cref="ExitVisual"/>, randoms and ids are local even inside a tick.</summary>
 	public static void EnterVisual()
 	{
 		_visual++;
@@ -132,6 +172,7 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>Enters simulation scope on this thread (use with <c>using</c>).</summary>
 	public static Scope Enter()
 	{
 		_depth++;
@@ -139,6 +180,10 @@ public static class SimContext
 		return default(Scope);
 	}
 
+	/// <summary>
+	/// Makes this thread's DXRandom.Global and the AI behaviours' global random the fixed shared instances, so code that
+	/// keeps a reference to them sees the same object every tick.
+	/// </summary>
 	private static void EnsureRng()
 	{
 		if (_rng == null)
@@ -180,6 +225,10 @@ public static class SimContext
 		_installed = true;
 	}
 
+	/// <summary>
+	/// Starts the random stream for the next piece of game logic, keyed by (<paramref name="a"/>, <paramref name="b"/>):
+	/// e.g. an entity id and one of its update handlers. Also the trace context (what the following draws belong to).
+	/// </summary>
 	public static void Reseed(ulong a, ulong b = 0uL)
 	{
 		if (!FastReseed || !_installed)
@@ -191,6 +240,7 @@ public static class SimContext
 		_rngState = Mix(SessionSeed ^ (ulong)(Tick * -7046029254386353131L) ^ (a * 13787848793156543929uL) ^ (b * 10723151780598845931uL));
 	}
 
+	/// <summary>SplitMix64's finaliser: a good 64-bit hash.</summary>
 	private static ulong Mix(ulong z)
 	{
 		z = (z ^ (z >> 30)) * 13787848793156543929uL;
@@ -198,6 +248,7 @@ public static class SimContext
 		return z ^ (z >> 31);
 	}
 
+	/// <summary>Sets the engine randoms that count as shared state (they draw from the main stream).</summary>
 	public static void SetShared(IEnumerable<DXRandom> rs)
 	{
 		List<DXRandom> list = new List<DXRandom>();
@@ -224,6 +275,10 @@ public static class SimContext
 		return false;
 	}
 
+	/// <summary>
+	/// The replacement for a DXRandom draw (genrand_uint32): false outside sim or in visual scope (the engine draws
+	/// normally). In sim, a native random draws from its own seed + key + count, anything else from the main stream.
+	/// </summary>
 	public static bool TryNext(DXRandom inst, out uint value)
 	{
 		if (_depth <= 0 || _visual > 0)
@@ -254,6 +309,7 @@ public static class SimContext
 		return true;
 	}
 
+	/// <summary>Registers a DXRandom made in a tick with its own seed: it gets its own deterministic stream.</summary>
 	public static void MarkNative(DXRandom r, int seed)
 	{
 		if (_depth > 0 && r != null && r != _rng)
@@ -264,12 +320,14 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>A seed from the main stream, for a DXRandom made in a tick without a seed.</summary>
 	public static int NextSeed()
 	{
 		_rngState += 11400714819323198485uL;
 		return (int)(Mix(_rngState) >> 33);
 	}
 
+	/// <summary>Host and client use different local bands, so a local object can never collide with the other PC's.</summary>
 	public static void SetRole(bool client)
 	{
 		LocalHi = (client ? 2147483644u : 2147483645u);
@@ -280,6 +338,10 @@ public static class SimContext
 		IdTraceLogged = 0;
 	}
 
+	/// <summary>
+	/// The replacement for DXGuid's random: returns the band (first call) and then the counter (second call) of the next
+	/// id - simulation band in sim, load band while a deterministic load reads a save, otherwise the local band.
+	/// </summary>
 	public static int NextGuidPart()
 	{
 		lock (_idLock)
@@ -294,6 +356,7 @@ public static class SimContext
 			if (_depth > 0 && _visual == 0)
 			{
 				result = 2147483646u;
+				// In the multi-core simulation, tile workers take ids from per-tile ranges (deterministic whatever thread runs a tile).
 				if (!TilePhase.TryNextSimId(out n))
 				{
 					n = ++NextId;
@@ -324,6 +387,10 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>
+	/// Moves an effect's freshly given sim id to the local band. If it was the last id given, the sim counter is wound
+	/// back (rolledBack), so the next unit gets the id it would have had without the effect.
+	/// </summary>
 	public static bool TryRebandEffectId(ulong id, out ulong local, out bool rolledBack)
 	{
 		local = 0uL;
@@ -350,6 +417,7 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>Called around the engine's save reader: while it runs during a deterministic load, new ids come from the load band.</summary>
 	public static void BeginDeserialize()
 	{
 		if (DeterministicLoad)
@@ -366,6 +434,7 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>A load of the start state begins: the load counter restarts at 0 (the same on every PC).</summary>
 	public static void StartLoad()
 	{
 		lock (_idLock)
@@ -375,6 +444,7 @@ public static class SimContext
 		DeterministicLoad = true;
 	}
 
+	/// <summary>The start state is ready: local ids given so far belong to the shared level.</summary>
 	public static void MarkLoadReady()
 	{
 		lock (_idLock)
@@ -388,6 +458,7 @@ public static class SimContext
 		return (uint)(id >> 32) == LocalHi;
 	}
 
+	/// <summary>A local-band id given after the level was ready: an object only this PC has (scenery, effects), left out of checksums and state copies.</summary>
 	public static bool IsPrivate(ulong id)
 	{
 		if ((uint)(id >> 32) == LocalHi)
@@ -397,6 +468,7 @@ public static class SimContext
 		return false;
 	}
 
+	/// <summary>The id is in either PC's local band.</summary>
 	public static bool IsAnyLocalBand(ulong id)
 	{
 		uint num = (uint)(id >> 32);
@@ -407,6 +479,7 @@ public static class SimContext
 		return true;
 	}
 
+	/// <summary>One more than the highest sim-band counter among the entities (where the sim counter continues from).</summary>
 	public static long NextIdAfter(IEnumerable<DXEntity> ents)
 	{
 		long num = 0L;
@@ -420,6 +493,7 @@ public static class SimContext
 		return num + 1;
 	}
 
+	/// <summary>The frame counter as game logic sees it: in a tick, 2 x tick (frames differ between PCs; this doesn't).</summary>
 	public static int RenderIterationFor(DXScene scene)
 	{
 		if (_depth <= 0 || !Active)

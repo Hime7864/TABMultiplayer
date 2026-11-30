@@ -12,22 +12,37 @@ using TABMP.Net;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// The lockstep driver: replaces the engine's per-frame game logic with fixed 33.3 ms ticks. Every frame
+/// (<see cref="OnFrame"/>) it runs the ticks that are due - but only when the lockstep has every player's commands for
+/// that tick. A tick (<see cref="RunTickBody"/>) does exactly what the engine's frame logic did, in a fixed order, on
+/// game time derived from the tick number: physics steps, systems' start updates, every entity's update (shared units
+/// in id order, or by map tiles in the multi-core simulation), sprite steps, systems' finish updates, path finding,
+/// then the state checksum. Because the order, the time and every random number are fixed, every PC computes the
+/// same state.
+/// </summary>
 public static class Driver
 {
+	/// <summary>30 ticks per second of game time.</summary>
 	public const double TickMs = 33.333333333333336;
 
+	/// <summary>The engine steps physics every 83.3 ms of game time (12 per second): every 2.5 ticks.</summary>
 	public const double PhysicsMs = 83.33333333333333;
 
+	/// <summary>The game time at tick 0; tick n runs at base + n x TickMs.</summary>
 	private static double _baseGameTime;
 
 	private static readonly Stopwatch _wall = Stopwatch.StartNew();
 
+	/// <summary>Wall time of the last tick start (the smooth drawing interpolates from it).</summary>
 	public static double VisualWallMs;
 
+	/// <summary>Pacing: wall time of the anchor and ticks run since, so ticks run at 30 per second of wall time.</summary>
 	private static double _accumulatorStart = -1.0;
 
 	private static long _ticksSinceAnchor;
 
+	/// <summary>Timing statistics (logged by Diag every 10 s).</summary>
 	public static long TicksRun;
 
 	public static double LastTickMs;
@@ -46,38 +61,51 @@ public static class Driver
 
 	public static int LastEntityCount;
 
+	/// <summary>The last frame couldn't run its tick because the other player's commands hadn't arrived.</summary>
 	public static bool Stalled;
 
+	/// <summary>The tick whose deferred work last ran (the session checks it before taking state between ticks).</summary>
 	public static long DeferredRanFor = -1L;
 
 	/// <summary>0.12.4: after a repair both games rebuild the physics space at this tick (as at tick 0), so the
 	/// repaired bodies' native order and contacts are the same on both.</summary>
+	/// <summary>0.12.4: a tick at which the physics space is rebuilt in canonical order (both PCs, after a repair).</summary>
 	public static long RebuildPhysicsAt = -1L;
 
 	public static long StallFrames;
 
 	private static long _frameNo;
 
+	/// <summary>--fields-active: each entity's last position, to find the ones that moved.</summary>
 	private static readonly Dictionary<ulong, PointF> _lastPos = new Dictionary<ulong, PointF>();
 
 	private static volatile bool _detail;
 
+	/// <summary>Trace hashes computed in the tick task, handed to the session on the main thread.</summary>
 	private static readonly ConcurrentQueue<(long, ulong)> _traceOut = new ConcurrentQueue<(long, ulong)>();
 
+	/// <summary>This tick's shared units (ZXEntity, not private): the ones whose updates must be deterministic.</summary>
 	private static readonly List<DXEntity> _shared = new List<DXEntity>();
 
 	private static readonly Comparison<DXEntity> _byId = (DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID);
 
 	private static readonly Dictionary<Type, string> _sysNames = new Dictionary<Type, string>();
 
+	/// <summary>A tick task is running.</summary>
 	public static volatile bool InTick;
 
+	/// <summary>Test update orders (--update-order): 0 = by id, 1 = reverse, 2 = shuffled per tick, 3 = tiles.</summary>
 	private static int[] _perm = new int[0];
 
 	private static int _orderMode = -1;
 
 	private static ulong _orderSeed;
 
+	/// <summary>
+	/// The multi-core simulation's tiles: the map is cut into TileCells x TileCells-cell tiles, coloured in a TileK x TileK
+	/// pattern. Tiles of one colour are at least (TileK-1) tiles apart, so units in them can't affect each other within a
+	/// tick and they can update in parallel; the colours run one after another.
+	/// </summary>
 	public static int TileCells = 16;
 
 	public static int TileK = 3;
@@ -106,6 +134,7 @@ public static class Driver
 
 	private static int[] _runOrder = new int[0];
 
+	/// <summary>The 2 x 2 grouping used for the "near" passes (sprite steps, interpolation), which touch only the unit itself.</summary>
 	private static readonly TilePhase.Tile[][] _groupTiles = new TilePhase.Tile[4][]
 	{
 		new TilePhase.Tile[0],
@@ -141,6 +170,7 @@ public static class Driver
 
 	private static readonly Comparer<DXEntity> _byIdCmp = Comparer<DXEntity>.Create((DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID));
 
+	// Within a tile, units update in id order.
 	private static readonly Action<int> _sortTile = delegate(int i)
 	{
 		TilePhase.Tile tile = _allTiles[i];
@@ -150,6 +180,7 @@ public static class Driver
 		}
 	};
 
+	/// <summary>The entity list is classified in chunks of 2048 on worker threads: shared units vs local entities.</summary>
 	private const int Chunk = 2048;
 
 	private static DXEntity[][] _chunkShared = new DXEntity[0][];
@@ -164,6 +195,7 @@ public static class Driver
 
 	private static int _classifyCount;
 
+	// Plain local entities are done here at once; the others are updated afterwards, on the tick thread.
 	private static readonly Action<int> _classify = delegate(int ci)
 	{
 		int num = ci * 2048;
@@ -206,6 +238,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>Starts the driver for a new lockstep session at tick 0: game time anchored, AI iteration counter reset, shared randoms registered, canonical order applied.</summary>
 	public static void Begin(DXGame g)
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
@@ -247,6 +280,7 @@ public static class Driver
 		SimContext.ResetIdTrace();
 	}
 
+	/// <summary>The engine's and game's global DXRandoms: their draws in a tick come from the session's main stream.</summary>
 	private static void RegisterSharedRandoms()
 	{
 		List<DXRandom> list = new List<DXRandom>();
@@ -285,6 +319,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>Called every frame instead of the engine's game logic: session housekeeping, then as many ticks as are due (a fast replay runs several per frame).</summary>
 	public static void OnFrame(DXGame g)
 	{
 		Session instance = Session.Instance;
@@ -297,6 +332,7 @@ public static class Driver
 		}
 		else
 		{
+			// Only in a level (not in a menu scene).
 			if (!(DXScene.Current?.RootObject is DXIsometricGridObject))
 			{
 				return;
@@ -329,6 +365,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>The entities the field dump covers this tick: the player's own, plus (--fields-active) every unit that moved.</summary>
 	private static HashSet<ulong> PlayerScope(DXGame g)
 	{
 		bool fieldsActive = Config.Current.FieldsActive;
@@ -364,6 +401,11 @@ public static class Driver
 		return hashSet;
 	}
 
+	/// <summary>
+	/// Tries to start the next tick. In order: between-ticks events and deferred work due before it, pause and pacing
+	/// checks, the lockstep check (every player's commands for the tick are here), then the tick's commands run (each with
+	/// its own reseed) and the tick itself is started as the engine's logic task. False if no tick could start.
+	/// </summary>
 	private static bool Step(DXGame g, Session s, ILockstep ls)
 	{
 		(long, ulong) result;
@@ -404,6 +446,7 @@ public static class Driver
 			{
 				return false;
 			}
+			// More than 6 ticks behind (a hitch, a breakpoint): don't run them all at once, restart pacing from now.
 			if (num - (double)_ticksSinceAnchor > 6.0)
 			{
 				_accumulatorStart = totalMilliseconds - 33.333333333333336;
@@ -416,6 +459,7 @@ public static class Driver
 			StallFrames++;
 			return false;
 		}
+		// The client waits for state the host sends with this tick (command kind 4) before running it.
 		if (!s.IsHost && ls.Has(i, 4) && !s.HasTickState(i))
 		{
 			Stalled = true;
@@ -457,6 +501,7 @@ public static class Driver
 		since = (Profiler.On ? Profiler.T : 0);
 		List<NetCommand> list = ls.Take(i);
 		s.OnTickCommands(i, list);
+		// This player's commands for tick i + delay are final now: send them to the others.
 		(long, List<NetCommand>) tuple = ls.CommitFor(i);
 		if (tuple.Item1 >= 0)
 		{
@@ -466,6 +511,7 @@ public static class Driver
 		{
 			using (SimContext.Enter())
 			{
+				// Each command's random stream: key 0xC0DE0000 + sequence, player.
 				SimContext.Reseed(3235774464uL + (ulong)item.Seq, item.Player);
 				try
 				{
@@ -483,6 +529,7 @@ public static class Driver
 			Profiler.Add(14, since);
 		}
 		_ticksSinceAnchor++;
+		// The tick runs as the engine's logic task, so the frame's drawing can overlap it (the engine waits for it before it reads state).
 		Task task = Task.Factory.StartNew(delegate
 		{
 			RunTick(g, i);
@@ -503,6 +550,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>A moving unit's position from its physics body at the end of the tick (the engine did this per frame).</summary>
 	private static void InterpolateOne(DXEntity e)
 	{
 		try
@@ -534,6 +582,7 @@ public static class Driver
 		return value;
 	}
 
+	/// <summary>One entity's update; an exception is logged (now and then) and doesn't stop the tick.</summary>
 	private static void Update(DXEntity e, bool shared = false)
 	{
 		try
@@ -556,6 +605,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>The update order of this tick's shared units for the test orders (null = id order).</summary>
 	private static int[] OrderFor(long tick, int count)
 	{
 		if (_orderMode < 0)
@@ -631,6 +681,7 @@ public static class Driver
 		return _perm;
 	}
 
+	/// <summary>Back to the default order and tile settings (a new session reads them from its recording).</summary>
 	public static void ResetOrder()
 	{
 		_orderMode = -1;
@@ -641,6 +692,10 @@ public static class Driver
 		TileMax = 0;
 	}
 
+	/// <summary>
+	/// Sorts this tick's shared units into tiles by their cell (a counting sort into <see cref="_tileEnts"/>), lists each
+	/// colour's tiles and the 2 x 2 groups, and sorts each tile by id.
+	/// </summary>
 	private static void BuildTiles(long tick)
 	{
 		int num = TileK * TileK;
@@ -677,6 +732,7 @@ public static class Driver
 			{
 				num4 = 62;
 			}
+			// Tile key: x | y << 6 (at most 63 x 63 tiles; units beyond are put in the last row/column).
 			int num5 = num3 | (num4 << 6);
 			_tileOf[j] = num5;
 			_tileCount[num5]++;
@@ -762,6 +818,10 @@ public static class Driver
 		_tilesTick = tick;
 	}
 
+	/// <summary>
+	/// Runs <paramref name="body"/> on every shared unit, colour by colour; the tiles of one colour run in parallel
+	/// (<see cref="TilePhase.RunColour"/>). The test orders reverse or shuffle the tiles within a colour - the result must not change.
+	/// </summary>
 	private static void RunPass(long tick, Action<DXEntity> body, bool near = false)
 	{
 		TilePhase.Tile[][] array = (near ? _groupTiles : _colourTiles);
@@ -813,6 +873,7 @@ public static class Driver
 		_tilesEnts = 0;
 	}
 
+	/// <summary>Classifies the entity list on worker threads, collects the shared units in list order, then updates the local entities.</summary>
 	private static void LocalPassParallel(List<DXEntity> ents, int count)
 	{
 		int num = (count + 2048 - 1) / 2048;
@@ -853,6 +914,7 @@ public static class Driver
 		}
 	}
 
+	/// <summary>The tick task's entry point.</summary>
 	private static void RunTick(DXGame g, long n)
 	{
 		InTick = true;
@@ -866,6 +928,11 @@ public static class Driver
 		}
 	}
 
+	/// <summary>
+	/// One tick of game logic, under the engine's logic lock and in simulation scope. Every step reseeds the random
+	/// stream with its own key (physics 0x5150000, system i start 0x5A500000 + i / finish 0x5A510000 + i, the global
+	/// update event 0xE7E70000; entities by id), then the checksum is taken and handed to the session.
+	/// </summary>
 	private static void RunTickBody(DXGame g, long n)
 	{
 		Stopwatch stopwatch = Stopwatch.StartNew();
@@ -881,10 +948,12 @@ public static class Driver
 				Engine.SetUpdatingGameLogic(v: true);
 				try
 				{
+					// The physics space's internal order differs between a fresh load and a long-running game: rebuild it in canonical order.
 					if (n == 0L || n == RebuildPhysicsAt)
 					{
 						PhysicsRebuild.Run();
 					}
+					// The physics steps that fall in this tick (the tiny margin absorbs floating-point error in the sum).
 					while (g.GameTime - DXPhysicWorld.LastGameTimeUpdatePhysics >= 83.33323333333333)
 					{
 						DXPhysicWorld.LastGameTimeUpdatePhysics += 83.33333333333333;
@@ -929,6 +998,7 @@ public static class Driver
 					}
 					List<DXEntity> list2 = Engine.Entities(g);
 					int num2 = (LastEntityCount = list2.Count);
+					// Local entities (effects, scenery) update in list order; shared units are collected and updated below.
 					Engine.FastTick(n, num2);
 					_shared.Clear();
 					if (_orderMode < 0)
@@ -976,6 +1046,7 @@ public static class Driver
 						Profiler.Add(4, since);
 						since = Profiler.T;
 					}
+					// The shared units' updates: by tile in parallel, or one by one in id (or test) order.
 					int[] array = OrderFor(n, _shared.Count);
 					bool on2 = OrderFree.On;
 					if (on2)
@@ -1024,6 +1095,7 @@ public static class Driver
 					}
 					if (flag)
 					{
+						// The sprite steps the game did per frame (SpritePull), now per tick.
 						RunPass(n, SpritePull.OneAction, near: true);
 					}
 					else
@@ -1077,6 +1149,7 @@ public static class Driver
 					}
 					g.IAIteration++;
 					g.IAIterationInt++;
+					// Path requests made during the tick are solved now, in request order.
 					Paths.Process();
 					if (on)
 					{
@@ -1167,6 +1240,7 @@ public static class Driver
 					Profiler.Add(12, since);
 				}
 				ulong h = snapshot.Hash;
+				// Handed to the session at the start of the next tick, on the main thread.
 				Deferred.Add(delegate
 				{
 					Session.Instance?.OnChecksum(n, h);

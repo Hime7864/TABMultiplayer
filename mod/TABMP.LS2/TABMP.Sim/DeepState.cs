@@ -10,6 +10,18 @@ using TABMP.Game;
 
 namespace TABMP.Sim;
 
+/// <summary>
+/// Writes and reads the object graph behind a unit's fields - lists, dictionaries, sets, AI behaviour state, orders,
+/// paths, references to other units - in a form that can be applied to the same unit on another PC. References are
+/// written by identity, not copied: another entity by its id, a behaviour-tree node by its id, a command by its command
+/// id. Things that aren't the unit's own state (engine objects, templates, images, sounds, scene objects) are skipped.
+/// <para>Each value starts with a tag: 0 null, 1 plain value, 2 string, 3 entity (id), 4 entity reference (id),
+/// 5 list, 6 dictionary, 7 data object (type, then its fields), 8 behaviour data, 9 skipped ("keep what is there"),
+/// 10 node (id), 11 array, 12 set, 13 command (id). Dictionaries and sets are written sorted by their bytes, so their
+/// hash order doesn't matter. Deeper than 4 levels is skipped.</para>
+/// <para>Reading applies onto the existing value where it can (same type: fields are set in place; lists are refilled),
+/// so references held elsewhere stay valid.</para>
+/// </summary>
 public static class DeepState
 {
 	private const byte TNull = 0;
@@ -40,6 +52,7 @@ public static class DeepState
 
 	private const int MaxDepth = 4;
 
+	/// <summary>Read's result for "skipped / can't apply": the caller keeps the current value.</summary>
 	private static readonly object Keep = new object();
 
 	/// <summary>0.12.4: the entity being written or read (a command reference is resolved among its own commands).</summary>
@@ -52,6 +65,7 @@ public static class DeepState
 
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _fields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
 
+	/// <summary>All instance fields of a type and its base types (cached; read from several threads).</summary>
 	private static FieldInfo[] FieldsOf(Type t)
 	{
 		{
@@ -70,6 +84,7 @@ public static class DeepState
 		}
 	}
 
+	/// <summary>A behaviour's fields minus DXBehaviourData's own tree bookkeeping, which InternalData already covers.</summary>
 	private static FieldInfo[] BehaviourFields(Type t)
 	{
 		string[] covered = new string[10] { "OpenNodes", "RunningNodes", "FixedNodes", "CurrentFixedNode", "CurrentNode", "NodeStates", "MemCompositorCurrentChild", "StartingTimeNodes", "CurrentThreadID", "_TempList" };
@@ -78,6 +93,7 @@ public static class DeepState
 			select f).ToArray();
 	}
 
+	/// <summary>DXEntityRef structs: a reference to an entity by id.</summary>
 	private static bool IsEntityRef(Type t)
 	{
 		if (t.IsValueType)
@@ -87,6 +103,11 @@ public static class DeepState
 		return false;
 	}
 
+	/// <summary>
+	/// A class whose fields are copied (tag 7): a non-abstract class from the game or the engine that isn't an engine
+	/// object (entity, component, system, physics body, template, scene object), a delegate, disposable, a parameters /
+	/// configuration / project type, or a presentation type (image, atlas, sound, animation, scene).
+	/// </summary>
 	private static bool IsDataClass(Type t)
 	{
 		if (!t.IsClass || t.IsAbstract || t == typeof(string))
@@ -126,6 +147,7 @@ public static class DeepState
 		return true;
 	}
 
+	/// <summary>True for field types DeepState handles (StateSync's plain fields are written apart).</summary>
 	public static bool Wanted(Type declared)
 	{
 		if (!(declared == typeof(string)) && !IsEntityRef(declared) && !typeof(DXEntity).IsAssignableFrom(declared) && !typeof(IList).IsAssignableFrom(declared) && !typeof(IDictionary).IsAssignableFrom(declared) && !IsSet(declared) && !typeof(DXBehaviourData).IsAssignableFrom(declared) && !IsDataClass(declared) && !(declared == typeof(object)))
@@ -148,6 +170,7 @@ public static class DeepState
 		return false;
 	}
 
+	/// <summary>Writes a value (see the tags in the class summary). A collection with a skipped element is skipped whole.</summary>
 	public static void Write(BinaryWriter w, object v, int depth = 0)
 	{
 		if (v == null)
@@ -314,6 +337,7 @@ public static class DeepState
 		}
 	}
 
+	/// <summary>A value's bytes (also used to compare values: equal bytes = equal state).</summary>
 	public static byte[] Bytes(object v, int depth = 0)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -323,6 +347,7 @@ public static class DeepState
 		return memoryStream.ToArray();
 	}
 
+	/// <summary>A type as its assembly (1 game, 2 engine, 0 framework) and full name.</summary>
 	private static void WriteType(BinaryWriter w, Type t)
 	{
 		w.Write((byte)((t.Assembly == GameAsm) ? 1 : ((t.Assembly == EngineAsm) ? 2 : 0)));
@@ -341,6 +366,10 @@ public static class DeepState
 		}).GetType(text) ?? Type.GetType(text) ?? typeof(Point).Assembly.GetType(text);
 	}
 
+	/// <summary>
+	/// Reads a value for a field of type <paramref name="declared"/> whose current value is <paramref name="existing"/>.
+	/// Returns the value to set, or <see cref="Keep"/> to leave the field as it is.
+	/// </summary>
 	public static object Read(BinaryReader r, Type declared, object existing)
 	{
 		byte b = r.ReadByte();
@@ -420,6 +449,7 @@ public static class DeepState
 		{
 			int num5 = r.ReadInt32();
 			IList list = existing as IList;
+			// No list here and none can be made: read past the elements and keep the field.
 			if (list == null && !Creatable(declared, typeof(IList)))
 			{
 				for (int i = 0; i < num5; i++)
@@ -614,6 +644,7 @@ public static class DeepState
 		}
 	}
 
+	/// <summary>Reads a data object's fields onto <paramref name="obj"/> (fields are matched by position).</summary>
 	private static void ReadFields(BinaryReader r, object obj, FieldInfo[] fs)
 	{
 		int num = r.ReadInt32();
@@ -649,11 +680,13 @@ public static class DeepState
 		}
 	}
 
+	/// <summary>True if <see cref="Read"/> said "keep the current value".</summary>
 	public static bool IsKeep(object v)
 	{
 		return v == Keep;
 	}
 
+	/// <summary>A concrete type with a parameterless constructor that implements <paramref name="iface"/>.</summary>
 	private static bool Creatable(Type t, Type iface)
 	{
 		if (t != null && !t.IsAbstract && !t.IsInterface && iface.IsAssignableFrom(t))
