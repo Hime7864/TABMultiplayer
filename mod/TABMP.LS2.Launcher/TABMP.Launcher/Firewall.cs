@@ -16,10 +16,10 @@ namespace TABMP.Launcher;
 internal static class Firewall
 {
 	/// <summary>The name of the rule the launcher creates.</summary>
-	public const string RuleName = "They Are Billions Multiplayer";
+	public const string RuleName = ModInfo.ProductName;
 
 	/// <summary>Names the rule had in earlier versions (still recognised and removed).</summary>
-	private static readonly string[] OldNames = new string[1] { "TABMP LS2 co-op" };
+	private static readonly string[] OldNames = new string[2] { "They Are Billions Multiplayer", "TABMP LS2 co-op" };
 
 	/// <summary>True if the launcher's rule (under its current or an old name) exists.</summary>
 	public static bool OurRuleExists()
@@ -36,7 +36,7 @@ internal static class Firewall
 				try
 				{
 					string text = Get(item, "Name") as string;
-					if (text == "They Are Billions Multiplayer" || OldNames.Contains(text))
+					if (text == RuleName || OldNames.Contains(text))
 					{
 						return true;
 					}
@@ -210,13 +210,13 @@ internal static class Firewall
 	/// <summary>Replaces the launcher's rule with one allowing incoming TCP on <paramref name="port"/> on every profile.</summary>
 	public static bool Create(int port)
 	{
-		return Run(string.Format("netsh advfirewall firewall delete rule name=\"{0}\" >nul & netsh advfirewall firewall add rule name=\"{1}\" dir=in action=allow protocol=TCP localport={2} profile=any", "They Are Billions Multiplayer", "They Are Billions Multiplayer", port));
+		return Run(string.Format("netsh advfirewall firewall delete rule name=\"{0}\" >nul & netsh advfirewall firewall add rule name=\"{1}\" dir=in action=allow protocol=TCP localport={2} profile=any", RuleName, RuleName, port));
 	}
 
 	/// <summary>Removes the launcher's rule (and rules under its old names).</summary>
 	public static bool Remove()
 	{
-		return Run(string.Join(" & ", from n in new string[1] { "They Are Billions Multiplayer" }.Concat(OldNames)
+		return Run(string.Join(" & ", from n in new string[1] { RuleName }.Concat(OldNames)
 			select "netsh advfirewall firewall delete rule name=\"" + n + "\""));
 	}
 }

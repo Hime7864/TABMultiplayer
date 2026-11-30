@@ -3790,7 +3790,7 @@ public sealed partial class Session
 		{
 			list.Add("--auto-delay");
 		}
-		string text = Path.Combine(cfg.ModDir, "They Are Billions Multiplayer.exe");
+		string text = TABMP.ModInfo.LauncherPath(cfg.ModDir);
 		string text2 = string.Join(" ", list);
 		Log.Info("Start state saved; continuing the recording in a new game process: \"" + text + "\" " + text2);
 		ShowNotice("Start state saved - the game restarts and loads it; keep playing there.", 10000);

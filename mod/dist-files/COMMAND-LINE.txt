@@ -7,14 +7,14 @@ the old "TABMP NN ..." bat files (the end of this file lists every bat and its c
 HOW TO RUN
   Open a command prompt in the TABMP folder (in Explorer: click the address bar, type cmd, press Enter), then:
 
-      "They Are Billions Multiplayer.exe" --record --quick-start --auto
+      "They Are Billions Unofficial Multiplayer Mod.exe" --record --quick-start --auto
 
   - Add --auto to skip the launcher window and start straight away with the options given. Without --auto the
     launcher window opens, and its Play / Record buttons use the window's settings instead.
   - The compare / hunt / autotest commands (--compare..., --hunt, --autotest) don't open the game or the launcher
     window; they run, write a report to logs\ and show the result.
   - To start a command and wait for it to finish (for example two replays one after the other, then a compare),
-    use start "" /wait "They Are Billions Multiplayer.exe" ... in a .bat file, or just run them one by one.
+    use start "" /wait "They Are Billions Unofficial Multiplayer Mod.exe" ... in a .bat file, or just run them one by one.
   - Options are not case-sensitive.
   - With --auto, a run does exactly what its options say: everything about the run itself (mode, quick start,
     field dumps, profile, players, end-test keys, ...) starts from the defaults, whatever the launcher used last.
@@ -50,13 +50,11 @@ RECORDING NAMES
 2. GAME FOLDER, ENGINE, WINDOW
 --------------------------------------------------------------------------------------------------------------
   --game-dir "<folder>"      Use this They Are Billions folder for this run (otherwise TABMP_gamedir.txt).
-  --rebuilt                  The mod's deterministic engine (default; needed for co-op and replays).
-  --original                 The game's own engine (to check whether a problem is the mod's).
-  --woven                    0.10.0: the game's own engine with the mod's hooks woven in on this PC - an
-                             alternative to --rebuilt that ships none of the game's code. Built (about a second)
-                             the first time and cached as engine\DXVision.TABMP.dll; rebuilt automatically when the
-                             game or the mod changes. In co-op every player must use the same engine.
-  --engine rebuilt|woven|original  The same as the three above.
+  --woven                    The game's own engine with the mod's hooks woven in on this PC (the default; needed
+                             for co-op and replays). Built (about a second) the first time and cached as
+                             engine\DXVision.TABMP.dll; made again automatically when the game or the mod changes.
+  --original                 The game's own engine without the hooks (to check whether a problem is the mod's).
+  --engine woven|original    The same as the two above.
   --window WxH               Windowed, this size, e.g. --window 1280x720 (default: the game's own setting).
   --window-pos X,Y           The window's top-left corner, e.g. --window-pos 960,30 (with --window).
   --monitor N                The monitor to open on (0 = the main one).
@@ -190,10 +188,9 @@ RECORDING NAMES
 
 RECIPES (what the old bat files did)
 ==========================================================
-  Prefix every line with "They Are Billions Multiplayer.exe". Lines marked /wait must finish before the next
+  Prefix every line with "They Are Billions Unofficial Multiplayer Mod.exe". Lines marked /wait must finish before the next
   one starts (use start "" /wait ... in a .bat).
 
-  Smoke test, mod engine          --rebuilt --auto
   Smoke test, game's engine       --original --auto
   Smoke test, woven engine        --woven --auto
   Record                          --record --auto

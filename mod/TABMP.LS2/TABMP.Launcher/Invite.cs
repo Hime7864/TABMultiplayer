@@ -163,7 +163,7 @@ public sealed class Invite
 					return;
 				}
 			}
-			registryKey.SetValue("", "URL:They Are Billions Multiplayer invite");
+			registryKey.SetValue("", "URL:" + ModInfo.ProductName + " invite");
 			registryKey.SetValue("URL Protocol", "");
 			using (RegistryKey registryKey3 = registryKey.CreateSubKey("DefaultIcon"))
 			{

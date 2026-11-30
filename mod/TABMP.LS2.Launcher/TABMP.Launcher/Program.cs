@@ -15,7 +15,7 @@ using TABMP.Sim;
 namespace TABMP.Launcher;
 
 /// <summary>
-/// The entry point of "They Are Billions Multiplayer.exe". Normally it shows the launcher window
+/// The entry point of the launcher exe ("They Are Billions Unofficial Multiplayer Mod.exe"). Normally it shows the launcher window
 /// (<see cref="MainForm"/>) and then starts the game with the mod; it also runs straight from the command line
 /// (--auto and the many test options), restarts the game from the in-game menu (--from-menu), and runs the
 /// determinism test tools (--compare, --compare-all, --compare-coop, --hunt, --order-test, --autotest).
@@ -53,7 +53,7 @@ internal static class Program
 		}
 		if (text2 == null)
 		{
-			MessageBox.Show("Couldn't find They Are Billions (TheyAreBillions.exe).\n\nStart \"They Are Billions Multiplayer.exe\" and pick the game folder, or pass --game-dir \"<the game folder>\".", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+			MessageBox.Show("Couldn't find They Are Billions (TheyAreBillions.exe).\n\nStart \"" + TABMP.ModInfo.LauncherExe + "\" and pick the game folder, or pass --game-dir \"<the game folder>\".", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
 			return 1;
 		}
 		try

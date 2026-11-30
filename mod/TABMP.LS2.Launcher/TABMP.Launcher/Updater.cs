@@ -263,10 +263,11 @@ internal static class Updater
 				}
 			}
 		}
-		string text5 = Directory.GetFiles(text4, "They Are Billions Multiplayer.exe", SearchOption.AllDirectories).FirstOrDefault();
+		// The launcher was renamed after 0.13.8: a release has it under the new name or (older releases) the old one.
+		string text5 = Directory.GetFiles(text4, ModInfo.LauncherExe, SearchOption.AllDirectories).FirstOrDefault() ?? Directory.GetFiles(text4, ModInfo.OldLauncherExe, SearchOption.AllDirectories).FirstOrDefault();
 		if (text5 == null)
 		{
-			return "the .zip has no \"They Are Billions Multiplayer.exe\" - not a TABMP release";
+			return "the .zip has no \"" + ModInfo.LauncherExe + "\" - not a TABMP release";
 		}
 		string directoryName = Path.GetDirectoryName(text5);
 		if (!File.Exists(Path.Combine(directoryName, "TABMP.Multiplayer.dll")))
@@ -292,6 +293,22 @@ internal static class Updater
 					File.Move(text8, text9);
 				}
 				File.Copy(text6, text8);
+			}
+		}
+		// A release with the renamed launcher: the old-named exe and its .config go to _old too (a running exe can be
+		// moved), so only one launcher is left in the mod folder.
+		if (Path.GetFileName(text5) == ModInfo.LauncherExe)
+		{
+			string[] array2 = new string[2] { ModInfo.OldLauncherExe, ModInfo.OldLauncherExe + ".config" };
+			foreach (string text10 in array2)
+			{
+				string text11 = Path.Combine(modDir, text10);
+				if (File.Exists(text11))
+				{
+					string text12 = Path.Combine(path, text10);
+					Directory.CreateDirectory(Path.GetDirectoryName(text12));
+					File.Move(text11, text12);
+				}
 			}
 		}
 		try

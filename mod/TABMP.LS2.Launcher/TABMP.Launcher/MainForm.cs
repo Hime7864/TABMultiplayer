@@ -896,7 +896,8 @@ internal sealed class MainForm : Form
 				{
 					try
 					{
-						Process.Start(new ProcessStartInfo(_exe)
+						// The update can rename the launcher: start whichever is now in the mod folder.
+						Process.Start(new ProcessStartInfo(TABMP.ModInfo.LauncherPath(_modDir))
 						{
 							UseShellExecute = false,
 							WorkingDirectory = _modDir
@@ -1066,7 +1067,7 @@ internal sealed class MainForm : Form
 		_settingsPath = Path.Combine(modDir, "TABMP_launcher.ini");
 		_s = LauncherSettings.Load(_settingsPath);
 		_s.Engine = "woven";
-		Text = ("They Are Billions Multiplayer " + TABMP.ModInfo.Version);
+		Text = (TABMP.ModInfo.ProductName + " " + TABMP.ModInfo.Version);
 		Invite.RegisterLinkType(_exe);
 		Updater.CleanOld(modDir);
 		SuspendLayout();

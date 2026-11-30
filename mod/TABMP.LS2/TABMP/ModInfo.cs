@@ -6,7 +6,24 @@ namespace TABMP;
 public static class ModInfo
 {
 	/// <summary>The mod version. Both players must run the same one (checked when they connect).</summary>
-	public const string Version = "0.13.8";
+	public const string Version = "0.13.9";
+
+	/// <summary>The mod's name, as shown in window titles, the firewall rule and the router's port mapping.</summary>
+	public const string ProductName = "They Are Billions Unofficial Multiplayer Mod";
+
+	/// <summary>The launcher's file name (the game runs inside the launcher's process).</summary>
+	public const string LauncherExe = ProductName + ".exe";
+
+	/// <summary>The launcher's file name up to 0.13.8, still recognised (an install updated from an older version can have it).</summary>
+	public const string OldLauncherExe = "They Are Billions Multiplayer.exe";
+
+	/// <summary>The launcher in a mod folder: the current name, or the old one if only that exists.</summary>
+	public static string LauncherPath(string modDir)
+	{
+		string path = System.IO.Path.Combine(modDir, LauncherExe);
+		string old = System.IO.Path.Combine(modDir, OldLauncherExe);
+		return (!System.IO.File.Exists(path) && System.IO.File.Exists(old)) ? old : path;
+	}
 
 	/// <summary>md5 of the GOG V1.1.4 exe the mod was first made for.</summary>
 	public const string ExpectedExeMd5 = "9de0e110979177fb693f9a99d4eff8bd";

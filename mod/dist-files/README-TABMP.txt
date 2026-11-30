@@ -1,3 +1,20 @@
+THEY ARE BILLIONS UNOFFICIAL MULTIPLAYER MOD (TABMP)
+====================================================
+A fan-made co-op multiplayer mod for They Are Billions. It is not made, affiliated with or endorsed by Numantian
+Games. "They Are Billions" is a trademark of Numantian Games.
+
+You need your own copy of They Are Billions (GOG V1.1.4 or the Steam version), and so does every other player.
+The mod contains none of the game's code or files: it uses the game installed on your PC.
+
+Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
+https://github.com/Tanaille/TABMultiplayer
+
+TABMP 0.13.9: the mod has a new name, "They Are Billions Unofficial Multiplayer Mod", and so does its launcher
+("They Are Billions Unofficial Multiplayer Mod.exe"; the in-launcher update moves the old exe aside). Windows may
+ask again to let the launcher through the firewall. Every player needs 0.13.9.
+
+The notes below are the version history, newest topics first (roughly).
+
 TABMP 0.9.21: no on-screen notice when someone pings (the marker and the sound remain).
 
 TABMP 0.9.20: hold ` (the key left of 1) for the player list - every player's name and colour, host / you, the
@@ -106,7 +123,7 @@ TABMP 0.9.2: every log and report (TABMP_*.log, ZXLog_*.txt, TABMP_compare.txt, 
   (TABMP*.ini, TABMP_gamedir.txt) and the runs folder stay where they are. Diagnostics > "Open logs folder".
 
 TABMP 0.9.0 - THE TABMP FILES CAN BE ANYWHERE
-  Put the TABMP files in any folder (for example C:\Games\TABMP) and start "They Are Billions Multiplayer.exe".
+  Put the TABMP files in any folder (for example C:\Games\TABMP) and start "They Are Billions Unofficial Multiplayer Mod.exe".
   The first time, it finds the game by itself (the folders above it, GOG's install entries, Windows' installed
   programs, the usual folders) or asks you to pick the folder They Are Billions is installed in. Nothing is copied
   or linked into the game folder. The folder is kept in TABMP_gamedir.txt (the bats use it too); change it on
@@ -132,7 +149,7 @@ THEY ARE BILLIONS MULTIPLAYER (TABMP) 0.8.1
   port; tooltips on the Diagnostics buttons; bug reports go to https://github.com/Tanaille/TABMultiplayer (Issues).
 
 TABMP - THE LAUNCHER (0.8.0)
-  Double-click "They Are Billions Multiplayer.exe". It remembers your settings (TABMP_launcher.ini).
+  Double-click "They Are Billions Unofficial Multiplayer Mod.exe". It remembers your settings (TABMP_launcher.ini).
   PLAY: your in-game name; Host (players 2 = the proven 2-player mode, 3-8 = the 3+ player mode; port; connection
     LAN / Internet; quick start; auto-resync; your address with a Copy button; firewall check with a button that
     adds the rule - Windows asks for admin rights) or Join (host address with recent hosts, port, and a lobby that
@@ -146,16 +163,6 @@ TABMP - THE LAUNCHER (0.8.0)
   ABOUT: install check (game version and fingerprint, mod files).
   The lobby asks the host's game on its port + 1, so the firewall rule opens both ports. The bats still work.
 
-TABMP - engine rebuild project
-==================================
-
-Single player only, no multiplayer yet. Nothing is written to the game folder: logs go in this folder,
-recordings and replays in runs\. (The game's own save folder gets one extra save, "TABMP_Rec": the
-harness's start state. It's overwritten each time.)
-
-The window title shows which engine is running: "[TABMP 0.2.13-ls2: REBUILT engine]".
-
-
 AUTOTEST (0.4.0): "TABMP 19 Autotest - live-like replays without playing.bat"
 -----------------------------------------------------------------------------
 Replays a medium-population recording at real-time speed while the mouse is moved and clicked over the game window
@@ -163,15 +170,6 @@ the way a player does (it ignores the orders those clicks make), and compares ea
 recording. Three runs with ticks overlapping the interface, three with the frame waiting for each tick. It moves your
 mouse: leave the PC alone until the summary window appears (about 30-35 minutes). Options: --autotest <recording>
 --runs N --max-ticks M; for single runs --live-input, --reference <run folder>, --no-stop, --max-ticks N.
-
-
-PHASE 3 (0.3.0): the engine fixes are now in the engine source
-------------------------------------------------------------------
-On the REBUILT engine the determinism fixes for the engine (random numbers, ids, parallel loops, delayed work,
-path finding, keyboard, the simulation loop) are hooks compiled into DXVision.Rebuilt.dll instead of Harmony
-patches. The log says "Engine fixes: DXSim hooks"; recordings note enginefixes=hooks|harmony in their header.
-The original engine (Smoke Test - Original engine) still gets the Harmony patches. Fixes inside the game itself
-stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
 0.13.8: a repair also makes both games forget their recent paths. A unit's path found on one PC only (the unit that
@@ -257,7 +255,7 @@ launcher's "Start game (in-game menu)" button).
 this PC"); test switches --no-multicore / --no-smooth remain. The Quick start option is just "Quick start" (the
 details are in its tooltip).
 0.10.29: launcher clean-up - no engine choice on the Diagnostics page (the launcher always uses the woven engine,
-made from your own game), no rebuilt-engine line on About / install, and one Quick start setting (Diagnostics >
+made from your own game), and one Quick start setting (Diagnostics >
 Co-op: it covers co-op games you host and solo recordings).
 0.10.28: a client whose game closes mid-game (window closed, game killed) can come back: the host keeps the game
 and sends it again when the client reconnects, as for a dropped connection (before, the closing game's goodbye
@@ -360,20 +358,17 @@ while it draws the terrain decorations, which every PC regenerates with its own 
 different maps, and a sawmill could count one more wood cell on one of them (desync on WoodProduction). The host's
 map now travels with the start state, the client copies it, and while a game runs the drawing can't change it.
 
-0.10.0 WOVEN ENGINE (an alternative to the rebuilt engine)
----------------------------------------------------------
-Launcher > Diagnostics > Engine > "Woven (from your game)" (or --woven / engine=woven in TABMP.ini).
-Instead of DXVision.Rebuilt.dll (the engine recompiled from source), the mod takes the engine out of YOUR
-TheyAreBillions.exe and adds its hook calls to it with Mono.Cecil, at the same places the rebuilt engine has them.
-Nothing of the game's code has to be shipped with the mod: only TABMP.Multiplayer.dll (which carries the hook API,
+0.10.0 WOVEN ENGINE
+-------------------
+The mod takes the engine (DXVision) out of YOUR TheyAreBillions.exe and adds its hook calls to it with Mono.Cecil.
+Nothing of the game's code is shipped with the mod: only TABMP.Multiplayer.dll (which carries the hook API,
 TABMP.SimShim) and Mono.Cecil.dll. The result is cached as engine\DXVision.TABMP.dll with engine\DXVision.TABMP.txt
 (what it was made from); it is made again when the game, the mod or the weaver changes, and is safe to delete.
 The same game exe + the same mod version always gives byte-identical engines, so co-op players match. If weaving
 fails the log says why and the game runs on the original engine (no co-op).
-The window title shows "WOVEN engine". Until it passes the determinism tests (record/replay compare, a co-op
-session) the rebuilt engine stays the default.
+The window title shows "WOVEN engine".
 
-0.3.6 DIAGNOSTICS: every session (recording or replay) on the rebuilt engine now notes what code OUTSIDE the
+0.3.6 DIAGNOSTICS: every session (recording or replay) now notes what code OUTSIDE the
 simulation (interface, input, drawing) does to the world the simulation uses - entities added or removed, physics
 bodies created / changed / queried, path cells set, units moved between grid cells. The log has the first few with
 where they came from ("OUTSIDE THE SIMULATION: ..."), the session end has the totals, and a recording keeps them in
@@ -386,9 +381,6 @@ This is the test bench for everything that follows. A replay re-runs a recorded 
 start, with the same commands at the same ticks, and checks after every tick (30 per game second)
 that the simulation is exactly the same as in the recording. Later engine changes must keep replays
 matching, and lockstep co-op needs two PCs to match the same way.
-
-This build runs the old lockstep mod's determinism fixes on the rebuilt engine. That's the baseline;
-nothing in the engine has been changed yet. Expect divergences: finding them is the point.
 
 Note: while recording or replaying, the game simulates on ONE core (as the old lockstep build did),
 so a medium map runs at about 30 fps. Use a small map for the first tests.
@@ -406,7 +398,7 @@ so a medium map runs at about 30 fps. Use a small map for the first tests.
      input is ignored. The top line shows "matching (n of m ticks)" or "DIVERGED at tick n".
    - At the end, or 2 snapshots (2 game seconds) after a divergence, it shows the result in a message
      box and closes when you press OK.
-   - The result is in runs\rec-...\replay-...\report.txt (and in TABMP_replay_rebuilt.log).
+   - The result is in runs\rec-...\replay-...\report.txt (and in the replay's log).
 
 3. REPLAY WITH A DIFFERENT CAMERA AND ONE CORE   double-click "TABMP 3 Replay latest - camera jitter, ..."
    - The same, but the camera jumps to a random spot every 3 s, the game may only use 1 CPU core, and
@@ -471,7 +463,7 @@ so a medium map runs at about 30 fps. Use a small map for the first tests.
     with --harmony-engine. Then bat 12.
 
 What to send back: the whole runs\rec-...\ folder of the recording you tested (it's small: the start
-save plus a few MB), TABMP_record_rebuilt.log, TABMP_replay_rebuilt*.log, TABMP_compare.txt,
+save plus a few MB), the record and replay logs, TABMP_compare.txt,
 and a few words on what you did in the recording.
 
 Verbose variants ("... (verbose, slower).bat"): also hash every unit's angle and animation and every
@@ -479,15 +471,9 @@ random number drawn, per tick. Recording gets slower. Only needed if the normal 
 enough.
 
 
-PHASE 1: smoke test (done, passed)
-----------------------------------
-  TABMP Smoke Test - Rebuilt engine.bat / - Original engine.bat
-    plain single player with the rebuilt / original engine, no harness.
-
-
 Flags (for the .bat files or a shortcut)
 ----------------------------------------
-  --rebuilt | --woven | --original   engine (default: rebuilt)
+  --woven | --original        engine (default: woven)
   --record                    record
   --replay [folder|latest]    replay a recording (folder name under runs\, or latest)
   --compare-all [recording]   every replay of the recording vs the recording and vs the first replay
@@ -518,7 +504,7 @@ Flags (for the .bat files or a shortcut)
   --serialize-ticks           the frame waits for each tick (0.3.9 test; didn't stop the divergences, off since 0.4.2)
   --keep-pools                A/B (0.3.7): don't empty the game's object pools at the session start (a replay
                               otherwise does what its recording did)
-  --harmony-engine            A/B (0.3.0): fix the engine with the old Harmony patches even on the rebuilt engine
+  --harmony-engine            A/B (0.3.0): fix the engine with the old Harmony patches instead of the woven hooks
   --no-quit                   replay: stay in the game at the end
   --unattended                replay: no result message box (for scripted runs)
   --delay N                   record: input delay in ticks (default 2)
@@ -572,7 +558,7 @@ simulation go to watch.txt in the recording folder, with call stacks. Run "TABMP
     in its run folder: ms per tick for each phase of the tick, every entity type's update cost and every system's.
     The second run uses --no-fast-paths (0.6.1's per-entity code) as an A/B; both record draws.bin too.
   TABMP 24 / 25 Co-op LAN (0.6.3): co-op between two PCs. Copy this TABMP folder (without runs\, repo\, _to_delete\ and
-    the logs) to TABMP-Rebuild\TABMP inside the game folder on the second PC; the game version must be the same on
+    the logs) to a folder on the second PC; the game version must be the same on
     both (the bats print an MD5 of TheyAreBillions.exe to compare). Run 24 on the host PC: it shows the PC's address
     and opens the host game. Run 25 on the other PC and type that address; it keeps trying until the host is up.
     The host's firewall must let the launcher in on TCP port 27077 (allow it on private networks when asked).

@@ -711,7 +711,7 @@ public static class MainMenu
 	/// <summary>Starts the launcher exe with <c>--from-menu &lt;action&gt;</c> and the given arguments, then exits this game.</summary>
 	private static void Restart(string action, params string[] extra)
 	{
-		string text = Path.Combine(Config.Current.ModDir, "They Are Billions Multiplayer.exe");
+		string text = TABMP.ModInfo.LauncherPath(Config.Current.ModDir);
 		List<string> list = new List<string> { "--from-menu", action };
 		list.AddRange(extra);
 		string text2 = string.Join(" ", list.Select(Quote));

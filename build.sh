@@ -11,7 +11,7 @@ OUT=dist/TABMP-$VER
 rm -rf "./$OUT"; mkdir -p "$OUT"
 dotnet build -c Release mod/TABMP.LS2.Launcher/TABMP.LS2.Launcher.csproj -v q -nologo 2>&1 | grep -E " error |Error\(s\)" | sort -u
 B=mod/TABMP.LS2.Launcher/bin/Release/net48
-cp "$B/They Are Billions Multiplayer.exe" "$B/TABMP.Multiplayer.dll" lib/0Harmony.dll lib/Mono.Cecil.dll "$OUT/"
+cp "$B/They Are Billions Unofficial Multiplayer Mod.exe" "$B/TABMP.Multiplayer.dll" lib/0Harmony.dll lib/Mono.Cecil.dll "$OUT/"
 cp mod/dist-files/* "$OUT/"
 (cd "$OUT" && zip -q -X -r "../TABMP-$VER-woven.zip" .)
 (cd "$OUT" && md5sum *)

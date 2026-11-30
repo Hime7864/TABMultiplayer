@@ -38,7 +38,7 @@ public static class Upnp
 
 	private static readonly List<int> _mapped = new List<int>();
 
-	private const string Description = "They Are Billions Multiplayer";
+	private const string Description = ModInfo.ProductName;
 
 	private static object _comCollection;
 
@@ -170,7 +170,7 @@ public static class Upnp
 					catch
 					{
 					}
-					Call(p, "Add", num, "TCP", num, text, true, "They Are Billions Multiplayer");
+					Call(p, "Add", num, "TCP", num, text, true, Description);
 					list.Add(num);
 				}
 				catch (Exception ex)
@@ -400,7 +400,7 @@ public static class Upnp
 	/// <summary>AddPortMapping (TCP, same port outside and in). Null on success, else the error.</summary>
 	private static string Map(int port, int lease)
 	{
-		(bool, string) tuple = Soap("AddPortMapping", "<NewRemoteHost></NewRemoteHost>" + $"<NewExternalPort>{port}</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>{port}</NewInternalPort>" + "<NewInternalClient>" + _localIp + "</NewInternalClient><NewEnabled>1</NewEnabled>" + string.Format("<NewPortMappingDescription>{0}</NewPortMappingDescription><NewLeaseDuration>{1}</NewLeaseDuration>", "They Are Billions Multiplayer", lease), 4000);
+		(bool, string) tuple = Soap("AddPortMapping", "<NewRemoteHost></NewRemoteHost>" + $"<NewExternalPort>{port}</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>{port}</NewInternalPort>" + "<NewInternalClient>" + _localIp + "</NewInternalClient><NewEnabled>1</NewEnabled>" + string.Format("<NewPortMappingDescription>{0}</NewPortMappingDescription><NewLeaseDuration>{1}</NewLeaseDuration>", Description, lease), 4000);
 		if (tuple.Item1)
 		{
 			return null;
