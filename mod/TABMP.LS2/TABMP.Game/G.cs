@@ -356,6 +356,47 @@ public static class G
 		});
 	}
 
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<MethodBase, ulong> _neutralMethod = new System.Collections.Concurrent.ConcurrentDictionary<MethodBase, ulong>();
+
+	/// <summary>Compiler-generated names carry the containing method's ordinal (b__27_0, DisplayClass26_0, &lt;&gt;9__27_0,
+	/// d__12), which differs between the builds when a method was added above it; it is replaced by N.</summary>
+	private static readonly System.Text.RegularExpressions.Regex ClosureOrdinal = new System.Text.RegularExpressions.Regex(@"(?<p>DisplayClass|b__|<>9__)\d+(?=_\d)|(?<p>d__)\d+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+	/// <summary>Methods whose key still had an obfuscated name in it (no map entry): logged once each.</summary>
+	public static int UnmappedMethodKeys;
+
+	/// <summary>
+	/// 0.14.1: a method's 64-bit key, the same on both game builds (it replaces the metadata token, which differs):
+	/// FNV-1a of "neutral type::decompiled method name/parameter count", with compiler-generated ordinals removed.
+	/// </summary>
+	public static ulong NeutralMethodKey(MethodBase m)
+	{
+		if (m == null)
+		{
+			return 0uL;
+		}
+		return _neutralMethod.GetOrAdd(m, delegate(MethodBase x)
+		{
+			string name = (Asm != null && x.DeclaringType != null && x.DeclaringType.Assembly == Asm) ? ReadableMethodName(x) : x.Name;
+			string s = ClosureOrdinal.Replace(NeutralTypeName(x.DeclaringType) + "::" + name + "/" + x.GetParameters().Length, "${p}N");
+			if (s.Contains("#="))
+			{
+				int n = System.Threading.Interlocked.Increment(ref UnmappedMethodKeys);
+				if (n <= 20)
+				{
+					Log.Warn("Neutral method key with an unmapped (build-specific) name: " + s);
+				}
+			}
+			ulong h = 14695981039346656037uL;
+			foreach (char c in s)
+			{
+				h ^= c;
+				h *= 1099511628211uL;
+			}
+			return h;
+		});
+	}
+
 	/// <summary>A game type by its <see cref="NeutralTypeName"/> (non-generic, non-array types), or null.</summary>
 	public static Type TypeByNeutralName(string name)
 	{

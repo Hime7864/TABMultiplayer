@@ -256,11 +256,52 @@ public static class Driver
 		}
 	}
 
+	/// <summary>
+	/// 0.14.1 (cross-play diagnostics): behaviour-tree nodes are numbered in creation order (DXNode: count * 10000 +
+	/// name hash) and units' AI state saves those numbers, so both builds must number them alike. Logs the count and a
+	/// hash of (id, name) and writes the table to behaviour-nodes-&lt;build&gt;.txt beside the log, for comparing the two PCs.
+	/// </summary>
+	private static void LogBehaviourNodes()
+	{
+		try
+		{
+			var nodes = new List<KeyValuePair<uint, string>>();
+			foreach (KeyValuePair<uint, DXNode> kv in DXNode.DicNodeByID)
+			{
+				nodes.Add(new KeyValuePair<uint, string>(kv.Key, kv.Value?.Name ?? ""));
+			}
+			nodes.Sort((a, b) => a.Key.CompareTo(b.Key));
+			ulong h = 14695981039346656037uL;
+			var sb = new System.Text.StringBuilder();
+			foreach (var kv in nodes)
+			{
+				string line = kv.Key + "\t" + kv.Value;
+				sb.AppendLine(line);
+				foreach (char c in line)
+				{
+					h ^= c;
+					h *= 1099511628211uL;
+				}
+			}
+			Log.Info($"Behaviour nodes: {nodes.Count}, table hash {h:X16} (must match the other PC in a cross-play game)");
+			string dir = System.IO.Path.GetDirectoryName(Log.FilePath);
+			if (!string.IsNullOrEmpty(dir))
+			{
+				System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "behaviour-nodes-" + ModInfo.Build.Id + ".txt"), sb.ToString());
+			}
+		}
+		catch (Exception e)
+		{
+			Log.Warn("Behaviour node table: " + e.Message);
+		}
+	}
+
 	/// <summary>Starts the driver for a new lockstep session at tick 0: game time anchored, AI iteration counter reset, shared randoms registered, canonical order applied.</summary>
 	public static void Begin(DXGame g)
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
 		InitBehaviourType();
+		LogBehaviourNodes();
 		_baseGameTime = g.GameTime;
 		DXGame.LastGameTimeIAUpdate = g.GameTime;
 		DXPhysicWorld.LastGameTimeUpdatePhysics = g.GameTime;

@@ -223,6 +223,25 @@ public static class Engine
 		}
 	}
 
+	/// <summary>
+	/// The random-stream key of an entity's i-th update handler: its method (by a key that is the same on GOG and Steam,
+	/// G.NeutralMethodKey; before 0.14.1 its metadata token, which differs between the builds) and how many handlers
+	/// with the same method come before it.
+	/// </summary>
+	private static ulong HandlerKey(Delegate[] list, int i)
+	{
+		MethodInfo m = list[i].Method;
+		int dup = 0;
+		for (int j = 0; j < i; j++)
+		{
+			if (list[j].Method == m)
+			{
+				dup++;
+			}
+		}
+		return G.NeutralMethodKey(m) * 31uL + (ulong)dup + 1uL;
+	}
+
 	private static HEntry Handlers(DXEntity e, Action ev)
 	{
 		if (_handlers.TryGetValue(e, out var value) && (object)value.Ev == ev)
@@ -234,16 +253,7 @@ public static class Engine
 		ulong[] array2 = new ulong[invocationList.Length];
 		for (int i = 0; i < invocationList.Length; i++)
 		{
-			int metadataToken = invocationList[i].Method.MetadataToken;
-			int num = 0;
-			for (int j = 0; j < i; j++)
-			{
-				if (invocationList[j].Method.MetadataToken == metadataToken)
-				{
-					num++;
-				}
-			}
-			array2[i] = (ulong)((long)(uint)metadataToken * 31L + num + 1);
+			array2[i] = HandlerKey(invocationList, i);
 			array[i] = (Action)invocationList[i];
 		}
 		value = new HEntry
@@ -355,16 +365,7 @@ public static class Engine
 				for (int j = 0; j < invocationList.Length; j++)
 				{
 					Delegate @delegate = invocationList[j];
-					int metadataToken = @delegate.Method.MetadataToken;
-					int num3 = 0;
-					for (int k = 0; k < j; k++)
-					{
-						if (invocationList[k].Method.MetadataToken == metadataToken)
-						{
-							num3++;
-						}
-					}
-					SimContext.Reseed(e.ID, (ulong)((long)(uint)metadataToken * 31L + num3 + 1));
+					SimContext.Reseed(e.ID, HandlerKey(invocationList, j));
 					long t5 = Profiler.T;
 					((Action)@delegate)();
 					num2 += Profiler.T - t5;
@@ -393,16 +394,7 @@ public static class Engine
 			for (int i = 0; i < invocationList.Length; i++)
 			{
 				Delegate @delegate = invocationList[i];
-				int metadataToken = @delegate.Method.MetadataToken;
-				int num = 0;
-				for (int j = 0; j < i; j++)
-				{
-					if (invocationList[j].Method.MetadataToken == metadataToken)
-					{
-						num++;
-					}
-				}
-				SimContext.Reseed(e.ID, (ulong)((long)(uint)metadataToken * 31L + num + 1));
+				SimContext.Reseed(e.ID, HandlerKey(invocationList, i));
 				((Action)@delegate)();
 			}
 		}

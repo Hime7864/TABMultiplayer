@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using DXVision;
+using TABMP.Game;
 
 namespace TABMP.Sim;
 
@@ -153,7 +154,7 @@ public static class Deferred
 		_ranks.Clear();
 	}
 
-	/// <summary>A key for an action from its method (token and module), its owner (the entity it belongs to, if any) and the tick - not from when it was added.</summary>
+	/// <summary>A key for an action from its method (G.NeutralMethodKey, the same on GOG and Steam; before 0.14.1 its token and module), its owner (the entity it belongs to, if any) and the tick - not from when it was added.</summary>
 	private static ulong KeyOf(Action a, long tick)
 	{
 		if (tick != _ranksTick)
@@ -210,6 +211,6 @@ public static class Deferred
 		catch
 		{
 		}
-		return (((((((0x14650FB0739D0383uL ^ (ulong)(uint)a.Method.MetadataToken) * 1099511628211L) ^ (ulong)a.Method.Module.MetadataToken) * 1099511628211L) ^ num) * 1099511628211L) ^ (ulong)tick) * 1099511628211L;
+		return (((((((0x14650FB0739D0383uL ^ G.NeutralMethodKey(a.Method)) * 1099511628211L) ^ 0uL) * 1099511628211L) ^ num) * 1099511628211L) ^ (ulong)tick) * 1099511628211L;
 	}
 }
