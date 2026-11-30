@@ -3906,8 +3906,8 @@ public sealed partial class Session
 			_runDir = Cfg.Continue;
 			Cheat.Active = Cfg.QuickStart;
 			string path = SaveDir();
-			File.Copy(Path.Combine(_runDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"), overwrite: true);
-			File.Copy(Path.Combine(_runDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"), overwrite: true);
+			CopyStartFile(Path.Combine(_runDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"));
+			CopyStartFile(Path.Combine(_runDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"));
 			Log.Info("Recording continues in this process: loading the start state of " + _runDir);
 		}
 		catch (Exception ex)
@@ -4167,8 +4167,8 @@ public sealed partial class Session
 				Log.Warn("Verbose detail differs from the recording's: trace hashes can't be compared (checksums still are)");
 			}
 			string path = SaveDir();
-			File.Copy(Path.Combine(_recDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"), overwrite: true);
-			File.Copy(Path.Combine(_recDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"), overwrite: true);
+			CopyStartFile(Path.Combine(_recDir, "session.zxsav"), Path.Combine(path, RecSave + ".zxsav"));
+			CopyStartFile(Path.Combine(_recDir, "session.zxcheck"), Path.Combine(path, RecSave + ".zxcheck"));
 		}
 		catch (Exception ex)
 		{
@@ -4481,46 +4481,55 @@ public sealed partial class Session
 		}
 	}
 
-	private static string _recSave;
-
-	private static System.Threading.Mutex _recSaveMutex;
+	/// <summary>
+	/// The save slot the start state goes through (the game's save folder\TABMP_Rec.zxsav). It can't be renamed: the
+	/// game ties a save's password to its file name, so the host's TABMP_Rec only loads as TABMP_Rec (0.14.2 tried a slot
+	/// per game; the client couldn't load the host's save under another name).
+	/// </summary>
+	public static string RecSave => RunFiles.SaveName;
 
 	/// <summary>
-	/// 0.14.2: the save slot the start state goes through (the game's save folder). The first running game on this PC
-	/// uses TABMP_Rec, a second one TABMP_Rec2, and so on (claimed with a named mutex): the GOG and the Steam game share
-	/// the save folder, so two games on one PC wrote and loaded the same file at once in a resync, and the host's
-	/// reload failed ("the process cannot access the file").
+	/// 0.14.3: copies a start-state file into the save folder unless an identical file is already there. With two games
+	/// on one PC (e.g. GOG and Steam, which share the save folder) the host has just written that very file and is
+	/// reloading it; overwriting it then made the host's load fail ("the process cannot access the file"). A locked
+	/// file is retried for up to 2 s.
 	/// </summary>
-	public static string RecSave
+	private static void CopyStartFile(string src, string dst)
 	{
-		get
+		for (int attempt = 0; ; attempt++)
 		{
-			if (_recSave != null)
+			try
 			{
-				return _recSave;
+				if (File.Exists(dst) && new FileInfo(dst).Length == new FileInfo(src).Length && SameBytes(src, dst))
+				{
+					Log.Info("Start state: " + Path.GetFileName(dst) + " is already in the save folder (another game on this PC wrote it) - not copied");
+					return;
+				}
+				File.Copy(src, dst, overwrite: true);
+				return;
 			}
-			for (int i = 1; i <= 16; i++)
+			catch (IOException e) when (attempt < 20)
 			{
-				string name = RunFiles.SaveName + ((i == 1) ? "" : i.ToString(CultureInfo.InvariantCulture));
-				try
+				if (attempt == 0)
 				{
-					var m = new System.Threading.Mutex(initiallyOwned: true, "TABMP_save_" + name, out bool createdNew);
-					if (createdNew)
-					{
-						_recSaveMutex = m;
-						_recSave = name;
-						Log.Info("Start-state save slot: " + name);
-						return name;
-					}
-					m.Dispose();
+					Log.Info("Start state: " + Path.GetFileName(dst) + " is busy (" + e.Message + ") - retrying");
 				}
-				catch (Exception e)
-				{
-					Log.Warn("Save slot " + name + ": " + e.Message);
-				}
+				System.Threading.Thread.Sleep(100);
 			}
-			_recSave = RunFiles.SaveName + "_" + System.Diagnostics.Process.GetCurrentProcess().Id;
-			return _recSave;
+		}
+	}
+
+	private static bool SameBytes(string a, string b)
+	{
+		using (FileStream fa = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+		using (FileStream fb = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+		{
+			using (var md5 = MD5.Create())
+			{
+				byte[] ha = md5.ComputeHash(fa);
+				byte[] hb = md5.ComputeHash(fb);
+				return ha.SequenceEqual(hb);
+			}
 		}
 	}
 
