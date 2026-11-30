@@ -136,6 +136,9 @@ RECORDING NAMES
                              the click, as before 0.10.20) instead of at the click. Only the presentation changes.
   --no-resync-resume          After a resync, wait for a player to unpause (before 0.11.2) instead of resuming by
                               itself after a 3 s countdown.
+  --no-steam-physics-path     Test (A/B), Steam build: don't show the physics DLL's integrity check the real
+                              TheyAreBillions.exe (before 0.13.10). The check then reads the launcher, fails, and
+                              slows or breaks the physics after about 2 minutes (a desync in co-op).
   --no-repair-neighbours      Test (A/B): a repair sends only the units that differ (before 0.13.6), not also the moving
                               units within 3 tiles of them.
   --no-intro-skip             Test (A/B): a hosted or recorded new map plays its 6 s intro before it is saved (before

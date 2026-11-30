@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.13.10 (Steam build): the Steam version's physics DLL checks that it runs inside the genuine
+TheyAreBillions.exe and, if not, slows or breaks the physics after about 2 minutes, differently on each PC. Under
+the mod the game runs inside the launcher, so the check always failed and Steam co-op games would desync. The mod
+now shows the check the real TheyAreBillions.exe (nothing in the game folder is changed). The log says
+"Steam physics integrity check: clear" when it passed. GOG is not affected. A/B: --no-steam-physics-path.
+
 TABMP 0.13.9: the mod has a new name, "They Are Billions Unofficial Multiplayer Mod", and so does its launcher
 ("They Are Billions Unofficial Multiplayer Mod.exe"; the in-launcher update moves the old exe aside). Windows may
 ask again to let the launcher through the firewall. Every player needs 0.13.9.

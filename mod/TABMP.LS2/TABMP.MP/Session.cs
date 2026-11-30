@@ -3591,6 +3591,12 @@ public sealed partial class Session
 	/// </summary>
 	private void OnLevelReady()
 	{
+		// Steam build: the physics world was just created, so the physics DLL's integrity check has run.
+		string steamPhysics = SteamPhysicsPath.StateLine();
+		if (steamPhysics != null)
+		{
+			Log.Info(steamPhysics);
+		}
 		if (_expectingLoad)
 		{
 			_expectingLoad = false;
@@ -5160,6 +5166,11 @@ public sealed partial class Session
 	/// </summary>
 	private void End(string why)
 	{
+		string steamPhysics = SteamPhysicsPath.StateLine();
+		if (steamPhysics != null)
+		{
+			Log.Info(steamPhysics + " (game end)");
+		}
 		Ghosts.Reset();
 		if (Coop)
 		{

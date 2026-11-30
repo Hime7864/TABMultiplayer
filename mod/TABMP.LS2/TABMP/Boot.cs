@@ -101,6 +101,12 @@ public sealed class Boot : MarshalByRefObject
 			Environment.SetEnvironmentVariable("SteamGameId", "644930");
 			Log.Info("Steam build: SteamAppId set to 644930 for the Steam API");
 		}
+		// The Steam physics DLL checksums the program it runs in - here the launcher - and sabotages the physics when it
+		// doesn't match the genuine exe: show it TheyAreBillions.exe instead, before the engine first creates a world.
+		if (gameBuild.IsSteam)
+		{
+			SteamPhysicsPath.Init(gameDir, config.SteamPhysicsPath);
+		}
 		try
 		{
 			Diag.WatchAssemblyLoads();

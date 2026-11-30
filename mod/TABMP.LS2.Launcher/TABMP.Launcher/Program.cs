@@ -368,6 +368,9 @@ internal static class Program
 			case "--no-repair-neighbours":
 				config.RepairNeighbours = false;
 				break;
+			case "--no-steam-physics-path":
+				config.SteamPhysicsPath = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

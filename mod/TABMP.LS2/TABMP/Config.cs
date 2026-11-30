@@ -230,6 +230,9 @@ public sealed class Config
 	/// <summary>0.13.6: a repair also sends the moving units within 3 tiles of each unit that differs (--no-repair-neighbours).</summary>
 	public bool RepairNeighbours = true;
 
+	/// <summary>0.13.10, Steam build: the physics DLL's integrity check is shown the real TheyAreBillions.exe instead of the launcher (<see cref="SteamPhysicsPath"/>; --no-steam-physics-path).</summary>
+	public bool SteamPhysicsPath = true;
+
 	/// <summary>Window size "WxH" and position "X,Y" ("" = the game's own setting).</summary>
 	public string Window = "";
 
@@ -362,6 +365,7 @@ public sealed class Config
 		if (k == "bodyfix") { BodyFix = v != "0"; return; }
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
+		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == null)
 		{
 			return;
@@ -1034,6 +1038,7 @@ public sealed class Config
 		A("bodyfix", BodyFix ? 1 : 0);
 		A("skipintro", SkipIntro ? 1 : 0);
 		A("repairneighbours", RepairNeighbours ? 1 : 0);
+		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("showpings", ShowPings ? 1 : 0);
 		A("showinfo", ShowInfo ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);
