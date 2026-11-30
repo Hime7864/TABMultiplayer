@@ -16,8 +16,11 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
-    <Reference Include="0Harmony"><HintPath>$(MSBuildThisFileDirectory)../../lib/0Harmony.dll</HintPath></Reference>
-    <Reference Include="Mono.Cecil"><HintPath>$(MSBuildThisFileDirectory)../../lib/Mono.Cecil.dll</HintPath></Reference>
+    <!-- Harmony (runtime patching) and Mono.Cecil (weaving the engine) come from NuGet; both are MIT-licensed. -->
+    <PackageReference Include="Lib.Harmony" Version="2.3.3" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.5" />
+    <!-- The engine to compile against: made from YOUR copy of the game by tools/MakeRefs (build.ps1 runs it).
+         It is the game's code, so it is never committed (refs/ is in .gitignore). -->
     <Reference Include="DXVision"><HintPath>$(MSBuildThisFileDirectory)../../refs/DXVision.woven.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <ItemGroup>

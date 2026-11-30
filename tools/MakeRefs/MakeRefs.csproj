@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Build tool: makes refs/DXVision.woven.dll (the engine the mod compiles against) from the builder's own copy of
+       They Are Billions. Run by build.ps1; see Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <!-- 64-bit: it loads the game's exe (a 64-bit .NET program) to use the game's own decryption. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <Deterministic>true</Deterministic>
+    <NoWarn>CS1574;CS0649;CS0169;CS0414;CS0162;CS0168;CS0219</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.5" />
+    <!-- The same weaver and build table the mod uses at runtime, so the result is the engine the mod makes. -->
+    <Compile Include="../../mod/TABMP.LS2/TABMP.Weaving/Weaver.cs" Link="Weaver.cs" />
+    <Compile Include="../../mod/TABMP.LS2/TABMP/ModInfo.cs" Link="ModInfo.cs" />
+    <Compile Include="../../mod/TABMP.LS2/TABMP/GameBuild.cs" Link="GameBuild.cs" />
+  </ItemGroup>
+</Project>

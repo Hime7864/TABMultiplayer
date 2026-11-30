@@ -58,15 +58,33 @@ The source is commented throughout. Good places to start are `TABMP.MP/Session.c
 
 ## Building from source
 
-Requirements: the .NET SDK (for building .NET Framework 4.8), bash and zip.
+You need Windows, the [.NET SDK](https://dotnet.microsoft.com/download) (any recent version; it builds for .NET
+Framework 4.8) and your own copy of They Are Billions (GOG V1.1.4 or Steam).
 
-Two kinds of files are needed that aren't in the repository:
+```
+build.cmd -GameDir "C:\GOG Games\They Are Billions"
+```
 
-- `lib/0Harmony.dll` and `lib/Mono.Cecil.dll`: copy them from a release zip.
-- `refs/DXVision.woven.dll`, the engine to compile against. It comes from your own game: run a release of the mod once
-  and copy the `engine\DXVision.TABMP.dll` it creates to `refs/DXVision.woven.dll`.
+The result is `dist\TABMP-<version>\` (run the exe in it) and `dist\TABMP-<version>.zip`.
 
-Then run `./build.sh`. The mod and the launcher are in `dist/TABMP-<version>/` and the zip is in `dist/`.
+The mod is compiled against the game's engine with the mod's hooks woven in. That engine is the game's code, so
+it isn't in this repository. On the first build, `tools/MakeRefs` makes it from your copy of the game, exactly
+as the mod does at runtime, and keeps it in `refs/`, which is never committed. Run with `-RefreshEngine` after a
+game update. Harmony and Mono.Cecil come from NuGet. On Linux, `build.sh` builds the same, but it needs a
+`refs/DXVision.woven.dll` made on Windows.
+
+### Making a release (maintainers)
+
+```
+.\release.ps1 -GameDir "C:\GOG Games\They Are Billions" [-NotesFile notes.md] [-Draft]
+```
+
+Set the new version in `mod/TABMP.LS2/TABMP/ModInfo.cs` and commit first. The script builds, tags `v<version>`,
+and uploads the zip to a GitHub release with its SHA-256 in the notes. It needs the
+[GitHub CLI](https://cli.github.com), signed in. Players' launchers then offer the update and check the zip's
+SHA-256 before installing it.
+
+### Layout
 
 ```
 mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
@@ -78,6 +96,7 @@ mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
   TABMP.Weaving/          weaving the hooks into the player's engine
 mod/TABMP.LS2.Launcher/   the launcher (the exe)
 mod/dist-files/           files shipped with the release
+tools/MakeRefs/           build tool: makes the engine to compile against from your game
 ```
 
 ## Bug reports
