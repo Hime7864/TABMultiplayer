@@ -162,6 +162,9 @@ public sealed class Config
 	/// <summary>0.12.4: the physics rebuild makes new bodies for the ones it can't read (they froze in the old space).</summary>
 	public bool BodyFix = true;
 
+	/// <summary>0.13.0: a new map's 6 s intro is skipped when the game is hosted or recorded (--no-intro-skip).</summary>
+	public bool SkipIntro = true;
+
 	public string Window = "";
 
 	public string WindowPos = "";
@@ -271,6 +274,7 @@ public sealed class Config
 		if (k == "parallelcapture") { ParallelCapture = v != "0"; return; }
 		if (k == "repair") { Repair = v != "0"; return; }
 		if (k == "bodyfix") { BodyFix = v != "0"; return; }
+		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == null)
 		{
 			return;
@@ -938,6 +942,7 @@ public sealed class Config
 		A("parallelcapture", ParallelCapture ? 1 : 0);
 		A("repair", Repair ? 1 : 0);
 		A("bodyfix", BodyFix ? 1 : 0);
+		A("skipintro", SkipIntro ? 1 : 0);
 		A("showpings", ShowPings ? 1 : 0);
 		A("showinfo", ShowInfo ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);

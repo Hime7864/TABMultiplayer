@@ -347,6 +347,9 @@ internal static class Program
 			case "--no-body-fix":
 				config.BodyFix = false;
 				break;
+			case "--no-intro-skip":
+				config.SkipIntro = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

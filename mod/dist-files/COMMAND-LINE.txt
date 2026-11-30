@@ -138,6 +138,8 @@ RECORDING NAMES
                              the click, as before 0.10.20) instead of at the click. Only the presentation changes.
   --no-resync-resume          After a resync, wait for a player to unpause (before 0.11.2) instead of resuming by
                               itself after a 3 s countdown.
+  --no-intro-skip             Test (A/B): a hosted or recorded new map plays its 6 s intro before it is saved (before
+                              0.13.0).
   --no-body-fix               Test (A/B): physics bodies the rebuild can't read stay in the old physics world (before
                               0.12.4; their units froze, e.g. colonists after a resync).
   --no-repair                 A desync is always fixed with the full resync (reload), as before 0.12.0, instead of first

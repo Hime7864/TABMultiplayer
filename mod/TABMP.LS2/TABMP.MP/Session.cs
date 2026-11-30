@@ -3190,6 +3190,10 @@ public sealed partial class Session
 		bool flag = (bool)_changingScene.GetValue(DXGame.Current);
 		int count = Engine.Entities(DXGame.Current).Count;
 		bool flag2 = !_expectingLoad && IntroRunning() && _framesSinceShown < 1200;
+		if (flag2 && Recording && Cfg.SkipIntro)
+		{
+			SkipIntro();
+		}
 		if (flag || !LevelSetupDone || flag2 || count == 0 || count != _lastEntityCount)
 		{
 			_stableFrames = 0;
@@ -3208,6 +3212,36 @@ public sealed partial class Session
 			_levelShownPending = false;
 			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities" + ResyncT);
 			OnLevelReady();
+		}
+	}
+
+	private bool _introSkipped;
+
+	/// <summary>0.13.0: a new map's intro (6 s camera flight, Class54.OnSetCamera) is ended at once when the game is
+	/// recorded or hosted: its start time (int_6) is moved 6 s back, so the next frame finishes it. Presentation only;
+	/// the map is saved right after anyway.</summary>
+	private void SkipIntro()
+	{
+		if (_introSkipped)
+		{
+			return;
+		}
+		try
+		{
+			object hud = Hud.Current();
+			var f = G.F("Class54::int_6");
+			if (hud == null || f == null || DXScene.Current == null)
+			{
+				return;
+			}
+			f.SetValue(hud, DXScene.Current.VirtualTimeInt - 6100);
+			_introSkipped = true;
+			Log.Info("Level intro: skipped (the map is saved straight away)");
+		}
+		catch (Exception e)
+		{
+			_introSkipped = true;
+			Log.Warn("Level intro: couldn't skip it: " + e.Message);
 		}
 	}
 
@@ -3284,6 +3318,7 @@ public sealed partial class Session
 			}
 			else if (Recording)
 			{
+				GenTestAfter();
 				BeginRecording();
 			}
 			else
@@ -3309,6 +3344,7 @@ public sealed partial class Session
 			return;
 		}
 		State = SessionState.Saving;
+		_introSkipped = false;
 		Lock = null;
 		SimContext.Active = false;
 		Deferred.Clear();
@@ -3329,6 +3365,10 @@ public sealed partial class Session
 			if (Cfg.QuickStart && !_resync)
 			{
 				Cheat.ApplyAtStart();
+			}
+			if (Cfg.EndTest && !_resync)
+			{
+				GenTestBefore();
 			}
 			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { "TABMP_Rec", null, false, true });
 			string path = SaveDir();

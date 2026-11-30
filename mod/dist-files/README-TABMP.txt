@@ -174,6 +174,13 @@ The original engine (Smoke Test - Original engine) still gets the Harmony patche
 stay Harmony patches (the game exe can't be rebuilt). Everything else works as before.
 
 
+0.13.0: QUICKER GAME START (1) AND THE MAP TEST. When you host (or record) a new map, its 6-second opening camera
+flight is skipped: the map is saved for the other player straight away (--no-intro-skip: as before). With the
+launcher's "Test keys" on, every new game also runs the map test, for a later, bigger speed-up: it compares the
+freshly made map with the same game after its save is loaded again, and with that game once corrected the way the
+joining player is corrected. It writes map-test.txt into the recording folder and shows a summary when the game
+starts. Starting the same map (the same seed) again - on this PC or the other one - also compares the two makings
+of the map. The test adds a few seconds to the start.
 0.12.0: DESYNC REPAIR (EXPERIMENT). When the two games go out of step, the host first tries to repair it in place
 instead of reloading: both games stop for a moment at the same tick, compare every unit, and the host sends the
 state of just the units that differ (plus the colony's numbers and the map grid). If the games then match, play

@@ -2127,7 +2127,7 @@ internal sealed class MainForm : Form
 		_dEnd = Theme.Check("Test keys: Ctrl+Shift+F11 win, F12 lose, D / G / O force a desync", _s.EndTestKeys, 16, 102);
 		tip.SetToolTip(_dCoop, "Writes detailed logs in co-op games (what each player ran, every tick). Makes bug reports far more useful.");
 		tip.SetToolTip(_dCoopQuick, "For testing: co-op games you host and solo recordings start with 20000 gold,\nall technologies, 999 of everything else and early waves.");
-		tip.SetToolTip(_dEnd, "For testing, during a co-op game:\nCtrl+Shift+F11 / F12 end the game at once (the win and loss screens).\nCtrl+Shift+D moves a zombie, Ctrl+Shift+G adds 10 wood, Ctrl+Shift+O gives one of your units\na move order - each on this PC only:\nthe two games go out of step, to test the desync report and the resync.\nWorks on the host's and the joining player's PC.");
+		tip.SetToolTip(_dEnd, "For testing, during a co-op game:\nCtrl+Shift+F11 / F12 end the game at once (the win and loss screens).\nCtrl+Shift+D moves a zombie, Ctrl+Shift+G adds 10 wood, Ctrl+Shift+O gives one of your units\na move order - each on this PC only:\nthe two games go out of step, to test the desync report and the resync.\nWorks on the host's and the joining player's PC.\nAlso runs the map test at every new game you host or record (map-test.txt in its recording folder).");
 		panel3.Controls.Add(_dCoop);
 		panel3.Controls.Add(_dCoopQuick);
 		panel3.Controls.Add(_dEnd);
