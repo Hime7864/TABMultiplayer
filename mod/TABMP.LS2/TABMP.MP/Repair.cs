@@ -12,42 +12,58 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// 0.12.0 (experiment): repair a desync in place instead of reloading. When the checksums first differ, the host
+/// Desync repair (since 0.12.0): a desync is repaired in place instead of reloading the game. When the checksums
+/// first differ, the host
 ///   1. holds the lockstep: it stops committing ticks from R (its first uncommitted tick), so both games stop at the
 ///      end of tick R-1, the same state on both (each ran the same commands);
 ///   2. both take a field dump of every shared entity at R-1; the client's goes to the host (desync message, kind 4);
-///   3. the host compares them, and sends the full state (StateSync, as for a start state) of every entity that differs,
-///      the colony's level-state numbers and the world grid (kind 5);
+///   3. the host compares them, and sends the full state (StateSync, as for a start state) of every entity that differs
+///      (plus the moving units next to them), the colony's level-state numbers and the world grid (kind 5);
 ///   4. the client applies them and takes the checksum of R-1 again (kind 6). If it now equals the host's, the host
 ///      lets the lockstep go on (kind 7); if not - or if an entity exists on one side only, or it takes too long, or
-///      this is the second desync within a minute of a repair - the host falls back to the full resync.
+///      this is the second desync within 20 s of a repair - the host falls back to the full resync (kind 8).
+/// After a repair both games rebuild the physics world at tick R and forget their recent paths, so neither carries
+/// hidden state from before the repair.
 /// The repair's two dumps also make the desync report. --no-repair turns it off (full resync, as before).
-/// Messages ride on MsgType.DesyncDump (kinds 3 to 8), so the network protocol is unchanged.
+/// Messages ride on MsgType.DesyncDump (kinds 3 to 9), so the network protocol is unchanged.
 /// </summary>
 public sealed partial class Session
 {
+	/// <summary>
+	/// Repair message kinds (the first byte of a DesyncDump message): host-&gt;client hold at R (3); client-&gt;host its
+	/// dump (4); host-&gt;client the corrections (5); client-&gt;host its checksum after applying them (6); host-&gt;client
+	/// success (7) or give-up (8).
+	/// </summary>
 	private const byte RepHold = 3, RepTheirs = 4, RepData = 5, RepResult = 6, RepDone = 7, RepAbort = 8;
 
+	/// <summary>The host gives up a repair (and resyncs) if it isn't done in this time.</summary>
 	private const double RepairTimeoutMs = 12000.0;
 
 	private long _repairR = -1L;          // the hold tick; -1 = no repair running
 
+	/// <summary>When the running repair started (<see cref="Now"/>, ms).</summary>
 	private double _repairStarted;
 
+	/// <summary>When the last repair ended (either way); a second desync soon after goes to a full resync.</summary>
 	private double _lastRepairAt = -1e9;
 
 	private bool _repairDumped;           // this machine's dump at R-1 is taken (host) / sent (client)
 
+	/// <summary>Host: its own field dump at R-1 and the client's (packed), compared once both are here.</summary>
 	private Dictionary<ulong, string> _repairMine;
 
 	private byte[] _repairTheirs;
 
+	/// <summary>Entities sent in the running repair (for the notice).</summary>
 	private int _repairCount;
 
+	/// <summary>Successful repairs this session (for the session report).</summary>
 	public int Repairs;
 
+	/// <summary>When a desync test key was last used on either PC: a desync made on purpose doesn't count as "a second desync soon after a repair".</summary>
 	private double _testNudgeAt = -1e9;
 
+	/// <summary>Message kind 9: client-&gt;host "a test key was used here".</summary>
 	private const byte RepTestKey = 9;
 
 	/// <summary>0.12.1: a test key was used here (host) or on the other PC (client, told by message kind 9).</summary>
@@ -65,6 +81,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The real names of the presentation-only fields skipped by <see cref="SimOnly"/>, resolved on first use.</summary>
 	private static HashSet<string> _visualFields;
 
 	/// <summary>0.12.1: dump lines of presentation-only state, not compared for the repair: the sprite component, and
@@ -92,6 +109,7 @@ public sealed partial class Session
 		return sb.ToString();
 	}
 
+	/// <summary>Whether a desync may be repaired; <paramref name="why"/> says why not (then the host does a full resync).</summary>
 	private bool RepairAllowed(out string why)
 	{
 		why = null;
@@ -132,10 +150,12 @@ public sealed partial class Session
 		return true;
 	}
 
+	/// <summary>Ends the repair state on this machine and releases the hold on the lockstep.</summary>
 	private void RepairReset()
 	{
 		if (_repairR >= 0)
 		{
+			// Round trips measured during the hold are not normal network delay: the automatic input delay ignores them.
 			QuietAutoDelay();
 		}
 		QuietAutoDelay();
@@ -262,10 +282,10 @@ public sealed partial class Session
 				QuietAutoDelay();
 				_repairR = -1L;
 				Driver.RebuildPhysicsAt = from;
-		// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
-		// there for a nearby request and worked out afresh on the other PC - both forget them at the same point
-		int forgotten = Paths.ClearCache();
-		Log.Info($"Repair: {forgotten} recent paths forgotten (both games)");
+				// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
+				// there for a nearby request and worked out afresh on the other PC - both forget them at the same point
+				int forgotten = Paths.ClearCache();
+				Log.Info($"Repair: {forgotten} recent paths forgotten (both games)");
 				_compareFrom = from;
 				CoopFirstDesync = -1L;
 				DesyncReset();
@@ -292,6 +312,11 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Host, once both dumps are here: writes the desync report, finds the entities that differ (ignoring presentation
+	/// state), adds their moving neighbours, and sends their state with the level state and the grid (kind 5).
+	/// Gives up if an entity exists on one PC only, since the repair can't create or remove entities.
+	/// </summary>
 	private void TryRepair()
 	{
 		if (!HostMode || _repairR < 0 || _repairMine == null || _repairTheirs == null)
@@ -364,6 +389,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Client: applies the host's corrections and sends back the new checksum of R-1 with a summary (kind 6).</summary>
 	private void ApplyRepair(byte[] b)
 	{
 		var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -399,6 +425,10 @@ public sealed partial class Session
 		SendDump(RepResult, _repairR - 1, payload);
 	}
 
+	/// <summary>
+	/// Host: the checksums are equal again. Rebuilds physics at R, clears the path cache, restarts the comparison from R,
+	/// tells the client (kind 7) and commits the ticks up to R-1 + delay so both games can go on.
+	/// </summary>
 	private void RepairSucceeded(string summary)
 	{
 		long from = _repairR;
@@ -440,6 +470,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Host: gives up the repair, tells the client (kind 8) and starts a full resync.</summary>
 	private void RepairFail(string why)
 	{
 		Log.Warn("Co-op: repair given up: " + why + " - full resync" + ResyncT);
@@ -457,6 +488,7 @@ public sealed partial class Session
 
 	// ---------------------------------------------------------------------------------------- level state
 
+	/// <summary>The level state's primitive fields (all classes in its hierarchy), sorted by name so both PCs agree on the order.</summary>
 	private static FieldInfo[] _levelFields;
 
 	private static FieldInfo[] LevelFields(object ls)
@@ -560,6 +592,10 @@ public sealed partial class Session
 		return ms.ToArray();
 	}
 
+	/// <summary>
+	/// Applies <see cref="LevelBytes"/> from the host: NextId, each level-state field (floats and doubles by their exact
+	/// bits, the rest from text) and the noise grid. Returns what was corrected, or "the same".
+	/// </summary>
 	private static string ApplyLevel(byte[] b)
 	{
 		object ls = Hud.LevelState();

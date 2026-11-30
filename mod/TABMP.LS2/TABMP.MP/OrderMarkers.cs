@@ -8,8 +8,15 @@ using TABMP.Game;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Co-op order markers: when another player's order runs (a move, an attack or a building placement), a marker in
+/// that player's colour is shown where it was aimed, so players can see what their partner is doing.
+/// <para>Markers are queued by <see cref="Replay"/> while a tick runs and drawn at the next frame, outside the
+/// simulation. The marker is the game's own order marker (Class42::smethod_5), recoloured.</para>
+/// </summary>
 public static class OrderMarkers
 {
+	/// <summary>A queued marker: who, where (world and scene point), the building size, and whether it's a building.</summary>
 	private struct Mark
 	{
 		public int Player;
@@ -23,18 +30,23 @@ public static class OrderMarkers
 		public bool Building;
 	}
 
+	/// <summary>Markers waiting for the next frame; filled during a tick, so guarded by <see cref="_lock"/>.</summary>
 	private static readonly List<Mark> _queue = new List<Mark>();
 
 	private static readonly object _lock = new object();
 
+	/// <summary>Markers drawn this session (for the session report).</summary>
 	public static int Shown;
 
+	/// <summary>Class42::smethod_5: makes the game's order marker (a DXObject_ProjectClip).</summary>
 	private static MethodInfo _marker;
 
+	/// <summary>Looping markers and when to remove them (see <see cref="RemoveAfter"/>).</summary>
 	private static readonly List<(DXObject o, double until)> _live = new List<(DXObject, double)>();
 
 	private static readonly Stopwatch _clock = Stopwatch.StartNew();
 
+	/// <summary>Markers are on in a co-op session with the OrderMarkers option.</summary>
 	private static bool On
 	{
 		get
@@ -47,6 +59,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>Move/attack markers (ShowMoveMarkers).</summary>
 	private static bool Moves
 	{
 		get
@@ -59,6 +72,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>Building markers (ShowBuildMarkers).</summary>
 	private static bool Builds
 	{
 		get
@@ -71,6 +85,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>A replayed right-click order: marks the clicked entity or ground point.</summary>
 	public static void OnRightClick(int player, HudSnapshot s, DXGame game)
 	{
 		if (Moves)
@@ -81,6 +96,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>A replayed command: marks a placement with its size, or a targeted command at its target (commands with no target get none).</summary>
 	public static void OnCommand(int player, object cmd, HudSnapshot s, DXGame game)
 	{
 		if (!On)
@@ -108,6 +124,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>Queues a marker for the next frame.</summary>
 	private static void Add(int player, PointF world, SizeF size, bool building)
 	{
 		if (world.IsEmpty)
@@ -127,6 +144,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>Called every frame: removes expired markers and draws the queued ones.</summary>
 	public static void Frame()
 	{
 		Expire();
@@ -168,6 +186,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>A coloured ring from the game's image gallery (not used at present).</summary>
 	private static DXObject Ring(Color c)
 	{
 		DXObject dXObject = new DXObject();
@@ -181,6 +200,7 @@ public static class OrderMarkers
 		return dXObject;
 	}
 
+	/// <summary>A one-shot marker for a move or attack; it removes itself when its animation ends.</summary>
 	private static void DrawOrder(DXScene scene, Mark m)
 	{
 		DXIsometricGridObject current = DXIsometricGridObject.Current;
@@ -197,6 +217,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>A looping marker scaled to the building's size, removed after 2.2 s.</summary>
 	private static void DrawBuilding(DXScene scene, Mark m)
 	{
 		DXIsometricGridObject current = DXIsometricGridObject.Current;
@@ -221,12 +242,14 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>A new game order marker (used by <see cref="Pings"/>).</summary>
 	public static DXObject_ProjectClip NewMarker()
 	{
 		_marker = _marker ?? G.M("Class42::smethod_5");
 		return _marker.Invoke(null, null) as DXObject_ProjectClip;
 	}
 
+	/// <summary>Removes an object from the scene after <paramref name="ms"/> milliseconds (checked each frame).</summary>
 	public static void RemoveAfter(DXObject o, double ms)
 	{
 		lock (_live)
@@ -235,6 +258,7 @@ public static class OrderMarkers
 		}
 	}
 
+	/// <summary>Removes the markers whose time is up.</summary>
 	private static void Expire()
 	{
 		double totalMilliseconds = _clock.Elapsed.TotalMilliseconds;

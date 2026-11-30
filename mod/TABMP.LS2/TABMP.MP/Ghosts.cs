@@ -9,8 +9,16 @@ using TABMP.Game;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Building "ghosts": while a co-op player is choosing where to place a building, the other players see that
+/// footprint on their screens (green, with red cells where it can't go), so they don't build on the same spot.
+/// <para>Each PC reads its own placement cursor every frame and sends its state over the co-op channel when it changes
+/// (at most every 100 ms) and once a second while it stays the same. A remote ghost that isn't refreshed for 1.5 s is
+/// hidden. Ghosts are display only: they are not part of the simulation.</para>
+/// </summary>
 public static class Ghosts
 {
+	/// <summary>One player's placement cursor: building type, cell area, overall validity and up to 10x10 blocked cells.</summary>
 	private struct State
 	{
 		public bool On;
@@ -21,52 +29,64 @@ public static class Ghosts
 
 		public bool Valid;
 
+		/// <summary>Bit (x*10 + y) set for each blocked cell: cells 0-63 in Bad0, 64-99 in Bad1.</summary>
 		public ulong Bad0;
 
 		public ulong Bad1;
 	}
 
+	/// <summary>Another player's ghost: its last state, when it arrived, and the scene objects drawing it.</summary>
 	private sealed class Remote
 	{
 		public State S;
 
 		public double At;
 
+		/// <summary>The ghost's root object; <see cref="Tiles"/> are its 10x10 cell tiles (the unused ones hidden).</summary>
 		public DXObject Foot;
 
 		public DXObject[,] Tiles;
 	}
 
+	/// <summary>The last state sent and when (for change detection and the keep-alive).</summary>
 	private static State _sent;
 
 	private static double _sentAt;
 
+	/// <summary>Class54.zxcommand_0: the HUD's current command (a placement command while placing).</summary>
 	private static FieldInfo _fCmd;
 
+	/// <summary>Class54.ocellAreaCursor_0: the HUD's placement cursor object.</summary>
 	private static FieldInfo _fCursor;
 
+	/// <summary>OCellAreaCursor.dxobject_4: the cursor's cell tiles (a blocked cell is drawn with a hue rotation).</summary>
 	private static FieldInfo _fTiles;
 
 	private static PropertyInfo _pValid;
 
+	/// <summary>Ghost messages sent and received this session (for the session report).</summary>
 	public static int Sent;
 
 	public static int Received;
 
+	/// <summary>The other players' ghosts by player number; filled from the network thread, so guarded by <see cref="_lock"/>.</summary>
 	private static readonly Dictionary<int, Remote> _remote = new Dictionary<int, Remote>();
 
 	private static readonly object _lock = new object();
 
 	private static readonly Stopwatch _clock = Stopwatch.StartNew();
 
+	/// <summary>The game's cursor tile image and a tile to copy its image area from (so ghosts look like the game's cursor).</summary>
 	private static DXImage _tileImage;
 
 	private static DXObject _tileModel;
 
+	/// <summary>Errors already logged, by place: each is logged once per run.</summary>
 	private static readonly HashSet<string> _logged = new HashSet<string>();
 
 	private static double Now => _clock.Elapsed.TotalMilliseconds;
 
+	/// <summary>Called every frame in a co-op session: sends this player's cursor and draws the others'.</summary>
 	public static void Frame(Session s)
 	{
 		try
@@ -87,6 +107,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>Reads this player's placement cursor and sends it if it changed (rate-limited) or as a keep-alive.</summary>
 	private static void Capture(Session s)
 	{
 		double now = Now;
@@ -141,6 +162,7 @@ public static class Ghosts
 				}
 			}
 		}
+		// num3 = "don't send now": an unchanged cursor is resent after 1 s; a changed one waits until 100 ms after the last send.
 		bool num3;
 		if (s2.On == _sent.On && (!s2.On || (!(s2.Type != _sent.Type) && !(s2.Area != _sent.Area) && s2.Valid == _sent.Valid && s2.Bad0 == _sent.Bad0 && s2.Bad1 == _sent.Bad1)))
 		{
@@ -163,6 +185,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>A ghost from another player (network thread). Implausible areas are ignored.</summary>
 	public static void OnMessage(int player, bool on, string type, RectangleF area, bool valid, ulong bad0, ulong bad1)
 	{
 		if (player < 0 || player > 7 || (on && (area.Width <= 0f || area.Height <= 0f || area.Width > 20f || area.Height > 20f || float.IsNaN(area.X) || float.IsNaN(area.Y) || Math.Abs(area.X) > 4096f || Math.Abs(area.Y) > 4096f)))
@@ -189,6 +212,7 @@ public static class Ghosts
 		Received++;
 	}
 
+	/// <summary>Ghosts are shown only with both ShowGhosts and OrderMarkers on.</summary>
 	private static bool Shown(Session s)
 	{
 		if (s.Cfg.ShowGhosts)
@@ -198,6 +222,7 @@ public static class Ghosts
 		return false;
 	}
 
+	/// <summary>Draws (or hides) each remote ghost in the isometric layer; never this player's own.</summary>
 	private static void Draw(Session s)
 	{
 		DXIsometricGridObject current = DXIsometricGridObject.Current;
@@ -229,6 +254,7 @@ public static class Ghosts
 						DXObject dXObject = value.Tiles[i, j];
 						if (dXObject.Visible = i < num && j < num2)
 						{
+							// The same red tint the game uses for a blocked cell.
 							dXObject.HueRotation = ((value.S.Valid && !IsBad(value.S, i * 10 + j)) ? 0f : (-80f));
 						}
 					}
@@ -238,6 +264,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>The game's cursor tile image, taken from the HUD's cursor; null (plain green tiles) if it can't be found.</summary>
 	private static DXImage TileImage()
 	{
 		if (_tileImage != null)
@@ -267,6 +294,7 @@ public static class Ghosts
 		return _tileImage;
 	}
 
+	/// <summary>Builds a ghost: a root object with 10x10 semi-transparent tiles and a slow pulsing opacity.</summary>
 	private static DXObject NativeGhost(out DXObject[,] tiles)
 	{
 		DXImage dXImage = TileImage();
@@ -311,6 +339,7 @@ public static class Ghosts
 		return dXObject;
 	}
 
+	/// <summary>Marks cell k (x*10 + y) as blocked.</summary>
 	private static void SetBad(ref State s, int k)
 	{
 		if (k < 64)
@@ -323,6 +352,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>True if cell k is blocked.</summary>
 	private static bool IsBad(State s, int k)
 	{
 		if (k >= 64)
@@ -340,6 +370,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>Removes all ghosts (at a session start or end).</summary>
 	public static void Reset()
 	{
 		lock (_lock)
@@ -368,6 +399,7 @@ public static class Ghosts
 		}
 	}
 
+	/// <summary>Writes a ghost message body (the counterpart of <see cref="Read"/>).</summary>
 	public static void Write(BinaryWriter w, int player, bool on, string type, RectangleF a, bool valid, ulong bad0, ulong bad1)
 	{
 		w.Write((byte)player);
@@ -382,6 +414,7 @@ public static class Ghosts
 		w.Write(bad1);
 	}
 
+	/// <summary>Reads a ghost message body; an over-long type name is dropped.</summary>
 	public static void Read(BinaryReader r, out int player, out bool on, out string type, out RectangleF a, out bool valid, out ulong bad0, out ulong bad1)
 	{
 		player = r.ReadByte();

@@ -13,36 +13,65 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Choosing a mayor. When the colony grows, the game pauses and offers two mayors; the choice changes the game, so
+/// it must be made the same way on every PC.
+/// <list type="bullet">
+/// <item>Co-op: each player votes in their own window. The votes are exchanged over the co-op channel; when all
+/// players have voted, the host picks the winner (most votes, a tie by coin flip) and sends it as a
+/// <see cref="CmdKind.ChooseMayor"/> command, which every PC applies at the same tick.</item>
+/// <item>Single player with recording: the choice is recorded as a command and applied when it runs.</item>
+/// </list>
+/// The command carries the candidates and the chosen mayor's id, so the right mayor is applied even if the candidates
+/// offered differ (which would itself mean a desync).
+/// </summary>
 public static class Mayors
 {
+	/// <summary>The game's mayor window closure (Class39+&lt;&gt;c__DisplayClass208_0): holds the two candidates.</summary>
 	private static Type _closure;
 
+	/// <summary>The closure's method_2(mayor): applies the chosen mayor and closes the window.</summary>
 	private static MethodInfo _apply;
 
+	/// <summary>The two candidates (zxmayor_0 and zxmayor_1).</summary>
 	private static FieldInfo _male;
 
 	private static FieldInfo _female;
 
+	/// <summary>The closure of the mayor window open now (null once the choice is applied).</summary>
 	private static object _latest;
 
+	/// <summary>The vote round: one per mayor window in this session.</summary>
 	private static int _round;
 
+	/// <summary>True from the window opening until the result is applied.</summary>
 	private static bool _roundOpen;
 
+	/// <summary>The tick until which pause changes aren't sent to the other player (the window's own unpause).</summary>
 	private static long _suppressPauseUntil = -1L;
 
+	/// <summary>The round this player last voted in (one vote per round).</summary>
 	private static int _myVoteRound;
 
+	/// <summary>Votes by round, then by player: the mayor id voted for.</summary>
 	private static readonly Dictionary<int, Dictionary<int, string>> _votes = new Dictionary<int, Dictionary<int, string>>();
 
+	/// <summary>Mayor display names by id, for the notices.</summary>
 	private static readonly Dictionary<string, string> _names = new Dictionary<string, string>();
 
+	/// <summary>Rounds the host has already decided.</summary>
 	private static readonly HashSet<int> _decided = new HashSet<int>();
 
+	/// <summary>A result that arrived on a client before its own window opened; applied when it opens.</summary>
 	private static byte[] _pendingResult;
 
+	/// <summary>Votes needed to decide a round.</summary>
 	public static int Players => Session.Instance?.PlayerCount ?? 2;
 
+	/// <summary>
+	/// True while the mayor window's own pause and unpause shouldn't be sent to the other player: each PC pauses for its
+	/// own window, so sending those would pause or unpause the partner.
+	/// </summary>
 	public static bool SuppressPauseBroadcast
 	{
 		get
@@ -65,6 +94,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>A HUD status line during a co-op vote ("you voted X, other player choosing"), or null.</summary>
 	public static string Status
 	{
 		get
@@ -82,6 +112,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>A mayor's display name, or the id if unknown.</summary>
 	private static string NameOf(string id)
 	{
 		if (!_names.TryGetValue(id, out var value) || string.IsNullOrEmpty(value))
@@ -103,6 +134,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Hooks the window closure (constructor and apply) and the window's show method (Class39::method_31).</summary>
 	public static void Patch(Harmony h)
 	{
 		_closure = G.T("Class39+<>c__DisplayClass208_0");
@@ -122,6 +154,10 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>
+	/// Replaces the show method's DXModalScreen.IsInModal checks with <see cref="IsInModalForMayor"/>: the game won't
+	/// show a mayor window while another modal is open, which in a session could make PCs disagree on whether it opened.
+	/// </summary>
 	private static IEnumerable<CodeInstruction> ShowTranspiler(IEnumerable<CodeInstruction> code)
 	{
 		MethodInfo getter = AccessTools.PropertyGetter(typeof(DXModalScreen), "IsInModal");
@@ -140,6 +176,7 @@ public static class Mayors
 		Log.Info($"Mayor window: {i} modal check(s) replaced");
 	}
 
+	/// <summary>In a session the window always opens; otherwise the game's modal check applies.</summary>
 	public static bool IsInModalForMayor()
 	{
 		if (!Session.LockstepRunning)
@@ -149,6 +186,7 @@ public static class Mayors
 		return false;
 	}
 
+	/// <summary>A mayor window is opening: starts a new round.</summary>
 	private static void ShowPrefix()
 	{
 		if (Session.LockstepRunning)
@@ -160,6 +198,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Co-op: records the candidates' names, tells the player how the vote works, and shows any vote that came in early.</summary>
 	private static void ShowPostfix()
 	{
 		if (!Session.LockstepRunning)
@@ -193,6 +232,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Called every frame in a co-op session: applies a result that arrived early; the host checks if the round can be decided.</summary>
 	public static void Frame()
 	{
 		Session instance = Session.Instance;
@@ -217,6 +257,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>This player clicked a mayor: records and sends the vote (once per round) instead of applying it.</summary>
 	private static void LocalVote(object inst, object mayor)
 	{
 		Session instance = Session.Instance;
@@ -244,6 +285,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Another player's vote (from the co-op channel).</summary>
 	public static void OnRemoteVote(int round, int player, string id, string name)
 	{
 		Session instance = Session.Instance;
@@ -263,6 +305,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Records a vote; a player's first vote in a round counts.</summary>
 	private static void AddVote(int round, int player, string id)
 	{
 		if (!_votes.TryGetValue(round, out var value))
@@ -275,6 +318,10 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>
+	/// Host only: when all votes for the open round are in, picks the mayor with most votes (ties by coin flip; the
+	/// random choice is fine because only the host makes it) and sends it as a ChooseMayor command.
+	/// </summary>
 	private static void TryDecide()
 	{
 		Session instance = Session.Instance;
@@ -303,6 +350,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Co-op: shows how the mayor was chosen (both voted, won the vote, or coin flip).</summary>
 	private static void AnnounceResult(string chosen)
 	{
 		Session instance = Session.Instance;
@@ -315,11 +363,17 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>A mayor window closure was created: remember it as the current window.</summary>
 	private static void CtorPostfix(object __instance)
 	{
 		_latest = __instance;
 	}
 
+	/// <summary>
+	/// The player clicked a mayor. In a session the game's apply is skipped: co-op turns it into a vote, recording turns
+	/// it into a command. The command, when it runs, applies it through <see cref="Apply"/> (with Replay.Active set,
+	/// so this prefix lets it through).
+	/// </summary>
 	private static bool ApplyPrefix(object __instance, object __0)
 	{
 		if (!Session.LockstepRunning || Replay.Active)
@@ -343,6 +397,7 @@ public static class Mayors
 		return false;
 	}
 
+	/// <summary>A mayor's id ("" if none).</summary>
 	private static string Id(object mayor)
 	{
 		try
@@ -355,6 +410,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>The ChooseMayor command body: candidate index (0 male, 1 female), both candidates' ids, the chosen id.</summary>
 	private static byte[] Encode(int idx, string male, string female, string chosen)
 	{
 		using MemoryStream memoryStream = new MemoryStream();
@@ -367,6 +423,7 @@ public static class Mayors
 		return memoryStream.ToArray();
 	}
 
+	/// <summary>Finds a mayor by id in the game's mayor tables (static dictionaries on ZX.ZXMayor).</summary>
 	private static object ById(string id)
 	{
 		Type type = G.T("ZX.ZXMayor");
@@ -388,6 +445,10 @@ public static class Mayors
 		return null;
 	}
 
+	/// <summary>
+	/// Runs a ChooseMayor command: applies the chosen mayor to the open window and logs the bonus entities the colony
+	/// now gets. A client whose window isn't open yet keeps the result until it opens (<see cref="Frame"/>).
+	/// </summary>
 	public static void Apply(byte[] data, bool own)
 	{
 		object latest = _latest;
@@ -407,8 +468,10 @@ public static class Mayors
 		}
 		_latest = null;
 		_roundOpen = false;
+		// The window's unpause comes right after this; don't send it to the other player.
 		_suppressPauseUntil = Session.Instance?.Lock?.NextTick ?? (-1);
 		object obj = ((data[0] == 0) ? _male.GetValue(latest) : _female.GetValue(latest));
+		// Older commands carry only the index; newer ones also carry the ids, which are preferred.
 		if (data.Length > 1)
 		{
 			BinaryReader binaryReader = new BinaryReader(new MemoryStream(data));
@@ -497,6 +560,7 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>Clears all vote state (at a session start).</summary>
 	public static void Reset()
 	{
 		_latest = null;

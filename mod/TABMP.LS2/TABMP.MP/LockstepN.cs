@@ -5,6 +5,11 @@ using TABMP.Net;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// The 3+ player lockstep (up to 8): like <see cref="Lockstep"/>, but with any number of players, a fixed delay, and
+/// players who can drop out. The host relays every player's commits to the others. A dropped player is waited for up
+/// to the tick the host announced (their last commit); after that, the game goes on without them.
+/// </summary>
 public sealed class LockstepN : ILockstep
 {
 	public const int MaxPlayers = 8;
@@ -13,10 +18,12 @@ public sealed class LockstepN : ILockstep
 
 	public readonly int Delay;
 
+	/// <summary>Which player numbers are in the game.</summary>
 	private readonly bool[] _in = new bool[8];
 
 	private readonly long[] _committed = new long[8];
 
+	/// <summary>Per player: the last tick to wait for their commands (long.MaxValue while they are in; set when they drop).</summary>
 	private readonly long[] _until = new long[8];
 
 	private readonly Dictionary<long, List<NetCommand>>[] _inputs = new Dictionary<long, List<NetCommand>>[8];
@@ -98,6 +105,7 @@ public sealed class LockstepN : ILockstep
 		}
 	}
 
+	/// <summary>Player <paramref name="p"/>'s commands for the tick are here, or aren't needed (not in the game, or dropped before it).</summary>
 	private bool Ready(int p, long tick)
 	{
 		if (_in[p] && tick <= _until[p])
@@ -137,6 +145,7 @@ public sealed class LockstepN : ILockstep
 		}
 	}
 
+	/// <summary>The players the tick is waiting for (for the "waiting for ..." text).</summary>
 	public int[] WaitingFor(long tick)
 	{
 		lock (_lock)
@@ -173,6 +182,7 @@ public sealed class LockstepN : ILockstep
 		throw new NotSupportedException("LockstepN needs the player: ReceiveFrom");
 	}
 
+	/// <summary>A player's commit for a tick (relayed by the host).</summary>
 	public void ReceiveFrom(int player, long tick, List<NetCommand> cmds)
 	{
 		lock (_lock)
@@ -194,6 +204,7 @@ public sealed class LockstepN : ILockstep
 		}
 	}
 
+	/// <summary>A player left: their commands are needed up to <paramref name="afterTick"/> only.</summary>
 	public void Drop(int player, long afterTick)
 	{
 		lock (_lock)

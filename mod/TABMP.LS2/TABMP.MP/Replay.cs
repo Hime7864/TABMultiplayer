@@ -10,12 +10,20 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Runs lockstep commands - every player's, on every PC, at their tick - and keeps the keyboard separate: game logic
+/// sees the command's recorded modifier keys, the mod's own controls read the real keyboard.
+/// A HUD command runs by putting the player's HUD state (<see cref="HudSnapshot"/>) into this PC's HUD for the moment
+/// of the call, calling the game's own execute / right-click, and putting this PC's HUD state back.
+/// </summary>
 public static class Replay
 {
 	[ThreadStatic]
+	/// <summary>A command is being run on this thread (patches use it to skip what only the live player's input should do).</summary>
 	public static bool Active;
 
 	[ThreadStatic]
+	/// <summary>The running command's modifier keys (see the Mod* bits).</summary>
 	public static int Modifiers;
 
 	public const int ModShift = 1;
@@ -25,9 +33,11 @@ public static class Replay
 	public const int ModAlt = 4;
 
 	[ThreadStatic]
+	/// <summary>Set while the mod reads the real keyboard, so the keyboard patch doesn't hand it the recorded keys.</summary>
 	private static bool _realKeyRead;
 
 	[ThreadStatic]
+	/// <summary>The running command is this player's own (its sounds and markers play here; another player's don't).</summary>
 	public static bool IsOwn;
 
 	private static MethodInfo _canExecute;
@@ -36,6 +46,7 @@ public static class Replay
 
 	private static FieldInfo _reason;
 
+	/// <summary>Placements already done this tick (command@position): a second identical one in the same tick is dropped.</summary>
 	private static long _buildTick = -1L;
 
 	private static readonly HashSet<string> _buildSpots = new HashSet<string>();
@@ -55,11 +66,13 @@ public static class Replay
 		}
 	}
 
+	/// <summary>The real keyboard (for the mod's own keys: overlay, pings, test keys) - never part of the game state.</summary>
 	public static bool IsRealKeyDown(DXKeys k)
 	{
 		return RealKey(k);
 	}
 
+	/// <summary>The real modifier keys now, as bits (stored with a command).</summary>
 	public static int ModifierBits()
 	{
 		int num = 0;
@@ -78,6 +91,7 @@ public static class Replay
 		return num;
 	}
 
+	/// <summary>What game logic sees for a key in a tick: only the running command's modifiers; every other key is up.</summary>
 	public static bool SimKey(DXKeys k)
 	{
 		if (!Active)
@@ -106,6 +120,7 @@ public static class Replay
 		}
 	}
 
+	/// <summary>Runs one command (called by the driver, in simulation scope, with the command's own random stream).</summary>
 	public static void Execute(NetCommand c, int me)
 	{
 		CmdKind kind = (CmdKind)c.Kind;
@@ -142,6 +157,7 @@ public static class Replay
 		}
 	}
 
+	/// <summary>Logs why a command can't run on a selected unit (the game's own "can execute" and its reason).</summary>
 	private static void Diagnose(object hud, List<DXEntity> sel, HudSnapshot s)
 	{
 		try
@@ -201,6 +217,7 @@ public static class Replay
 		}
 	}
 
+	/// <summary>Runs a HUD command or right click with the snapshot's HUD state (see the class summary). Units that no longer exist are left out of the selection.</summary>
 	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player)
 	{
 		object obj = Hud.Current();
@@ -260,6 +277,7 @@ public static class Replay
 						Log.Debug("Replay: duplicate placement on " + pos.ToString() + " this tick, dropped");
 						return;
 					}
+					// Two players can place on the same spot in the same tick; the game would place both (it checks only this PC's preview).
 					if (Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
 					{
 						Log.Debug("Replay: placement overlaps " + what + ", dropped");
@@ -279,6 +297,7 @@ public static class Replay
 				Hud.ExecuteCommand.Invoke(obj, new object[1] { s.Flag });
 				if (!own && value9 != null)
 				{
+					// Another player's order: show its marker in their colour.
 					OrderMarkers.OnCommand(player, value9, s, game);
 				}
 			}

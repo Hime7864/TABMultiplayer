@@ -9,20 +9,37 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Cancelling orders (the unit's current order or one in its queue) as lockstep commands. The game cancels on the spot
+/// when the player clicks; in a session the click is captured instead and sent as <see cref="CmdKind.CancelOrder"/>,
+/// which every PC runs at the same tick through <see cref="Execute"/>.
+/// <para>Orders are identified by an index and an "identity" string (command type, plus the target entity's type), so
+/// the right order is cancelled even if the queue changed between the click and the tick the command runs.</para>
+/// </summary>
 public static class Queue
 {
+	/// <summary>CCommandable::method_7: cancels the order in progress.</summary>
 	private static MethodInfo _cancelCurrent;
 
+	/// <summary>CCommandable::method_4(int): cancels a queued order by index.</summary>
 	private static MethodInfo _cancelQueued;
 
+	/// <summary>CCommandable::method_0: the command in progress.</summary>
 	private static MethodInfo _current;
 
+	/// <summary>ZXOrder::method_0: an order's command.</summary>
 	private static MethodInfo _orderCommand;
 
+	/// <summary>ZXEntity::method_2: the entity's CCommandable component.</summary>
 	private static MethodInfo _commandable;
 
+	/// <summary>CCommandable.OrdersQueued: the order queue (an IList, locked while read).</summary>
 	private static PropertyInfo _orders;
 
+	/// <summary>
+	/// True when a click should be captured as a command rather than run: a session is running and the cancel is the
+	/// local player's (not a replayed command, not inside the sim, not during a resync replay).
+	/// </summary>
 	private static bool Capture
 	{
 		get
@@ -35,6 +52,7 @@ public static class Queue
 		}
 	}
 
+	/// <summary>Resolves the game's members and hooks the two cancel methods.</summary>
 	public static void Patch(Harmony h)
 	{
 		_cancelCurrent = G.M("ZX.Components.CCommandable::method_7");
@@ -47,6 +65,7 @@ public static class Queue
 		h.Patch(_cancelQueued, new HarmonyMethod(typeof(Queue), "CancelQueuedPrefix"));
 	}
 
+	/// <summary>Cancel of the order in progress: captured as index -1.</summary>
 	private static bool CancelCurrentPrefix(object __instance)
 	{
 		if (!Capture)
@@ -56,6 +75,7 @@ public static class Queue
 		return Queue_(__instance, -1, Identity(SafeCurrent(__instance)));
 	}
 
+	/// <summary>Cancel of queued order <paramref name="__0"/>.</summary>
 	private static bool CancelQueuedPrefix(object __instance, int __0)
 	{
 		if (!Capture)
@@ -65,6 +85,10 @@ public static class Queue
 		return Queue_(__instance, __0, Identity(OrderCommand(__instance, __0)));
 	}
 
+	/// <summary>
+	/// Queues a CancelOrder command (entity id, index, identity) and skips the game's cancel. Returns true (let the game
+	/// cancel locally) if the command couldn't be built.
+	/// </summary>
 	private static bool Queue_(object commandable, int index, string what)
 	{
 		try
@@ -93,6 +117,7 @@ public static class Queue
 		return false;
 	}
 
+	/// <summary>The command in progress, or null.</summary>
 	private static object SafeCurrent(object commandable)
 	{
 		try
@@ -105,6 +130,7 @@ public static class Queue
 		}
 	}
 
+	/// <summary>The order queue, or null.</summary>
 	private static IList Orders(object commandable)
 	{
 		try
@@ -117,6 +143,7 @@ public static class Queue
 		}
 	}
 
+	/// <summary>The command of queued order <paramref name="i"/>, or null if out of range.</summary>
 	private static object OrderCommand(object commandable, int i)
 	{
 		IList list = Orders(commandable);
@@ -130,6 +157,7 @@ public static class Queue
 		}
 	}
 
+	/// <summary>"CommandType" or "CommandType:TargetEntityType": identifies an order well enough to find it again.</summary>
 	private static string Identity(object cmd)
 	{
 		if (cmd == null)
@@ -151,6 +179,11 @@ public static class Queue
 		return text;
 	}
 
+	/// <summary>
+	/// Runs a CancelOrder command on every PC. Cancels the order in progress if it still matches, otherwise looks for the
+	/// queued order at its index or, failing that, the first one with the same identity. A queued order that has since
+	/// started is cancelled as the order in progress.
+	/// </summary>
 	public static void Execute(byte[] data)
 	{
 		BinaryReader binaryReader = new BinaryReader(new MemoryStream(data));
@@ -178,6 +211,7 @@ public static class Queue
 			return;
 		}
 		bool active = Replay.Active;
+		// Marks the cancel as a replayed command, so the cancel prefixes don't capture it again.
 		Replay.Active = true;
 		try
 		{

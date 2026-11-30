@@ -21,22 +21,38 @@ using TABMP.Net;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// The "Multiplayer" entry in the game's own main menu (New Game &gt; Multiplayer), for a game started in the menu
+/// mode: host a new game, host a save, or join with an invite link or address, without the launcher.
+/// <para>When the launcher passed the host and join settings (Config.MenuHost / MenuJoin, base64-encoded configs)
+/// and MenuLive is on, the session starts in the running game (<see cref="Boot.InstallHarnessLate"/>). Otherwise, or
+/// if that fails, the game restarts through the launcher exe with the chosen action on the command line
+/// (<c>--from-menu &lt;action&gt; ...</c>).</para>
+/// </summary>
 public static class MainMenu
 {
+	/// <summary>This class's own Harmony instance (non-null once installed).</summary>
 	private static Harmony _h;
 
+	/// <summary>The game's main menu screen (Class49), captured when it loads.</summary>
 	private static object _menu;
 
+	/// <summary>ZX.GUI.ZXButtonLink: the game's menu button type, so added buttons look like the game's.</summary>
 	private static Type _buttonType;
 
+	/// <summary>"Host a new game" was chosen: the next map generated from the survival window is hosted instead of started.</summary>
 	private static bool _hostPending;
 
+	/// <summary>True while this class opens the survival window itself (so <see cref="_hostPending"/> survives it).</summary>
 	private static bool _ourSurvivalCall;
 
+	/// <summary>The text renderer of the game's New Game buttons, reused for the added buttons.</summary>
 	private static object _renderer;
 
+	/// <summary>The config the game started with (holds the menu settings).</summary>
 	private static Config _menuCfg;
 
+	/// <summary>Host and join can start in the running game (MenuLive with both role configs present).</summary>
 	private static bool Live
 	{
 		get
@@ -49,6 +65,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>Hooks the main menu's load (to add the entry), the survival button and the random-map generation.</summary>
 	public static void Install()
 	{
 		if (_h != null)
@@ -71,6 +88,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>Adds "Multiplayer" to the end of the New Game list (list 1 in the menu's dictionary, ended by a null).</summary>
 	private static void OnLoad_Postfix(object __instance)
 	{
 		try
@@ -111,11 +129,13 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>A field of the main menu screen (Class49) by its obfuscated name.</summary>
 	private static object Field(string name)
 	{
 		return G.F("Class49::" + name).GetValue(_menu);
 	}
 
+	/// <summary>A game-style menu button that runs <paramref name="click"/> (errors are logged).</summary>
 	private static DXButton Button(string text, Action click)
 	{
 		DXButton dXButton = (DXButton)Activator.CreateInstance(_buttonType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[2]
@@ -147,11 +167,13 @@ public static class MainMenu
 		return dXButton;
 	}
 
+	/// <summary>A button's TextRenderer property.</summary>
 	private static PropertyInfo TextRendererProp(object o)
 	{
 		return o.GetType().GetProperty("TextRenderer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 	}
 
+	/// <summary>Replaces the menu's button rows (a null row is a gap).</summary>
 	private static void ShowRows(IEnumerable<DXButton> rows)
 	{
 		DXGridLayout dXGridLayout = (DXGridLayout)Field("dxgridLayout_0");
@@ -167,6 +189,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>Shows the game's New Game list again (Class49::method_2 with list 1).</summary>
 	private static void BackToNewGame()
 	{
 		MethodInfo methodInfo = G.M("Class49::method_2");
@@ -174,6 +197,7 @@ public static class MainMenu
 		methodInfo.Invoke(_menu, new object[1] { obj });
 	}
 
+	/// <summary>The Multiplayer page; its buttons depend on whether this PC is already hosting, joining, or neither.</summary>
 	private static void ShowMultiplayer()
 	{
 		Session instance = Session.Instance;
@@ -224,6 +248,7 @@ public static class MainMenu
 		ShowRows(list);
 	}
 
+	/// <summary>This PC's public IPv4: from UPnP if the router gave a public one, else from a web service.</summary>
 	private static string PublicAddress()
 	{
 		if (Upnp.ExternalIp == null || Upnp.IsPrivate(Upnp.ExternalIp))
@@ -233,6 +258,7 @@ public static class MainMenu
 		return Upnp.ExternalIp;
 	}
 
+	/// <summary>The host or join config the launcher passed, keeping the menu settings.</summary>
 	private static Config RoleConfig(bool host)
 	{
 		Config config = Config.Deserialize(Encoding.UTF8.GetString(Convert.FromBase64String(host ? _menuCfg.MenuHost : _menuCfg.MenuJoin)));
@@ -243,6 +269,7 @@ public static class MainMenu
 		return config;
 	}
 
+	/// <summary>Starts the session in the running game; false (logged) if it can't, so the caller restarts instead.</summary>
 	private static bool GoLive(Config c)
 	{
 		if (!Boot.InstallHarnessLate(c, out var why))
@@ -253,6 +280,7 @@ public static class MainMenu
 		return true;
 	}
 
+	/// <summary>"Host a new game": goes live as host if possible, otherwise opens the survival window and restarts once the map is chosen.</summary>
 	private static void HostNew()
 	{
 		Session instance = Session.Instance;
@@ -275,6 +303,7 @@ public static class MainMenu
 		OpenSurvivalWindow();
 	}
 
+	/// <summary>Opens the game's survival (custom game) window.</summary>
 	private static void OpenSurvivalWindow()
 	{
 		_ourSurvivalCall = true;
@@ -288,6 +317,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>Hosts a save: loads it in the running game when hosting, otherwise goes live or restarts as host with it.</summary>
 	private static void HostSave(string name)
 	{
 		Session instance = Session.Instance;
@@ -313,6 +343,10 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>
+	/// Joins the given invite link or address. Live joining resolves the address on a background thread (it may probe
+	/// the invite's addresses) and then starts the session on the game thread; otherwise the game restarts to join.
+	/// </summary>
 	private static void JoinTarget(string text)
 	{
 		if (Session.Instance == null && Live)
@@ -358,6 +392,10 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>
+	/// Fills the join address and port (and password, from an invite) from what the player entered. For an invite with
+	/// several addresses, the first that answers a status query is used, public ones tried before LAN ones.
+	/// </summary>
 	private static bool Resolve(string t, Config c)
 	{
 		Invite invite = Invite.Find(t);
@@ -394,6 +432,10 @@ public static class MainMenu
 		return true;
 	}
 
+	/// <summary>
+	/// Builds an invite link (public address plus up to two LAN addresses, port, password) on a background thread and
+	/// copies it to the clipboard; the button text shows the outcome.
+	/// </summary>
 	private static void CopyInvite(DXButton b)
 	{
 		Config cfg = Session.Instance?.Cfg;
@@ -430,6 +472,7 @@ public static class MainMenu
 					{
 					}
 				});
+				// The Windows clipboard needs an STA thread.
 				thread2.SetApartmentState(ApartmentState.STA);
 				thread2.Start();
 				thread2.Join(2000);
@@ -450,6 +493,7 @@ public static class MainMenu
 		thread.Start();
 	}
 
+	/// <summary>Sets a button's text.</summary>
 	private static void SetText(DXButton b, string text)
 	{
 		PropertyInfo property = b.GetType().GetProperty("Text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -459,6 +503,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>This PC's public IPv4 address from the first of three "what is my IP" services that answers, or null.</summary>
 	private static string PublicIp()
 	{
 		try
@@ -492,6 +537,7 @@ public static class MainMenu
 		return null;
 	}
 
+	/// <summary>This PC's LAN IPv4 addresses (no loopback or link-local), 192.168.x first, then 10.x, then the rest.</summary>
 	private static IEnumerable<string> LanAddresses()
 	{
 		try
@@ -510,6 +556,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>The player opened the survival window from the menu: a pending "host a new game" is dropped.</summary>
 	private static void SurvivalButton_Prefix()
 	{
 		if (!_ourSurvivalCall)
@@ -518,6 +565,10 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>
+	/// The survival window is generating a map after "Host a new game": restarts as host with the chosen theme,
+	/// duration, population and name instead (the host's game then makes the map).
+	/// </summary>
 	private static bool Generate_Prefix(object __0)
 	{
 		if (!_hostPending)
@@ -539,6 +590,7 @@ public static class MainMenu
 		}
 	}
 
+	/// <summary>The five newest saves (not the mod's own TABMP_ saves), each hosting that save.</summary>
 	private static void ShowSaves()
 	{
 		List<DXButton> list = new List<DXButton>();
@@ -575,6 +627,7 @@ public static class MainMenu
 		ShowRows(list);
 	}
 
+	/// <summary>Opens the game's text input window for an invite link or address, pre-filled from the clipboard or the last join address.</summary>
 	private static void Join()
 	{
 		string text2 = Clipboard();
@@ -608,6 +661,7 @@ public static class MainMenu
 		});
 	}
 
+	/// <summary>The clipboard text (read on an STA thread, at most 1 s), or null if empty or over-long.</summary>
 	private static string Clipboard()
 	{
 		string text = null;
@@ -634,6 +688,7 @@ public static class MainMenu
 		return text.Trim();
 	}
 
+	/// <summary>The launcher's last join address (join= in TABMP_launcher.ini), or "".</summary>
 	private static string LastJoinAddress()
 	{
 		try
@@ -653,6 +708,7 @@ public static class MainMenu
 		return "";
 	}
 
+	/// <summary>Starts the launcher exe with <c>--from-menu &lt;action&gt;</c> and the given arguments, then exits this game.</summary>
 	private static void Restart(string action, params string[] extra)
 	{
 		string text = Path.Combine(Config.Current.ModDir, "They Are Billions Multiplayer.exe");
@@ -684,6 +740,7 @@ public static class MainMenu
 		Environment.Exit(0);
 	}
 
+	/// <summary>Quotes a command-line argument if it is empty or contains a space, quote or ampersand.</summary>
 	private static string Quote(string s)
 	{
 		if (s.Length <= 0 || s.IndexOfAny(new char[3] { ' ', '"', '&' }) >= 0)
@@ -693,6 +750,7 @@ public static class MainMenu
 		return s;
 	}
 
+	/// <summary>Shows a notice if a session exists (ignores errors).</summary>
 	private static void ShowNoticeSafe(string text)
 	{
 		try

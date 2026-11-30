@@ -5,24 +5,36 @@ using TABMP.Net;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// The 2-player lockstep. Commands a player gives are queued; when the driver runs tick n, the player's queued commands
+/// are committed for tick n + Delay and sent. A tick can run only when both players have committed up to it, so both
+/// PCs run every tick with the same commands. The input delay hides the network round trip: with a delay of d ticks a
+/// command takes d x 33 ms to take effect, and the game only waits if the other player's commit takes longer than that.
+/// <para>A commit covers one tick; when the delay grows, the ticks it skips over are committed empty (by both sides,
+/// see the gap filling). Solo (recording) and replay modes have no other player.</para>
+/// </summary>
 public sealed class Lockstep : ILockstep
 {
 	public readonly int Me;
 
+	/// <summary>The last tick each player has committed (their commands up to it are final).</summary>
 	private readonly long[] _committed = new long[2];
 
+	/// <summary>Each player's commands per tick, until the tick runs.</summary>
 	private readonly Dictionary<long, List<NetCommand>>[] _inputs = new Dictionary<long, List<NetCommand>>[2]
 	{
 		new Dictionary<long, List<NetCommand>>(),
 		new Dictionary<long, List<NetCommand>>()
 	};
 
+	/// <summary>This player's commands not yet committed.</summary>
 	private readonly List<NetCommand> _pending = new List<NetCommand>();
 
 	private readonly object _lock = new object();
 
 	private uint _seq;
 
+	/// <summary>Commits from the other player that skipped ticks (normal when their delay grew).</summary>
 	public int Gaps;
 
 	/// <summary>0.12.0: no commits of this player for ticks from here on (the repair holds the game; long.MaxValue = none).</summary>
@@ -34,6 +46,7 @@ public sealed class Lockstep : ILockstep
 
 	public int Other => 1 - Me;
 
+	/// <summary>The input delay in ticks (changed by the automatic delay; each player has their own).</summary>
 	public int Delay { get; private set; }
 
 	public long NextTick { get; private set; }
@@ -57,6 +70,8 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
+	/// <param name="me">This player's number (0 = host, 1 = client).</param>
+	/// <param name="startTick">The first tick; both players start committed up to startTick + delay - 1 (empty), so the first ticks can run at once.</param>
 	public Lockstep(int me, int delay, long startTick, bool solo = false, bool replay = false)
 	{
 		Me = me;
@@ -83,6 +98,7 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
+	/// <summary>The last tick player <paramref name="p"/> has committed.</summary>
 	public long Committed(int p)
 	{
 		lock (_lock)
@@ -132,6 +148,7 @@ public sealed class Lockstep : ILockstep
 				return (tick: -1L, cmds: null);
 			}
 			long num = tick + Delay;
+			// A repair is holding the game: never commit past the hold tick.
 			if (num >= HoldAt)
 			{
 				num = HoldAt - 1;
@@ -153,6 +170,7 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
+	/// <summary>A player's committed commands for a range of ticks (to resend them).</summary>
 	public List<(long, List<NetCommand>)> TakeRange(int player, long from, long to)
 	{
 		List<(long, List<NetCommand>)> list = new List<(long, List<NetCommand>)>();
@@ -169,6 +187,7 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
+	/// <summary>The other player's commit for <paramref name="tick"/>: older or repeated commits are ignored, skipped ticks are filled empty.</summary>
 	public void ReceiveRemote(long tick, List<NetCommand> cmds)
 	{
 		lock (_lock)
@@ -187,6 +206,7 @@ public sealed class Lockstep : ILockstep
 			}
 			foreach (NetCommand cmd in cmds)
 			{
+				// The sender's player number isn't trusted: it is whoever this connection is.
 				cmd.Player = (byte)Other;
 			}
 			_inputs[Other][tick] = cmds;

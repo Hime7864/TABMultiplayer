@@ -9,18 +9,28 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// The end of a game (won or lost). Once the game has ended the session stops doing session work (repairs, resyncs,
+/// pause handling), since each PC shows its own end screen; and an end test (Ctrl+Shift+F11 win, Ctrl+Shift+F12
+/// loss, when enabled in the config) ends the game on every PC through a lockstep command.
+/// </summary>
 public static class EndGame
 {
+	/// <summary>True once the game has ended in a running session; reset with <see cref="Reset"/> at a new session.</summary>
 	public static bool Active;
 
+	/// <summary>Class54::method_75(bool won): the HUD's end-of-game method.</summary>
 	private static MethodInfo _end;
 
+	/// <summary>The keys' state in the previous frame, to react to key presses rather than held keys.</summary>
 	private static bool _f11;
 
 	private static bool _f12;
 
+	/// <summary>True after an end test ran, so the save deletion that follows is skipped.</summary>
 	private static bool _test;
 
+	/// <summary>Hooks the end-of-game method.</summary>
 	public static void Patch(Harmony h)
 	{
 		_end = G.M("Class54::method_75");
@@ -31,12 +41,14 @@ public static class EndGame
 		Log.Info("End game: the game's own save deletion is left as it is (it can't be patched)");
 	}
 
+	/// <summary>Clears the end state (at the start of a session).</summary>
 	public static void Reset()
 	{
 		Active = false;
 		_f11 = (_f12 = (_test = false));
 	}
 
+	/// <summary>The game is ending (<paramref name="__0"/> = won): marks the session as ended and tells the co-op partner.</summary>
 	private static void EndPrefix(bool __0)
 	{
 		if (Session.LockstepRunning && !Active)
@@ -52,6 +64,10 @@ public static class EndGame
 		}
 	}
 
+	/// <summary>
+	/// Keeps the saves that the game would delete at the end of a game, on a co-op client or after an end test.
+	/// Not hooked at present (see <see cref="Patch"/>): the game's methods can't be patched.
+	/// </summary>
 	private static bool DeleteSavePrefix(string __0)
 	{
 		Session instance = Session.Instance;
@@ -63,6 +79,7 @@ public static class EndGame
 		return false;
 	}
 
+	/// <summary>Checks the end-test keys once per frame (host or client); a new press queues the test command.</summary>
 	public static void Frame()
 	{
 		Session instance = Session.Instance;
@@ -102,6 +119,7 @@ public static class EndGame
 		_f12 = num3;
 	}
 
+	/// <summary>Queues an end test as a <see cref="CmdKind.TestEnd"/> command and tells the player.</summary>
 	private static void Issue(Session s, bool won)
 	{
 		Log.Info("End test: Ctrl+Shift+" + (won ? "F11 - win" : "F12 - loss") + " queued as a command");
@@ -109,6 +127,7 @@ public static class EndGame
 		s.QueueCommand(CmdKind.TestEnd, new byte[1] { won ? ((byte)1) : ((byte)0) });
 	}
 
+	/// <summary>Runs an end test on every PC: calls the game's end method at the start of the next frame (outside the tick).</summary>
 	public static void Execute(byte[] data)
 	{
 		bool won = data != null && data.Length != 0 && data[0] == 1;

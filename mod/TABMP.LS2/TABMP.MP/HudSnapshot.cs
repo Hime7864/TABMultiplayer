@@ -6,6 +6,12 @@ using TABMP.Game;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// A player's order, as the HUD state at the moment it was given: the selection (unit ids), what was under the mouse,
+/// the command (by id) and its target, and the modifier keys held. It travels as a lockstep command and every PC
+/// rebuilds this HUD state for the tick it runs at and executes the command from it (<see cref="Replay"/>), so the
+/// game's own command code runs unchanged on every PC.
+/// </summary>
 public sealed class HudSnapshot
 {
 	public ulong[] Selection = new ulong[0];
@@ -20,10 +26,13 @@ public sealed class HudSnapshot
 
 	public Hud.Target Target;
 
+	/// <summary>The "first call" argument of the HUD's execute (whether the game may ask for confirmation).</summary>
 	public bool Flag;
 
+	/// <summary>Modifier keys (bits 1 Shift, 2 Ctrl, 4 Alt), plus 256 = this player already played the order's marker and voice (instant feedback).</summary>
 	public int Extra;
 
+	/// <summary>Takes the HUD's current state.</summary>
 	public static HudSnapshot Capture(object hud)
 	{
 		return new HudSnapshot

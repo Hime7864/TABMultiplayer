@@ -9,33 +9,51 @@ using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>
+/// Building placement during a replayed command. The game's Build command (ZX.Commands.Build::smethod_6) checks the
+/// site against this PC's preview, which can differ from the shared state when two players act in the same tick, so
+/// this class watches each replayed placement: it logs why a build wasn't placed, refunds its cost when the game took
+/// the resources but placed nothing, and remembers what was placed this tick so overlapping placements can be dropped.
+/// </summary>
 public static class Builds
 {
 	[ThreadStatic]
+	/// <summary>Nesting depth of the Build placement method on this thread (it can call itself); &gt;0 while placing.</summary>
 	private static int _inPlace;
 
 	[ThreadStatic]
+	/// <summary>Set when the game played its "can't do that" sound during the placement, i.e. the placement failed.</summary>
 	private static bool _failed;
 
 	[ThreadStatic]
+	/// <summary>True between <see cref="BeginReplay"/> and <see cref="EndReplay"/>: only replayed placements are checked and refunded.</summary>
 	private static bool _replay;
 
+	/// <summary>ZXResourcesCost::smethod_2(Type): the resource cost of a building type.</summary>
 	private static MethodInfo _costOf;
 
+	/// <summary>ZXLevelState::method_75(cost): gives a cost back to the colony.</summary>
 	private static MethodInfo _refund;
 
+	/// <summary>ZXCommandTarget::method_6: the cell rectangle a build target covers.</summary>
 	private static MethodInfo _targetArea;
 
+	/// <summary>ZXEntity::method_22: an entity's parameters object (holds CanBeDestroyed).</summary>
 	private static MethodInfo _params;
 
+	/// <summary>The tick <see cref="_placedThisTick"/> belongs to; the list is cleared when the tick changes.</summary>
 	private static long _placedTick = -1L;
 
+	/// <summary>Cell areas of the buildings placed by replayed commands in the current tick.</summary>
 	private static readonly List<Rectangle> _placedThisTick = new List<Rectangle>();
 
+	/// <summary>ZXEntity.Team, looked up on first use.</summary>
 	private static PropertyInfo _team;
 
+	/// <summary>True while the game's Build placement method is running on this thread (used by the Build-command patch in Patches).</summary>
 	public static bool InPlace => _inPlace > 0;
 
+	/// <summary>Hooks the placement method, the error sound (to detect failures) and adds finalizers that log exceptions from replayed commands.</summary>
 	public static void Patch(Harmony h)
 	{
 		MethodInfo original = G.M("ZX.Commands.Build::smethod_6");
@@ -49,6 +67,7 @@ public static class Builds
 		_params = G.M("ZX.Entities.ZXEntity::method_22");
 	}
 
+	/// <summary>Logs an exception thrown by a replayed command and lets it propagate unchanged.</summary>
 	private static Exception Method19_Finalizer(Exception __exception)
 	{
 		if (__exception != null && Replay.Active)
@@ -58,16 +77,19 @@ public static class Builds
 		return __exception;
 	}
 
+	/// <summary>Called by <see cref="Replay"/> before it runs a player's command.</summary>
 	public static void BeginReplay()
 	{
 		_replay = true;
 	}
 
+	/// <summary>Called by <see cref="Replay"/> after the command has run.</summary>
 	public static void EndReplay()
 	{
 		_replay = false;
 	}
 
+	/// <summary>Counts nested placement calls; the outermost one resets the failure flag.</summary>
 	private static void PlacePrefix()
 	{
 		_inPlace++;
@@ -77,6 +99,14 @@ public static class Builds
 		}
 	}
 
+	/// <summary>
+	/// True if a build target overlaps a building placed earlier this tick or an existing structure of the builder's
+	/// team. <see cref="Replay"/> drops such placements: two players can place on the same spot in the same tick, and the
+	/// game (which checks only this PC's preview) would place both.
+	/// </summary>
+	/// <param name="boxedTarget">The command's ZXCommandTarget (boxed).</param>
+	/// <param name="builder">The entity giving the order; its team decides which structures count.</param>
+	/// <param name="what">A description of the overlapping structure, for the log.</param>
 	public static bool SiteHasPlayerStructure(object boxedTarget, DXEntity builder, out string what)
 	{
 		what = null;
@@ -110,6 +140,10 @@ public static class Builds
 		return false;
 	}
 
+	/// <summary>
+	/// The first game entity on a build site, and whether it "can be destroyed" (e.g. trees or rubble: the game clears
+	/// the site and retries the placement later, so it's not a failure).
+	/// </summary>
 	private static (DXEntity blocker, bool retries) SiteBlocker(object boxedTarget)
 	{
 		foreach (DXEntity item2 in DXWorldGrid.EntitiesAtCellArea((Rectangle)_targetArea.Invoke(boxedTarget, null), 2048u))
@@ -124,6 +158,7 @@ public static class Builds
 		return (blocker: null, retries: false);
 	}
 
+	/// <summary>The game's error sound (Class51::method_37) during a placement means the placement failed.</summary>
 	private static void ErrorSoundPrefix()
 	{
 		if (_inPlace > 0)
@@ -132,6 +167,14 @@ public static class Builds
 		}
 	}
 
+	/// <summary>
+	/// After the outermost placement of a replayed command: logs the outcome, records a placed building's area for this
+	/// tick, and refunds the cost of a build that failed or was blocked.
+	/// </summary>
+	/// <param name="__result">The placed entity, or null.</param>
+	/// <param name="__1">The build target (boxed ZXCommandTarget).</param>
+	/// <param name="__2">The building type.</param>
+	/// <param name="__3">True when the game doesn't charge for this placement, so there's nothing to refund.</param>
 	private static void PlacePostfix(object __result, object __1, Type __2, bool __3)
 	{
 		_inPlace--;
@@ -139,6 +182,7 @@ public static class Builds
 		{
 			return;
 		}
+		// flag: the site is occupied by something that won't be cleared, so the build won't happen and must be refunded.
 		bool flag = false;
 		if (_replay && __result == null && !_failed)
 		{

@@ -20,14 +20,19 @@ namespace TABMP.MP;
 /// </summary>
 public sealed partial class Session
 {
+	/// <summary>State A: the field dump of the new map (null when no map test is running).</summary>
 	private Dictionary<ulong, string> _gA;
 
+	/// <summary>State A as the corrections the joining player would get: entity states, level state and world grid.</summary>
 	private byte[] _gStart, _gLevel, _gGrid;
 
+	/// <summary>State A's checksum snapshot.</summary>
 	private Checksum.Snapshot _gSnapA;
 
+	/// <summary>The map's key (theme-duration-population-seed), naming the per-map dump kept for option 3.</summary>
 	private string _gKey;
 
+	/// <summary>Captures state A, just before the host writes the start save.</summary>
 	private void GenTestBefore()
 	{
 		_gA = null;
@@ -50,6 +55,7 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>After the start save has been loaded again: takes B, applies A's corrections to get C, compares A/B, A/C and an earlier run of the same map, and writes map-test.txt.</summary>
 	private void GenTestAfter()
 	{
 		if (_gA == null)
