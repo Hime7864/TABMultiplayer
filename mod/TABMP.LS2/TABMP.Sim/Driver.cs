@@ -1044,6 +1044,8 @@ public static class Driver
 		bool on = Profiler.On;
 		long since = (on ? Profiler.T : 0);
 		double tickTime = TickTime(i);
+		double gameTimeBefore = g.GameTime;
+		double iaTimeBefore = DXGame.LastGameTimeIAUpdate;
 		g.GameTime = tickTime;
 		DXGame.LastGameTimeIAUpdate = tickTime;
 		bool async = false;
@@ -1099,6 +1101,12 @@ public static class Driver
 		if (async)
 		{
 			_pendingPhysicsTick = i;
+			// 0.17.2: the frame drawn while the native step runs still belongs to the previous tick. The engine
+			// interpolates the units it draws from the game time (DXPhysicBody.InterpolatedPosition), and with the game
+			// time already at tick i but the step's positions not in yet it extrapolated them ahead (up to 1.5 steps);
+			// the next tick pulled them back: the jitter. The tick sets the game time to tick i again itself.
+			g.GameTime = gameTimeBefore;
+			DXGame.LastGameTimeIAUpdate = iaTimeBefore;
 		}
 		return async;
 	}
@@ -1108,6 +1116,11 @@ public static class Driver
 	{
 		bool on = Profiler.On;
 		long since = (on ? Profiler.T : 0);
+		if (i >= 0)
+		{
+			g.GameTime = TickTime(i);
+			DXGame.LastGameTimeIAUpdate = g.GameTime;
+		}
 		lock (DXGame.SyncLogic)
 		{
 			using (SimContext.Enter())
