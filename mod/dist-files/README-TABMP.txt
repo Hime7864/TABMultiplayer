@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.14.7: the Join page no longer says "update first" in red for the first few seconds of a host's game (its
+status didn't carry the version yet), and a host on the other game build (GOG/Steam) shows as cross-play instead
+of "different game version".
+
 TABMP 0.14.6: GOG/Steam cross-play is on by default - a GOG player and a Steam player can play together with no
 setting. --no-crossplay turns it off (for testing).
 

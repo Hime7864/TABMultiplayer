@@ -1861,10 +1861,18 @@ internal sealed class MainForm : Form
 		string text6 = (dictionary.TryGetValue("mode", out value2) ? value2 : "2");
 		string value3;
 		string text7 = (dictionary.TryGetValue("state", out value3) ? value3 : "?");
-		bool flag = text5 == (TABMP.ModInfo.Version);
+		// 0.14.7: a host still starting may not have said its version yet ("?"): not a mismatch.
+		bool flag = text5 == (TABMP.ModInfo.Version) || text5 == "?";
 		string text8 = GameMd5();
 		string value4;
 		bool flag2 = !dictionary.TryGetValue("game", out value4) || string.IsNullOrEmpty(value4) || value4 == "?" || text8 == null || value4 == text8;
+		// 0.14.7: GOG with Steam is fine with cross-play (on by default since 0.14.6): shown as information, not a problem.
+		string crossNote = "";
+		if (!flag2 && _cfg.CrossPlay && ModInfo.BuildFor(value4) != null && ModInfo.BuildFor(text8) != null)
+		{
+			flag2 = true;
+			crossNote = "  ·  cross-play (host: " + ModInfo.BuildFor(value4).Name + ", you: " + ModInfo.BuildFor(text8).Name + ")";
+		}
 		string text9 = (dictionary.ContainsKey("password") ? "\nThis game has a password." : "");
 		if (dictionary.TryGetValue("map", out var value5))
 		{
@@ -1874,7 +1882,7 @@ internal sealed class MainForm : Form
 				text9 = text9 + "\nMap: " + array2[0] + "  ·  " + array2[1] + "  ·  " + array2[2] + "  ·  seed " + array2[3];
 			}
 		}
-		_lobbyHead.Text = "Host reachable  ·  " + ((text6 == "2") ? "2-player game" : (text6 + "-player game")) + "  ·  " + text7 + "  ·  TABMP " + text5 + ((!flag) ? ("  -  YOU HAVE " + TABMP.ModInfo.Version + ": update first") : "") + ((!flag2) ? ("  -  DIFFERENT GAME VERSION (host: " + (ModInfo.BuildFor(value4)?.Name ?? "unknown") + ", you: " + (ModInfo.BuildFor(text8)?.Name ?? "unknown") + ")") : "") + text9;
+		_lobbyHead.Text = "Host reachable  ·  " + ((text6 == "2") ? "2-player game" : (text6 + "-player game")) + "  ·  " + text7 + "  ·  TABMP " + text5 + ((!flag) ? ("  -  YOU HAVE " + TABMP.ModInfo.Version + ": update first") : "") + crossNote + ((!flag2) ? ("  -  DIFFERENT GAME VERSION (host: " + (ModInfo.BuildFor(value4)?.Name ?? "unknown") + ", you: " + (ModInfo.BuildFor(text8)?.Name ?? "unknown") + ")") : "") + text9;
 		_lobbyHead.ForeColor = ((flag && flag2) ? Theme.Good : Theme.Bad);
 		int num2 = 4;
 		foreach (string[] item in list)

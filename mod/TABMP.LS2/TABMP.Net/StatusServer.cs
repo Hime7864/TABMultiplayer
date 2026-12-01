@@ -9,7 +9,9 @@ namespace TABMP.Net;
 public static class StatusServer
 {
 	/// <summary>The status text the host gives out; updated by the session.</summary>
-	public static volatile string Text = "TABMP-STATUS 1\nstate=starting\n";
+	/// <para>0.14.7: the version is there from the start; before the session's first status update a joining player's
+	/// launcher read "version ?" and showed "update first" in red for a few seconds.</para>
+	public static volatile string Text = "TABMP-STATUS 1\nversion=" + TABMP.ModInfo.Version + "\nstate=starting\n";
 
 	// Unused: the status used to have its own port.
 	private static TcpListener _l;
