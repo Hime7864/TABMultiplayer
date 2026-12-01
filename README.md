@@ -73,17 +73,6 @@ as the mod does at runtime, and keeps it in `refs/`, which is never committed. R
 game update. Harmony and Mono.Cecil come from NuGet. On Linux, `build.sh` builds the same, but it needs a
 `refs/DXVision.woven.dll` made on Windows.
 
-### Making a release (maintainers)
-
-```
-.\release.ps1 -GameDir "C:\GOG Games\They Are Billions" [-NotesFile notes.md] [-Draft]
-```
-
-Set the new version in `mod/TABMP.LS2/TABMP/ModInfo.cs` and commit first. The script builds, tags `v<version>`,
-and uploads the zip to a GitHub release with its SHA-256 in the notes. It needs the
-[GitHub CLI](https://cli.github.com), signed in. Players' launchers then offer the update and check the zip's
-SHA-256 before installing it.
-
 ### Layout
 
 ```
@@ -97,6 +86,7 @@ mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
 mod/TABMP.LS2.Launcher/   the launcher (the exe)
 mod/dist-files/           files shipped with the release
 tools/MakeRefs/           build tool: makes the engine to compile against from your game
+tools/multi-test.ps1      multi-player stability test: a host and several joining games played by the test bot
 ```
 
 ## Bug reports
