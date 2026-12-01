@@ -114,6 +114,9 @@ public sealed class Config
 
 	public float NewPopulation = 1f;
 
+	/// <summary>0.16.0: the new survival map's area, x1 to x4 the vanilla map (--map-scale; see SeedBook.CellsForScale).</summary>
+	public double MapScale = 1.0;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -384,6 +387,7 @@ public sealed class Config
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
+		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1078,6 +1082,7 @@ public sealed class Config
 		A("newtheme", NewTheme);
 		A("newduration", NewDuration.ToString(CultureInfo.InvariantCulture));
 		A("newpopulation", NewPopulation.ToString(CultureInfo.InvariantCulture));
+		A("mapscale", MapScale.ToString(CultureInfo.InvariantCulture));
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

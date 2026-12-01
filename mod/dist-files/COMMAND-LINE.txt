@@ -88,6 +88,8 @@ RECORDING NAMES
                                codes; their names are in TABMP_gameinfo.txt once the game has run)
       --days 150|120|100|80    the duration
       --infected N|name        0-5 or Very easy, Easy, Accessible, Challenging, Brutal, Nightmare
+      --map-scale X            map size, 1 to 4 times the normal map's area in steps of 0.25 (x2 = 362 x 362
+                               cells, x4 = 512 x 512; default 1 = 256 x 256)
       --seed S                 the map seed (a whole number; default: random)
       --game-name NAME         the save's name (4-16 letters, digits or spaces)
   --bot                      Test: a bot plays this co-op game (moves soldiers, builds next to the command center,

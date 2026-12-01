@@ -3,7 +3,7 @@
 #
 #   .\multi-test.ps1 [-Clients 4] [-Minutes 5] [-ModDir "<TABMP folder>"] [-GameDir "<game folder>"]
 #                    [-Interval 3] [-Map 1] [-Days 100] [-Infected 2] [-Seed 0] [-Port 27077]
-#                    [-Window 640x360] [-NoQuickStart] [-Extra "--some-switch ..."]
+#                    [-Window 640x360] [-NoQuickStart] [-MapScale 1] [-Extra "--some-switch ..."]
 #
 # -ModDir is the TABMP folder (the one with the launcher exe); default: the current folder. -GameDir picks the game
 # for every instance (default: the mod folder's own TABMP_gamedir.txt). Each instance gets its own log
@@ -27,6 +27,7 @@ param(
     [int]$Port = 27077,
     [string]$Window = "640x360",
     [switch]$NoQuickStart,
+    [double]$MapScale = 1,
     [string]$Extra = ""
 )
 
@@ -60,6 +61,7 @@ function Start-Instance([string]$name, [string[]]$roleArgs, [int]$index) {
 
 $hostArgs = @("--host", "$Port", "--players", "$players", "--new-game", "--map", "$Map", "--days", "$Days", "--infected", "$Infected")
 if ($Seed -ne 0) { $hostArgs += @("--seed", "$Seed") }
+if ($MapScale -ne 1) { $hostArgs += @("--map-scale", ([string]$MapScale).Replace(",", ".")) }
 if (-not $NoQuickStart) { $hostArgs += "--quick-start" }
 
 $procs = @()
@@ -80,7 +82,7 @@ $left = $procs | Where-Object { -not $_.HasExited }
 foreach ($p in $left) { Write-Host "Closing PID $($p.Id) (still running)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 
 # Summary from each instance's log.
-$lines = @("TABMP multi-player test, $($started.ToString('yyyy-MM-dd HH:mm:ss')): 1 host + $Clients joining, $Minutes min, bot every ~$Interval s")
+$lines = @("TABMP multi-player test, $($started.ToString('yyyy-MM-dd HH:mm:ss')): 1 host + $Clients joining, $Minutes min, bot every ~$Interval s, map x$MapScale")
 $problems = 0
 $names = @("H") + (1..$Clients | ForEach-Object { "C$_" })
 foreach ($n in $names) {
