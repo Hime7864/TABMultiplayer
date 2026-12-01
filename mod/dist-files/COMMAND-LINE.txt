@@ -90,6 +90,12 @@ RECORDING NAMES
       --infected N|name        0-5 or Very easy, Easy, Accessible, Challenging, Brutal, Nightmare
       --seed S                 the map seed (a whole number; default: random)
       --game-name NAME         the save's name (4-16 letters, digits or spaces)
+  --bot                      Test: a bot plays this co-op game (moves soldiers, builds next to the command center,
+                             trains / researches, moves the camera, votes for mayors). For the multi-player test
+                             (tools\multi-test.ps1 in the source: a host and several joining games on one PC).
+      --bot-interval S         seconds between the bot's actions, on average (default 3)
+      --bot-minutes M          close the game M minutes after the co-op game began (the host 15 s later; 0 = never)
+      --bot-seed N             the bot's random seed (default: from --instance and the clock)
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
 
 4. RECORD / REPLAY DETAIL (slower; for finding a desync)

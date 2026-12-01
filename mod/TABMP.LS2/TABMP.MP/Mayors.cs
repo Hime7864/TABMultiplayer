@@ -285,6 +285,21 @@ public static class Mayors
 		}
 	}
 
+	/// <summary>0.15.1: the test bot (--bot) votes for a random candidate when a mayor round is open and it hasn't voted.</summary>
+	public static void BotVote(Random r)
+	{
+		if (!_roundOpen || _latest == null || _myVoteRound == _round || _male == null)
+		{
+			return;
+		}
+		object mayor = (r.Next(2) == 0) ? _male.GetValue(_latest) : _female.GetValue(_latest);
+		if (mayor != null)
+		{
+			Log.Info("Bot: votes in the mayor window");
+			LocalVote(_latest, mayor);
+		}
+	}
+
 	/// <summary>Another player's vote (from the co-op channel).</summary>
 	public static void OnRemoteVote(int round, int player, string id, string name)
 	{

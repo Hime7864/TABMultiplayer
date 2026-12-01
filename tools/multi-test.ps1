@@ -1,0 +1,108 @@
+# Multi-player stability test: starts one host and several joining games on this PC, all played by the test bot
+# (--bot), lets them run for a few minutes, then collects a summary from their logs.
+#
+#   .\multi-test.ps1 [-Clients 4] [-Minutes 5] [-ModDir "<TABMP folder>"] [-GameDir "<game folder>"]
+#                    [-Interval 3] [-Map 1] [-Days 100] [-Infected 2] [-Seed 0] [-Port 27077]
+#                    [-Window 640x360] [-NoQuickStart] [-Extra "--some-switch ..."]
+#
+# -ModDir is the TABMP folder (the one with the launcher exe); default: the current folder. -GameDir picks the game
+# for every instance (default: the mod folder's own TABMP_gamedir.txt). Each instance gets its own log
+# (logs\TABMP_host_woven_H.log, logs\TABMP_join_woven_C1.log, ...). The summary is printed and written to
+# logs\multi-test-<time>.txt. Every game closes itself after -Minutes (the host 15 s after the others); the script
+# waits up to 5 minutes more, then closes any that are left.
+#
+# Several copies of the game on one PC are heavy: 1 host + 4 joining games need a fast CPU and about 8 GB of free
+# memory. Fewer clients, a smaller -Window or a longer -Interval make it lighter.
+
+param(
+    [int]$Clients = 4,
+    [double]$Minutes = 5,
+    [string]$ModDir = (Get-Location).Path,
+    [string]$GameDir = "",
+    [double]$Interval = 3,
+    [int]$Map = 1,
+    [int]$Days = 100,
+    [int]$Infected = 2,
+    [long]$Seed = 0,
+    [int]$Port = 27077,
+    [string]$Window = "640x360",
+    [switch]$NoQuickStart,
+    [string]$Extra = ""
+)
+
+$ErrorActionPreference = "Stop"
+$exe = Join-Path $ModDir "They Are Billions Unofficial Multiplayer Mod.exe"
+if (-not (Test-Path $exe)) { throw "The launcher isn't in $ModDir (use -ModDir)." }
+if ($Clients -lt 1 -or $Clients -gt 7) { throw "-Clients must be 1 to 7 (8 players at most)." }
+$players = $Clients + 1
+$logs = Join-Path $ModDir "logs"
+$started = Get-Date
+
+# Windows in a grid, left to right, top to bottom.
+$w, $h = $Window.Split("x") | ForEach-Object { [int]$_ }
+Add-Type -AssemblyName System.Windows.Forms
+$area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$cols = [Math]::Max(1, [Math]::Floor($area.Width / ($w + 8)))
+function Pos([int]$i) {
+    $x = $area.X + ($i % $cols) * ($w + 8)
+    $y = $area.Y + [Math]::Floor($i / $cols) * ($h + 32)
+    return "$x,$y"
+}
+
+function Start-Instance([string]$name, [string[]]$roleArgs, [int]$index) {
+    $a = @($roleArgs) + @("--bot", "--bot-minutes", "$Minutes", "--bot-interval", "$Interval",
+        "--window", $Window, "--window-pos", (Pos $index), "--instance", $name, "--auto")
+    if ($GameDir -ne "") { $a += @("--game-dir", "`"$GameDir`"") }
+    if ($Extra -ne "") { $a += $Extra.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) }
+    Write-Host "Starting $name : $($a -join ' ')"
+    return Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $ModDir -PassThru
+}
+
+$hostArgs = @("--host", "$Port", "--players", "$players", "--new-game", "--map", "$Map", "--days", "$Days", "--infected", "$Infected")
+if ($Seed -ne 0) { $hostArgs += @("--seed", "$Seed") }
+if (-not $NoQuickStart) { $hostArgs += "--quick-start" }
+
+$procs = @()
+$procs += Start-Instance "H" $hostArgs 0
+Start-Sleep -Seconds 8
+for ($i = 1; $i -le $Clients; $i++) {
+    $procs += Start-Instance "C$i" @("--join", "localhost:$Port") $i
+    Start-Sleep -Seconds 3
+}
+
+# The games close themselves after -Minutes once the game has begun; loading takes a while, so wait generously.
+$limit = $started.AddMinutes($Minutes + 10)
+Write-Host "Waiting for the games to finish (at most until $($limit.ToString('HH:mm:ss')))..."
+while ((Get-Date) -lt $limit -and ($procs | Where-Object { -not $_.HasExited }).Count -gt 0) {
+    Start-Sleep -Seconds 5
+}
+$left = $procs | Where-Object { -not $_.HasExited }
+foreach ($p in $left) { Write-Host "Closing PID $($p.Id) (still running)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+
+# Summary from each instance's log.
+$lines = @("TABMP multi-player test, $($started.ToString('yyyy-MM-dd HH:mm:ss')): 1 host + $Clients joining, $Minutes min, bot every ~$Interval s")
+$problems = 0
+$names = @("H") + (1..$Clients | ForEach-Object { "C$_" })
+foreach ($n in $names) {
+    $role = if ($n -eq "H") { "host" } else { "join" }
+    $log = Get-ChildItem $logs -Filter "TABMP_${role}_*_$n.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($null -eq $log -or $log.LastWriteTime -lt $started) { $lines += "  ${n}: NO LOG"; $problems++; continue }
+    $t = Get-Content $log.FullName
+    $desync = ($t | Select-String "\[WRN\].*DESYNC").Count
+    $resync = ($t | Select-String "RESYNC #").Count
+    $repair = ($t | Select-String "REPAIR:").Count
+    $errors = ($t | Select-String "\[ERR\]").Count
+    $lost = ($t | Select-String "connection .* lost|disconnected").Count
+    $bot = ($t | Select-String "Bot: done").Line
+    $ends = $t | Select-String "session ended" | ForEach-Object { $_.Line }
+    $matched = ($ends | Where-Object { $_ -match "ALL MATCHED" }).Count
+    $lines += ("  {0}: sessions {1} (all matched {2}), desyncs {3}, repairs {4}, resyncs {5}, errors {6}, connection drops {7}" -f $n, $ends.Count, $matched, $desync, $repair, $resync, $errors, $lost)
+    if ($bot) { $lines += "      " + ($bot -replace "^.*Bot: ", "bot: ") } else { $lines += "      bot: didn't finish (closed by the script, or never began)"; $problems++ }
+    foreach ($e in ($t | Select-String "\[ERR\]" | Select-Object -First 3)) { $lines += "      " + $e.Line }
+    $problems += $desync + $errors
+}
+$lines += if ($problems -eq 0) { "RESULT: OK" } else { "RESULT: $problems problem(s) - see the logs above" }
+$out = Join-Path $logs ("multi-test-" + $started.ToString("yyyyMMdd-HHmmss") + ".txt")
+$lines | Set-Content -Path $out -Encoding UTF8
+$lines | ForEach-Object { Write-Host $_ }
+Write-Host "Summary written to $out"

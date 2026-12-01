@@ -237,6 +237,18 @@ public sealed class Config
 	/// turns it off for testing: a different game build is then refused, as before 0.14.0.</summary>
 	public bool CrossPlay = true;
 
+	/// <summary>0.15.1: the test bot plays this game by itself (--bot; see TABMP.MP.Bot).</summary>
+	public bool Bot;
+
+	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
+	public double BotInterval = 3.0;
+
+	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
+	public double BotMinutes;
+
+	/// <summary>The bot's random seed (--bot-seed; 0 = from the instance name and the clock).</summary>
+	public int BotSeed;
+
 	/// <summary>Window size "WxH" and position "X,Y" ("" = the game's own setting).</summary>
 	public string Window = "";
 
@@ -371,6 +383,10 @@ public sealed class Config
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
+		if (k == "bot") { Bot = v == "1"; return; }
+		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
+		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
+		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == null)
 		{
 			return;
@@ -1045,6 +1061,10 @@ public sealed class Config
 		A("repairneighbours", RepairNeighbours ? 1 : 0);
 		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("crossplay", CrossPlay ? 1 : 0);
+		A("bot", Bot ? 1 : 0);
+		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
+		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
+		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);
 		A("showinfo", ShowInfo ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);

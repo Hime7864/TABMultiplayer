@@ -377,6 +377,18 @@ internal static class Program
 			case "--no-crossplay":
 				config.CrossPlay = false;
 				break;
+			case "--bot":
+				config.Bot = true;
+				break;
+			case "--bot-interval":
+				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotInterval);
+				break;
+			case "--bot-minutes":
+				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotMinutes);
+				break;
+			case "--bot-seed":
+				int.TryParse(next(), NumberStyles.Integer, CultureInfo.InvariantCulture, out config.BotSeed);
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

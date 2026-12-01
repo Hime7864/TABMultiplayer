@@ -1252,7 +1252,9 @@ public sealed partial class Session
 				Log.Info("Co-op: resync: the host's game is coming" + ResyncT);
 				ShowNotice("CO-OP: receiving the host's game - it loads by itself", 10000);
 			}
-			_recDir = Path.Combine(RunsDir(), "coop-" + text3);
+			// 0.15.1: with --instance the folder name carries it, so several joining games in one mod folder (the
+			// multi-player test) don't write into the same folder.
+			_recDir = Path.Combine(RunsDir(), "coop-" + text3 + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 			Directory.CreateDirectory(_recDir);
 			Status = "Receiving the host's start state...";
 			Log.Info("Co-op: receiving the start state of " + text3 + " into " + _recDir);
@@ -3489,6 +3491,7 @@ public sealed partial class Session
 		if (Coop && !Replaying)
 		{
 			Ghosts.Frame(this);
+			Bot.Frame(this);
 		}
 		if (Replaying)
 		{
