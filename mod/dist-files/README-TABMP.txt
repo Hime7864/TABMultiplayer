@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.14.8: launcher tidy-up. A desync is always repaired or resynced automatically (the "Resync automatically"
+checkbox is gone). Game setup: the host's game card is now "Map settings". Diagnostics: the "Bug report" card is
+laid out in rows. About / install: the game folder line reads e.g. "They Are Billions found - GOG v1.1.4", and the
+"Playing over the internet" card is gone.
+
 TABMP 0.14.7: the Join page no longer says "update first" in red for the first few seconds of a host's game (its
 status didn't carry the version yet), and a host on the other game build (GOG/Steam) shows as cross-play instead
 of "different game version".

@@ -171,7 +171,6 @@ internal sealed class MainForm : Form
 
 	private NumericUpDown _monitor;
 
-	private DarkCheck _resync;
 
 	private DarkCheck _upnp;
 
@@ -287,8 +286,8 @@ internal sealed class MainForm : Form
 	private Panel BuildGameSetup()
 	{
 		_info = LoadGameInfo();
-		Panel panel = Page("Game setup", "What you start when you host, and the maps you've played.");
-		Panel panel2 = Theme.CardPanel("When you host", 28, 92, 712, 292);
+		Panel panel = Page("Game setup", null);
+		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 292);
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
@@ -1163,8 +1162,10 @@ internal sealed class MainForm : Form
 		base.Controls.Add(panel);
 		_pages["play"] = BuildPlay();
 		_pages["game"] = BuildGameSetup();
+		ShiftUp(_pages["game"], 22);   // 0.14.8: no subtitle
 		_pages["options"] = BuildOptions();
 		_pages["diag"] = BuildDiagnostics();
+		ShiftUp(_pages["diag"], 22);   // 0.14.8: no subtitle
 		_pages["about"] = BuildAbout();
 		foreach (Panel value in _pages.Values)
 		{
@@ -1300,7 +1301,7 @@ internal sealed class MainForm : Form
 	/// <summary>Builds the Play page.</summary>
 	private Panel BuildPlay()
 	{
-		Panel panel = Page("Play", "Host a co-op game or join one. Everyone needs the same TABMP version.");
+		Panel panel = Page("Play", "Host a co-op game or join one.");
 		Panel panel2 = Theme.CardPanel("You", 28, 92, 340, 96);
 		panel2.Controls.Add(Theme.L("In-game name", 16, 46, Theme.Small, Theme.Sub));
 		_name = Theme.Box(_s.Name, 16, 64, 306);
@@ -1425,9 +1426,6 @@ internal sealed class MainForm : Form
 		{
 			hp.Controls.Add(value);
 		}
-		_resync = Theme.Check("Resync automatically after a desync", _s.AutoResync, 16, 268, 330);
-		Theme.Tip.SetToolTip(_resync, "If the players' games ever differ, the host sends its game to everyone again a few seconds later (Ctrl+Shift+R does it by hand).");
-		hp.Controls.Add(_resync);
 		Panel panel4 = Sub("Router", 166, 62);
 		_upnp = Theme.Check("Open the port with UPnP", _s.Upnp, 12, 30, 180);
 		_upnp.CheckedChanged += delegate
@@ -1919,7 +1917,7 @@ internal sealed class MainForm : Form
 		_s.JoinPort = (int)_joinPort.Value;
 		_s.Delay = ((_delay.SelectedIndex == 3) ? 9 : ((_delay.SelectedIndex == 2) ? 6 : ((_delay.SelectedIndex == 1) ? 3 : 0)));
 		_s.QuickStart = _dCoopQuick.Checked;
-		_s.AutoResync = _resync.Checked;
+		_s.AutoResync = true;   // 0.14.8: always on (the checkbox is gone)
 		_s.JoinAddress = _joinAddr.Text.Trim();
 		_s.Window = (new string[4] { "", "1280x720", "1600x900", "1920x1080" })[Math.Max(0, _window.SelectedIndex)];
 		_s.Monitor = (int)_monitor.Value;
@@ -2083,7 +2081,7 @@ internal sealed class MainForm : Form
 		c.AutoDelay = _s.Delay <= 0;
 		c.QuickStart = _s.Hosting && _s.QuickStart;
 		c.MultiCore = _s.Hosting;
-		c.AutoResync = _s.AutoResync;
+		// 0.14.8: c.AutoResync is left as it is - on, unless --no-auto-resync (testing) turned it off; the checkbox is gone.
 		c.JoinAddress = _s.JoinAddress;
 		c.HostGame = (_s.Hosting ? _s.HostGame : "");
 		c.Password = (_s.Hosting ? _s.HostPassword : _s.JoinPassword);
@@ -2174,7 +2172,7 @@ internal sealed class MainForm : Form
 	/// <summary>Builds the Diagnostics page.</summary>
 	private Panel BuildDiagnostics()
 	{
-		Panel panel = Page("Diagnostics", "For tracking down bugs: recordings, replays, detailed logs and bug reports.");
+		Panel panel = Page("Diagnostics", null);
 		ToolTip tip = Theme.Tip;
 		Panel panel2 = Theme.CardPanel("Record and replay", 28, 92, 712, 190);
 		Button button = Theme.Btn("Record a solo game", 16, 46, 170);
@@ -2233,23 +2231,39 @@ internal sealed class MainForm : Form
 		panel3.Controls.Add(_dCoopQuick);
 		panel3.Controls.Add(_dEnd);
 		panel.Controls.Add(panel3);
-		Panel panel4 = Theme.CardPanel("Bug report and disk", 28, 442, 712, 214);
-		Button button5 = Theme.Btn("Create bug report", 16, 46, 170, 34);
+		// 0.14.8: the card is laid out in three rows with dividers - the report, where to send it, the recordings -
+		// and its text is all in the body font (only the GitHub link stands out).
+		Panel panel4 = Theme.CardPanel("Bug report", 28, 442, 712, 300);
+		Button button5 = Theme.Btn("Create bug report", 16, 46, 170, 32);
 		tip.SetToolTip(button5, "Zips the logs and the latest 3 games' recordings into one file on your desktop.");
 		button5.Click += delegate
 		{
 			BugReport();
 		};
-		panel4.Controls.Add(button5);
-		panel4.Controls.Add(Theme.L("A zip on your desktop with the logs and the latest games' recordings - attach it to your bug report on GitHub.", 200, 46, Theme.Small, Theme.Sub, 496));
-		_dPrivacy = Theme.Check("Anonymize logs", _s.BugPrivacy, 16, 88, 540);
+		Button button8 = Theme.Btn("Open logs folder", 196, 46, 150, 32);
+		tip.SetToolTip(button8, "Opens the logs folder: every log and report the launcher and the game write.");
+		button8.Click += delegate
+		{
+			try
+			{
+				Process.Start("explorer.exe", "\"" + LogDir.Of(_modDir) + "\"");
+			}
+			catch
+			{
+			}
+		};
+		_dPrivacy = Theme.Check("Anonymize logs", _s.BugPrivacy, 366, 52, 300);
 		tip.SetToolTip(_dPrivacy, "On: in the logs and text files copied into the zip, your Windows user name, your PC's name and your\nuser folder's path (C:\\Users\\...) become <user> / <pc>, and internet (public) IP addresses become x.x.x.x.\nLAN addresses (192.168..., 10...) and your player name are kept - they help find connection problems.\nRecordings and saves are copied unchanged. The files on your PC aren't changed.\nOff: the report has the logs exactly as written.");
+		panel4.Controls.Add(button5);
+		panel4.Controls.Add(button8);
 		panel4.Controls.Add(_dPrivacy);
-		panel4.Controls.Add(Theme.L("Found a bug or a problem? Report it on the project's GitHub page:", 16, 120, Theme.Body, Theme.Text, 530));
+		panel4.Controls.Add(Theme.L("The bug report is a zip on your desktop with the logs and the latest games' recordings.", 16, 88, Theme.Body, Theme.Sub, 680));
+		panel4.Controls.Add(Divider(118));
+		panel4.Controls.Add(Theme.L("To report a bug, open an issue on GitHub (Issues > New issue), say what happened and what you were doing, and attach the zip:", 16, 128, Theme.Body, Theme.Sub, 680));
 		LinkLabel linkLabel = new LinkLabel
 		{
 			Text = "https://github.com/Tanaille/TABMultiplayer",
-			Location = new Point(16, 140),
+			Location = new Point(16, 170),
 			AutoSize = true,
 			Font = Theme.Bold,
 			BackColor = Color.Transparent,
@@ -2270,13 +2284,13 @@ internal sealed class MainForm : Form
 		};
 		tip.SetToolTip(linkLabel, "Opens the project's GitHub issues page in your browser.");
 		panel4.Controls.Add(linkLabel);
-		panel4.Controls.Add(Theme.L("Open an issue (Issues > New issue), say what happened and what you were doing, and attach the bug report zip.", 16, 162, Theme.Small, Theme.Sub, 680));
-		_dRuns = Theme.L("Runs folder: ...", 16, 198, Theme.Body, Theme.Sub, 290);
+		panel4.Controls.Add(Divider(202));
+		_dRuns = Theme.L("Runs folder: ...", 16, 218, Theme.Body, Theme.Sub, 270);
 		panel4.Controls.Add(_dRuns);
-		panel4.Controls.Add(Theme.L("Keep the newest", 312, 198, Theme.Body, Theme.Sub));
-		_dKeep = Theme.Num(_s.KeepRuns, 1, 500, 424, 195, 60);
+		panel4.Controls.Add(Theme.L("Keep the newest", 296, 218, Theme.Body, Theme.Sub));
+		_dKeep = Theme.Num(_s.KeepRuns, 1, 500, 404, 215, 60);
 		tip.SetToolTip(_dKeep, "How many recordings \"Delete older\" and the automatic clean-up keep.");
-		Button button6 = Theme.Btn("Delete older", 492, 192, 106, 30);
+		Button button6 = Theme.Btn("Delete older", 474, 212, 106, 30);
 		tip.SetToolTip(button6, "Deletes every recording in the runs folder except the newest ones.");
 		button6.Click += delegate
 		{
@@ -2287,7 +2301,7 @@ internal sealed class MainForm : Form
 				RefreshRuns();
 			}
 		};
-		Button button7 = Theme.Btn("Open folder", 604, 192, 92, 30);
+		Button button7 = Theme.Btn("Open folder", 590, 212, 106, 30);
 		tip.SetToolTip(button7, "Opens the mod's folder (settings, the logs folder and the runs folder) in Explorer.");
 		button7.Click += delegate
 		{
@@ -2299,35 +2313,20 @@ internal sealed class MainForm : Form
 			{
 			}
 		};
-		Button button8 = Theme.Btn("Open logs folder", 560, 128, 136, 28);
-		tip.SetToolTip(button8, "Opens the logs folder: every log and report the launcher and the game write.");
-		button8.Click += delegate
-		{
-			try
-			{
-				Process.Start("explorer.exe", "\"" + LogDir.Of(_modDir) + "\"");
-			}
-			catch
-			{
-			}
-		};
-		Control[] array = new Control[4] { _dKeep, button6, button7, button8 };
+		Control[] array = new Control[3] { _dKeep, button6, button7 };
 		foreach (Control value in array)
 		{
 			panel4.Controls.Add(value);
 		}
 		panel.Controls.Add(panel4);
-		_dAuto = Theme.Check("Delete older recordings automatically when the launcher starts", _s.AutoClean, 0, 0);
-		tip.SetToolTip(_dAuto, "Keeps the newest ones (below). Recordings of games that had a desync are always kept (the newest 10\nof them): they're what's needed to find the desync's cause.");
-		tip.SetToolTip(_dAuto, "Keeps the runs folder small: on every launcher start, only the newest recordings are kept.");
-		panel4.Height = 264;
-		_dAuto.Location = new Point(16, 230);
+		_dAuto = Theme.Check("Delete older recordings automatically when the launcher starts", _s.AutoClean, 16, 258);
+		tip.SetToolTip(_dAuto, "Keeps the runs folder small: on every launcher start, only the newest recordings are kept.\nRecordings of games that had a desync are always kept (the newest 10 of them): they're what's needed to find the desync's cause.");
 		panel4.Controls.Add(_dAuto);
-		_dOut = Theme.L("", 30, 716, Theme.Body, Theme.Sub, 712);
+		_dOut = Theme.L("", 30, 756, Theme.Body, Theme.Sub, 712);
 		panel.Controls.Add(_dOut);
 		panel.Controls.Add(new Panel
 		{
-			Location = new Point(28, 758),
+			Location = new Point(28, 798),
 			Size = new Size(1, 1),
 			BackColor = Theme.Bg
 		});
@@ -2338,6 +2337,29 @@ internal sealed class MainForm : Form
 			Visible = false
 		};
 		return panel;
+	}
+
+	/// <summary>A thin horizontal line across a card, at height <paramref name="y"/>.</summary>
+	private static Panel Divider(int y)
+	{
+		return new Panel
+		{
+			Location = new Point(16, y),
+			Size = new Size(680, 1),
+			BackColor = Theme.Border
+		};
+	}
+
+	/// <summary>0.14.8: moves a page's controls below the title up by <paramref name="dy"/> (for pages without a subtitle).</summary>
+	private static void ShiftUp(Panel page, int dy)
+	{
+		foreach (Control c in page.Controls)
+		{
+			if (c.Top >= 80)
+			{
+				c.Top -= dy;
+			}
+		}
 	}
 
 	/// <summary>The recording picked for the test tools: a quoted path, or "latest".</summary>
@@ -2718,7 +2740,7 @@ internal sealed class MainForm : Form
 		{
 			return "Game folder problem: " + _gameDir + " doesn't have a build TABMP knows (" + ModInfo.SupportedList + ") - pick the game folder on About / install";
 		}
-		return "Install OK  ·  They Are Billions " + text2 + ("  ·  TABMP " + TABMP.ModInfo.Version + "  ·  game folder ") + _gameDir;
+		return "Install OK  ·  They Are Billions " + text2 + ("  ·  TABMP " + TABMP.ModInfo.Version + "  ·  Game folder: ") + _gameDir;
 	}
 
 	/// <summary>Changes the game folder, saves it and rebuilds the About page.</summary>
@@ -2834,7 +2856,7 @@ internal sealed class MainForm : Form
 		}
 		Row("TABMP folder", _modDir, good: true);
 		panel.Controls.Add(c);
-		Panel panel3 = Theme.CardPanel("Updates", 28, 644, 712, 92);
+		Panel panel3 = Theme.CardPanel("Updates", 28, 484, 712, 92);   // 0.14.8: the "Playing over the internet" card above it is gone
 		DarkCheck chk = Theme.Check("Check for a new TABMP version when the launcher starts", _s.CheckUpdates, 16, 42, 540);
 		chk.CheckedChanged += delegate
 		{
@@ -2850,10 +2872,6 @@ internal sealed class MainForm : Form
 		panel3.Controls.Add(button3);
 		panel3.Controls.Add(_updStatus);
 		panel.Controls.Add(panel3);
-		Panel panel4 = Theme.CardPanel("Playing over the internet", 28, 484, 712, 150);
-		panel4.Controls.Add(Theme.L("The host's router must forward the port to the host's PC (or the host ticks UPnP), and the others join with the host's public (internet) address, shown on the Play tab. On a LAN the host's local address is enough. Pick \"Internet\" as the connection when the players are far apart: commands take longer to arrive, and a larger delay keeps the game smooth.", 16, 48, Theme.Body, Theme.Sub, 680));
-		panel4.Controls.Add(Theme.L("Bugs and problems: https://github.com/Tanaille/TABMultiplayer", 16, 122, Theme.Small, Theme.Sub, 680));
-		panel.Controls.Add(panel4);
 		return panel;
 		void Row(string k, string v, bool good)
 		{

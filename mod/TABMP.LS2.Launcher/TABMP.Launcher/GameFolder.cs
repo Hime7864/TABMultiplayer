@@ -338,7 +338,17 @@ internal static class GameFolder
 		if (gameBuild != null)
 		{
 			good = true;
-			return "They Are Billions found - the " + gameBuild.Name + " build (64-bit).";
+			// 0.14.8: "They Are Billions found - GOG v1.1.4" / "- Steam v1.0.14" (the exe's file version).
+			string ver = "";
+			try
+			{
+				System.Diagnostics.FileVersionInfo fv = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(gameDir, "TheyAreBillions.exe"));
+				ver = $" v{fv.FileMajorPart}.{fv.FileMinorPart}.{fv.FileBuildPart}";
+			}
+			catch
+			{
+			}
+			return "They Are Billions found - " + (gameBuild.IsSteam ? "Steam" : "GOG") + ver;
 		}
 		return "They Are Billions found, but not a build TABMP knows (" + ModInfo.SupportedList + ", 64-bit; fingerprint " + (Md5(gameDir) ?? "?").Substring(0, Math.Min(12, (Md5(gameDir) ?? "?").Length)) + "...). The game won't start with it.";
 	}
