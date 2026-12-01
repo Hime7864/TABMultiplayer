@@ -150,7 +150,11 @@ public static class Smooth
 			current.GameTime = _savedTime + num;
 			if (EvenPhysics && _savedBody != _savedLast)
 			{
-				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = DXPhysicWorld.LastGameTimeUpdatePhysics) - 83.33333333333333;
+				// 0.17.3: with async physics the step's time (LastGameTimeUpdatePhysics) moves on a frame before its
+				// positions are in (PhysicsStep.Pending until the tick's task runs Post): interpolate from the last step
+				// whose positions are in, or units are drawn a step back for that frame (the 0.17.0-0.17.2 jitter).
+				double posted = DXPhysicWorld.LastGameTimeUpdatePhysics - (PhysicsStep.Pending ? 83.33333333333333 : 0.0);
+				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted) - 83.33333333333333;
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
 			Frames++;

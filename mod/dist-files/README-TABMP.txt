@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.17.3: the moving-unit jitter is fixed at its source. The smoothing that draws units between ticks timed
+them from the newest physics step, which since 0.17.0 starts a frame before its positions arrive; for that frame
+units were drawn one step back. It now times them from the last step whose positions are in. Display only: the
+simulation is the same as 0.17.2 (every player still needs the same version).
+
 TABMP 0.17.2: moving units really no longer jitter. While the physics step ran beside the frame, the game clock was
 already one tick ahead, so the game drew moving units slightly ahead of where they were; the next tick pulled them
 back. The frame now keeps the previous tick's clock. Every player needs 0.17.2.
