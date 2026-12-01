@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.14.4: walls, gates and towers that another player built while they were off your screen no longer stay
+half-transparent. (Their placement fade-in only plays while on screen; it now ends when the building is finished.)
+The log says "Placement animation ended for a structure finished off screen" when this happens.
+
 TABMP 0.14.3: two games on one PC (e.g. the GOG and the Steam game, which share the game's save folder): a resync
 failed because the joining game overwrote the host's start save (TABMP_Rec) while the host was loading it. The
 joining game now leaves the file alone when the identical save is already there. (0.14.2 used a save slot per

@@ -639,6 +639,15 @@ public static class Patches
 				_h.Patch(G.M(j), null, null, Pre("IsInModal_Transpiler"));
 			});
 		}
+		// 0.14.4: a structure that finishes building while off this PC's screen ends its placement fade-in (see the postfix).
+		P("Finished structures end their placement animation", delegate
+		{
+			_structureType = G.T("ZX.Entities.Structure");
+			_buildableType = G.T("ZX.Components.CBuildable");
+			_isBeingBuilt = G.P("ZX.Entities.Structure", "IsBeingBuilt");
+			_animate = AccessTools.Method(typeof(DXObject), "Animate");
+			_h.Patch(G.P("ZX.Entities.ZXEntity", "Enabled").GetSetMethod(nonPublic: true), null, Pre("StructureEnabled_Postfix"));
+		});
 		// Building methods that use the render frame counter (animation timing) get a per-tick value in the simulation.
 		P("Render_Iteration in Building", delegate
 		{
@@ -684,6 +693,79 @@ public static class Patches
 		static HarmonyMethod Pre(string name)
 		{
 			return new HarmonyMethod(typeof(Patches).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
+		}
+	}
+
+	private static Type _structureType;
+
+	private static Type _buildableType;
+
+	private static PropertyInfo _isBeingBuilt;
+
+	private static MethodInfo _animate;
+
+	/// <summary>Structures whose placement animation was ended when they finished building (for the log).</summary>
+	public static int PlacementAnimationsEnded;
+
+	/// <summary>
+	/// 0.14.4: walls, gates and towers built off this PC's screen stayed half-transparent. A placed structure fades in
+	/// (the Build command's 200 ms clip, to the opacity it had then: 0.5 while under construction), but the engine only
+	/// advances an object's animation while it is on screen, unless the object opts out of that (buildings do; walls
+	/// don't). On the PC that didn't see the wall, its fade-in was still waiting when the wall was finished and made
+	/// opaque, and played later, when the wall came into view, leaving it at 0.5. When a structure is enabled at the end
+	/// of its construction (it still has its CBuildable then) with that animation still pending, the animation is run to
+	/// its end now (in visual scope, so its callbacks stay out of the simulation) and the structure made opaque again.
+	/// </summary>
+	private static void StructureEnabled_Postfix(object __instance, bool value)
+	{
+		if (!MP || !value || _structureType == null || !_structureType.IsInstanceOfType(__instance))
+		{
+			return;
+		}
+		try
+		{
+			DXEntity e = (DXEntity)__instance;
+			DXObject so = e.SceneObject;
+			if (so == null || !so.IsAnimating || (bool)_isBeingBuilt.GetValue(e))
+			{
+				return;
+			}
+			bool buildable = false;
+			List<DXComponent> components = e.Components;
+			if (components != null)
+			{
+				foreach (DXComponent c in components)
+				{
+					if (c != null && _buildableType.IsInstanceOfType(c))
+					{
+						buildable = true;
+						break;
+					}
+				}
+			}
+			if (!buildable)
+			{
+				return;
+			}
+			SimContext.EnterVisual();
+			try
+			{
+				_animate.Invoke(so, new object[1] { 600000.0 });
+			}
+			finally
+			{
+				SimContext.ExitVisual();
+			}
+			so.Opacity = 1f;
+			int n = ++PlacementAnimationsEnded;
+			if (n <= 5 || n % 100 == 0)
+			{
+				Log.Info($"Placement animation ended for a structure finished off screen: {G.ReadableTypeName(e.GetType()) ?? e.GetType().Name}#{e.ID:X} ({n} so far)");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Structure placement animation: " + ex.Message);
 		}
 	}
 
