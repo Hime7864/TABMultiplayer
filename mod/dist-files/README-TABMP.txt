@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.15.0: the mod is for multiplayer only: the game's single-player entries are gone from its main menu while
+TABMP runs (New Game: Campaign, Survival Game, Challenge of the Week and, on Steam, Custom Level; and Continue last
+game). New Game > Multiplayer is where you host or join; the survival map window opens from there. The solo
+recording tools on the launcher's Diagnostics page still show the full menu.
+
 TABMP 0.14.9: pasting an invite link fills in the port even when the port box was empty. "Copy invite link" is now
 under your addresses on the host card.
 

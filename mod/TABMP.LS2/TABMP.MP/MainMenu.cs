@@ -88,7 +88,8 @@ public static class MainMenu
 		}
 	}
 
-	/// <summary>Adds "Multiplayer" to the end of the New Game list (list 1 in the menu's dictionary, ended by a null).</summary>
+	/// <summary>Replaces the New Game list's single-player entries with "Multiplayer" (list 1 in the menu's dictionary;
+	/// its entries end at a null, the gap before "(Back)") and removes "Continue last game" from the main list.</summary>
 	private static void OnLoad_Postfix(object __instance)
 	{
 		try
@@ -117,11 +118,43 @@ public static class MainMenu
 					break;
 				}
 			}
-			int i;
-			for (i = 0; i < list.Count && list[i] != null; i++)
+			// 0.15.0: the mod is for multiplayer only, so the single-player entries (Campaign, Survival Game, Challenge of
+			// the Week and, on Steam, Custom Level - everything before the list's gap) are removed; Multiplayer takes
+			// their place. (The survival window itself is still opened by Multiplayer > Host a new game.)
+			int removed = 0;
+			while (list.Count > 0 && list[0] != null)
 			{
+				list.RemoveAt(0);
+				removed++;
 			}
-			list.Insert(i, Button("Multiplayer", ShowMultiplayer));
+			list.Insert(0, Button("Multiplayer", ShowMultiplayer));
+			// The main list's "Continue last game" loads the last single-player game: removed as well.
+			object mainKey = null;
+			foreach (object key2 in dictionary.Keys)
+			{
+				if (Convert.ToInt32(key2) == 0)
+				{
+					mainKey = key2;
+				}
+			}
+			bool mainChanged = false;
+			if (mainKey != null)
+			{
+				IList mainList = (IList)dictionary[mainKey];
+				object cont = Field("zxbuttonLink_0");
+				if (cont != null && mainList.Contains(cont))
+				{
+					mainList.Remove(cont);
+					mainChanged = true;
+				}
+			}
+			Log.Info($"Main menu: {removed} single-player New Game entries removed" + (mainChanged ? ", and Continue last game" : ""));
+			if (mainChanged)
+			{
+				// The main list is already on screen: show it again without the removed button.
+				MethodInfo methodInfo = G.M("Class49::method_2");
+				methodInfo.Invoke(_menu, new object[1] { Enum.ToObject(methodInfo.GetParameters()[0].ParameterType, 0) });
+			}
 		}
 		catch (Exception e)
 		{

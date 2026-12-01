@@ -293,7 +293,7 @@ internal sealed class MainForm : Form
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
 		Theme.Tip.SetToolTip(_gNew, "The game creates a new survival map with these settings by itself, as soon as it has started.");
 		Theme.Tip.SetToolTip(_gLoad, "The game loads this save by itself, as soon as it has started.");
-		Theme.Tip.SetToolTip(_gHand, "As before: start a new game or load a save yourself in the game's menu.");
+		Theme.Tip.SetToolTip(_gHand, "Start the game yourself in the game's menu: New Game > Multiplayer (choose the map, or host a saved game).");
 		_gNew.Click += delegate
 		{
 			SetHostGame("new");
