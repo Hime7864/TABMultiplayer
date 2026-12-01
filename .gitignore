@@ -4,3 +4,5 @@ dist/
 # The game's engine (made from your own copy of the game by build.ps1) - never commit it.
 refs/
 lib/
+# The maintainer's release script stays local.
+release.ps1

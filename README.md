@@ -84,6 +84,7 @@ mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
 mod/TABMP.LS2.Launcher/   the launcher (the exe)
 mod/dist-files/           files shipped with the release
 tools/MakeRefs/           build tool: makes the engine to compile against from your game
+tools/multi-test.ps1      multi-player stability test: a host and several joining games played by the test bot
 ```
 
 ## Bug reports
