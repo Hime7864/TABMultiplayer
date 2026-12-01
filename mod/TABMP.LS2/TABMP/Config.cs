@@ -243,6 +243,10 @@ public sealed class Config
 	/// <summary>0.15.1: the test bot plays this game by itself (--bot; see TABMP.MP.Bot).</summary>
 	public bool Bot;
 
+	/// <summary>0.17.0: the physics step's native part runs on a worker thread while the frame draws (--no-async-physics: in place).
+	/// The simulation is the same either way.</summary>
+	public bool AsyncPhysics = true;
+
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
 	public double BotInterval = 3.0;
 
@@ -387,6 +391,7 @@ public sealed class Config
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
+		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
@@ -1066,6 +1071,7 @@ public sealed class Config
 		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);
+		A("asyncphysics", AsyncPhysics ? 1 : 0);
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);

@@ -381,6 +381,9 @@ internal static class Program
 			case "--bot":
 				config.Bot = true;
 				break;
+			case "--no-async-physics":
+				config.AsyncPhysics = false;
+				break;
 			case "--map-scale":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.MapScale);
 				config.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(config.MapScale * 4.0) / 4.0));

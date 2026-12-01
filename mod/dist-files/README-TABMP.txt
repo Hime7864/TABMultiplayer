@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.17.0: smoother big maps. The physics step (12 times a second; about 12 ms on a x2 map) ran inside every
+second or third tick, and the game draws no frame while a tick runs, so frames were uneven. It now runs between
+ticks, its heavy native part on its own thread while the frame draws. This moves the physics step before the tick's
+orders instead of after them, so every player needs 0.17.0, and recordings made with older versions no longer
+replay as a match. --no-async-physics runs it in place (for comparing; the result is the same).
+
 TABMP 0.16.2: the map size goes up to x2 (362 x 362 cells), not x4: plenty for four colonies.
 
 TABMP 0.16.1: bigger maps no longer desync at the start: the host captured the start state while some units' physics

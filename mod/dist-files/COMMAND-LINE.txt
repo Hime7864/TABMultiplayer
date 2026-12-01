@@ -146,6 +146,8 @@ RECORDING NAMES
                               itself after a 3 s countdown.
   --no-crossplay             Test (A/B): refuse a game between the GOG and the Steam build (before 0.14.0). GOG/Steam
                               cross-play is on by default since 0.14.6; one side with this switch is enough to refuse.
+  --no-async-physics         Test (A/B): run the physics step inside the tick's thread instead of on its own thread
+                             while the frame draws (0.17.0). The simulation is the same either way.
   --no-steam-physics-path     Test (A/B), Steam build: don't show the physics DLL's integrity check the real
                               TheyAreBillions.exe (before 0.13.10). The check then reads the launcher, fails, and
                               slows or breaks the physics after about 2 minutes (a desync in co-op).
