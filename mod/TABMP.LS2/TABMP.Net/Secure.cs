@@ -199,6 +199,72 @@ public static class Secure
 		}
 	}
 
+	private static readonly HashSet<string> _refusedIps = new HashSet<string>();
+
+	private static int _refusedQuiet;
+
+	private static readonly HashSet<string> _refusedQuietIps = new HashSet<string>();
+
+	private static DateTime _refusedSummaryAt = DateTime.MinValue;
+
+	/// <summary>
+	/// 0.17.1: logs a refused connection without flooding the log. A wrong password or a full game (a real player) is
+	/// always logged. The rest (wrong greeting, a ban for failed attempts, a failed handshake: internet port scanners,
+	/// with the port open by UPnP) are logged once per address; later ones are counted and summed up every 10 minutes.
+	/// </summary>
+	public static void LogRefused(string why)
+	{
+		if (why == null || why == "status")
+		{
+			return;
+		}
+		if (why.Contains("wrong game password") || why.Contains("the game is full"))
+		{
+			Log.Warn("Co-op: connection refused: " + why);
+			return;
+		}
+		int n = why.IndexOfAny(new char[2] { ' ', ':' });
+		string ip = ((n > 0) ? why.Substring(0, n) : why);
+		string summary = null;
+		bool first;
+		lock (_refusedIps)
+		{
+			if (_refusedIps.Count > 5000)
+			{
+				_refusedIps.Clear();
+			}
+			first = _refusedIps.Add(ip);
+			if (!first)
+			{
+				_refusedQuiet++;
+				_refusedQuietIps.Add(ip);
+			}
+			DateTime utcNow = DateTime.UtcNow;
+			if (_refusedSummaryAt == DateTime.MinValue)
+			{
+				_refusedSummaryAt = utcNow;
+			}
+			else if (utcNow - _refusedSummaryAt >= TimeSpan.FromMinutes(10.0))
+			{
+				if (_refusedQuiet > 0)
+				{
+					summary = $"Co-op: {_refusedQuiet} more refused connection(s) from {_refusedQuietIps.Count} address(es) in the last {(int)Math.Round((utcNow - _refusedSummaryAt).TotalMinutes)} min (not TABMP players - most likely internet port scanners; harmless)";
+				}
+				_refusedQuiet = 0;
+				_refusedQuietIps.Clear();
+				_refusedSummaryAt = utcNow;
+			}
+		}
+		if (first)
+		{
+			Log.Warn("Co-op: connection refused: " + why + " (more from this address are counted, not logged)");
+		}
+		if (summary != null)
+		{
+			Log.Info(summary);
+		}
+	}
+
 	/// <summary>Counts a failed handshake; the 5th within a minute bans the address for a minute.</summary>
 	private static void Fail(string ip)
 	{

@@ -3730,6 +3730,7 @@ public sealed partial class Session
 	/// </summary>
 	private void StartRecordingSave()
 	{
+		Driver.SettlePhysics();
 		if (!InLevel())
 		{
 			return;
@@ -5301,6 +5302,7 @@ public sealed partial class Session
 	/// </summary>
 	private void End(string why)
 	{
+		Driver.SettlePhysics();
 		string steamPhysics = SteamPhysicsPath.StateLine();
 		if (steamPhysics != null)
 		{

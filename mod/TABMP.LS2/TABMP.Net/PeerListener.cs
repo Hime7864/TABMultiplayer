@@ -43,10 +43,7 @@ public sealed class PeerListener : IDisposable
 							pl.Accepted.Enqueue(Peer.FromAccepted(c));
 							return;
 						}
-						if (why != "status")
-						{
-							Log.Warn("Co-op: connection refused: " + why);
-						}
+						Secure.LogRefused(why);
 						try
 						{
 							c.Close();

@@ -302,6 +302,7 @@ public static class Driver
 		Engine.WaitForGameLogic.Invoke(g, null);
 		PhysicsStep.Reset();
 		_physicsDoneFor = -1L;
+		_pendingPhysicsTick = -1L;
 		InitBehaviourType();
 		LogBehaviourNodes();
 		_baseGameTime = g.GameTime;
@@ -384,19 +385,13 @@ public static class Driver
 	/// <summary>Called every frame instead of the engine's game logic: session housekeeping, then as many ticks as are due (a fast replay runs several per frame).</summary>
 	public static void OnFrame(DXGame g)
 	{
-		// 0.17.0: a native physics step started last frame finishes before anything else this frame (the session's
-		// housekeeping can end the game or load another).
+		// 0.17.0: a native physics step started last frame is joined first. 0.17.1: its end (the new positions into the
+		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
+		// post-step positions (that showed as moving units jittering).
 		PhysicsStep.Join();
-		if (PhysicsStep.Pending)
+		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
 		{
-			if (Session.LockstepRunning && Session.Instance?.Lock != null)
-			{
-				FinishPhysicsBefore(g, Session.Instance.Lock.NextTick);
-			}
-			else
-			{
-				PhysicsStep.Reset();
-			}
+			PhysicsStep.Reset();
 		}
 		Session instance = Session.Instance;
 		instance.Pump();
@@ -490,12 +485,7 @@ public static class Driver
 			s.OnTraceHash(result.Item1, result.Item2);
 		}
 		long i = ls.NextTick;
-		// 0.17.0: a physics step started last frame for tick i: its native part ran while that frame drew. Finish it
-		// now, before anything else touches the game.
-		if (PhysicsStep.Pending)
-		{
-			FinishPhysicsBefore(g, i);
-		}
+		// 0.17.1: a physics step started last frame for tick i is finished by tick i's task (RunTickBody), not here.
 		long since = (Profiler.On ? Profiler.T : 0);
 		s.BetweenTicks(i, 1);
 		if (Profiler.On)
@@ -1005,6 +995,38 @@ public static class Driver
 	/// <summary>The tick whose physics has run (rebuild and steps); -1 for none.</summary>
 	private static long _physicsDoneFor = -1L;
 
+	/// <summary>The tick whose async physics step is still to be finished (when <see cref="PhysicsStep.Pending"/>).</summary>
+	private static long _pendingPhysicsTick = -1L;
+
+	/// <summary>
+	/// 0.17.1: finishes a pending async physics step now, on the main thread, before something outside the tick reads or
+	/// saves the game (a resync save, the end of the game, a host save). No-op inside the tick or when nothing is pending.
+	/// </summary>
+	public static void SettlePhysics()
+	{
+		if (InTick)
+		{
+			return;
+		}
+		if (!PhysicsStep.Pending || DXGame.Current == null)
+		{
+			return;
+		}
+		// A running tick task finishes it itself: wait for that first.
+		try
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+		}
+		catch
+		{
+		}
+		PhysicsStep.Join();
+		if (PhysicsStep.Pending)
+		{
+			FinishPhysicsBefore(DXGame.Current, _pendingPhysicsTick);
+		}
+	}
+
 	/// <summary>The game time of tick <paramref name="i"/>.</summary>
 	private static double TickTime(long i)
 	{
@@ -1073,9 +1095,10 @@ public static class Driver
 		{
 			Profiler.Add(0, since);
 		}
-		if (!async)
+		_physicsDoneFor = i;
+		if (async)
 		{
-			_physicsDoneFor = i;
+			_pendingPhysicsTick = i;
 		}
 		return async;
 	}
@@ -1148,6 +1171,26 @@ public static class Driver
 				try
 				{
 					// 0.17.0: the physics rebuild and steps run before the tick (Step / PhysicsBefore), not here.
+					// 0.17.1: an async step's end runs here, first, inside the task and its lock: the frame never sees the
+					// post-step positions before InterpolatePositions has run.
+					if (PhysicsStep.Pending)
+					{
+						long since0 = (on ? Profiler.T : 0);
+						try
+						{
+							SimContext.Tick = n;
+							SimContext.Reseed(85262336uL, 1uL);
+							PhysicsStep.Finish(g);
+						}
+						catch (Exception e0)
+						{
+							Log.Error("Physics step end in tick " + n, e0);
+						}
+						if (on)
+						{
+							Profiler.Add(0, since0);
+						}
+					}
 					List<DXSystem> list = Engine.Systems(g);
 					for (int i = 0; i < list.Count; i++)
 					{
