@@ -9,6 +9,9 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.16.1: bigger maps no longer desync at the start: the host captured the start state while some units' physics
+bodies were still waiting to be made (a safety limit stopped after 100000 queued physics actions; a x2 map has more).
+
 TABMP 0.16.0: map size. Game setup > Map settings has a "Map size" slider: x1 (the normal survival map) to x4 its
 area, in steps of x0.25 (x2 = 362 x 362 cells, x4 = 512 x 512). Also --map-scale. Recent maps remember their size.
 Note: the game's zombie density grows with the distance from the map's centre, so bigger maps have many more

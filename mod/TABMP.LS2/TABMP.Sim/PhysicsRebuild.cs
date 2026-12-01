@@ -351,6 +351,9 @@ public static class PhysicsRebuild
 		}
 	}
 
+	/// <summary>The most queued physics actions run in one go (a guard against an action that queues itself again).</summary>
+	private const int QueueGuard = 20000000;
+
 	/// <summary>Runs the physics actions the engine queued (body creation etc.) now, so they don't run at a frame-dependent time.</summary>
 	public static void RunQueue(string where)
 	{
@@ -360,12 +363,16 @@ public static class PhysicsRebuild
 			ConcurrentQueue<Action> concurrentQueue = typeof(DXPostMethodManager).GetField("_PendingMethods", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj) as ConcurrentQueue<Action>;
 			int num = 0;
 			Action result;
-			while (concurrentQueue != null && num < 100000 && concurrentQueue.TryDequeue(out result))
+			// 0.16.1: the cap was 100000, which a big map's start passes (a x2 map queues about 106000 actions): the
+			// rest ran later, after the host had captured the start state with those bodies missing, so the joining
+			// game's copy of those units lost their bodies and the game desynced at once. The cap is now only a
+			// guard against an action that keeps queuing itself.
+			while (concurrentQueue != null && num < QueueGuard && concurrentQueue.TryDequeue(out result))
 			{
 				result();
 				num++;
 			}
-			Log.Info($"Physics: ran {num} queued physics actions ({where})");
+			Log.Info($"Physics: ran {num} queued physics actions ({where})" + ((concurrentQueue != null && !concurrentQueue.IsEmpty) ? $" - STOPPED with {concurrentQueue.Count} left" : ""));
 		}
 	}
 
@@ -496,7 +503,7 @@ public static class PhysicsRebuild
 				Log.Info($"Physics: running {concurrentQueue?.Count ?? (-1)} queued physics actions");
 				int num = 0;
 				Action result;
-				while (concurrentQueue != null && num < 100000 && concurrentQueue.TryDequeue(out result))
+				while (concurrentQueue != null && num < QueueGuard && concurrentQueue.TryDequeue(out result))
 				{
 					result();
 					num++;
