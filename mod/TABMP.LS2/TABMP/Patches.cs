@@ -716,9 +716,9 @@ public static class Patches
 	/// of its construction (it still has its CBuildable then) with that animation still pending, the animation is run to
 	/// its end now (in visual scope, so its callbacks stay out of the simulation) and the structure made opaque again.
 	/// </summary>
-	private static void StructureEnabled_Postfix(object __instance, bool value)
+	private static void StructureEnabled_Postfix(object __instance, bool __0)   // __0: the parameter name is obfuscated
 	{
-		if (!MP || !value || _structureType == null || !_structureType.IsInstanceOfType(__instance))
+		if (!MP || !__0 || _structureType == null || !_structureType.IsInstanceOfType(__instance))
 		{
 			return;
 		}
@@ -750,7 +750,10 @@ public static class Patches
 			SimContext.EnterVisual();
 			try
 			{
-				_animate.Invoke(so, new object[1] { 600000.0 });
+				for (int i = 0; i < 4 && so.IsAnimating; i++)
+				{
+					_animate.Invoke(so, new object[1] { 600000.0 });
+				}
 			}
 			finally
 			{
