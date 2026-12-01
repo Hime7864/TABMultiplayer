@@ -233,9 +233,9 @@ public sealed class Config
 	/// <summary>0.13.10, Steam build: the physics DLL's integrity check is shown the real TheyAreBillions.exe instead of the launcher (<see cref="SteamPhysicsPath"/>; --no-steam-physics-path).</summary>
 	public bool SteamPhysicsPath = true;
 
-	/// <summary>0.14.0, experimental: a GOG game and a Steam game may play together (--crossplay). Both players must
-	/// turn it on; without it a different game build is refused, as before.</summary>
-	public bool CrossPlay;
+	/// <summary>A GOG game and a Steam game may play together (0.14.0; on by default since 0.14.6). --no-crossplay
+	/// turns it off for testing: a different game build is then refused, as before 0.14.0.</summary>
+	public bool CrossPlay = true;
 
 	/// <summary>Window size "WxH" and position "X,Y" ("" = the game's own setting).</summary>
 	public string Window = "";
@@ -370,7 +370,7 @@ public sealed class Config
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
-		if (k == "crossplay") { CrossPlay = v == "1"; return; }
+		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == null)
 		{
 			return;

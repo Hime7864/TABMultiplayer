@@ -374,6 +374,9 @@ internal static class Program
 			case "--crossplay":
 				config.CrossPlay = true;
 				break;
+			case "--no-crossplay":
+				config.CrossPlay = false;
+				break;
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;

@@ -36,7 +36,7 @@ all the games stay identical.
 3. **Host:** pick Host, then Copy invite link and send the link to the other player. Start a game.
    **Join:** pick Join and paste the invite link, or type the host's address.
 
-Every player needs the same TABMP version and the same game build: GOG and Steam players can't play together. The
+Every player needs the same TABMP version. GOG and Steam players can play together (cross-play, since 0.14.6). The
 host must let the launcher through the Windows firewall, and needs its router port open. UPnP usually does this
 automatically.
 

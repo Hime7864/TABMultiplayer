@@ -1141,13 +1141,13 @@ public sealed partial class Session
 		string what = "a different game build or engine (" + md5 + (xp ? (", " + build + " build") : "") + "; the host has the " + ModInfo.Build.Name + " build, engine " + mine + ")";
 		if (xp)
 		{
-			return what + " - the other player allows GOG/Steam cross-play; the host must turn it on too (--crossplay)";
+			return what + " - the host has GOG/Steam cross-play turned off (--no-crossplay)";
 		}
 		if (Cfg.CrossPlay)
 		{
-			return what + " - GOG/Steam cross-play needs it on for both players (--crossplay)";
+			return what + " - the joining player has GOG/Steam cross-play turned off (--no-crossplay)";
 		}
-		return what + " - GOG and Steam games can play together only with cross-play on for both players (--crossplay, experimental)";
+		return what + " - GOG/Steam cross-play is turned off on both sides (--no-crossplay)";
 	}
 
 	/// <summary>Logs the other side's engine; a different one means a mixed GOG/Steam game (<see cref="MixedBuilds"/>).</summary>
@@ -1160,7 +1160,7 @@ public sealed partial class Session
 		}
 		MixedBuilds = true;
 		CoopNote("cross-play: " + who + " runs the " + ((build == "?") ? "other" : build) + " game build (engine " + md5 + "); this PC runs " + ModInfo.Build.Name + " (engine " + Embedded.DXVisionMd5 + ")");
-		ShowNotice("CO-OP: cross-play game (" + ModInfo.Build.Name + " with " + ((build == "?") ? "the other build" : build) + ") - experimental", 10000);
+		ShowNotice("CO-OP: cross-play game (" + ModInfo.Build.Name + " with " + ((build == "?") ? "the other build" : build) + ")", 10000);
 	}
 
 	/// <summary>Handles one co-op message (2-player game, both sides; the party code handles 3+ player messages).</summary>
@@ -1754,7 +1754,7 @@ public sealed partial class Session
 		{
 			lockstep.SetDelay(_auto.Current);
 		}
-		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam, experimental)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
+		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
 	}
 
 	/// <summary>Sends this player's commands for a tick (2 players: Input; 3+: InputN with the player number, relayed by the host).</summary>
