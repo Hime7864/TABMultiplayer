@@ -765,6 +765,9 @@ internal sealed class MainForm : Form
 			UpdateHostJoin();
 			Show("play");
 			_joinPort.Value = Math.Max(_joinPort.Minimum, Math.Min(_joinPort.Maximum, inv.Port));
+			// 0.14.9: a port box the user had emptied keeps its old Value, so setting the same Value didn't redraw the
+			// number and the box stayed empty; the text is set explicitly.
+			_joinPort.Text = _joinPort.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 			_joinPw.Text = inv.Password;
 			_joinAddr.SelectedIndex = -1;
 			_joinAddr.Text = inv.Addresses[0];
@@ -1393,7 +1396,8 @@ internal sealed class MainForm : Form
 			BackColor = Theme.Border
 		});
 		hp.Controls.Add(Theme.L("Your address", 16, 166, Theme.Small, Theme.Sub, 200));
-		Button inviteBtn = Theme.Btn("Copy invite link", 556, 10, 140, 28);
+		// 0.14.9: the invite button sits under the addresses (where the resync checkbox was), not in the card's header.
+		Button inviteBtn = Theme.Btn("Copy invite link", 16, 262, 330, 32);
 		Theme.Tip.SetToolTip(inviteBtn, "Copies an invite link with your addresses, the port and the game password. Your friend pastes it into the launcher's host address box (or clicks it) and everything is filled in. Whoever has the link can join.");
 		inviteBtn.Click += delegate
 		{
