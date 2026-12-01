@@ -30,7 +30,7 @@ This mod adds co-op multiplayer functionality to They Are Billions. Players inde
    it into any folder. It doesn't have to be inside the game folder.
 2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time it launches, it finds the game by itself or, failing that, lets
    you specify where it is installed.
-3. **Host:** pick Host, then Copy invite link and send the link to the other player. Start a game.
+3. **Host:** pick Host, configure the map settings in **Game setup**, then copy the invite link and send it to the other player(s). Start a game.
    **Join:** pick Join and paste the invite link, or type the host's address, port and (optional) password manually.
 
 Every player needs the same TABMP version. GOG and Steam players can play together. The host must let the launcher through the 
