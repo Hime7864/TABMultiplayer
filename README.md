@@ -93,3 +93,5 @@ tools/multi-test.ps1      multi-player stability test: a host and several joinin
 Open an [issue](https://github.com/Tanaille/TABMultiplayer/issues). The launcher's **Diagnostics > Create bug
 report** makes a zip on your desktop with the logs and the latest recordings. By default it removes your user name,
 PC name and public IP address.
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H8C52BME31)
