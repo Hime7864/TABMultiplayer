@@ -12,17 +12,14 @@ the internet or a LAN.
 
 ## What it does
 
-They Are Billions is single-player only. TABMP makes it a deterministic **lockstep** co-op game: every player's PC
-runs the full simulation, only the players' orders travel over the network, and every tick is checked to make sure
-all the games stay identical.
+This mod adds co-op multiplayer functionality to They Are Billions. Players independently control the same units and buildings, and share the resource pool
 
-- **Co-op for 2 players.** Both control the same colony. Either player can pause; mayor choices are a vote.
+- **Co-op for 2+ players.** Both control the same colony. Either player can pause; mayor choices are a vote.
   3 to 8 players is an experimental mode.
-- **Hosting and joining:** an invite link to share, UPnP port forwarding, a firewall check, and hosting or joining
-  from the game's own main menu.
+- **Hosting and joining:** generate an invite link to share, auto UPnP port forwarding, a firewall check, and hosting or joining
+  from the launcher or the game's own main menu.
 - **Staying in sync:** if the games ever drift apart, the host repairs the difference in place within a few seconds.
-  If that fails, it sends its game to the others again.
-- **Automatic input delay** that follows the connection's round trip.
+  If that fails, it saves the game state and sends it to the others again.
 - **Seeing your partner:** their order markers, building placements ("ghosts") and map pings in their colour.
 - **The launcher:** it remembers your settings, keeps a list of the maps you've played, installs updates from the
   GitHub releases and builds bug reports.
@@ -31,14 +28,15 @@ all the games stay identical.
 
 1. Download the latest release zip from [Releases](https://github.com/Tanaille/TABMultiplayer/releases) and unzip
    it into any folder. It doesn't have to be inside the game folder.
-2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time, it finds the game by itself or asks
-   where it is installed.
+2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time it launches, it finds the game by itself or, failing that, lets
+   you specify where it is installed.
 3. **Host:** pick Host, then Copy invite link and send the link to the other player. Start a game.
-   **Join:** pick Join and paste the invite link, or type the host's address.
+   **Join:** pick Join and paste the invite link, or type the host's address, port and (optional) password manually.
 
-Every player needs the same TABMP version. GOG and Steam players can play together (cross-play, since 0.14.6). The
-host must let the launcher through the Windows firewall, and needs its router port open. UPnP usually does this
-automatically.
+Every player needs the same TABMP version. GOG and Steam players can play together. The host must let the launcher through the 
+Windows firewall, and needs its router port open. UPnP usually does this
+automatically. If UPnP fails or the host uses a double-NATed network topology they will need to manually configure port
+forwarding. Consult your router/firewall manual for help configuring port forwarding.
 
 `README-TABMP.txt` in the release has the version history, and `COMMAND-LINE.txt` lists the command-line options.
 
@@ -72,17 +70,6 @@ it isn't in this repository. On the first build, `tools/MakeRefs` makes it from 
 as the mod does at runtime, and keeps it in `refs/`, which is never committed. Run with `-RefreshEngine` after a
 game update. Harmony and Mono.Cecil come from NuGet. On Linux, `build.sh` builds the same, but it needs a
 `refs/DXVision.woven.dll` made on Windows.
-
-### Making a release (maintainers)
-
-```
-.\release.ps1 -GameDir "C:\GOG Games\They Are Billions" [-NotesFile notes.md] [-Draft]
-```
-
-Set the new version in `mod/TABMP.LS2/TABMP/ModInfo.cs` and commit first. The script builds, tags `v<version>`,
-and uploads the zip to a GitHub release with its SHA-256 in the notes. It needs the
-[GitHub CLI](https://cli.github.com), signed in. Players' launchers then offer the update and check the zip's
-SHA-256 before installing it.
 
 ### Layout
 
