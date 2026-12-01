@@ -9,6 +9,8 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.16.2: the map size goes up to x2 (362 x 362 cells), not x4: plenty for four colonies.
+
 TABMP 0.16.1: bigger maps no longer desync at the start: the host captured the start state while some units' physics
 bodies were still waiting to be made (a safety limit stopped after 100000 queued physics actions; a x2 map has more).
 

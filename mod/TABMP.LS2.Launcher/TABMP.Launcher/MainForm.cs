@@ -380,20 +380,20 @@ internal sealed class MainForm : Form
 		};
 		_gSeed.Enabled = !_s.SeedRandom;
 		Theme.Tip.SetToolTip(_gSeed, "A whole number (it can be negative). The same seed, map, duration and infected population make the same map.");
-		// 0.16.0: the map size, x1 to x4 the vanilla map's area in quarters.
+		// 0.16.0: the map size, x1 to x2 the vanilla map's area in quarters.
 		_gpNew.Controls.Add(Theme.L("Map size (area)", 0, 116, Theme.Small, Theme.Sub));
 		_gSize = new TrackBar
 		{
 			Location = new Point(0, 134),
 			Size = new Size(366, 30),
 			Minimum = 4,
-			Maximum = 16,
+			Maximum = (int)(SeedBook.MaxMapScale * 4.0),
 			SmallChange = 1,
 			LargeChange = 2,
 			TickFrequency = 1,
 			TickStyle = TickStyle.BottomRight,
 			BackColor = Theme.Card,
-			Value = Math.Max(4, Math.Min(16, (int)Math.Round(_s.MapScale * 4.0)))
+			Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)))
 		};
 		_gSizeText = Theme.L("", 380, 138, Theme.Body, Theme.Text, 300);
 		_gSize.ValueChanged += delegate
@@ -402,7 +402,7 @@ internal sealed class MainForm : Form
 			MapSizeNote();
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x4 its area, in steps of x0.25.\nBigger maps have more zombies: the game's zombie density grows with the distance from the map's centre.");
+		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nBigger maps have more zombies: the game's zombie density grows with the distance from the map's centre.");
 		_gpNew.Controls.Add(_gSize);
 		_gpNew.Controls.Add(_gSizeText);
 		MapSizeNote();
@@ -734,7 +734,7 @@ internal sealed class MainForm : Form
 		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells);
 		if (_gSize != null)
 		{
-			_gSize.Value = Math.Max(4, Math.Min(16, (int)Math.Round(_s.MapScale * 4.0)));
+			_gSize.Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)));
 		}
 		_s.NewSeed = seedSel.Seed.ToString();
 		_s.SeedRandom = false;

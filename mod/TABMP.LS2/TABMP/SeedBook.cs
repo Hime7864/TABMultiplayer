@@ -28,15 +28,15 @@ public static class SeedBook
 
 	public static readonly string[] PopulationNames = new string[6] { "Very easy", "Easy", "Accessible", "Challenging", "Brutal", "Nightmare" };
 
-	/// <summary>0.16.0: the map size steps: x1 to x4 the vanilla map's area, in quarters.</summary>
-	public const double MinMapScale = 1.0, MaxMapScale = 4.0, MapScaleStep = 0.25;
+	/// <summary>0.16.0: the map size steps: x1 to x2 the vanilla map's area, in quarters (0.16.2: the maximum was x4;
+	/// the user lowered it - x2 is room for four colonies and already much heavier).</summary>
+	public const double MinMapScale = 1.0, MaxMapScale = 2.0, MapScaleStep = 0.25;
 
 	/// <summary>The vanilla survival map's width in cells.</summary>
 	public const int VanillaCells = 256;
 
 	/// <summary>
-	/// The map width (cells) for an area scale: 256 x sqrt(scale), so x2 is twice the area (362 cells) and x4 is
-	/// 512 x 512. The game's generator takes any width from 128 to 512; one that isn't a power of two is made on the
+	/// The map width (cells) for an area scale: 256 x sqrt(scale), so x1.5 is 314 cells and x2 (the maximum) is 362. The game's generator takes any width from 128 to 512; one that isn't a power of two is made on the
 	/// next power-of-two grid with the playable square scaled down to it (Class44.smethod_1).
 	/// </summary>
 	public static int CellsForScale(double scale)

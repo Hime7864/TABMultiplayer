@@ -114,7 +114,7 @@ public sealed class Config
 
 	public float NewPopulation = 1f;
 
-	/// <summary>0.16.0: the new survival map's area, x1 to x4 the vanilla map (--map-scale; see SeedBook.CellsForScale).</summary>
+	/// <summary>0.16.0: the new survival map's area, x1 to x2 the vanilla map (--map-scale; see SeedBook.CellsForScale).</summary>
 	public double MapScale = 1.0;
 
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>

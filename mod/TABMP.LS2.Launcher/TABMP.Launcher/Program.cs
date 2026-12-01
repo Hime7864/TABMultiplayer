@@ -383,7 +383,7 @@ internal static class Program
 				break;
 			case "--map-scale":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.MapScale);
-				config.MapScale = Math.Max(1.0, Math.Min(4.0, Math.Round(config.MapScale * 4.0) / 4.0));
+				config.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(config.MapScale * 4.0) / 4.0));
 				break;
 			case "--bot-interval":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotInterval);

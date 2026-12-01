@@ -94,7 +94,7 @@ internal sealed class LauncherSettings
 
 	public int NewPop = 3;
 
-	/// <summary>0.16.0: the new map's area scale, x1-x4 in quarters.</summary>
+	/// <summary>0.16.0: the new map's area scale, x1-x2 in quarters.</summary>
 	public double MapScale = 1.0;
 
 	public bool SeedRandom = true;
@@ -259,7 +259,7 @@ internal sealed class LauncherSettings
 				case "mapscale":
 				{
 					double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms);
-					launcherSettings.MapScale = Math.Max(1.0, Math.Min(4.0, Math.Round(ms * 4.0) / 4.0));
+					launcherSettings.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(ms * 4.0) / 4.0));
 					break;
 				}
 				case "hostpassword":

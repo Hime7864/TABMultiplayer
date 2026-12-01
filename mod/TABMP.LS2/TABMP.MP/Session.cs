@@ -2573,7 +2573,7 @@ public sealed partial class Session
 				usedSeed = fixedSeed ?? DXRandom.Global.NextSignedInt();
 				SetProp(p, "Seed", usedSeed);
 				SetProp(p, "Name", name);
-				// 0.16.0: the map size (Config.MapScale: x1-x4 the vanilla area).
+				// 0.16.0: the map size (Config.MapScale: x1-x2 the vanilla area).
 				SetProp(p, "NCells", SeedBook.CellsForScale(Cfg.MapScale));
 				// The game's difficulty is the lower of the duration and population steps.
 				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
