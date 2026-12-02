@@ -9,8 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.17.7: the drawing-delay key is Ctrl+Shift+M (Ctrl+Shift+D is a desync test).
+
 TABMP 0.17.6: units are drawn 16 ms behind (0.17.5: 33 ms), a middle ground between overshooting on sharp turns
-and gliding while their facing has already turned. Ctrl+Shift+D cycles the delay in game (0 / 8 / 16 / 25 / 33 ms)
+and gliding while their facing has already turned. Ctrl+Shift+M cycles the delay in game (0 / 8 / 16 / 25 / 33 ms)
 for comparing; --smooth-delay <ms> sets it at launch. Display only.
 
 TABMP 0.17.5: fast units turning sharply are drawn smoothly. The between-ticks drawing could run up to 40% of a

@@ -248,7 +248,7 @@ public sealed class Config
 	public bool AsyncPhysics = true;
 
 	/// <summary>0.17.6: ms the between-ticks drawing runs behind the newest physics position (--smooth-delay); -1 = automatic
-	/// (16 with async physics, 0 without). Ctrl+Shift+D cycles it in game.</summary>
+	/// (16 with async physics, 0 without). Ctrl+Shift+M cycles it in game.</summary>
 	public double SmoothDelay = -1.0;
 
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>

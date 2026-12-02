@@ -84,7 +84,7 @@ public static class Smooth
 		}
 	}
 
-	/// <summary>0.17.6: the drawing delay chosen with Ctrl+Shift+D (NaN: none chosen).</summary>
+	/// <summary>0.17.6: the drawing delay chosen with Ctrl+Shift+M (NaN: none chosen).</summary>
 	private static double _delayOverride = double.NaN;
 
 	private static bool _delayKey;
@@ -94,7 +94,7 @@ public static class Smooth
 	/// <summary>
 	/// 0.17.5/0.17.6: how far (ms) behind the newest physics position units are drawn. More delay: no overshoot when a fast
 	/// unit turns (the drawing never runs past the newest known position), but the drawn position lags the unit's facing,
-	/// which turns at once (a glide). Automatic: 16 ms with async physics, 0 without. Ctrl+Shift+D cycles 0/8/16/25/33.
+	/// which turns at once (a glide). Automatic: 16 ms with async physics, 0 without. Ctrl+Shift+M cycles 0/8/16/25/33.
 	/// </summary>
 	public static double Delay
 	{
@@ -119,7 +119,7 @@ public static class Smooth
 
 	private static void DelayKey()
 	{
-		bool down = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.D);
+		bool down = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.M);
 		if (down && !_delayKey && Session.LockstepRunning)
 		{
 			double cur = Delay;
@@ -133,7 +133,7 @@ public static class Smooth
 				}
 			}
 			_delayOverride = DelaySteps[next];
-			string text = $"Unit drawing delay: {_delayOverride:0} ms (Ctrl+Shift+D: 0 / 8 / 16 / 25 / 33)";
+			string text = $"Unit drawing delay: {_delayOverride:0} ms (Ctrl+Shift+M: 0 / 8 / 16 / 25 / 33)";
 			Log.Info(text);
 			Session.Instance?.ShowNotice(text, 3000);
 		}

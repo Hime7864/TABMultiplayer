@@ -150,7 +150,7 @@ RECORDING NAMES
                              while the frame draws (0.17.0). The simulation is the same either way.
   --smooth-delay <ms>        Test (A/B): how far behind the newest physics position moving units are drawn (0.17.6;
                              default automatic: 16 with async physics, 0 without). More: no overshoot when fast units
-                             turn, but they glide. Ctrl+Shift+D cycles 0 / 8 / 16 / 25 / 33 in game. Display only.
+                             turn, but they glide. Ctrl+Shift+M cycles 0 / 8 / 16 / 25 / 33 in game. Display only.
   --no-steam-physics-path     Test (A/B), Steam build: don't show the physics DLL's integrity check the real
                               TheyAreBillions.exe (before 0.13.10). The check then reads the launcher, fails, and
                               slows or breaks the physics after about 2 minutes (a desync in co-op).
