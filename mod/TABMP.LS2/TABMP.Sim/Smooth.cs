@@ -41,6 +41,35 @@ public static class Smooth
 
 	public static long Frames;
 
+	/// <summary>0.17.8: frames measured / drawn ahead of the newest physics position / held on the older one.</summary>
+	public static long FramesMeasured;
+
+	public static long FramesAhead;
+
+	public static long FramesHeld;
+
+	/// <summary>The stats+ summary since the last call ("" when nothing was drawn).</summary>
+	public static string StatsText()
+	{
+		long m = FramesMeasured - _mLast;
+		long a = FramesAhead - _aLast;
+		long h = FramesHeld - _hLast;
+		_mLast = FramesMeasured;
+		_aLast = FramesAhead;
+		_hLast = FramesHeld;
+		if (m <= 0)
+		{
+			return "";
+		}
+		return $"; drawing (delay {Delay:0} ms): {100.0 * (double)a / (double)m:F1}% of {m} frames ahead of the newest physics position, {100.0 * (double)h / (double)m:F1}% held";
+	}
+
+	private static long _mLast;
+
+	private static long _aLast;
+
+	private static long _hLast;
+
 	/// <summary>
 	/// 0.17.4: how far past the last tick a frame may be drawn: a tick and a half (was one tick). The frame drawn while an
 	/// async physics step delays the next tick is up to 50 ms past the last tick; capping it at 33 ms stopped the units
@@ -94,7 +123,7 @@ public static class Smooth
 	/// <summary>
 	/// 0.17.5/0.17.6: how far (ms) behind the newest physics position units are drawn. More delay: no overshoot when a fast
 	/// unit turns (the drawing never runs past the newest known position), but the drawn position lags the unit's facing,
-	/// which turns at once (a glide). Automatic: 16 ms with async physics, 0 without. Ctrl+Shift+M cycles 0/8/16/25/33.
+	/// which turns at once (a glide). Automatic (0.17.8): 33 ms with async physics (the user found it the smoothest), 0 without. Ctrl+Shift+M cycles 0/8/16/25/33.
 	/// </summary>
 	public static double Delay
 	{
@@ -113,7 +142,7 @@ public static class Smooth
 			{
 				return 0.0;
 			}
-			return 16.0;
+			return 33.0;
 		}
 	}
 
@@ -224,6 +253,18 @@ public static class Smooth
 				// overshooting along its old direction, then pulled back.
 				double delay = Delay;
 				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted + delay) - 83.33333333333333;
+				// 0.17.8: how the drawn time sits between the last two physics positions (t > 1: extrapolating ahead of the
+				// newest; t < 0: held on the older one), for the stats+ line.
+				double t = (current.GameTime - DXPhysicWorld.TimeBodyPosition) / 83.33333333333333 + 1.0;
+				FramesMeasured++;
+				if (t > 1.02)
+				{
+					FramesAhead++;
+				}
+				else if (t < -0.02)
+				{
+					FramesHeld++;
+				}
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
 			Frames++;
