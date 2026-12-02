@@ -24,6 +24,8 @@ all the games stay identical.
   If that fails, it sends its game to the others again.
 - **Automatic input delay** that follows the connection's round trip.
 - **Seeing your partner:** their order markers, building placements ("ghosts") and map pings in their colour.
+- **Larger maps:** up to twice the normal map's area, with options for how many zombies they get and of which
+  types (see [docs/map-size-and-zombies.md](docs/map-size-and-zombies.md)).
 - **The launcher:** it remembers your settings, keeps a list of the maps you've played, installs updates from the
   GitHub releases and builds bug reports.
 
@@ -87,6 +89,8 @@ mod/TABMP.LS2.Launcher/   the launcher (the exe)
 mod/dist-files/           files shipped with the release
 tools/MakeRefs/           build tool: makes the engine to compile against from your game
 tools/multi-test.ps1      multi-player stability test: a host and several joining games played by the test bot
+tools/zombie-test.ps1     zombie population test: the same map with every combination of the larger-map options
+docs/                     player-facing write-ups (larger maps and zombie scaling)
 ```
 
 ## Bug reports
