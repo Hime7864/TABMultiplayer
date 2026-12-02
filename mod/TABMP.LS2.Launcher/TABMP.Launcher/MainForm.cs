@@ -433,7 +433,7 @@ internal sealed class MainForm : Form
 			_s.ZombieTypes = _gZTypes.SelectedIndex;
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gZTypes, "Where the stronger zombies start. The game puts medium, strong and powerful zombies beyond set distances from the colony.\nStretched with map size: those distances grow with the map's width, so the mix of zombie types is the same as on a normal map.\nNormal distances: the game's own distances - most of a large map is then strong and powerful zombies.");
+		Theme.Tip.SetToolTip(_gZTypes, "Where the stronger zombies start. The game puts medium, strong and powerful zombies beyond set distances from the colony.\nStretched with map size: those distances grow with the map, so the mix of zombie types is the same as on a normal map (with \"fewer far\" they grow with the number of zombies instead, as most of them stay near the colony).\nNormal distances: the game's own distances - most of a large map is then strong and powerful zombies.");
 		_gpNew.Controls.Add(Theme.L("Villages, giants, mutants", 464, 176, Theme.Small, Theme.Sub));
 		_gZExtras = Theme.Combo(464, 194, 216);
 		_gZExtras.Items.AddRange(new object[2] { "More on larger maps", "Normal numbers" });

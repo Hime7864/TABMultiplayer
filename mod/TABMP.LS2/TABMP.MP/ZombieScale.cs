@@ -117,9 +117,6 @@ public static class ZombieScale
 					break;
 				}
 			}
-			double med = Convert.ToDouble(Prop(theme, "MinDistanceForMediumInfected")) * linear;
-			double strong = Convert.ToDouble(Prop(theme, "MinDistanceForStrongInfected")) * linear;
-			double pow = Convert.ToDouble(Prop(theme, "MinDistanceForPowerfulInfected")) * linear;
 			bool reroll = cfg.ZombieTypes == 0;
 			Random random = new Random(seed * 31 + 7);
 			object none = Enum.ToObject(enumType, 0);
@@ -127,6 +124,10 @@ public static class ZombieScale
 			int after = 0;
 			int cellsBefore = 0;
 			int cellsAfter = 0;
+			// Pass 1: thin. One draw per cell for keeping, one for the type, in cell order: the same seed and options
+			// make the same map.
+			System.Collections.Generic.List<(int x, int y, string name, int r)> kept = new System.Collections.Generic.List<(int, int, string, int)>();
+			int keptZombies = 0;
 			for (int x = 0; x < nCells; x++)
 			{
 				for (int y = 0; y < nCells; y++)
@@ -143,8 +144,6 @@ public static class ZombieScale
 					int dx = x - cc.X;
 					int dy = y - cc.Y;
 					double keep = Keep(cfg.ZombieSpread, area, (double)(Math.Abs(dx) + Math.Abs(dy)));
-					// One draw per cell for keeping, one for the type, in cell order: the same seed and options make the
-					// same map.
 					double k = random.NextDouble();
 					int r = random.Next(30, 100);
 					if (k >= keep)
@@ -152,17 +151,37 @@ public static class ZombieScale
 						cells.SetValue(none, x, y);
 						continue;
 					}
-					if (reroll && TryReroll(name, Math.Sqrt((double)(dx * dx + dy * dy)), r, med, strong, pow, out var newName))
-					{
-						object obj = Enum.Parse(enumType, newName);
-						cells.SetValue(obj, x, y);
-						n = Count(newName);
-					}
-					after += n;
-					cellsAfter++;
+					kept.Add((x, y, name, r));
+					keptZombies += n;
 				}
 			}
-			Log.Info(string.Format("Zombie scale: map area x{0:0.##}, {1}, types {2}: {3} zombies in {4} cells -> {5} in {6} (x{7:0.00} vs the game's map; a normal map of this kind ~{8:0})", area, new string[3] { "normal density near the colony, fewer further out", "a normal map's total spread evenly", "normal density everywhere" }[Math.Max(0, Math.Min(2, cfg.ZombieSpread))], reroll ? $"stretched (medium {med:0}, strong {strong:0}, powerful {pow:0} cells)" : "at the game's distances", before, cellsBefore, after, cellsAfter, (before > 0) ? ((double)after / (double)before) : 1.0, (double)before / area));
+			// 0.19.3: how far the type distances stretch. Spread evenly or at normal density, the zombies cover the whole
+			// larger map: stretch by its width (sqrt of the area). Near/far keeps them mostly within a normal map's reach,
+			// so stretching by the width put most strong/powerful zones in the thinned outskirts (easier than normal):
+			// stretch by sqrt(kept zombies / a normal map's), i.e. as if they filled a map of that size.
+			if (cfg.ZombieSpread == 0 && before > 0)
+			{
+				double normal = (double)before / area;
+				linear = Math.Max(1.0, Math.Min(linear, Math.Sqrt((double)keptZombies / normal)));
+			}
+			double med = Convert.ToDouble(Prop(theme, "MinDistanceForMediumInfected")) * linear;
+			double strong = Convert.ToDouble(Prop(theme, "MinDistanceForStrongInfected")) * linear;
+			double pow = Convert.ToDouble(Prop(theme, "MinDistanceForPowerfulInfected")) * linear;
+			// Pass 2: the types.
+			foreach (var c in kept)
+			{
+				int n2 = Count(c.name);
+				int dx2 = c.x - cc.X;
+				int dy2 = c.y - cc.Y;
+				if (reroll && TryReroll(c.name, Math.Sqrt((double)(dx2 * dx2 + dy2 * dy2)), c.r, med, strong, pow, out var newName))
+				{
+					cells.SetValue(Enum.Parse(enumType, newName), c.x, c.y);
+					n2 = Count(newName);
+				}
+				after += n2;
+				cellsAfter++;
+			}
+			Log.Info(string.Format("Zombie scale: map area x{0:0.##}, {1}, types {2}: {3} zombies in {4} cells -> {5} in {6} (x{7:0.00} vs the game's map; a normal map of this kind ~{8:0})", area, new string[3] { "normal density near the colony, fewer further out", "a normal map's total spread evenly", "normal density everywhere" }[Math.Max(0, Math.Min(2, cfg.ZombieSpread))], reroll ? $"stretched x{linear:0.00} (medium {med:0}, strong {strong:0}, powerful {pow:0} cells)" : "at the game's distances", before, cellsBefore, after, cellsAfter, (before > 0) ? ((double)after / (double)before) : 1.0, (double)before / area));
 		}
 		catch (Exception e)
 		{

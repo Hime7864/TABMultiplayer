@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.3: "Zombie types: stretched" with "fewer far" no longer makes larger maps easier: the type distances
+now stretch with the number of zombies kept (about x1.2 on a x2 map) instead of the map's width (x1.41), so the mix of
+weak, medium, strong and powerful zombies matches a normal map.
+
 TABMP 0.19.2: test support for the zombie options - --quit-after-map closes the game once the new map is made and
 reported, and the map report's name includes the instance. tools\zombie-test.ps1 (in the source) makes one map with
 every combination of the options and sums up the populations.
