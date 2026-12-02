@@ -395,7 +395,7 @@ internal sealed class MainForm : Form
 			Minimum = 4,
 			Maximum = (int)(SeedBook.MaxMapScale * 4.0),
 			SmallChange = 1,
-			LargeChange = 2,
+			LargeChange = 1,   // 0.19.4: was 2, so clicking beside the thumb skipped x1.25 and x1.75
 			TickFrequency = 1,
 			TickStyle = TickStyle.BottomRight,
 			BackColor = Theme.Card,

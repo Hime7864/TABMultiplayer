@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.4: the launcher's map size slider stops at x1.25 and x1.75 again when clicked beside the thumb. "More
+villages, giants, mutants" rounds at random (by the map seed): on x1.5, a theme's 1 village becomes 1 or 2, so some
+maps are a little harder and some a little easier, 1.5 on average.
+
 TABMP 0.19.3: "Zombie types: stretched" with "fewer far" no longer makes larger maps easier: the type distances
 now stretch with the number of zombies kept (about x1.2 on a x2 map) instead of the map's width (x1.41), so the mix of
 weak, medium, strong and powerful zombies matches a normal map.

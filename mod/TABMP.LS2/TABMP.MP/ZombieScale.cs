@@ -61,10 +61,12 @@ public static class ZombieScale
 			object r0 = ravens.GetValue(theme);
 			int g0 = (int)giants.GetValue(theme);
 			int m0 = (int)mutants.GetValue(theme);
-			DXRange<int> v1 = Scaled((DXRange<int>)v0, area);
-			DXRange<int> r1 = Scaled((DXRange<int>)r0, area);
-			int g1 = (int)Math.Round((double)g0 * area);
-			int m1 = (int)Math.Round((double)m0 * area);
+			// 0.19.4: random rounding (from the map seed): x1.5 of 1 village is 1 or 2, so on average 1.5.
+			Random random = new Random(Convert.ToInt32(Prop(p, "Seed") ?? 0) * 17 + 3);
+			DXRange<int> v1 = Scaled((DXRange<int>)v0, area, random.NextDouble());
+			DXRange<int> r1 = Scaled((DXRange<int>)r0, area, random.NextDouble());
+			int g1 = RoundRandom((double)g0 * area, random.NextDouble());
+			int m1 = RoundRandom((double)m0 * area, random.NextDouble());
 			villages.SetValue(theme, v1);
 			ravens.SetValue(theme, r1);
 			giants.SetValue(theme, g1);
@@ -235,10 +237,16 @@ public static class ZombieScale
 		return name[name.Length - 1] - 48;
 	}
 
-	private static DXRange<int> Scaled(DXRange<int> r, double area)
+	/// <summary>Rounds down or up at random, in proportion to the fraction (u: a uniform draw in [0, 1)).</summary>
+	private static int RoundRandom(double v, double u)
 	{
-		int first = (int)Math.Round((double)r.First * area);
-		int last = (int)Math.Round((double)r.Last * area);
+		return (int)Math.Floor(v + u);
+	}
+
+	private static DXRange<int> Scaled(DXRange<int> r, double area, double u)
+	{
+		int first = RoundRandom((double)r.First * area, u);
+		int last = RoundRandom((double)r.Last * area, u);
 		if (r.First > 0 && first < 1)
 		{
 			first = 1;
