@@ -98,6 +98,8 @@ RECORDING NAMES
       --zombie-types stretched|vanilla
                                the medium/strong/powerful zombie distances stretch with the map's width (default)
                                or stay the game's own
+      --quit-after-map         test: close the game as soon as the map is made and its map report is written
+                               (tools\zombie-test.ps1)
       --zombie-extras scaled|vanilla
                                doom villages, giants, mutants and ravens: more on larger maps (default) or the
                                game's own numbers

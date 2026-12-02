@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.2: test support for the zombie options - --quit-after-map closes the game once the new map is made and
+reported, and the map report's name includes the instance. tools\zombie-test.ps1 (in the source) makes one map with
+every combination of the options and sums up the populations.
+
 TABMP 0.19.1: zombies on larger maps. Game setup > Map settings has three new choices for maps above x1:
 - Zombies on larger maps: normal density near the colony and fewer further out (default; x2 has about 1.4x a normal
   map's zombies), a normal map's total spread evenly, or the normal density everywhere (the game's own: about 2x).

@@ -191,7 +191,8 @@ public static class MapReport
 			}
 			Config current = Config.Current;
 			string opts = ((playableCells > 256 && current != null) ? ("-" + new string[3] { "nearfar", "even", "vanilla" }[Math.Max(0, Math.Min(2, current.ZombieSpread))] + ((current.ZombieTypes == 0) ? "-stretched" : "-vanillatypes") + ((current.ZombieExtras == 0) ? "-moreextras" : "")) : "");
-			string text2 = $"map-report-{themeType}-{seed}-{playableCells}{opts}.txt";
+			string inst = (string.IsNullOrEmpty(current?.Instance) ? "" : ("-" + current.Instance));
+			string text2 = $"map-report-{themeType}-{seed}-{playableCells}{opts}{inst}.txt";
 			string directoryName = Path.GetDirectoryName(Log.FilePath);
 			if (!string.IsNullOrEmpty(directoryName))
 			{

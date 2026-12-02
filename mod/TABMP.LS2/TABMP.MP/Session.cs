@@ -2593,6 +2593,11 @@ public sealed partial class Session
 				ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
 				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
 				MapReport.Write(obj4, p, usedSeed);
+				if (Cfg.QuitAfterMap)
+				{
+					Log.Info("Quitting: the map is made and reported (--quit-after-map)");
+					Environment.Exit(0);
+				}
 				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { obj4 });
 				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}, map size {6}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)", SeedBook.MapSizeText(Cfg.MapScale)));
 			};

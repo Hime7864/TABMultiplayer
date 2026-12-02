@@ -127,6 +127,9 @@ public sealed class Config
 	/// <summary>0.19.1: 0 = doom villages, giants, mutants and ravens scale with the map's area; 1 = vanilla's counts.</summary>
 	public int ZombieExtras = 0;
 
+	/// <summary>0.19.2: test - close the game as soon as the new map is made and its map report written (--quit-after-map; tools\zombie-test.ps1).</summary>
+	public bool QuitAfterMap;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -411,6 +414,7 @@ public sealed class Config
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
 		if (k == "zombieextras") { int.TryParse(v, out ZombieExtras); return; }
+		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1111,6 +1115,7 @@ public sealed class Config
 		A("zombiespread", ZombieSpread);
 		A("zombietypes", ZombieTypes);
 		A("zombieextras", ZombieExtras);
+		A("quitaftermap", QuitAfterMap ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);
