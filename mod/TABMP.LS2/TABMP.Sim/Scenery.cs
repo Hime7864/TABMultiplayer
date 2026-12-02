@@ -15,7 +15,7 @@ namespace TABMP.Sim;
 /// it until something changes:
 /// <list type="bullet">
 /// <item>an update handler is added to it (the EventOnUpdate add accessor): the list is rebuilt before the next tick;</item>
-/// <item>every <see cref="SweepTicks"/> ticks, and whenever the bookkeeping doesn't add up (counts, a re-added entity, a
+/// <item>every <see cref="SweepTicks"/> ticks (60 s), and whenever the bookkeeping doesn't add up (counts, a re-added entity, a
 /// cleared list), a full pass like the old one rebuilds it (and catches a changed H).</item>
 /// </list>
 /// The game's list only ever appends and removes (keeping order), so appending new entities and dropping removed ones
@@ -38,8 +38,8 @@ public static class Scenery
 		}
 	}
 
-	/// <summary>Full rebuild at least this often (10 s), so nothing stays wrongly dormant for long.</summary>
-	public const int SweepTicks = 300;
+	/// <summary>Full rebuild at least this often (60 s; 0.18.0: 10 s). A rebuild costs a few ms (re-filling the dormant set).</summary>
+	public const int SweepTicks = 1800;
 
 	private static readonly AccessTools.FieldRef<DXEntity, int> _index = AccessTools.FieldRefAccess<DXEntity, int>("_Index");
 

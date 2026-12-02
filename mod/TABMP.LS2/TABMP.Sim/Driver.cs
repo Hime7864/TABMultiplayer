@@ -1352,7 +1352,8 @@ public static class Driver
 					}
 					else
 					{
-						Scenery.Reset("sequential pass");
+						// 0.18.1: no Scenery.Reset here: the hooks keep the working list right through a sequential pass
+						// (0.18.0 rebuilt after every profiler sample tick, which cost more than it saved).
 						for (int j = 0; j < num2 && j < list2.Count; j++)
 						{
 							DXEntity dXEntity = list2[j];
