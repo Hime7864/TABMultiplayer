@@ -176,7 +176,27 @@ public static class Driver
 		TilePhase.Tile tile = _allTiles[i];
 		if (tile.Count > 1)
 		{
-			Array.Sort(_tileEnts, tile.Start, tile.Count, _byIdCmp);
+			// 0.18.0: the units mostly arrive in id order already (the list keeps the canonical id order and new units get
+			// higher ids): check first, and only sort a tile that isn't. Same result (ids are unique).
+			DXEntity[] a = _tileEnts;
+			int start = tile.Start;
+			int end = start + tile.Count;
+			ulong prev = a[start].ID;
+			int k = start + 1;
+			while (k < end)
+			{
+				ulong id = a[k].ID;
+				if (id < prev)
+				{
+					break;
+				}
+				prev = id;
+				k++;
+			}
+			if (k < end)
+			{
+				Array.Sort(a, start, tile.Count, _byIdCmp);
+			}
 		}
 	};
 

@@ -9,6 +9,35 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.4: the launcher's map size slider stops at x1.25 and x1.75 again when clicked beside the thumb. "More
+villages, giants, mutants" rounds at random (by the map seed): on x1.5, a theme's 1 village becomes 1 or 2, so some
+maps are a little harder and some a little easier, 1.5 on average.
+
+TABMP 0.19.3: "Zombie types: stretched" with "fewer far" no longer makes larger maps easier: the type distances
+now stretch with the number of zombies kept (about x1.2 on a x2 map) instead of the map's width (x1.41), so the mix of
+weak, medium, strong and powerful zombies matches a normal map.
+
+TABMP 0.19.2: test support for the zombie options - --quit-after-map closes the game once the new map is made and
+reported, and the map report's name includes the instance. tools\zombie-test.ps1 (in the source) makes one map with
+every combination of the options and sums up the populations.
+
+TABMP 0.19.1: zombies on larger maps. Game setup > Map settings has three new choices for maps above x1:
+- Zombies on larger maps: normal density near the colony and fewer further out (default; x2 has about 1.4x a normal
+  map's zombies), a normal map's total spread evenly, or the normal density everywhere (the game's own: about 2x).
+- Zombie types: the distances at which medium, strong and powerful zombies start stretch with the map's width
+  (default: the same mix of types as a normal map), or stay the game's own (big maps are then mostly strong and
+  powerful zombies).
+- Villages, giants, mutants: more on larger maps (default, with the area) or the game's own numbers.
+x1 maps are always the game's own. The map report (logs folder) now has the theme and options in its name.
+
+TABMP 0.19.0: the host writes a report on each new map's zombie population (map-report-<seed>-<size>.txt in the
+logs folder): the map theme's generation values, and the zombies by type and distance from the command center.
+For working out how to scale zombies with the map size. Nothing in the game changes.
+
+TABMP 0.18.2: same as 0.17.8 for players. 0.18.0/0.18.1 tried setting plain scenery aside between ticks; it measured
+slower than visiting it (the scenery was never the cost), so it is gone. Kept: units already in id order are no longer
+re-sorted each tick (no measurable gain, no cost).
+
 TABMP 0.17.8: units are drawn 33 ms behind by default (the smoothest in testing; Ctrl+Shift+M still cycles 0 / 8 /
 16 / 25 / 33). The log's stats+ line now says how often the drawing ran ahead of or held behind the physics.
 

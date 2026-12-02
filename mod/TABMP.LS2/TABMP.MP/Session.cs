@@ -2579,7 +2579,25 @@ public sealed partial class Session
 				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
-				object obj4 = G.M("Class44::smethod_1", "ZX.GameSystems.ZXRandomLevelParams").Invoke(null, new object[1] { p });
+				// 0.19.1: zombies on larger maps: the theme's extras scaled for the making, the zombie layer after it.
+				Action undoExtras = ZombieScale.BeforeGenerate(p, Cfg);
+				object obj4;
+				try
+				{
+					obj4 = G.M("Class44::smethod_1", "ZX.GameSystems.ZXRandomLevelParams").Invoke(null, new object[1] { p });
+				}
+				finally
+				{
+					undoExtras?.Invoke();
+				}
+				ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
+				MapReport.Write(obj4, p, usedSeed);
+				if (Cfg.QuitAfterMap)
+				{
+					Log.Info("Quitting: the map is made and reported (--quit-after-map)");
+					Environment.Exit(0);
+				}
 				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { obj4 });
 				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}, map size {6}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)", SeedBook.MapSizeText(Cfg.MapScale)));
 			};

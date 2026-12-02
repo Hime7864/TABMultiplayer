@@ -97,6 +97,13 @@ internal sealed class LauncherSettings
 	/// <summary>0.16.0: the new map's area scale, x1-x2 in quarters.</summary>
 	public double MapScale = 1.0;
 
+	/// <summary>0.19.1: zombies on larger maps (see Config.ZombieSpread / ZombieTypes / ZombieExtras).</summary>
+	public int ZombieSpread;
+
+	public int ZombieTypes;
+
+	public int ZombieExtras;
+
 	public bool SeedRandom = true;
 
 	/// <summary>The game password set when hosting, and the one used to join.</summary>
@@ -262,6 +269,15 @@ internal sealed class LauncherSettings
 					launcherSettings.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(ms * 4.0) / 4.0));
 					break;
 				}
+				case "zombiespread":
+					launcherSettings.ZombieSpread = Math.Max(0, Math.Min(2, I(0)));
+					break;
+				case "zombietypes":
+					launcherSettings.ZombieTypes = Math.Max(0, Math.Min(1, I(0)));
+					break;
+				case "zombieextras":
+					launcherSettings.ZombieExtras = Math.Max(0, Math.Min(1, I(0)));
+					break;
 				case "hostpassword":
 					launcherSettings.HostPassword = v;
 					break;
@@ -339,6 +355,9 @@ internal sealed class LauncherSettings
 			"newdur=" + NewDur,
 			"newpop=" + NewPop,
 			"mapscale=" + MapScale.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			"zombiespread=" + ZombieSpread,
+			"zombietypes=" + ZombieTypes,
+			"zombieextras=" + ZombieExtras,
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,
 			"upnp=" + b(Upnp),

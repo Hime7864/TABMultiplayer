@@ -185,6 +185,9 @@ internal static class Program
 			config.NewDuration = config2.NewDuration;
 			config.NewPopulation = config2.NewPopulation;
 			config.MapScale = config2.MapScale;
+			config.ZombieSpread = config2.ZombieSpread;
+			config.ZombieTypes = config2.ZombieTypes;
+			config.ZombieExtras = config2.ZombieExtras;
 		}
 		bool flag2 = false;
 		string text12 = null;
@@ -391,6 +394,21 @@ internal static class Program
 			case "--map-scale":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.MapScale);
 				config.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(config.MapScale * 4.0) / 4.0));
+				break;
+			case "--zombie-spread":
+			{
+				string zs = next().ToLowerInvariant();
+				config.ZombieSpread = ((zs == "even") ? 1 : ((zs == "vanilla") ? 2 : 0));
+				break;
+			}
+			case "--quit-after-map":
+				config.QuitAfterMap = true;
+				break;
+			case "--zombie-types":
+				config.ZombieTypes = ((next().ToLowerInvariant() == "vanilla") ? 1 : 0);
+				break;
+			case "--zombie-extras":
+				config.ZombieExtras = ((next().ToLowerInvariant() == "vanilla") ? 1 : 0);
 				break;
 			case "--bot-interval":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotInterval);
