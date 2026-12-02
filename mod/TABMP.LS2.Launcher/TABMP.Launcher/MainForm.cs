@@ -66,6 +66,12 @@ internal sealed class MainForm : Form
 
 	private Label _gThemeNote;
 
+	private ComboBox _gZSpread;
+
+	private ComboBox _gZTypes;
+
+	private ComboBox _gZExtras;
+
 	private Label _gSavesNote;
 
 	/// <summary>What the game reported last time it ran (save folder, map themes and which are locked), see <see cref="LoadGameInfo"/>.</summary>
@@ -291,7 +297,7 @@ internal sealed class MainForm : Form
 	{
 		_info = LoadGameInfo();
 		Panel panel = Page("Game setup", null);
-		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 320);   // 0.16.0: taller for the map size row
+		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 376);   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
@@ -318,7 +324,7 @@ internal sealed class MainForm : Form
 		_gpNew = new Panel
 		{
 			Location = new Point(16, 88),
-			Size = new Size(680, 220),
+			Size = new Size(680, 276),
 			BackColor = Theme.Card
 		};
 		_gpNew.Controls.Add(Theme.L("Game name (the save's name)", 0, 0, Theme.Small, Theme.Sub));
@@ -400,13 +406,49 @@ internal sealed class MainForm : Form
 		{
 			_s.MapScale = _gSize.Value / 4.0;
 			MapSizeNote();
+			ZombieOptionsEnabled();
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nBigger maps have more zombies: the game's zombie density grows with the distance from the map's centre.");
+		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nHow many zombies a larger map gets, and of which types, is set below.");
 		_gpNew.Controls.Add(_gSize);
 		_gpNew.Controls.Add(_gSizeText);
 		MapSizeNote();
-		_gThemeNote = Theme.L("", 0, 176, Theme.Small, Theme.Sub, 680);
+		// 0.19.1: zombies on maps larger than x1 (ZombieScale in the game).
+		_gpNew.Controls.Add(Theme.L("Zombies on larger maps", 0, 176, Theme.Small, Theme.Sub));
+		_gZSpread = Theme.Combo(0, 194, 232);
+		_gZSpread.Items.AddRange(new object[3] { "Normal near colony, fewer far", "Normal total, spread evenly", "Normal density everywhere" });
+		_gZSpread.SelectedIndex = Math.Max(0, Math.Min(2, _s.ZombieSpread));
+		_gZSpread.SelectedIndexChanged += delegate
+		{
+			_s.ZombieSpread = _gZSpread.SelectedIndex;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gZSpread, "How many zombies a map larger than x1 starts with (x1 is always the game's own).\nNormal near colony, fewer far: the normal density within a normal map's reach of the colony, thinning further out (x2: about 1.4x a normal map's zombies).\nNormal total, spread evenly: as many zombies as a normal map, spread thinner over the whole map.\nNormal density everywhere: the game's own behaviour (x2: about twice the zombies).");
+		_gpNew.Controls.Add(Theme.L("Zombie types", 248, 176, Theme.Small, Theme.Sub));
+		_gZTypes = Theme.Combo(248, 194, 200);
+		_gZTypes.Items.AddRange(new object[2] { "Stretched with map size", "Normal distances" });
+		_gZTypes.SelectedIndex = Math.Max(0, Math.Min(1, _s.ZombieTypes));
+		_gZTypes.SelectedIndexChanged += delegate
+		{
+			_s.ZombieTypes = _gZTypes.SelectedIndex;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gZTypes, "Where the stronger zombies start. The game puts medium, strong and powerful zombies beyond set distances from the colony.\nStretched with map size: those distances grow with the map's width, so the mix of zombie types is the same as on a normal map.\nNormal distances: the game's own distances - most of a large map is then strong and powerful zombies.");
+		_gpNew.Controls.Add(Theme.L("Villages, giants, mutants", 464, 176, Theme.Small, Theme.Sub));
+		_gZExtras = Theme.Combo(464, 194, 216);
+		_gZExtras.Items.AddRange(new object[2] { "More on larger maps", "Normal numbers" });
+		_gZExtras.SelectedIndex = Math.Max(0, Math.Min(1, _s.ZombieExtras));
+		_gZExtras.SelectedIndexChanged += delegate
+		{
+			_s.ZombieExtras = _gZExtras.SelectedIndex;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gZExtras, "Doom villages, giants, mutants and ravens.\nMore on larger maps: their numbers grow with the map's area (x2: about twice as many).\nNormal numbers: the game's own numbers, spread over the larger map.");
+		_gpNew.Controls.Add(_gZSpread);
+		_gpNew.Controls.Add(_gZTypes);
+		_gpNew.Controls.Add(_gZExtras);
+		ZombieOptionsEnabled();
+		_gThemeNote = Theme.L("", 0, 236, Theme.Small, Theme.Sub, 680);
 		Control[] array2 = new Control[7] { _gName, _gTheme, _gDur, _gPop, _gSeed, _gRandom, _gThemeNote };
 		foreach (Control value2 in array2)
 		{
@@ -445,20 +487,20 @@ internal sealed class MainForm : Form
 		_gpHand.Controls.Add(Theme.L("When the game has started, start a new game or load a save in its menu, as usual. The other players join it at the start.", 0, 0, Theme.Body, Theme.Sub, 680));
 		panel2.Controls.Add(_gpHand);
 		panel.Controls.Add(panel2);
-		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 424, 712, 300);
+		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 480, 712, 244);
 		_gSeeds = new Panel
 		{
 			Location = new Point(16, 46),
-			Size = new Size(680, 196),
+			Size = new Size(680, 140),
 			BackColor = Theme.Field,
 			AutoScroll = true
 		};
 		panel3.Controls.Add(_gSeeds);
-		Button button2 = Theme.Btn("Use for my next game", 16, 252, 190);
-		Button button3 = Theme.Btn("Favourite", 214, 252, 110);
-		Button button4 = Theme.Btn("Rename...", 332, 252, 110);
-		Button button5 = Theme.Btn("Copy seed", 450, 252, 110);
-		Button button6 = Theme.Btn("Remove", 568, 252, 110);
+		Button button2 = Theme.Btn("Use for my next game", 16, 196, 190);
+		Button button3 = Theme.Btn("Favourite", 214, 196, 110);
+		Button button4 = Theme.Btn("Rename...", 332, 196, 110);
+		Button button5 = Theme.Btn("Copy seed", 450, 196, 110);
+		Button button6 = Theme.Btn("Remove", 568, 196, 110);
 		Theme.Tip.SetToolTip(button2, "Sets up a new survival game with this map (its seed, map, duration and infected population) for when you host.");
 		Theme.Tip.SetToolTip(button3, "Favourites stay in the list; of the others only the last 10 games are kept.");
 		Theme.Tip.SetToolTip(button4, "Give this map a name of your own.");
@@ -570,6 +612,20 @@ internal sealed class MainForm : Form
 	}
 
 	/// <summary>0.16.0: the text beside the map size slider.</summary>
+	/// <summary>0.19.1: the zombie options only matter above x1.</summary>
+	private void ZombieOptionsEnabled()
+	{
+		bool flag = _s.MapScale > 1.0;
+		ComboBox[] array = new ComboBox[3] { _gZSpread, _gZTypes, _gZExtras };
+		foreach (ComboBox comboBox in array)
+		{
+			if (comboBox != null)
+			{
+				comboBox.Enabled = flag;
+			}
+		}
+	}
+
 	private void MapSizeNote()
 	{
 		if (_gSizeText == null)
@@ -617,7 +673,7 @@ internal sealed class MainForm : Form
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)) : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -736,6 +792,7 @@ internal sealed class MainForm : Form
 		{
 			_gSize.Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)));
 		}
+		ZombieOptionsEnabled();
 		_s.NewSeed = seedSel.Seed.ToString();
 		_s.SeedRandom = false;
 		_gSeed.Text = _s.NewSeed;
@@ -2141,6 +2198,9 @@ internal sealed class MainForm : Form
 		c.NewDuration = SeedBook.Durations[_s.NewDur];
 		c.NewPopulation = SeedBook.Populations[_s.NewPop];
 		c.MapScale = _s.MapScale;
+		c.ZombieSpread = _s.ZombieSpread;
+		c.ZombieTypes = _s.ZombieTypes;
+		c.ZombieExtras = _s.ZombieExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;
 		c.Verbose = false;

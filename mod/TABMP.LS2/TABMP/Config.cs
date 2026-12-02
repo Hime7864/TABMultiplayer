@@ -117,6 +117,16 @@ public sealed class Config
 	/// <summary>0.16.0: the new survival map's area, x1 to x2 the vanilla map (--map-scale; see SeedBook.CellsForScale).</summary>
 	public double MapScale = 1.0;
 
+	/// <summary>0.19.1: zombies on maps above x1 (ZombieScale): 0 = vanilla density near the colony, thinner further out;
+	/// 1 = vanilla's total, spread evenly; 2 = vanilla density everywhere (the game's own behaviour).</summary>
+	public int ZombieSpread = 0;
+
+	/// <summary>0.19.1: 0 = the medium/strong/powerful distances stretch with the map's width; 1 = vanilla's distances.</summary>
+	public int ZombieTypes = 0;
+
+	/// <summary>0.19.1: 0 = doom villages, giants, mutants and ravens scale with the map's area; 1 = vanilla's counts.</summary>
+	public int ZombieExtras = 0;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -398,6 +408,9 @@ public sealed class Config
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "smoothdelay") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out SmoothDelay); return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
+		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
+		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
+		if (k == "zombieextras") { int.TryParse(v, out ZombieExtras); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1095,6 +1108,9 @@ public sealed class Config
 		A("newduration", NewDuration.ToString(CultureInfo.InvariantCulture));
 		A("newpopulation", NewPopulation.ToString(CultureInfo.InvariantCulture));
 		A("mapscale", MapScale.ToString(CultureInfo.InvariantCulture));
+		A("zombiespread", ZombieSpread);
+		A("zombietypes", ZombieTypes);
+		A("zombieextras", ZombieExtras);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

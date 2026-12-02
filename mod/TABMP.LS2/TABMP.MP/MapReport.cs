@@ -73,6 +73,10 @@ public static class MapReport
 			int playableCells = (int)Math.Round((double)nCells * (double)playable);
 			sb.AppendLine($"TABMP {ModInfo.Version} map report - {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
 			sb.AppendLine($"seed {seed}, theme {themeType} ({Prop(theme, "Name") ?? "?"}), grid {nCells} x {nCells}, playable factor {playable.ToString("0.###", CultureInfo.InvariantCulture)} (~{playableCells} x {playableCells} cells), command center at ({cc.X}, {cc.Y})");
+			if (playableCells > 256 && Config.Current != null)
+			{
+				sb.AppendLine($"zombie options: spread {Config.Current.ZombieSpread} (0 near/far, 1 even, 2 vanilla), types {Config.Current.ZombieTypes} (0 stretched, 1 vanilla), extras {Config.Current.ZombieExtras} (0 scaled, 1 vanilla); the theme values below are the game's own (extras were scaled only while the map was made)");
+			}
 			sb.AppendLine("level params: " + string.Join(", ", from n in new string[6] { "FactorZombiePopulation", "FactorGameDuration", "DifficultyType", "NCells", "ThemeType", "Name" }
 				select n + "=" + Fmt(Prop(p, n))));
 			sb.AppendLine();
@@ -116,7 +120,8 @@ public static class MapReport
 					double d = Math.Sqrt((double)((x - cc.X) * (x - cc.X) + (y - cc.Y) * (y - cc.Y)));
 					RingStat ringStat = rings[Math.Min(num - 1, (int)(d / (double)Ring))];
 					string t = terrain?.GetValue(x, y)?.ToString();
-					bool land = t == "Earth" || t == "Grass";
+					// 0.19.1: only the playable diamond counts as land (|dx| + |dy| from the grid's centre).
+					bool land = (t == "Earth" || t == "Grass") && Math.Abs(x - nCells / 2) + Math.Abs(y - nCells / 2) <= playableCells / 2;
 					if (land)
 					{
 						ringStat.Land++;
@@ -184,7 +189,9 @@ public static class MapReport
 				List<int> list = item4.Value.OrderBy((int v) => v).ToList();
 				sb.AppendLine($"  {item4.Key,-36} {list.Count,6}   {list[0]}/{list[list.Count / 2]}/{list[list.Count - 1]}");
 			}
-			string text2 = $"map-report-{seed}-{nCells}x{playableCells}.txt";
+			Config current = Config.Current;
+			string opts = ((playableCells > 256 && current != null) ? ("-" + new string[3] { "nearfar", "even", "vanilla" }[Math.Max(0, Math.Min(2, current.ZombieSpread))] + ((current.ZombieTypes == 0) ? "-stretched" : "-vanillatypes") + ((current.ZombieExtras == 0) ? "-moreextras" : "")) : "");
+			string text2 = $"map-report-{themeType}-{seed}-{playableCells}{opts}.txt";
 			string directoryName = Path.GetDirectoryName(Log.FilePath);
 			if (!string.IsNullOrEmpty(directoryName))
 			{

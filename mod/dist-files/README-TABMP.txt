@@ -9,6 +9,15 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.1: zombies on larger maps. Game setup > Map settings has three new choices for maps above x1:
+- Zombies on larger maps: normal density near the colony and fewer further out (default; x2 has about 1.4x a normal
+  map's zombies), a normal map's total spread evenly, or the normal density everywhere (the game's own: about 2x).
+- Zombie types: the distances at which medium, strong and powerful zombies start stretch with the map's width
+  (default: the same mix of types as a normal map), or stay the game's own (big maps are then mostly strong and
+  powerful zombies).
+- Villages, giants, mutants: more on larger maps (default, with the area) or the game's own numbers.
+x1 maps are always the game's own. The map report (logs folder) now has the theme and options in its name.
+
 TABMP 0.19.0: the host writes a report on each new map's zombie population (map-report-<seed>-<size>.txt in the
 logs folder): the map theme's generation values, and the zombies by type and distance from the command center.
 For working out how to scale zombies with the map size. Nothing in the game changes.

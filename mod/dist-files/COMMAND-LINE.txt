@@ -91,6 +91,16 @@ RECORDING NAMES
       --map-scale X            map size, 1 to 2 times the normal map's area in steps of 0.25 (x1.5 = 314 x 314
                                cells, x2 = 362 x 362; default 1 = 256 x 256)
       --seed S                 the map seed (a whole number; default: random)
+      --zombie-spread near|even|vanilla
+                               zombies on maps above x1 (0.19.1): near = the normal density within a normal map's
+                               reach of the colony, fewer further out (default); even = a normal map's total, spread
+                               evenly; vanilla = the normal density everywhere (the game's own)
+      --zombie-types stretched|vanilla
+                               the medium/strong/powerful zombie distances stretch with the map's width (default)
+                               or stay the game's own
+      --zombie-extras scaled|vanilla
+                               doom villages, giants, mutants and ravens: more on larger maps (default) or the
+                               game's own numbers
       --game-name NAME         the save's name (4-16 letters, digits or spaces)
   --bot                      Test: a bot plays this co-op game (moves soldiers, builds next to the command center,
                              trains / researches, moves the camera, votes for mayors). For the multi-player test
