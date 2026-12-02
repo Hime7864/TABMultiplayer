@@ -3484,6 +3484,10 @@ public sealed partial class Session
 		PumpPendingLoad();
 		LoadWatchdog();
 		HostSetupPump();
+		if (Cfg.NoFog && InLevel())
+		{
+			NoFog.Frame();
+		}
 		if (_levelShownPending)
 		{
 			CheckLevelReady();

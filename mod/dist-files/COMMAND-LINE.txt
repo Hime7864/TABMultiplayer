@@ -98,6 +98,8 @@ RECORDING NAMES
       --zombie-types stretched|vanilla
                                the medium/strong/powerful zombie distances stretch with the map's width (default)
                                or stay the game's own
+      --no-fog                 test: no fog of war - the whole map is shown, to look at a new map's terrain
+                               (the game then treats every cell as seen: for looking at a map alone, not for co-op)
       --quit-after-map         test: close the game as soon as the map is made and its map report is written
                                (tools\zombie-test.ps1)
       --zombie-extras scaled|vanilla
