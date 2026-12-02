@@ -22,6 +22,7 @@ namespace TABMP.Launcher;
 /// </summary>
 internal static class Program
 {
+
 	[STAThread]
 	/// <summary>Finds the game, tidies the mod folder, reads the config and the command line, then runs the chosen tool or the game.</summary>
 	private static int Main(string[] args)
@@ -30,6 +31,25 @@ internal static class Program
 		Application.SetCompatibleTextRenderingDefault(defaultValue: false);
 		// text: the mod folder (where this exe is). text2: the game folder.
 		string text = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+		// 0.19.7: the launcher's own log, and any unhandled error logged and shown instead of a silent exit.
+		LauncherLog.Init(text, args);
+		AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+		{
+			LauncherLog.Error("Unhandled error (the launcher stops)", e.ExceptionObject as Exception);
+			try
+			{
+				MessageBox.Show("TABMP stopped because of an error:\n\n" + ((e.ExceptionObject as Exception)?.Message ?? e.ExceptionObject?.ToString()) + "\n\nDetails are in " + (LauncherLog.FilePath ?? "(no log could be written)") + " - please attach it to a bug report.", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+			}
+			catch
+			{
+			}
+		};
+		Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+		{
+			LauncherLog.Error("Error in the launcher window", e.Exception);
+			MessageBox.Show("TABMP hit an error:\n\n" + e.Exception.Message + "\n\nDetails are in " + (LauncherLog.FilePath ?? "(no log could be written)") + ".", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+		};
+		Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
 		string fromArgs = null;
 		for (int j = 0; j + 1 < args.Length; j++)
 		{
@@ -42,6 +62,8 @@ internal static class Program
 		bool flag = args.Contains("--auto") || args.Any((string x) => x.StartsWith("--compare") || x == "--hunt" || x == "--order-test" || x == "--autotest");
 		string source;
 		string text2 = GameFolder.Resolve(text, fromArgs, out source);
+		LauncherLog.GameFolderInfo(text2, source);
+		string gameDirLogged = text2;
 		if (text2 == null && !flag)
 		{
 			MessageBox.Show("Where is They Are Billions installed?\n\nTABMP couldn't find the game by itself. In the next window, pick the folder the game is installed in (the one with TheyAreBillions.exe). The TABMP files can stay where they are.", "TABMP - game folder", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
@@ -53,6 +75,7 @@ internal static class Program
 		}
 		if (text2 == null)
 		{
+			LauncherLog.Error("No game folder - stopping");
 			MessageBox.Show("Couldn't find They Are Billions (TheyAreBillions.exe).\n\nStart \"" + TABMP.ModInfo.LauncherExe + "\" and pick the game folder, or pass --game-dir \"<the game folder>\".", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
 			return 1;
 		}
@@ -687,14 +710,21 @@ internal static class Program
 			{
 				// An invite link on the command line (e.g. opened from a tabmp:// link) is filled into the Join page.
 				MainForm.PendingInvite = args.Select(Invite.Find).FirstOrDefault((Invite x) => x != null);
+				LauncherLog.Info("Showing the launcher window");
 				using (MainForm mainForm = new MainForm(config, text, text2))
 				{
 					if (mainForm.ShowDialog() != DialogResult.OK || mainForm.Result == null)
 					{
+						LauncherLog.Info("The launcher window was closed without starting the game");
 						return 0;
 					}
 					config = mainForm.Result;
 					text2 = mainForm.GameDir;
+				}
+				LauncherLog.Info("Start chosen in the launcher window: " + config.Describe());
+				if (text2 != null && !string.Equals(text2, gameDirLogged, StringComparison.OrdinalIgnoreCase))
+				{
+					LauncherLog.GameFolderInfo(text2, "the launcher window");
 				}
 				try
 				{
@@ -1519,27 +1549,41 @@ internal static class Program
 	/// </summary>
 	private static int RunGame(string gameDir, string modDir, Config cfg)
 	{
-		AppDomainSetup info = new AppDomainSetup
-		{
-			ApplicationBase = gameDir,
-			ConfigurationFile = Path.Combine(gameDir, "TheyAreBillions.exe.config"),
-			ApplicationName = "TheyAreBillions"
-		};
-		Boot boot = (Boot)AppDomain.CreateDomain("TheyAreBillions", null, info).CreateInstanceFromAndUnwrap(typeof(Boot).Assembly.Location, typeof(Boot).FullName);
+		// 0.19.7: every step logged (logs\TABMP_launcher.log); a failure before the game's own log opens (creating the
+		// game's AppDomain, loading the mod into it) used to end the launcher without a trace.
+		string step = "preparing the start";
 		try
 		{
-			return boot.Run(gameDir, modDir, cfg.Serialize());
+			LauncherLog.Info($"Starting the game: mode {cfg.Mode}, engine {cfg.Engine}{(string.IsNullOrEmpty(cfg.Instance) ? "" : (", instance " + cfg.Instance))}");
+			step = "creating the game's AppDomain (base " + gameDir + ")";
+			LauncherLog.Info("Step: " + step);
+			AppDomainSetup info = new AppDomainSetup
+			{
+				ApplicationBase = gameDir,
+				ConfigurationFile = Path.Combine(gameDir, "TheyAreBillions.exe.config"),
+				ApplicationName = "TheyAreBillions"
+			};
+			AppDomain appDomain = AppDomain.CreateDomain("TheyAreBillions", null, info);
+			step = "loading the mod into it (" + typeof(Boot).Assembly.Location + ")";
+			LauncherLog.Info("Step: " + step);
+			Boot boot = (Boot)appDomain.CreateInstanceFromAndUnwrap(typeof(Boot).Assembly.Location, typeof(Boot).FullName);
+			step = "running the game (Boot.Run; from here on the game writes its own log in the logs folder)";
+			LauncherLog.Info("Step: " + step);
+			int num = boot.Run(gameDir, modDir, cfg.Serialize());
+			LauncherLog.Info("The game ended with exit code " + num);
+			return num;
 		}
 		catch (Exception ex) when (!(ex is ThreadAbortException))
 		{
+			LauncherLog.Error("Starting the game failed while " + step, ex);
 			try
 			{
-				File.WriteAllText(LogDir.File(modDir, "TABMP_crash.txt"), DateTime.Now.ToString() + "\r\n" + ex);
+				File.WriteAllText(LogDir.File(modDir, "TABMP_crash.txt"), DateTime.Now.ToString() + "\r\nWhile " + step + "\r\n" + ex);
 			}
 			catch
 			{
 			}
-			MessageBox.Show("TABMP failed to start:\n\n" + ex, "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+			MessageBox.Show("TABMP failed to start the game while " + step + ":\n\n" + ex.GetType().Name + ": " + ex.Message + "\n\nDetails are in " + (LauncherLog.FilePath ?? "TABMP_crash.txt") + " - please attach it to a bug report.", "TABMP", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 			return 1;
 		}
 	}

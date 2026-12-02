@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.7: the launcher keeps its own log, logs\TABMP_launcher.log (or %TEMP%\TABMP_launcher.log if the mod
+folder can't be written): Windows and .NET versions, the folders and whether they can be written, the game's key
+files, every step of starting the game and any error on the way, which is also shown in a message instead of the
+launcher just closing. It is included in bug reports. Mod files marked by Windows as downloaded from the internet
+(extracting the ZIP with Explorer does that) are unblocked automatically, since .NET refuses to load them into the game.
+
 TABMP 0.19.6: test switch --show-full-map turns on the game's "show the full map" flag (the Great Telescope's
 effect): the whole map and every zombie are shown, e.g. to check the zombie density (not for co-op play).
 
