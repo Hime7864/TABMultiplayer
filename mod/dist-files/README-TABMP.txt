@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.18.0: lighter ticks on big maps. Plain scenery (trees, rocks, decals - about two thirds of a x2 map's
+~82,000 entities) used to be visited every tick only to find there was nothing to do; it is now set aside once
+updated and the tick goes through the rest. It is woken at once if something attaches to it, and everything is
+re-checked every 10 seconds. Units already in id order are no longer re-sorted. Same simulation as 0.17.8 (0.17.8
+recordings replay as a match); --no-dormant-scenery for comparing.
+
 TABMP 0.17.8: units are drawn 33 ms behind by default (the smoothest in testing; Ctrl+Shift+M still cycles 0 / 8 /
 16 / 25 / 33). The log's stats+ line now says how often the drawing ran ahead of or held behind the physics.
 
