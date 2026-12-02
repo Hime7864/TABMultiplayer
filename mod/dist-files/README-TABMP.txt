@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.0: the host writes a report on each new map's zombie population (map-report-<seed>-<size>.txt in the
+logs folder): the map theme's generation values, and the zombies by type and distance from the command center.
+For working out how to scale zombies with the map size. Nothing in the game changes.
+
 TABMP 0.18.2: same as 0.17.8 for players. 0.18.0/0.18.1 tried setting plain scenery aside between ticks; it measured
 slower than visiting it (the scenery was never the cost), so it is gone. Kept: units already in id order are no longer
 re-sorted each tick (no measurable gain, no cost).
