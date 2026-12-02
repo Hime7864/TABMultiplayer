@@ -3488,6 +3488,10 @@ public sealed partial class Session
 		{
 			NoFog.Frame();
 		}
+		if (Cfg.ShowFullMap && InLevel())
+		{
+			NoFog.FullMapFrame();
+		}
 		if (_levelShownPending)
 		{
 			CheckLevelReady();

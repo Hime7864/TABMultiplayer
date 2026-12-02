@@ -70,4 +70,43 @@ public static class NoFog
 	}
 
 	private static FieldInfo _instField;
+
+	private static bool _fullLogged;
+
+	private static bool _fullFailed;
+
+	/// <summary>
+	/// 0.19.6: test - the level's "show the full map" flag (--show-full-map; the Great Telescope's effect): everything is
+	/// shown, the zombies included. It is part of the game's state: for looking at a map alone, not for co-op.
+	/// </summary>
+	public static void FullMapFrame()
+	{
+		if (_fullFailed)
+		{
+			return;
+		}
+		try
+		{
+			object obj = G.M("ZX.ZXLevelState::smethod_0").Invoke(null, null);
+			if (obj == null)
+			{
+				return;
+			}
+			PropertyInfo property = obj.GetType().GetProperty("ShowFullMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			if (!(bool)property.GetValue(obj))
+			{
+				property.SetValue(obj, true);
+				if (!_fullLogged)
+				{
+					_fullLogged = true;
+					Log.Info("Show full map (--show-full-map): the whole map and every zombie are shown (for looking at a map; not for co-op play)");
+				}
+			}
+		}
+		catch (Exception e)
+		{
+			_fullFailed = true;
+			Log.Error("Show full map: setting the flag failed", e);
+		}
+	}
 }
