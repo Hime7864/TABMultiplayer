@@ -401,6 +401,12 @@ internal static class Program
 				config.ZombieSpread = ((zs == "even") ? 1 : ((zs == "vanilla") ? 2 : 0));
 				break;
 			}
+			case "--show-full-map":
+				config.ShowFullMap = true;
+				break;
+			case "--no-fog":
+				config.NoFog = true;
+				break;
 			case "--quit-after-map":
 				config.QuitAfterMap = true;
 				break;

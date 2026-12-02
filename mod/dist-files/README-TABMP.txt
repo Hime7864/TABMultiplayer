@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.19.6: test switch --show-full-map turns on the game's "show the full map" flag (the Great Telescope's
+effect): the whole map and every zombie are shown, e.g. to check the zombie density (not for co-op play).
+
+TABMP 0.19.5: test switch --no-fog shows the whole map without the fog of war, to look at a new map's terrain
+(for looking at a map alone - not for co-op play).
+
 TABMP 0.19.4: the launcher's map size slider stops at x1.25 and x1.75 again when clicked beside the thumb. "More
 villages, giants, mutants" rounds at random (by the map seed): on x1.5, a theme's 1 village becomes 1 or 2, so some
 maps are a little harder and some a little easier, 1.5 on average.
