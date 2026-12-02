@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.17.5: fast units turning sharply are drawn smoothly. The between-ticks drawing could run up to 40% of a
+physics step past the newest known position, guessing along the old direction, then corrected itself when the
+next step arrived. Units are now drawn about one tick (33 ms) behind, always between two known positions.
+Display only.
+
 TABMP 0.17.4: fast units (soldiers, rangers, ravens) no longer hitch. A tick delayed a frame by the physics step
 made the between-ticks drawing fall a frame behind and then jump ahead. Drawing now counts from when each tick was
 due. Display only: the simulation is the same as 0.17.2/0.17.3.

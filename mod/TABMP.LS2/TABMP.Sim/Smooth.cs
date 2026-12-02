@@ -161,7 +161,12 @@ public static class Smooth
 				// positions are in (PhysicsStep.Pending until the tick's task runs Post): interpolate from the last step
 				// whose positions are in, or units are drawn a step back for that frame (the 0.17.0-0.17.2 jitter).
 				double posted = DXPhysicWorld.LastGameTimeUpdatePhysics - (PhysicsStep.Pending ? 83.33333333333333 : 0.0);
-				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted) - 83.33333333333333;
+				// 0.17.5: drawn a little behind (one tick with async physics, half a tick without) so the drawing only
+				// interpolates between the last two physics positions and never extrapolates past the newest one. A step's
+				// positions arrive up to 33 ms after its time; before, t reached ~1.4 and a unit turning sharply was drawn
+				// overshooting along its old direction, then pulled back.
+				double delay = ((Config.Current.AsyncPhysics && !Config.Current.SerializeTicks) ? 33.333333333333336 : 16.666666666666668);
+				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted + delay) - 83.33333333333333;
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
 			Frames++;
