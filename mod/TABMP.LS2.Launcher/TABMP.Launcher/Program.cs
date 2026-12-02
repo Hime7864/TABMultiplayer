@@ -384,6 +384,10 @@ internal static class Program
 			case "--no-async-physics":
 				config.AsyncPhysics = false;
 				break;
+			case "--smooth-delay":
+				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.SmoothDelay);
+				config.SmoothDelay = Math.Max(-1.0, Math.Min(83.0, config.SmoothDelay));
+				break;
 			case "--map-scale":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.MapScale);
 				config.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(config.MapScale * 4.0) / 4.0));

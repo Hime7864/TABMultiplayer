@@ -84,6 +84,62 @@ public static class Smooth
 		}
 	}
 
+	/// <summary>0.17.6: the drawing delay chosen with Ctrl+Shift+D (NaN: none chosen).</summary>
+	private static double _delayOverride = double.NaN;
+
+	private static bool _delayKey;
+
+	private static readonly double[] DelaySteps = new double[5] { 0.0, 8.0, 16.0, 25.0, 33.0 };
+
+	/// <summary>
+	/// 0.17.5/0.17.6: how far (ms) behind the newest physics position units are drawn. More delay: no overshoot when a fast
+	/// unit turns (the drawing never runs past the newest known position), but the drawn position lags the unit's facing,
+	/// which turns at once (a glide). Automatic: 16 ms with async physics, 0 without. Ctrl+Shift+D cycles 0/8/16/25/33.
+	/// </summary>
+	public static double Delay
+	{
+		get
+		{
+			if (!double.IsNaN(_delayOverride))
+			{
+				return _delayOverride;
+			}
+			Config current = Config.Current;
+			if (current != null && current.SmoothDelay >= 0.0)
+			{
+				return current.SmoothDelay;
+			}
+			if (current == null || !current.AsyncPhysics || current.SerializeTicks)
+			{
+				return 0.0;
+			}
+			return 16.0;
+		}
+	}
+
+	private static void DelayKey()
+	{
+		bool down = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.D);
+		if (down && !_delayKey && Session.LockstepRunning)
+		{
+			double cur = Delay;
+			int next = 0;
+			for (int i = 0; i < DelaySteps.Length; i++)
+			{
+				if (DelaySteps[i] > cur + 0.5)
+				{
+					next = i;
+					break;
+				}
+			}
+			_delayOverride = DelaySteps[next];
+			string text = $"Unit drawing delay: {_delayOverride:0} ms (Ctrl+Shift+D: 0 / 8 / 16 / 25 / 33)";
+			Log.Info(text);
+			Session.Instance?.ShowNotice(text, 3000);
+		}
+		_delayKey = down;
+	}
+
 	public static void Patch(Harmony h)
 	{
 		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(Smooth), "Begin_Prefix"));
@@ -94,6 +150,7 @@ public static class Smooth
 	{
 		try
 		{
+			DelayKey();
 			if (_open || !On || !Session.LockstepRunning)
 			{
 				return;
@@ -165,7 +222,7 @@ public static class Smooth
 				// interpolates between the last two physics positions and never extrapolates past the newest one. A step's
 				// positions arrive up to 33 ms after its time; before, t reached ~1.4 and a unit turning sharply was drawn
 				// overshooting along its old direction, then pulled back.
-				double delay = ((Config.Current.AsyncPhysics && !Config.Current.SerializeTicks) ? 33.333333333333336 : 16.666666666666668);
+				double delay = Delay;
 				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted + delay) - 83.33333333333333;
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
