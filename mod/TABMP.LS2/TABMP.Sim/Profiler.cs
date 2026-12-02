@@ -210,7 +210,6 @@ public static class Profiler
 			stringBuilder.AppendLine($"  physics native step on its own thread (overlapping the frame, not in the tick): {Ms(PhysicsStep.AsyncStepTicks) / (double)PhysicsStep.AsyncSteps:0.00} ms per step over {PhysicsStep.AsyncSteps} steps; frames waited for it {Ms(PhysicsStep.AsyncWaitTicks):0} ms in all");
 		}
 		stringBuilder.AppendLine(string.Format("  fast paths {0}: {1} plain scenery updates reduced to LastH, {2} handler lists built", Engine.Fast ? "on" : "off", Engine.PlainSkipped, Engine.HandlerListsBuilt));
-		stringBuilder.AppendLine("  " + (Scenery.On ? Scenery.StatsText().TrimStart(';', ' ') : ("dormant scenery off; tiles that needed an id sort " + Driver.TilesSorted)));
 		num = Math.Max(1L, _sampled);
 		long t = _types.Values.Sum((TStat s) => s.Total);
 		stringBuilder.AppendLine();

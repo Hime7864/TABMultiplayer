@@ -251,9 +251,6 @@ public sealed class Config
 	/// (33 with async physics, 0 without). Ctrl+Shift+M cycles it in game.</summary>
 	public double SmoothDelay = -1.0;
 
-	/// <summary>0.18.0: plain scenery leaves the tick's working list once updated (--no-dormant-scenery: every entity is visited every tick).</summary>
-	public bool DormantScenery = true;
-
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
 	public double BotInterval = 3.0;
 
@@ -399,7 +396,6 @@ public sealed class Config
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
-		if (k == "dormantscenery") { DormantScenery = v != "0"; return; }
 		if (k == "smoothdelay") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out SmoothDelay); return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
@@ -1082,7 +1078,6 @@ public sealed class Config
 		A("bot", Bot ? 1 : 0);
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
 		A("smoothdelay", SmoothDelay.ToString(CultureInfo.InvariantCulture));
-		A("dormantscenery", DormantScenery ? 1 : 0);
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);

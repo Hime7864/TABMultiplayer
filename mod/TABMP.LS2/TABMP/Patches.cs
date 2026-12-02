@@ -451,10 +451,6 @@ public static class Patches
 		{
 			Smooth.Patch(_h);
 		});
-		P("Dormant scenery (entity list bookkeeping)", delegate
-		{
-			Scenery.Patch(_h);
-		});
 		// Class53.method_2 counts resources around a building site; local-only scenery entities mustn't count.
 		P("Resource cells ignore local scenery", delegate
 		{

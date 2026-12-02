@@ -148,9 +148,6 @@ RECORDING NAMES
                               cross-play is on by default since 0.14.6; one side with this switch is enough to refuse.
   --no-async-physics         Test (A/B): run the physics step inside the tick's thread instead of on its own thread
                              while the frame draws (0.17.0). The simulation is the same either way.
-  --no-dormant-scenery       Test (A/B): visit every entity every tick (before 0.18.0). Since 0.18.0 plain scenery
-                             (trees, rocks, decals) is set aside once updated, and the tick only goes through the rest.
-                             The simulation is the same either way.
   --smooth-delay <ms>        Test (A/B): how far behind the newest physics position moving units are drawn (0.17.6;
                              default automatic: 33 with async physics, 0 without). More: no overshoot when fast units
                              turn, but they glide. Ctrl+Shift+M cycles 0 / 8 / 16 / 25 / 33 in game. Display only.

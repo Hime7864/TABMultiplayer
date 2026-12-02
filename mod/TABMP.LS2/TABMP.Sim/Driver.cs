@@ -171,9 +171,6 @@ public static class Driver
 	private static readonly Comparer<DXEntity> _byIdCmp = Comparer<DXEntity>.Create((DXEntity a, DXEntity b) => a.ID.CompareTo(b.ID));
 
 	// Within a tile, units update in id order.
-	/// <summary>0.18.0: tiles that weren't already in id order (and were sorted).</summary>
-	public static long TilesSorted;
-
 	private static readonly Action<int> _sortTile = delegate(int i)
 	{
 		TilePhase.Tile tile = _allTiles[i];
@@ -199,7 +196,6 @@ public static class Driver
 			if (k < end)
 			{
 				Array.Sort(a, start, tile.Count, _byIdCmp);
-				System.Threading.Interlocked.Increment(ref TilesSorted);
 			}
 		}
 	};
@@ -215,17 +211,6 @@ public static class Driver
 
 	private static int[] _chunkLocalN = new int[0];
 
-	private static DXEntity[][] _chunkKeep = new DXEntity[0][];
-
-	private static DXEntity[][] _chunkDorm = new DXEntity[0][];
-
-	private static int[] _chunkKeepN = new int[0];
-
-	private static int[] _chunkDormN = new int[0];
-
-	/// <summary>0.18.0: the classify pass also sorts out dormant scenery (<see cref="Scenery"/>).</summary>
-	private static bool _trackDormant;
-
 	private static List<DXEntity> _classifyList;
 
 	private static int _classifyCount;
@@ -240,57 +225,18 @@ public static class Driver
 		int num3 = 0;
 		int num4 = 0;
 		List<DXEntity> classifyList = _classifyList;
-		if (_trackDormant)
+		for (int j = num; j < num2 && j < classifyList.Count; j++)
 		{
-			// 0.18.0: also the entities to keep in the working list (in order) and the ones that go dormant.
-			DXEntity[] keep = _chunkKeep[ci] ?? (_chunkKeep[ci] = new DXEntity[2048]);
-			DXEntity[] dorm = _chunkDorm[ci] ?? (_chunkDorm[ci] = new DXEntity[2048]);
-			int nk = 0;
-			int nd = 0;
-			for (int j = num; j < num2 && j < classifyList.Count; j++)
+			DXEntity dXEntity = classifyList[j];
+			if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
 			{
-				DXEntity dXEntity = classifyList[j];
-				if (dXEntity == null)
-				{
-					continue;
-				}
-				if (dXEntity.Disposed || Engine.FreeingToPool(dXEntity))
-				{
-					keep[nk++] = dXEntity;
-				}
-				else if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
+				if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
 				{
 					array[num3++] = dXEntity;
-					keep[nk++] = dXEntity;
 				}
-				else if (Engine.TryPlainUpdate(dXEntity))
-				{
-					dorm[nd++] = dXEntity;
-				}
-				else
+				else if (!Engine.TryPlainUpdate(dXEntity))
 				{
 					array2[num4++] = dXEntity;
-					keep[nk++] = dXEntity;
-				}
-			}
-			_chunkKeepN[ci] = nk;
-			_chunkDormN[ci] = nd;
-		}
-		else
-		{
-			for (int j = num; j < num2 && j < classifyList.Count; j++)
-			{
-				DXEntity dXEntity = classifyList[j];
-				if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
-				{
-					if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
-					{
-						array[num3++] = dXEntity;
-					}
-					else if (!Engine.TryPlainUpdate(dXEntity))
-					{
-						array2[num4++] = dXEntity;
-					}
 				}
 			}
 		}
@@ -377,7 +323,6 @@ public static class Driver
 		PhysicsStep.Reset();
 		_physicsDoneFor = -1L;
 		_pendingPhysicsTick = -1L;
-		Scenery.Reset("game start");
 		InitBehaviourType();
 		LogBehaviourNodes();
 		_baseGameTime = g.GameTime;
@@ -1031,22 +976,8 @@ public static class Driver
 	}
 
 	/// <summary>Classifies the entity list on worker threads, collects the shared units in list order, then updates the local entities.</summary>
-	private static void LocalPassParallel(List<DXEntity> ents, int count, long tick = -1L)
+	private static void LocalPassParallel(List<DXEntity> ents, int count)
 	{
-		// 0.18.0: with dormant scenery, the pass runs over the working list (or the whole list when it must be rebuilt).
-		_trackDormant = tick >= 0 && Scenery.On;
-		if (_trackDormant)
-		{
-			if (Scenery.Prepare(tick, ents))
-			{
-				ents = Scenery.Active;
-				count = ents.Count;
-			}
-			else
-			{
-				Scenery.BeginRebuild(tick);
-			}
-		}
 		int num = (count + 2048 - 1) / 2048;
 		if (_chunkShared.Length < num)
 		{
@@ -1055,22 +986,10 @@ public static class Driver
 			Array.Resize(ref _chunkSharedN, num);
 			Array.Resize(ref _chunkLocalN, num);
 		}
-		if (_trackDormant && _chunkKeep.Length < num)
-		{
-			Array.Resize(ref _chunkKeep, num);
-			Array.Resize(ref _chunkDorm, num);
-			Array.Resize(ref _chunkKeepN, num);
-			Array.Resize(ref _chunkDormN, num);
-		}
 		_classifyList = ents;
 		_classifyCount = count;
 		TilePhase.ParallelFor(num, _classify, ThreadsWanted);
 		_classifyList = null;
-		if (_trackDormant)
-		{
-			Scenery.Finish(_chunkKeep, _chunkKeepN, _chunkDorm, _chunkDormN, num);
-			_trackDormant = false;
-		}
 		for (int i = 0; i < num; i++)
 		{
 			DXEntity[] array = _chunkShared[i];
@@ -1348,12 +1267,10 @@ public static class Driver
 					bool flag = _orderMode == 3;
 					if (flag && Engine.Fast && !Profiler.Sample)
 					{
-						LocalPassParallel(list2, num2, n);
+						LocalPassParallel(list2, num2);
 					}
 					else
 					{
-						// 0.18.1: no Scenery.Reset here: the hooks keep the working list right through a sequential pass
-						// (0.18.0 rebuilt after every profiler sample tick, which cost more than it saved).
 						for (int j = 0; j < num2 && j < list2.Count; j++)
 						{
 							DXEntity dXEntity = list2[j];

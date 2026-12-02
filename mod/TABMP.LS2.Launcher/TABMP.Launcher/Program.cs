@@ -384,9 +384,6 @@ internal static class Program
 			case "--no-async-physics":
 				config.AsyncPhysics = false;
 				break;
-			case "--no-dormant-scenery":
-				config.DormantScenery = false;
-				break;
 			case "--smooth-delay":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.SmoothDelay);
 				config.SmoothDelay = Math.Max(-1.0, Math.Min(83.0, config.SmoothDelay));
