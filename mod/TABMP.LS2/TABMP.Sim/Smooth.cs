@@ -41,6 +41,42 @@ public static class Smooth
 
 	public static long Frames;
 
+	/// <summary>0.17.8: frames measured / drawn ahead of the newest physics position / held on the older one.</summary>
+	public static long FramesMeasured;
+
+	public static long FramesAhead;
+
+	public static long FramesHeld;
+
+	/// <summary>The stats+ summary since the last call ("" when nothing was drawn).</summary>
+	public static string StatsText()
+	{
+		long m = FramesMeasured - _mLast;
+		long a = FramesAhead - _aLast;
+		long h = FramesHeld - _hLast;
+		_mLast = FramesMeasured;
+		_aLast = FramesAhead;
+		_hLast = FramesHeld;
+		if (m <= 0)
+		{
+			return "";
+		}
+		return $"; drawing (delay {Delay:0} ms): {100.0 * (double)a / (double)m:F1}% of {m} frames ahead of the newest physics position, {100.0 * (double)h / (double)m:F1}% held";
+	}
+
+	private static long _mLast;
+
+	private static long _aLast;
+
+	private static long _hLast;
+
+	/// <summary>
+	/// 0.17.4: how far past the last tick a frame may be drawn: a tick and a half (was one tick). The frame drawn while an
+	/// async physics step delays the next tick is up to 50 ms past the last tick; capping it at 33 ms stopped the units
+	/// for a frame.
+	/// </summary>
+	private const double MaxOffset = 50.0;
+
 	public static long GridMovesSkipped;
 
 	private static readonly AccessTools.FieldRef<DXEntity, PointF> _position = AccessTools.FieldRefAccess<DXEntity, PointF>("_Position");
@@ -77,6 +113,62 @@ public static class Smooth
 		}
 	}
 
+	/// <summary>0.17.6: the drawing delay chosen with Ctrl+Shift+M (NaN: none chosen).</summary>
+	private static double _delayOverride = double.NaN;
+
+	private static bool _delayKey;
+
+	private static readonly double[] DelaySteps = new double[5] { 0.0, 8.0, 16.0, 25.0, 33.0 };
+
+	/// <summary>
+	/// 0.17.5/0.17.6: how far (ms) behind the newest physics position units are drawn. More delay: no overshoot when a fast
+	/// unit turns (the drawing never runs past the newest known position), but the drawn position lags the unit's facing,
+	/// which turns at once (a glide). Automatic (0.17.8): 33 ms with async physics (the user found it the smoothest), 0 without. Ctrl+Shift+M cycles 0/8/16/25/33.
+	/// </summary>
+	public static double Delay
+	{
+		get
+		{
+			if (!double.IsNaN(_delayOverride))
+			{
+				return _delayOverride;
+			}
+			Config current = Config.Current;
+			if (current != null && current.SmoothDelay >= 0.0)
+			{
+				return current.SmoothDelay;
+			}
+			if (current == null || !current.AsyncPhysics || current.SerializeTicks)
+			{
+				return 0.0;
+			}
+			return 33.0;
+		}
+	}
+
+	private static void DelayKey()
+	{
+		bool down = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.M);
+		if (down && !_delayKey && Session.LockstepRunning)
+		{
+			double cur = Delay;
+			int next = 0;
+			for (int i = 0; i < DelaySteps.Length; i++)
+			{
+				if (DelaySteps[i] > cur + 0.5)
+				{
+					next = i;
+					break;
+				}
+			}
+			_delayOverride = DelaySteps[next];
+			string text = $"Unit drawing delay: {_delayOverride:0} ms (Ctrl+Shift+M: 0 / 8 / 16 / 25 / 33)";
+			Log.Info(text);
+			Session.Instance?.ShowNotice(text, 3000);
+		}
+		_delayKey = down;
+	}
+
 	public static void Patch(Harmony h)
 	{
 		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(Smooth), "Begin_Prefix"));
@@ -87,6 +179,7 @@ public static class Smooth
 	{
 		try
 		{
+			DelayKey();
 			if (_open || !On || !Session.LockstepRunning)
 			{
 				return;
@@ -101,7 +194,7 @@ public static class Smooth
 			{
 				return;
 			}
-			double num = (_lastOffset = ((!current.Paused) ? Math.Max(0.0, Math.Min(33.333333333333336, (Driver.WallMs - Driver.VisualWallMs) * Math.Max(0.0, current.GameSpeed))) : _lastOffset));
+			double num = (_lastOffset = ((!current.Paused) ? Math.Max(0.0, Math.Min(MaxOffset, (Driver.WallMs - Driver.VisualWallMs) * Math.Max(0.0, current.GameSpeed))) : _lastOffset));
 			if (num < 0.25)
 			{
 				return;
@@ -150,7 +243,28 @@ public static class Smooth
 			current.GameTime = _savedTime + num;
 			if (EvenPhysics && _savedBody != _savedLast)
 			{
-				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = DXPhysicWorld.LastGameTimeUpdatePhysics) - 83.33333333333333;
+				// 0.17.3: with async physics the step's time (LastGameTimeUpdatePhysics) moves on a frame before its
+				// positions are in (PhysicsStep.Pending until the tick's task runs Post): interpolate from the last step
+				// whose positions are in, or units are drawn a step back for that frame (the 0.17.0-0.17.2 jitter).
+				double posted = DXPhysicWorld.LastGameTimeUpdatePhysics - (PhysicsStep.Pending ? 83.33333333333333 : 0.0);
+				// 0.17.5: drawn a little behind (one tick with async physics, half a tick without) so the drawing only
+				// interpolates between the last two physics positions and never extrapolates past the newest one. A step's
+				// positions arrive up to 33 ms after its time; before, t reached ~1.4 and a unit turning sharply was drawn
+				// overshooting along its old direction, then pulled back.
+				double delay = Delay;
+				DXPhysicWorld.TimeLastBodyPosition = (DXPhysicWorld.TimeBodyPosition = posted + delay) - 83.33333333333333;
+				// 0.17.8: how the drawn time sits between the last two physics positions (t > 1: extrapolating ahead of the
+				// newest; t < 0: held on the older one), for the stats+ line.
+				double t = (current.GameTime - DXPhysicWorld.TimeBodyPosition) / 83.33333333333333 + 1.0;
+				FramesMeasured++;
+				if (t > 1.02)
+				{
+					FramesAhead++;
+				}
+				else if (t < -0.02)
+				{
+					FramesHeld++;
+				}
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
 			Frames++;

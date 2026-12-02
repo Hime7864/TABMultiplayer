@@ -94,6 +94,9 @@ internal sealed class LauncherSettings
 
 	public int NewPop = 3;
 
+	/// <summary>0.16.0: the new map's area scale, x1-x2 in quarters.</summary>
+	public double MapScale = 1.0;
+
 	public bool SeedRandom = true;
 
 	/// <summary>The game password set when hosting, and the one used to join.</summary>
@@ -253,6 +256,12 @@ internal sealed class LauncherSettings
 				case "newpop":
 					launcherSettings.NewPop = Math.Max(0, Math.Min(5, I(3)));
 					break;
+				case "mapscale":
+				{
+					double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms);
+					launcherSettings.MapScale = Math.Max(SeedBook.MinMapScale, Math.Min(SeedBook.MaxMapScale, Math.Round(ms * 4.0) / 4.0));
+					break;
+				}
 				case "hostpassword":
 					launcherSettings.HostPassword = v;
 					break;
@@ -290,7 +299,7 @@ internal sealed class LauncherSettings
 	/// <summary>Writes every setting to the file.</summary>
 	public void Save(string path)
 	{
-		File.WriteAllLines(path, new string[41]
+		File.WriteAllLines(path, new string[]
 		{
 			"; TABMP launcher settings",
 			"name=" + Name,
@@ -329,6 +338,7 @@ internal sealed class LauncherSettings
 			"newtheme=" + NewTheme,
 			"newdur=" + NewDur,
 			"newpop=" + NewPop,
+			"mapscale=" + MapScale.ToString(System.Globalization.CultureInfo.InvariantCulture),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,
 			"upnp=" + b(Upnp),

@@ -376,7 +376,7 @@ public static class Diag
 							if (ticksTimed > num3)
 							{
 								double num16 = ticksTimed - num3;
-								Log.Info($"stats+: tick {(Driver.TickMsSum - num5) / num16:F1} ms avg / {Driver.MaxTickMs:F0} ms max over {num16:F0} ticks " + $"(of it: waiting for the frame's scene update {(Driver.LockWaitMs - num6) / num16:F1} ms, checksum {(Driver.ChecksumMsSum - num7) / num16:F2} ms); " + $"frames waiting for the other player +{stallFrames - num4}; GCs gen0 +{num13 - num8}, gen1 +{num14 - num9}, gen2 +{num15 - num10}; cores {Environment.ProcessorCount}");
+								Log.Info($"stats+: tick {(Driver.TickMsSum - num5) / num16:F1} ms avg / {Driver.MaxTickMs:F0} ms max over {num16:F0} ticks " + $"(of it: waiting for the frame's scene update {(Driver.LockWaitMs - num6) / num16:F1} ms, checksum {(Driver.ChecksumMsSum - num7) / num16:F2} ms); " + $"frames waiting for the other player +{stallFrames - num4}; GCs gen0 +{num13 - num8}, gen1 +{num14 - num9}, gen2 +{num15 - num10}; cores {Environment.ProcessorCount}" + ((TABMP.Sim.PhysicsStep.AsyncSteps > 0) ? $"; physics step on its own thread {TABMP.Sim.PhysicsStep.AsyncStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TABMP.Sim.PhysicsStep.AsyncSteps:F1} ms avg ({TABMP.Sim.PhysicsStep.AsyncSteps} steps; frames waited {TABMP.Sim.PhysicsStep.AsyncWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in all)" : "") + TABMP.Sim.Smooth.StatsText());
 							}
 							num3 = ticksTimed;
 							num5 = Driver.TickMsSum;

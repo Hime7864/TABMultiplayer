@@ -28,6 +28,37 @@ public static class SeedBook
 
 	public static readonly string[] PopulationNames = new string[6] { "Very easy", "Easy", "Accessible", "Challenging", "Brutal", "Nightmare" };
 
+	/// <summary>0.16.0: the map size steps: x1 to x2 the vanilla map's area, in quarters (0.16.2: the maximum was x4;
+	/// the user lowered it - x2 is room for four colonies and already much heavier).</summary>
+	public const double MinMapScale = 1.0, MaxMapScale = 2.0, MapScaleStep = 0.25;
+
+	/// <summary>The vanilla survival map's width in cells.</summary>
+	public const int VanillaCells = 256;
+
+	/// <summary>
+	/// The map width (cells) for an area scale: 256 x sqrt(scale), so x1.5 is 314 cells and x2 (the maximum) is 362. The game's generator takes any width from 128 to 512; one that isn't a power of two is made on the
+	/// next power-of-two grid with the playable square scaled down to it (Class44.smethod_1).
+	/// </summary>
+	public static int CellsForScale(double scale)
+	{
+		scale = Math.Max(MinMapScale, Math.Min(MaxMapScale, scale));
+		return Math.Max(VanillaCells, Math.Min(512, (int)Math.Round(VanillaCells * Math.Sqrt(scale))));
+	}
+
+	/// <summary>The area scale (to the nearest quarter) of a map width.</summary>
+	public static double ScaleForCells(int cells)
+	{
+		double s = (double)cells / VanillaCells;
+		return Math.Max(MinMapScale, Math.Min(MaxMapScale, Math.Round(s * s / MapScaleStep) * MapScaleStep));
+	}
+
+	/// <summary>"x1.5 (314 x 314)" for the launcher and the logs.</summary>
+	public static string MapSizeText(double scale)
+	{
+		int c = CellsForScale(scale);
+		return "x" + scale.ToString("0.##", CultureInfo.InvariantCulture) + " (" + c + " x " + c + " cells)";
+	}
+
 	/// <summary>The index of a duration in <see cref="Durations"/> (100 days if it isn't one of them).</summary>
 	public static int DurationIndex(float f)
 	{
@@ -93,7 +124,8 @@ public static class SeedBook
 							Population = float.Parse(array[5], CultureInfo.InvariantCulture),
 							GameName = array[6],
 							Label = array[7],
-							Favourite = (array[8] == "1")
+							Favourite = (array[8] == "1"),
+							Cells = ((array.Length >= 10 && int.TryParse(array[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out var cells)) ? cells : VanillaCells)
 						});
 					}
 					catch
@@ -111,10 +143,10 @@ public static class SeedBook
 	/// <summary>Writes the seed book, trimmed. Retries briefly: the game and the launcher can both be writing it.</summary>
 	public static void Save(string modDir, List<SeedEntry> list)
 	{
-		List<string> list2 = new List<string> { "# TABMP maps: date, seed, theme, theme name, duration, population, game name, your name for it, favourite" };
+		List<string> list2 = new List<string> { "# TABMP maps: date, seed, theme, theme name, duration, population, game name, your name for it, favourite, map width in cells" };
 		foreach (SeedEntry item in Trim(list))
 		{
-			list2.Add(string.Join("\t", item.When.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), item.Seed.ToString(CultureInfo.InvariantCulture), item.Theme.ToString(CultureInfo.InvariantCulture), Clean(item.ThemeName), item.Duration.ToString("0.##", CultureInfo.InvariantCulture), item.Population.ToString("0.##", CultureInfo.InvariantCulture), Clean(item.GameName), Clean(item.Label), item.Favourite ? "1" : "0"));
+			list2.Add(string.Join("\t", item.When.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), item.Seed.ToString(CultureInfo.InvariantCulture), item.Theme.ToString(CultureInfo.InvariantCulture), Clean(item.ThemeName), item.Duration.ToString("0.##", CultureInfo.InvariantCulture), item.Population.ToString("0.##", CultureInfo.InvariantCulture), Clean(item.GameName), Clean(item.Label), item.Favourite ? "1" : "0", item.Cells.ToString(CultureInfo.InvariantCulture)));
 		}
 		for (int i = 0; i < 5; i++)
 		{

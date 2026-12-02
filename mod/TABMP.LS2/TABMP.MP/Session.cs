@@ -2573,14 +2573,15 @@ public sealed partial class Session
 				usedSeed = fixedSeed ?? DXRandom.Global.NextSignedInt();
 				SetProp(p, "Seed", usedSeed);
 				SetProp(p, "Name", name);
-				SetProp(p, "NCells", 256);
+				// 0.16.0: the map size (Config.MapScale: x1-x2 the vanilla area).
+				SetProp(p, "NCells", SeedBook.CellsForScale(Cfg.MapScale));
 				// The game's difficulty is the lower of the duration and population steps.
 				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
 				object obj4 = G.M("Class44::smethod_1", "ZX.GameSystems.ZXRandomLevelParams").Invoke(null, new object[1] { p });
 				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { obj4 });
-				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)"));
+				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}, map size {6}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)", SeedBook.MapSizeText(Cfg.MapScale)));
 			};
 			Action action2 = delegate
 			{
@@ -2621,6 +2622,7 @@ public sealed partial class Session
 				ThemeName = ThemeName(num),
 				Duration = Convert.ToSingle(Prop(obj2, "FactorGameDuration")),
 				Population = Convert.ToSingle(Prop(obj2, "FactorZombiePopulation")),
+				Cells = Convert.ToInt32(Prop(obj2, "NCells") ?? 256),
 				GameName = ((Prop(obj, "Name") as string) ?? "")
 			};
 		}
@@ -3728,6 +3730,7 @@ public sealed partial class Session
 	/// </summary>
 	private void StartRecordingSave()
 	{
+		Driver.SettlePhysics();
 		if (!InLevel())
 		{
 			return;
@@ -5299,6 +5302,7 @@ public sealed partial class Session
 	/// </summary>
 	private void End(string why)
 	{
+		Driver.SettlePhysics();
 		string steamPhysics = SteamPhysicsPath.StateLine();
 		if (steamPhysics != null)
 		{

@@ -114,6 +114,9 @@ public sealed class Config
 
 	public float NewPopulation = 1f;
 
+	/// <summary>0.16.0: the new survival map's area, x1 to x2 the vanilla map (--map-scale; see SeedBook.CellsForScale).</summary>
+	public double MapScale = 1.0;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -239,6 +242,14 @@ public sealed class Config
 
 	/// <summary>0.15.1: the test bot plays this game by itself (--bot; see TABMP.MP.Bot).</summary>
 	public bool Bot;
+
+	/// <summary>0.17.0: the physics step's native part runs on a worker thread while the frame draws (--no-async-physics: in place).
+	/// The simulation is the same either way.</summary>
+	public bool AsyncPhysics = true;
+
+	/// <summary>0.17.6: ms the between-ticks drawing runs behind the newest physics position (--smooth-delay); -1 = automatic
+	/// (33 with async physics, 0 without). Ctrl+Shift+M cycles it in game.</summary>
+	public double SmoothDelay = -1.0;
 
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
 	public double BotInterval = 3.0;
@@ -384,6 +395,9 @@ public sealed class Config
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
+		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
+		if (k == "smoothdelay") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out SmoothDelay); return; }
+		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1062,6 +1076,8 @@ public sealed class Config
 		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);
+		A("asyncphysics", AsyncPhysics ? 1 : 0);
+		A("smoothdelay", SmoothDelay.ToString(CultureInfo.InvariantCulture));
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
@@ -1078,6 +1094,7 @@ public sealed class Config
 		A("newtheme", NewTheme);
 		A("newduration", NewDuration.ToString(CultureInfo.InvariantCulture));
 		A("newpopulation", NewPopulation.ToString(CultureInfo.InvariantCulture));
+		A("mapscale", MapScale.ToString(CultureInfo.InvariantCulture));
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

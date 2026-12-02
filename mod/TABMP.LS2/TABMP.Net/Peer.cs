@@ -121,10 +121,7 @@ public sealed class Peer : IDisposable
 								return;
 							}
 						}
-						if (why != "status")
-						{
-							Log.Warn("Co-op: connection refused: " + why);
-						}
+						Secure.LogRefused(why);
 						try
 						{
 							c.Close();

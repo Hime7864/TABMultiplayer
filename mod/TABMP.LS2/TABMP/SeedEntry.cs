@@ -24,6 +24,9 @@ public sealed class SeedEntry
 
 	public bool Favourite;
 
+	/// <summary>0.16.0: the map's width in cells (256 = the vanilla size).</summary>
+	public int Cells = 256;
+
 	public string Title
 	{
 		get
@@ -40,10 +43,10 @@ public sealed class SeedEntry
 		}
 	}
 
-	/// <summary>True when the other entry makes the same map (same seed, theme, duration and population).</summary>
+	/// <summary>True when the other entry makes the same map (same seed, theme, duration, population and size).</summary>
 	public bool SameMap(SeedEntry o)
 	{
-		if (o != null && o.Seed == Seed && o.Theme == Theme && Math.Abs(o.Duration - Duration) < 0.01f)
+		if (o != null && o.Seed == Seed && o.Theme == Theme && o.Cells == Cells && Math.Abs(o.Duration - Duration) < 0.01f)
 		{
 			return Math.Abs(o.Population - Population) < 0.01f;
 		}

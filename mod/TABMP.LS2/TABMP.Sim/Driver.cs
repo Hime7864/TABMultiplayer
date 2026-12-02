@@ -300,6 +300,9 @@ public static class Driver
 	public static void Begin(DXGame g)
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
+		PhysicsStep.Reset();
+		_physicsDoneFor = -1L;
+		_pendingPhysicsTick = -1L;
 		InitBehaviourType();
 		LogBehaviourNodes();
 		_baseGameTime = g.GameTime;
@@ -382,6 +385,14 @@ public static class Driver
 	/// <summary>Called every frame instead of the engine's game logic: session housekeeping, then as many ticks as are due (a fast replay runs several per frame).</summary>
 	public static void OnFrame(DXGame g)
 	{
+		// 0.17.0: a native physics step started last frame is joined first. 0.17.1: its end (the new positions into the
+		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
+		// post-step positions (that showed as moving units jittering).
+		PhysicsStep.Join();
+		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
+		{
+			PhysicsStep.Reset();
+		}
 		Session instance = Session.Instance;
 		instance.Pump();
 		instance.LateUpdate();
@@ -474,6 +485,7 @@ public static class Driver
 			s.OnTraceHash(result.Item1, result.Item2);
 		}
 		long i = ls.NextTick;
+		// 0.17.1: a physics step started last frame for tick i is finished by tick i's task (RunTickBody), not here.
 		long since = (Profiler.On ? Profiler.T : 0);
 		s.BetweenTicks(i, 1);
 		if (Profiler.On)
@@ -527,6 +539,12 @@ public static class Driver
 			return false;
 		}
 		Stalled = false;
+		// 0.17.0: tick i's physics (the canonical rebuild when due, then its steps) runs now, before its commands. With
+		// async physics the native step runs on a worker thread during this frame and the tick starts next frame.
+		if (_physicsDoneFor != i && PhysicsBefore(g, s, i))
+		{
+			return false;
+		}
 		since = (Profiler.On ? Profiler.T : 0);
 		s.BetweenTicks(i, 2);
 		if (Profiler.On)
@@ -557,7 +575,11 @@ public static class Driver
 		double num2 = _baseGameTime + (double)i * 33.333333333333336;
 		g.GameTime = num2;
 		DXGame.LastGameTimeIAUpdate = num2;
-		VisualWallMs = _wall.Elapsed.TotalMilliseconds;
+		// 0.17.4: the drawing's clock (Smooth) counts from when the tick was due, not when it ran. A tick whose async
+		// physics step made it a frame late otherwise drew a frame behind, then jumped ahead: a hitch at every physics
+		// step, seen as jitter on fast units. Never more than 20 ms before now (after a stall, no jump forward).
+		double wallNow = _wall.Elapsed.TotalMilliseconds;
+		VisualWallMs = ((!s.Unpaced && _accumulatorStart >= 0.0) ? Math.Max(_accumulatorStart + (double)_ticksSinceAnchor * 33.333333333333336, wallNow - 20.0) : wallNow);
 		since = (Profiler.On ? Profiler.T : 0);
 		List<NetCommand> list = ls.Take(i);
 		s.OnTickCommands(i, list);
@@ -974,6 +996,163 @@ public static class Driver
 		}
 	}
 
+	/// <summary>The tick whose physics has run (rebuild and steps); -1 for none.</summary>
+	private static long _physicsDoneFor = -1L;
+
+	/// <summary>The tick whose async physics step is still to be finished (when <see cref="PhysicsStep.Pending"/>).</summary>
+	private static long _pendingPhysicsTick = -1L;
+
+	/// <summary>
+	/// 0.17.1: finishes a pending async physics step now, on the main thread, before something outside the tick reads or
+	/// saves the game (a resync save, the end of the game, a host save). No-op inside the tick or when nothing is pending.
+	/// </summary>
+	public static void SettlePhysics()
+	{
+		if (InTick)
+		{
+			return;
+		}
+		if (!PhysicsStep.Pending || DXGame.Current == null)
+		{
+			return;
+		}
+		// A running tick task finishes it itself: wait for that first.
+		try
+		{
+			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+		}
+		catch
+		{
+		}
+		PhysicsStep.Join();
+		if (PhysicsStep.Pending)
+		{
+			FinishPhysicsBefore(DXGame.Current, _pendingPhysicsTick);
+		}
+	}
+
+	/// <summary>The game time of tick <paramref name="i"/>.</summary>
+	private static double TickTime(long i)
+	{
+		return _baseGameTime + (double)i * 33.333333333333336;
+	}
+
+	/// <summary>
+	/// 0.17.0: tick <paramref name="i"/>'s physics, before the tick: the canonical rebuild (tick 0, or after a repair),
+	/// then the physics steps that fall in the tick (every 83.3 ms of game time; the tiny margin absorbs floating-point
+	/// error in the sum), each with its own reseed (0x5150000). The last step's native part runs on a worker thread when
+	/// async physics is on (paced games); then this returns true and the tick waits for the next frame.
+	/// </summary>
+	private static bool PhysicsBefore(DXGame g, Session s, long i)
+	{
+		bool on = Profiler.On;
+		long since = (on ? Profiler.T : 0);
+		double tickTime = TickTime(i);
+		double gameTimeBefore = g.GameTime;
+		double iaTimeBefore = DXGame.LastGameTimeIAUpdate;
+		g.GameTime = tickTime;
+		DXGame.LastGameTimeIAUpdate = tickTime;
+		bool async = false;
+		lock (DXGame.SyncLogic)
+		{
+			using (SimContext.Enter())
+			{
+				SimContext.Tick = i;
+				Engine.SetUpdatingGameLogic(v: true);
+				try
+				{
+					// The physics space's internal order differs between a fresh load and a long-running game: rebuild it in canonical order.
+					if (i == 0L || i == RebuildPhysicsAt)
+					{
+						PhysicsRebuild.Run();
+					}
+					while (tickTime - DXPhysicWorld.LastGameTimeUpdatePhysics >= 83.33323333333333)
+					{
+						DXPhysicWorld.LastGameTimeUpdatePhysics += 83.33333333333333;
+						SimContext.Reseed(85262336uL, 0uL);
+						if (on)
+						{
+							Profiler.Physics_Steps++;
+						}
+						bool last = tickTime - DXPhysicWorld.LastGameTimeUpdatePhysics < 83.33323333333333;
+						if (last && Config.Current.AsyncPhysics && !s.Unpaced && !Config.Current.SerializeTicks)
+						{
+							PhysicsStep.Pre(g);
+							PhysicsStep.StartNative();
+							async = true;
+						}
+						else
+						{
+							PhysicsStep.Whole(g);
+						}
+					}
+				}
+				catch (Exception e)
+				{
+					Log.Error("Physics before tick " + i, e);
+				}
+				finally
+				{
+					Engine.SetUpdatingGameLogic(v: false);
+				}
+			}
+		}
+		if (on)
+		{
+			Profiler.Add(0, since);
+		}
+		_physicsDoneFor = i;
+		if (async)
+		{
+			_pendingPhysicsTick = i;
+			// 0.17.2: the frame drawn while the native step runs still belongs to the previous tick. The engine
+			// interpolates the units it draws from the game time (DXPhysicBody.InterpolatedPosition), and with the game
+			// time already at tick i but the step's positions not in yet it extrapolated them ahead (up to 1.5 steps);
+			// the next tick pulled them back: the jitter. The tick sets the game time to tick i again itself.
+			g.GameTime = gameTimeBefore;
+			DXGame.LastGameTimeIAUpdate = iaTimeBefore;
+		}
+		return async;
+	}
+
+	/// <summary>Finishes the async physics step started for tick <paramref name="i"/> (joins it, then the new positions into the units).</summary>
+	private static void FinishPhysicsBefore(DXGame g, long i)
+	{
+		bool on = Profiler.On;
+		long since = (on ? Profiler.T : 0);
+		if (i >= 0)
+		{
+			g.GameTime = TickTime(i);
+			DXGame.LastGameTimeIAUpdate = g.GameTime;
+		}
+		lock (DXGame.SyncLogic)
+		{
+			using (SimContext.Enter())
+			{
+				SimContext.Tick = i;
+				Engine.SetUpdatingGameLogic(v: true);
+				try
+				{
+					SimContext.Reseed(85262336uL, 1uL);
+					PhysicsStep.Finish(g);
+				}
+				catch (Exception e)
+				{
+					Log.Error("Physics step end before tick " + i, e);
+				}
+				finally
+				{
+					Engine.SetUpdatingGameLogic(v: false);
+				}
+			}
+		}
+		if (on)
+		{
+			Profiler.Add(0, since);
+		}
+		_physicsDoneFor = i;
+	}
+
 	/// <summary>The tick task's entry point.</summary>
 	private static void RunTick(DXGame g, long n)
 	{
@@ -1008,26 +1187,26 @@ public static class Driver
 				Engine.SetUpdatingGameLogic(v: true);
 				try
 				{
-					// The physics space's internal order differs between a fresh load and a long-running game: rebuild it in canonical order.
-					if (n == 0L || n == RebuildPhysicsAt)
+					// 0.17.0: the physics rebuild and steps run before the tick (Step / PhysicsBefore), not here.
+					// 0.17.1: an async step's end runs here, first, inside the task and its lock: the frame never sees the
+					// post-step positions before InterpolatePositions has run.
+					if (PhysicsStep.Pending)
 					{
-						PhysicsRebuild.Run();
-					}
-					// The physics steps that fall in this tick (the tiny margin absorbs floating-point error in the sum).
-					while (g.GameTime - DXPhysicWorld.LastGameTimeUpdatePhysics >= 83.33323333333333)
-					{
-						DXPhysicWorld.LastGameTimeUpdatePhysics += 83.33333333333333;
-						SimContext.Reseed(85262336uL, 0uL);
-						DXPhysicWorld.UpdateDefaultTime();
+						long since0 = (on ? Profiler.T : 0);
+						try
+						{
+							SimContext.Tick = n;
+							SimContext.Reseed(85262336uL, 1uL);
+							PhysicsStep.Finish(g);
+						}
+						catch (Exception e0)
+						{
+							Log.Error("Physics step end in tick " + n, e0);
+						}
 						if (on)
 						{
-							Profiler.Physics_Steps++;
+							Profiler.Add(0, since0);
 						}
-					}
-					if (on)
-					{
-						Profiler.Add(0, since);
-						since = Profiler.T;
 					}
 					List<DXSystem> list = Engine.Systems(g);
 					for (int i = 0; i < list.Count; i++)

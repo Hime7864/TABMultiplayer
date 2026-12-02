@@ -88,6 +88,8 @@ RECORDING NAMES
                                codes; their names are in TABMP_gameinfo.txt once the game has run)
       --days 150|120|100|80    the duration
       --infected N|name        0-5 or Very easy, Easy, Accessible, Challenging, Brutal, Nightmare
+      --map-scale X            map size, 1 to 2 times the normal map's area in steps of 0.25 (x1.5 = 314 x 314
+                               cells, x2 = 362 x 362; default 1 = 256 x 256)
       --seed S                 the map seed (a whole number; default: random)
       --game-name NAME         the save's name (4-16 letters, digits or spaces)
   --bot                      Test: a bot plays this co-op game (moves soldiers, builds next to the command center,
@@ -144,6 +146,11 @@ RECORDING NAMES
                               itself after a 3 s countdown.
   --no-crossplay             Test (A/B): refuse a game between the GOG and the Steam build (before 0.14.0). GOG/Steam
                               cross-play is on by default since 0.14.6; one side with this switch is enough to refuse.
+  --no-async-physics         Test (A/B): run the physics step inside the tick's thread instead of on its own thread
+                             while the frame draws (0.17.0). The simulation is the same either way.
+  --smooth-delay <ms>        Test (A/B): how far behind the newest physics position moving units are drawn (0.17.6;
+                             default automatic: 33 with async physics, 0 without). More: no overshoot when fast units
+                             turn, but they glide. Ctrl+Shift+M cycles 0 / 8 / 16 / 25 / 33 in game. Display only.
   --no-steam-physics-path     Test (A/B), Steam build: don't show the physics DLL's integrity check the real
                               TheyAreBillions.exe (before 0.13.10). The check then reads the launcher, fails, and
                               slows or breaks the physics after about 2 minutes (a desync in co-op).

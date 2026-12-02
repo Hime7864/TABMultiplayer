@@ -9,6 +9,54 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.17.8: units are drawn 33 ms behind by default (the smoothest in testing; Ctrl+Shift+M still cycles 0 / 8 /
+16 / 25 / 33). The log's stats+ line now says how often the drawing ran ahead of or held behind the physics.
+
+TABMP 0.17.7: the drawing-delay key is Ctrl+Shift+M (Ctrl+Shift+D is a desync test).
+
+TABMP 0.17.6: units are drawn 16 ms behind (0.17.5: 33 ms), a middle ground between overshooting on sharp turns
+and gliding while their facing has already turned. Ctrl+Shift+M cycles the delay in game (0 / 8 / 16 / 25 / 33 ms)
+for comparing; --smooth-delay <ms> sets it at launch. Display only.
+
+TABMP 0.17.5: fast units turning sharply are drawn smoothly. The between-ticks drawing could run up to 40% of a
+physics step past the newest known position, guessing along the old direction, then corrected itself when the
+next step arrived. Units are now drawn about one tick (33 ms) behind, always between two known positions.
+Display only.
+
+TABMP 0.17.4: fast units (soldiers, rangers, ravens) no longer hitch. A tick delayed a frame by the physics step
+made the between-ticks drawing fall a frame behind and then jump ahead. Drawing now counts from when each tick was
+due. Display only: the simulation is the same as 0.17.2/0.17.3.
+
+TABMP 0.17.3: the moving-unit jitter is fixed at its source. The smoothing that draws units between ticks timed
+them from the newest physics step, which since 0.17.0 starts a frame before its positions arrive; for that frame
+units were drawn one step back. It now times them from the last step whose positions are in. Display only: the
+simulation is the same as 0.17.2 (every player still needs the same version).
+
+TABMP 0.17.2: moving units really no longer jitter. While the physics step ran beside the frame, the game clock was
+already one tick ahead, so the game drew moving units slightly ahead of where they were; the next tick pulled them
+back. The frame now keeps the previous tick's clock. Every player needs 0.17.2.
+
+TABMP 0.17.1: moving units no longer jitter. 0.17.0 put the physics step's new positions into the units just before
+a frame drew them, ahead of where they should be shown; the next tick put them back. That now happens inside the
+tick, as before. Every player needs 0.17.1 (0.17.0 recordings no longer replay as a match). Connection attempts
+from internet port scanners (the port is open by UPnP) are logged once per address, then summed up every 10 minutes.
+
+TABMP 0.17.0: smoother big maps. The physics step (12 times a second; about 12 ms on a x2 map) ran inside every
+second or third tick, and the game draws no frame while a tick runs, so frames were uneven. It now runs between
+ticks, its heavy native part on its own thread while the frame draws. This moves the physics step before the tick's
+orders instead of after them, so every player needs 0.17.0, and recordings made with older versions no longer
+replay as a match. --no-async-physics runs it in place (for comparing; the result is the same).
+
+TABMP 0.16.2: the map size goes up to x2 (362 x 362 cells), not x4: plenty for four colonies.
+
+TABMP 0.16.1: bigger maps no longer desync at the start: the host captured the start state while some units' physics
+bodies were still waiting to be made (a safety limit stopped after 100000 queued physics actions; a x2 map has more).
+
+TABMP 0.16.0: map size. Game setup > Map settings has a "Map size" slider: x1 (the normal survival map) to x4 its
+area, in steps of x0.25 (x2 = 362 x 362 cells, x4 = 512 x 512). Also --map-scale. Recent maps remember their size.
+Note: the game's zombie density grows with the distance from the map's centre, so bigger maps have many more
+zombies for now; spreading them like the normal map is the next step.
+
 TABMP 0.15.1: a test bot (--bot, see COMMAND-LINE.txt) and tools\multi-test.ps1 in the source: starts a host and
 several joining games on one PC, lets the bot play them for a few minutes and summarises the logs (desyncs, repairs,
 resyncs, errors). A joining game started with --instance keeps its recording in its own folder.

@@ -60,6 +60,10 @@ internal sealed class MainForm : Form
 
 	private DarkCheck _gRandom;
 
+	private TrackBar _gSize;
+
+	private Label _gSizeText;
+
 	private Label _gThemeNote;
 
 	private Label _gSavesNote;
@@ -287,7 +291,7 @@ internal sealed class MainForm : Form
 	{
 		_info = LoadGameInfo();
 		Panel panel = Page("Game setup", null);
-		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 292);
+		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 320);   // 0.16.0: taller for the map size row
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
@@ -314,7 +318,7 @@ internal sealed class MainForm : Form
 		_gpNew = new Panel
 		{
 			Location = new Point(16, 88),
-			Size = new Size(680, 196),
+			Size = new Size(680, 220),
 			BackColor = Theme.Card
 		};
 		_gpNew.Controls.Add(Theme.L("Game name (the save's name)", 0, 0, Theme.Small, Theme.Sub));
@@ -376,8 +380,33 @@ internal sealed class MainForm : Form
 		};
 		_gSeed.Enabled = !_s.SeedRandom;
 		Theme.Tip.SetToolTip(_gSeed, "A whole number (it can be negative). The same seed, map, duration and infected population make the same map.");
-		_gThemeNote = Theme.L("", 0, 116, Theme.Small, Theme.Sub, 680);
-		_gpNew.Controls.Add(Theme.L("The same seed with the same map, duration and infected population makes the same map. Recent maps and favourites are below.", 0, 160, Theme.Small, Theme.Sub, 680));
+		// 0.16.0: the map size, x1 to x2 the vanilla map's area in quarters.
+		_gpNew.Controls.Add(Theme.L("Map size (area)", 0, 116, Theme.Small, Theme.Sub));
+		_gSize = new TrackBar
+		{
+			Location = new Point(0, 134),
+			Size = new Size(366, 30),
+			Minimum = 4,
+			Maximum = (int)(SeedBook.MaxMapScale * 4.0),
+			SmallChange = 1,
+			LargeChange = 2,
+			TickFrequency = 1,
+			TickStyle = TickStyle.BottomRight,
+			BackColor = Theme.Card,
+			Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)))
+		};
+		_gSizeText = Theme.L("", 380, 138, Theme.Body, Theme.Text, 300);
+		_gSize.ValueChanged += delegate
+		{
+			_s.MapScale = _gSize.Value / 4.0;
+			MapSizeNote();
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nBigger maps have more zombies: the game's zombie density grows with the distance from the map's centre.");
+		_gpNew.Controls.Add(_gSize);
+		_gpNew.Controls.Add(_gSizeText);
+		MapSizeNote();
+		_gThemeNote = Theme.L("", 0, 176, Theme.Small, Theme.Sub, 680);
 		Control[] array2 = new Control[7] { _gName, _gTheme, _gDur, _gPop, _gSeed, _gRandom, _gThemeNote };
 		foreach (Control value2 in array2)
 		{
@@ -416,7 +445,7 @@ internal sealed class MainForm : Form
 		_gpHand.Controls.Add(Theme.L("When the game has started, start a new game or load a save in its menu, as usual. The other players join it at the start.", 0, 0, Theme.Body, Theme.Sub, 680));
 		panel2.Controls.Add(_gpHand);
 		panel.Controls.Add(panel2);
-		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 396, 712, 300);
+		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 424, 712, 300);
 		_gSeeds = new Panel
 		{
 			Location = new Point(16, 46),
@@ -540,6 +569,16 @@ internal sealed class MainForm : Form
 		LoadSeeds();
 	}
 
+	/// <summary>0.16.0: the text beside the map size slider.</summary>
+	private void MapSizeNote()
+	{
+		if (_gSizeText == null)
+		{
+			return;
+		}
+		_gSizeText.Text = SeedBook.MapSizeText(_s.MapScale) + ((_s.MapScale > 1.0) ? "" : "  -  normal");
+	}
+
 	/// <summary>The note under the theme list: the map's description, or that it is locked.</summary>
 	private void ThemeNote()
 	{
@@ -578,7 +617,7 @@ internal sealed class MainForm : Form
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)) : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -668,7 +707,7 @@ internal sealed class MainForm : Form
 			panel.Controls.Add(label);
 			panel.Controls.Add(RowLabel(item.Title, 38, 3, Theme.Bold, Theme.Text, 420, panel));
 			string text = (string.IsNullOrEmpty(item.ThemeName) ? ThemeLabel(item.Theme) : item.ThemeName);
-			panel.Controls.Add(RowLabel($"{text}  ·  {SeedBook.DurationText(item.Duration)}  ·  {SeedBook.PopulationText(item.Population)}  ·  seed {item.Seed}", 38, 21, Theme.Small, Theme.Sub, 480, panel));
+			panel.Controls.Add(RowLabel($"{text}  ·  {SeedBook.DurationText(item.Duration)}  ·  {SeedBook.PopulationText(item.Population)}" + ((item.Cells != SeedBook.VanillaCells) ? ("  ·  map x" + SeedBook.ScaleForCells(item.Cells).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)) : "") + $"  ·  seed {item.Seed}", 38, 21, Theme.Small, Theme.Sub, 480, panel));
 			panel.Controls.Add(RowLabel(item.When.ToString("yyyy-MM-dd HH:mm"), 530, 12, Theme.Small, Theme.Sub, 140, panel));
 			Click(panel, delegate
 			{
@@ -692,6 +731,11 @@ internal sealed class MainForm : Form
 		_s.NewTheme = seedSel.Theme;
 		_s.NewDur = SeedBook.DurationIndex(seedSel.Duration);
 		_s.NewPop = SeedBook.PopulationIndex(seedSel.Population);
+		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells);
+		if (_gSize != null)
+		{
+			_gSize.Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)));
+		}
 		_s.NewSeed = seedSel.Seed.ToString();
 		_s.SeedRandom = false;
 		_gSeed.Text = _s.NewSeed;
@@ -2096,6 +2140,7 @@ internal sealed class MainForm : Form
 		c.HostSave = _s.HostSave;
 		c.NewDuration = SeedBook.Durations[_s.NewDur];
 		c.NewPopulation = SeedBook.Populations[_s.NewPop];
+		c.MapScale = _s.MapScale;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;
 		c.Verbose = false;
