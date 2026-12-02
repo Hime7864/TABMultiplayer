@@ -575,7 +575,11 @@ public static class Driver
 		double num2 = _baseGameTime + (double)i * 33.333333333333336;
 		g.GameTime = num2;
 		DXGame.LastGameTimeIAUpdate = num2;
-		VisualWallMs = _wall.Elapsed.TotalMilliseconds;
+		// 0.17.4: the drawing's clock (Smooth) counts from when the tick was due, not when it ran. A tick whose async
+		// physics step made it a frame late otherwise drew a frame behind, then jumped ahead: a hitch at every physics
+		// step, seen as jitter on fast units. Never more than 20 ms before now (after a stall, no jump forward).
+		double wallNow = _wall.Elapsed.TotalMilliseconds;
+		VisualWallMs = ((!s.Unpaced && _accumulatorStart >= 0.0) ? Math.Max(_accumulatorStart + (double)_ticksSinceAnchor * 33.333333333333336, wallNow - 20.0) : wallNow);
 		since = (Profiler.On ? Profiler.T : 0);
 		List<NetCommand> list = ls.Take(i);
 		s.OnTickCommands(i, list);

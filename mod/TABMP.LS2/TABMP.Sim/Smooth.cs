@@ -41,6 +41,13 @@ public static class Smooth
 
 	public static long Frames;
 
+	/// <summary>
+	/// 0.17.4: how far past the last tick a frame may be drawn: a tick and a half (was one tick). The frame drawn while an
+	/// async physics step delays the next tick is up to 50 ms past the last tick; capping it at 33 ms stopped the units
+	/// for a frame.
+	/// </summary>
+	private const double MaxOffset = 50.0;
+
 	public static long GridMovesSkipped;
 
 	private static readonly AccessTools.FieldRef<DXEntity, PointF> _position = AccessTools.FieldRefAccess<DXEntity, PointF>("_Position");
@@ -101,7 +108,7 @@ public static class Smooth
 			{
 				return;
 			}
-			double num = (_lastOffset = ((!current.Paused) ? Math.Max(0.0, Math.Min(33.333333333333336, (Driver.WallMs - Driver.VisualWallMs) * Math.Max(0.0, current.GameSpeed))) : _lastOffset));
+			double num = (_lastOffset = ((!current.Paused) ? Math.Max(0.0, Math.Min(MaxOffset, (Driver.WallMs - Driver.VisualWallMs) * Math.Max(0.0, current.GameSpeed))) : _lastOffset));
 			if (num < 0.25)
 			{
 				return;
