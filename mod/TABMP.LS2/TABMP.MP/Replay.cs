@@ -123,6 +123,20 @@ public static class Replay
 	/// <summary>Runs one command (called by the driver, in simulation scope, with the command's own random stream).</summary>
 	public static void Execute(NetCommand c, int me)
 	{
+		// mc14: the command's player acts (what it makes is theirs)
+		int saved = Ownership.Enter(c.Player);
+		try
+		{
+			ExecuteAs(c, me);
+		}
+		finally
+		{
+			Ownership.Restore(saved);
+		}
+	}
+
+	private static void ExecuteAs(NetCommand c, int me)
+	{
 		CmdKind kind = (CmdKind)c.Kind;
 		switch (kind)
 		{
@@ -231,6 +245,8 @@ public static class Replay
 			select game.GetEntityByID(id) into e
 			where e != null && !e.Disposed
 			select e).ToList();
+		// mc14: a player's command moves only their own entities (the same cut on every PC)
+		list = Ownership.OwnOnly(list, player);
 		if (list.Count == 0 && s.Selection.Length != 0)
 		{
 			Log.Debug("Replay: selection gone, skipping " + kind);

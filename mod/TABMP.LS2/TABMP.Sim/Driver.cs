@@ -154,6 +154,8 @@ public static class Driver
 
 	private static readonly Action<DXEntity> _tileUpdate = delegate(DXEntity e)
 	{
+		// mc14: while an entity updates, its owner acts (what it makes is theirs)
+		int saved = (Ownership.On ? Ownership.EnterEntity(e) : 0);
 		try
 		{
 			Engine.EntityUpdate(e);
@@ -163,6 +165,13 @@ public static class Driver
 			if (TicksRun % 300 == 0L)
 			{
 				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+		finally
+		{
+			if (Ownership.On)
+			{
+				Ownership.Restore(saved);
 			}
 		}
 	};
@@ -688,6 +697,8 @@ public static class Driver
 	/// <summary>One entity's update; an exception is logged (now and then) and doesn't stop the tick.</summary>
 	private static void Update(DXEntity e, bool shared = false)
 	{
+		bool own = Ownership.On;
+		int saved = (own ? Ownership.EnterEntity(e) : 0);
 		try
 		{
 			if (Profiler.Sample)
@@ -704,6 +715,13 @@ public static class Driver
 			if (TicksRun % 300 == 0L)
 			{
 				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+		finally
+		{
+			if (own)
+			{
+				Ownership.Restore(saved);
 			}
 		}
 	}
@@ -1541,6 +1559,7 @@ public static class Driver
 				}
 			}
 			TicksRun++;
+			Ownership.AfterTick(n);
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);

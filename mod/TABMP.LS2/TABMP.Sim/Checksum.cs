@@ -343,6 +343,11 @@ public static class Checksum
 		{
 			num2 = (num2 ^ (ulong)array2[k]) * 1099511628211L;
 		}
+		if (TABMP.MP.Ownership.On)
+		{
+			// mc14: who owns what is game state too
+			num2 = (num2 ^ TABMP.MP.Ownership.Hash) * 1099511628211L;
+		}
 		Snapshot snapshot = new Snapshot
 		{
 			Tick = tick,
