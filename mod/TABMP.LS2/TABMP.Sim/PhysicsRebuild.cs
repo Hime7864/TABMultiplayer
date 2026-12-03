@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Security;
 using DXVision;
 using TABMP.Game;
@@ -216,6 +217,11 @@ public static class PhysicsRebuild
 	/// <summary>0.19.8: how much of a native body (a Chipmunk cpBody, about 0xB8 bytes) must be readable before it is read.</summary>
 	private const int BodyBytes = 0xC0;
 
+	/// <summary>0.19.8b: where a native body keeps its shape pointer, and how much of the shape the getters read (+0x3c, +0x68, +0x6c).</summary>
+	private const int ShapeOffset = 0x88;
+
+	private const int ShapeBytes = 0x70;
+
 	/// <summary>0.19.8: the body being read (for the log if a read faults in a way .NET can't catch).</summary>
 	public static DXPhysicBody Reading;
 
@@ -255,12 +261,27 @@ public static class PhysicsRebuild
 		r = null;
 		// 0.19.8: never touch a body whose native memory isn't there (under Wine/Proton the fault can't be caught)
 		Reading = b;
+		string why = null;
 		if (!NativeMem.CanRead(b.Handle, BodyBytes))
+		{
+			why = "its native memory isn't there (stale handle)";
+		}
+		else
+		{
+			// 0.19.8b: Body_GetType and the mask getters read the body's shape (cpBody+0x88, same in the Steam and GOG
+			// DLLs) without a null check: a body without a valid shape (the Ravens) faults there
+			IntPtr shape = Marshal.ReadIntPtr(b.Handle, ShapeOffset);
+			if (!NativeMem.CanRead(shape, ShapeBytes))
+			{
+				why = (shape == IntPtr.Zero) ? "it has no native shape" : "its native shape isn't there";
+			}
+		}
+		if (why != null)
 		{
 			string k0 = b?.GameEntity?.GetType().Name ?? "no entity";
 			if (_readFailLogged.Add(k0))
 			{
-				Log.Info("Physics: a " + k0 + " body can't be read: its native memory isn't there (stale handle)");
+				Log.Info("Physics: a " + k0 + " body can't be read: " + why);
 			}
 			return false;
 		}
