@@ -155,6 +155,11 @@ public static class MultiColony
 			int half = playable / 2;
 			int bw = w + 2 * Margin;
 			int bh = h + 2 * Margin;
+			// mc4: the game's buildable area (Class54.smethod_5: the playable scene rectangle shrunk by 12 +
+			// ExtraCellsInBuildableLimit, a little less on maps narrower than 255). Each colony must have DefenseRoom cells
+			// of buildable ground on every side of its command center.
+			_buildable = BuildableRect(level);
+			_room = new Size(w + 2 * DefenseRoom, h + 2 * DefenseRoom);
 			Point[] spots = FindPair(wanted, bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, out int trees);
 			if (spots == null)
 			{
@@ -210,6 +215,59 @@ public static class MultiColony
 	/// <summary>Within the playable diamond, at least this many cells from its edge (the game's border zone is ~14).</summary>
 	private const int EdgeMargin = 18;
 
+	/// <summary>mc4: buildable cells wanted on every side of a command center (room for walls and towers).</summary>
+	public const int DefenseRoom = 14;
+
+	private static RectangleF? _buildable;
+
+	private static Size _room;
+
+	/// <summary>The scene rectangle in which the game lets you build (null if it couldn't be worked out).</summary>
+	private static RectangleF? BuildableRect(object level)
+	{
+		try
+		{
+			object obj = Prop(level, "PlayableArea");
+			if (!(obj is RectangleF rectangleF))
+			{
+				return null;
+			}
+			int nCells = Convert.ToInt32(Prop(level, "NCells"));
+			float num = (float)nCells * Convert.ToSingle(Prop(level, "FactorPlayableArea") ?? 1f);
+			int num2 = 12 + Convert.ToInt32(Prop(Prop(level, "Extension"), "ExtraCellsInBuildableLimit") ?? 0);
+			if (num < 200f)
+			{
+				num2 -= 4;
+			}
+			else if (num < 220f)
+			{
+				num2 -= 3;
+			}
+			else if (num < 255f)
+			{
+				num2 -= 2;
+			}
+			RectangleF value = rectangleF;
+			value.Inflate(-num2, -num2);
+			Log.Info($"Multi-colony: buildable scene area {value.X:0.#},{value.Y:0.#} {value.Width:0.#}x{value.Height:0.#} (playable {rectangleF.Width:0.#}x{rectangleF.Height:0.#}, limit {num2})");
+			return value;
+		}
+		catch (Exception e)
+		{
+			Log.Error("Multi-colony: working out the buildable area failed", e);
+			return null;
+		}
+	}
+
+	private static bool Buildable(int x, int y)
+	{
+		if (!_buildable.HasValue)
+		{
+			return true;
+		}
+		return _buildable.Value.Contains(DXWorldGrid.ScenePointFromWorldCell(x, y));
+	}
+
 	/// <summary>
 	/// A mirrored pair of spots: wanted[0] + o and wanted[1] - o for the smallest offset o (spiral, up to 48 cells) where
 	/// both areas are placeable. First pass: open ground only; second pass: trees allowed (returned in trees).
@@ -231,13 +289,15 @@ public static class MultiColony
 						}
 						Point a = new Point(wanted[0].X + dx, wanted[0].Y + dy);
 						Point b = new Point(wanted[1].X - dx, wanted[1].Y - dy);
-						int ta = Placeable(a, bw, bh, centre, half, terrain, objects, taken, nCells, pass == 1);
-						if (ta < 0)
+						// mc4: trees are allowed from the start (mc3 searched open ground first and drifted far out
+						// to find it); the first pass takes spots that are at most 60 % trees.
+						int ta = Placeable(a, bw, bh, centre, half, terrain, objects, taken, nCells, treesOk: true);
+						if (ta < 0 || (pass == 0 && ta > bw * bh * 6 / 10))
 						{
 							continue;
 						}
-						int tb = Placeable(b, bw, bh, centre, half, terrain, objects, taken, nCells, pass == 1);
-						if (tb < 0)
+						int tb = Placeable(b, bw, bh, centre, half, terrain, objects, taken, nCells, treesOk: true);
+						if (tb < 0 || (pass == 0 && tb > bw * bh * 6 / 10))
 						{
 							continue;
 						}
@@ -309,6 +369,12 @@ public static class MultiColony
 			{
 				return -1;
 			}
+		}
+		// mc4: room to build all round (the buildable area is a rectangle on screen: its corners decide).
+		Rectangle room = new Rectangle(p.X - _room.Width / 2, p.Y - _room.Height / 2, _room.Width, _room.Height);
+		if (!Buildable(room.Left, room.Top) || !Buildable(room.Right - 1, room.Top) || !Buildable(room.Left, room.Bottom - 1) || !Buildable(room.Right - 1, room.Bottom - 1))
+		{
+			return -1;
 		}
 		foreach (Rectangle item in taken)
 		{
