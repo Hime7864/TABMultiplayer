@@ -68,6 +68,11 @@ public static class Queue
 	/// <summary>Cancel of the order in progress: captured as index -1.</summary>
 	private static bool CancelCurrentPrefix(object __instance)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("cancel order");
+			return false;
+		}
 		if (!Capture)
 		{
 			return true;
@@ -78,6 +83,11 @@ public static class Queue
 	/// <summary>Cancel of queued order <paramref name="__0"/>.</summary>
 	private static bool CancelQueuedPrefix(object __instance, int __0)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("cancel order");
+			return false;
+		}
 		if (!Capture)
 		{
 			return true;

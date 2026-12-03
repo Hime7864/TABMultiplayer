@@ -1250,6 +1250,11 @@ public static class Patches
 	/// <param name="__0">True on the first call (the game may still ask for confirmation).</param>
 	private static bool HudExecute_Prefix(object __instance, bool __0)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("command");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;
@@ -1331,6 +1336,11 @@ public static class Patches
 	/// <summary>The HUD's "repair all" becomes a lockstep command.</summary>
 	private static bool RepairAll_Prefix()
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("repair all");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;
@@ -1422,6 +1432,11 @@ public static class Patches
 	/// <summary>A right click with units selected (move / attack) becomes a lockstep command.</summary>
 	private static bool HudRightClick_Prefix(object __instance)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("right click");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;
