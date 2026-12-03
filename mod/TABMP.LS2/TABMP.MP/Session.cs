@@ -2580,7 +2580,7 @@ public sealed partial class Session
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
 				// 0.19.1: zombies on larger maps: the theme's extras scaled for the making, the zombie layer after it.
-				Action undoExtras = ZombieScale.BeforeGenerate(p, Cfg);
+				Action undoExtras = (MultiColony.On(Cfg) ? MultiColony.BeforeGenerate(p, Cfg) : ZombieScale.BeforeGenerate(p, Cfg));
 				object obj4;
 				try
 				{
@@ -2590,7 +2590,14 @@ public sealed partial class Session
 				{
 					undoExtras?.Invoke();
 				}
-				ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				if (MultiColony.On(Cfg))
+				{
+					MultiColony.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
+				else
+				{
+					ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
 				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
 				MapReport.Write(obj4, p, usedSeed);
 				if (Cfg.QuitAfterMap)

@@ -136,6 +136,10 @@ public sealed class Config
 	/// <summary>0.19.6: test - the level's "show the full map" flag, zombies included (--show-full-map; not for co-op).</summary>
 	public bool ShowFullMap;
 
+	/// <summary>Multi-colony (branch multicolony, stage 1): the number of colonies on a new map (--colonies; 1 = the game's
+	/// own). With 2: no zombies or extras, and two command centers with their starting units (MultiColony).</summary>
+	public int Colonies = 1;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -423,6 +427,7 @@ public sealed class Config
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
+		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1126,6 +1131,7 @@ public sealed class Config
 		A("quitaftermap", QuitAfterMap ? 1 : 0);
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
+		A("colonies", Colonies);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

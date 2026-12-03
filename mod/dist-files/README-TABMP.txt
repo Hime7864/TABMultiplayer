@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.0-mc1 (multi-colony test build, not a release): --colonies 2 makes a new map with no zombies and no
+doom villages, giants, mutants or ravens, and two command centers with their starting units, left and right of the
+centre. Spawning only: control and resources are not split yet.
+
 TABMP 0.19.7: the launcher keeps its own log, logs\TABMP_launcher.log (or %TEMP%\TABMP_launcher.log if the mod
 folder can't be written): Windows and .NET versions, the folders and whether they can be written, the game's key
 files, every step of starting the game and any error on the way, which is also shown in a message instead of the
