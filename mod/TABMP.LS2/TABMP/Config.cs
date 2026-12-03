@@ -140,6 +140,10 @@ public sealed class Config
 	/// own). With 2: no zombies or extras, and two command centers with their starting units (MultiColony).</summary>
 	public int Colonies = 1;
 
+	/// <summary>Multi-colony (mc6): even starts - a clearing, forest, stone and iron guaranteed around every colony
+	/// (--even-starts).</summary>
+	public bool EvenStarts;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -428,6 +432,7 @@ public sealed class Config
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
 		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
+		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1132,6 +1137,7 @@ public sealed class Config
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
 		A("colonies", Colonies);
+		A("evenstarts", EvenStarts ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

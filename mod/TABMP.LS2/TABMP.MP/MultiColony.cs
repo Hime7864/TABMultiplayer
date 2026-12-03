@@ -183,6 +183,15 @@ public static class MultiColony
 				int num3 = ClearTrees(new Point[1] { spots[i] }, bw, bh, objects);
 				Log.Info($"Multi-colony: colony {i + 1} at ({spots[i].X}, {spots[i].Y}), {Dist(spots[i], wanted[i]):0} cells from its wanted spot ({wanted[i].X}, {wanted[i].Y}); " + new string[4] { "open ground with room to build", "trees cleared", "little room to build", "no free spot found" }[tier] + ((num3 > 0) ? $" ({num3} tree cells cleared)" : ""));
 			}
+			// mc6: even starts (--even-starts): the same guarantees around every colony (EvenStart).
+			if (cfg.EvenStarts)
+			{
+				Random random = new Random(seed * 13 + 5);
+				for (int i = 0; i < 2; i++)
+				{
+					EvenStart(i + 1, spots[i], terrain, objects, centre, half, random);
+				}
+			}
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
 			cc.Cell = spots[0];
@@ -224,6 +233,159 @@ public static class MultiColony
 		{
 			Log.Error("Multi-colony: placing the colonies failed", e);
 		}
+	}
+
+	/// <summary>
+	/// mc6, "even starts": reshapes the ground around a colony so every colony gets what the game guarantees its own
+	/// central command center (Class44: at least 18 tree cells within 11 cells of the command center's area, 4 stone
+	/// cells within 10 cells (5 or more away), 10 iron cells within 25 cells (18 or more away)), a little more generous:
+	/// <list type="bullet">
+	/// <item>a clearing: within ClearRadius every cell becomes open earth (water filled in, mountains and trees removed),
+	/// with a ragged edge out to ClearRadius + 3;</item>
+	/// <item>forest, stone and iron topped up with small blobs where there's too little, at the game's distances.</item>
+	/// </list>
+	/// Gold, oil and pickups are left as the map has them.
+	/// </summary>
+	private static void EvenStart(int n, Point c, Array terrain, Array objects, Point centre, int half, Random random)
+	{
+		Type elementType = terrain.GetType().GetElementType();
+		Type elementType2 = objects.GetType().GetElementType();
+		object earth = Enum.Parse(elementType, "Earth");
+		object none = Enum.Parse(elementType2, "None");
+		int nCells = terrain.GetLength(0);
+		int water = 0;
+		int removed = 0;
+		for (int x = c.X - ClearRadius - 3; x <= c.X + ClearRadius + 3; x++)
+		{
+			for (int y = c.Y - ClearRadius - 3; y <= c.Y + ClearRadius + 3; y++)
+			{
+				if (x < 1 || y < 1 || x >= nCells - 1 || y >= nCells - 1)
+				{
+					continue;
+				}
+				double num = Dist(new Point(x, y), c);
+				// Full clearing inside the radius; beyond it, less and less (a ragged edge).
+				if (num > (double)ClearRadius && random.NextDouble() > ((double)ClearRadius + 3.0 - num) / 3.0)
+				{
+					continue;
+				}
+				string text = terrain.GetValue(x, y)?.ToString();
+				if (text != "Earth" && text != "Grass")
+				{
+					terrain.SetValue(earth, x, y);
+					water++;
+				}
+				string text2 = objects.GetValue(x, y)?.ToString();
+				if (text2 == "Mountain" || (text2 == "Tree" && num <= (double)ClearRadius))
+				{
+					objects.SetValue(none, x, y);
+					removed++;
+				}
+			}
+		}
+		int trees = Count(objects, c, ForestBox, "Tree");
+		int stone = Count(objects, c, 10, "MineralStone");
+		int iron = Count(objects, c, 25, "MineralIron");
+		int addedTrees = TopUp(objects, terrain, c, "Tree", trees, MinForest, ClearRadius + 2, ForestBox - 1, 2.6, centre, half, random);
+		int addedStone = TopUp(objects, terrain, c, "MineralStone", stone, MinStone, Math.Max(6, ClearRadius - 1), 10, 1.6, centre, half, random);
+		int addedIron = TopUp(objects, terrain, c, "MineralIron", iron, MinIron, 18, 23, 2.1, centre, half, random);
+		Log.Info($"Multi-colony: even start for colony {n}: clearing of {ClearRadius} cells ({water} water/rough cells filled, {removed} mountain/tree cells removed); forest {trees} -> {trees + addedTrees} (want {MinForest}), stone {stone} -> {stone + addedStone} (want {MinStone}), iron {iron} -> {iron + addedIron} (want {MinIron})");
+	}
+
+	public const int ClearRadius = 8;
+
+	private const int ForestBox = 14;
+
+	private const int MinForest = 24;
+
+	private const int MinStone = 6;
+
+	private const int MinIron = 12;
+
+	/// <summary>Cells of one object type within a box of +-r around c.</summary>
+	private static int Count(Array objects, Point c, int r, string what)
+	{
+		int num = 0;
+		int length = objects.GetLength(0);
+		for (int x = Math.Max(0, c.X - r); x <= Math.Min(length - 1, c.X + r); x++)
+		{
+			for (int y = Math.Max(0, c.Y - r); y <= Math.Min(length - 1, c.Y + r); y++)
+			{
+				if (objects.GetValue(x, y)?.ToString() == what)
+				{
+					num++;
+				}
+			}
+		}
+		return num;
+	}
+
+	/// <summary>
+	/// Adds round blobs of <paramref name="what"/> (radius blobR) on open earth at distance minD..maxD from c until there
+	/// are at least <paramref name="want"/> cells; each blob goes in the direction (of 12 tried, from a random start) with
+	/// the most open cells. Returns the cells added.
+	/// </summary>
+	private static int TopUp(Array objects, Array terrain, Point c, string what, int have, int want, int minD, int maxD, double blobR, Point centre, int half, Random random)
+	{
+		object value = Enum.Parse(objects.GetType().GetElementType(), what);
+		int num = 0;
+		int length = objects.GetLength(0);
+		for (int i = 0; i < 4; i++)
+		{
+			if (have + num >= want)
+			{
+				break;
+			}
+			double num2 = random.NextDouble() * Math.PI * 2.0;
+			Point point = Point.Empty;
+			int num3 = 0;
+			for (int j = 0; j < 12; j++)
+			{
+				double num4 = num2 + (double)j * Math.PI / 6.0;
+				double num5 = (double)minD + random.NextDouble() * (double)(maxD - minD);
+				Point point2 = new Point(c.X + (int)Math.Round(Math.Cos(num4) * num5), c.Y + (int)Math.Round(Math.Sin(num4) * num5));
+				int num6 = BlobCells(objects, terrain, point2, blobR, c, minD - 1, centre, half, null);
+				if (num6 > num3)
+				{
+					num3 = num6;
+					point = point2;
+				}
+			}
+			if (num3 == 0)
+			{
+				break;
+			}
+			num += BlobCells(objects, terrain, point, blobR, c, minD - 1, centre, half, value);
+		}
+		return num;
+	}
+
+	/// <summary>The open-earth cells of a blob (not too close to the colony, inside the map); sets them to value if given.</summary>
+	private static int BlobCells(Array objects, Array terrain, Point b, double r, Point c, int keepOut, Point centre, int half, object value)
+	{
+		int num = 0;
+		int length = objects.GetLength(0);
+		int num2 = (int)Math.Ceiling(r);
+		for (int x = b.X - num2; x <= b.X + num2; x++)
+		{
+			for (int y = b.Y - num2; y <= b.Y + num2; y++)
+			{
+				if (x < 1 || y < 1 || x >= length - 1 || y >= length - 1 || Dist(new Point(x, y), b) > r || Dist(new Point(x, y), c) < (double)keepOut || Math.Abs(x - centre.X) + Math.Abs(y - centre.Y) > half - EdgeMargin)
+				{
+					continue;
+				}
+				string text = terrain.GetValue(x, y)?.ToString();
+				if ((text == "Earth" || text == "Grass") && objects.GetValue(x, y)?.ToString() == "None")
+				{
+					if (value != null)
+					{
+						objects.SetValue(value, x, y);
+					}
+					num++;
+				}
+			}
+		}
+		return num;
 	}
 
 	/// <summary>Within the playable diamond, at least this many cells from its edge (the game's border zone is ~14).</summary>

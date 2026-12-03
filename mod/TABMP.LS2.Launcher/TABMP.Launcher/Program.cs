@@ -424,6 +424,9 @@ internal static class Program
 				config.ZombieSpread = ((zs == "even") ? 1 : ((zs == "vanilla") ? 2 : 0));
 				break;
 			}
+			case "--even-starts":
+				config.EvenStarts = true;
+				break;
 			case "--colonies":
 				int.TryParse(next(), out config.Colonies);
 				config.Colonies = Math.Max(1, Math.Min(2, config.Colonies));

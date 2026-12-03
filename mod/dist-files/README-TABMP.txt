@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.0-mc6 (multi-colony test build): --even-starts gives every colony the same start - a clearing of 8 cells
+around the command center (water filled in, mountains and trees removed, ragged edge), and forest, stone and iron
+topped up nearby where there's too little (at least 24 tree cells within 14, 6 stone within 10, 12 iron 18-23 away).
+
 TABMP 0.20.0-mc5 (multi-colony test build): relaxed placement - each colony goes to the nearest open spot near its
 side of the map (not necessarily mirrored), at least ~50 cells apart (x1), with a few cells of open ground around the
 command center and some room to build; the colonies can no longer land on each other.
