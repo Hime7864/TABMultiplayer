@@ -99,22 +99,9 @@ public static class MultiColony
 				Log.Warn("Multi-colony: the map's layers weren't found - left as the game made it");
 				return;
 			}
-			// 1. No zombies.
-			Type elementType = zombies.GetType().GetElementType();
-			object none = Enum.ToObject(elementType, 0);
-			int cleared = 0;
+			// 1. The zombie layer is reshaped once the colonies are placed (mc8, PlaceZombies); placed zombie entities go.
 			int nCells = zombies.GetLength(0);
-			for (int x = 0; x < nCells; x++)
-			{
-				for (int y = 0; y < nCells; y++)
-				{
-					if (Convert.ToInt32(zombies.GetValue(x, y)) != 0)
-					{
-						zombies.SetValue(none, x, y);
-						cleared++;
-					}
-				}
-			}
+			int cleared = 0;
 			int removedZombies = 0;
 			for (int num = extras.Count - 1; num >= 0; num--)
 			{
@@ -124,7 +111,10 @@ public static class MultiColony
 					removedZombies++;
 				}
 			}
-			Log.Info($"Multi-colony: zombie layer emptied ({cleared} cells), {removedZombies} placed zombies removed");
+			if (removedZombies > 0)
+			{
+				Log.Info($"Multi-colony: {removedZombies} placed zombies removed");
+			}
 			// 2. The game's colony: the command center and its starting units (the units near it).
 			DXEntity cc = extras.OfType<DXEntity>().FirstOrDefault((DXEntity e) => e.GetType().Name == "CommandCenter");
 			if (cc == null)
@@ -192,6 +182,8 @@ public static class MultiColony
 					EvenStart(i + 1, spots[i], terrain, objects, centre, half, random);
 				}
 			}
+			// mc8: zombies for several colonies.
+			PlaceZombies(zombies, terrain, objects, spots, ccCell, p, theme0: Theme(p), seed, cfg);
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
 			cc.Cell = spots[0];
@@ -233,6 +225,211 @@ public static class MultiColony
 		{
 			Log.Error("Multi-colony: placing the colonies failed", e);
 		}
+	}
+
+	/// <summary>Quiet zone shape: inside QuietCore x the radius nothing; out to the radius, a ramp like the game's cone.</summary>
+	private const double QuietCore = 0.4;
+
+	/// <summary>Half the band's width, in cells of "how much nearer one colony is than the next" (|d1 - d2| / 2).</summary>
+	public const int BandHalfWidth = 6;
+
+	/// <summary>Chance per open cell in the band of a zombie group, per unit of infected population.</summary>
+	private const double BandChance = 0.28;
+
+	/// <summary>
+	/// mc8: zombies for several colonies. The game made its zombie layer around one command center at the map's middle;
+	/// this reshapes it around the colonies:
+	/// <list type="number">
+	/// <item>Quiet zones: around every colony, groups thin out like the game's own cone (nothing within QuietCore of the
+	/// radius, (d/R)^2 kept beyond), R = the theme's MinDistanceForWeakInfected, or less when the colonies are close.</item>
+	/// <item>The game's own quiet zone at the middle (no colony there any more) is filled in at the normal density.</item>
+	/// <item>Types by the distance to the nearest colony (the game's rule and distances; stretched with the map's width
+	/// when "Zombie types: stretched"), so a colony near the edge gets weak zombies around it, and the strong and
+	/// powerful ones are where every colony is far away.</item>
+	/// <item>The band: where two colonies are about equally near (|d1 - d2| &lt;= 2 BandHalfWidth), outside the quiet
+	/// zones, extra groups on open ground: mostly weak, with medium, strong and a few powerful ones in proportion to the
+	/// infected population setting.</item>
+	/// </list>
+	/// </summary>
+	private static void PlaceZombies(Array zombies, Array terrain, Array objects, Point[] colonies, Point oldCc, object p, object theme0, int seed, Config cfg)
+	{
+		try
+		{
+			Type enumType = zombies.GetType().GetElementType();
+			object none = Enum.ToObject(enumType, 0);
+			int n = zombies.GetLength(0);
+			Random random = new Random(seed * 7 + 11);
+			double pop = Convert.ToDouble(Prop(p, "FactorZombiePopulation") ?? 1.0);
+			double area = ZombieScale.AreaFactor(p);
+			double stretch = ((cfg.ZombieTypes == 0) ? Math.Sqrt(area) : 1.0);
+			double weakR = Convert.ToDouble(Prop(theme0, "MinDistanceForWeakInfected") ?? 34);
+			double med = Convert.ToDouble(Prop(theme0, "MinDistanceForMediumInfected") ?? 52) * stretch;
+			double strong = Convert.ToDouble(Prop(theme0, "MinDistanceForStrongInfected") ?? 70) * stretch;
+			double pow = Convert.ToDouble(Prop(theme0, "MinDistanceForPowerfulInfected") ?? 92) * stretch;
+			double apart = double.MaxValue;
+			for (int i = 0; i < colonies.Length; i++)
+			{
+				for (int j = i + 1; j < colonies.Length; j++)
+				{
+					apart = Math.Min(apart, Dist(colonies[i], colonies[j]));
+				}
+			}
+			double quiet = Math.Max(12.0, Math.Min(weakR, apart / 2.0 - (double)BandHalfWidth - 4.0));
+			int before = 0;
+			int removed = 0;
+			int filled = 0;
+			int band = 0;
+			int[] byClass = new int[4];
+			string[] classes = new string[4] { "Weak", "Medium", "Strong", "Powerful" };
+			for (int x = 1; x < n - 1; x++)
+			{
+				for (int y = 1; y < n - 1; y++)
+				{
+					Point point = new Point(x, y);
+					double d = double.MaxValue;
+					double d2 = double.MaxValue;
+					foreach (Point b in colonies)
+					{
+						double num = Dist(point, b);
+						if (num < d)
+						{
+							d2 = d;
+							d = num;
+						}
+						else if (num < d2)
+						{
+							d2 = num;
+						}
+					}
+					object value = zombies.GetValue(x, y);
+					bool has = Convert.ToInt32(value) != 0;
+					string name = (has ? value.ToString() : null);
+					// Draws in a fixed order per cell, whatever happens: the same seed and options make the same map.
+					double k = random.NextDouble();
+					double k2 = random.NextDouble();
+					int r = random.Next(30, 100);
+					int count = 1 + random.Next(3);
+					if (has)
+					{
+						before += CountOf(name);
+					}
+					// 2. The game's own quiet zone at the middle, filled in (outside the colonies' quiet zones).
+					double num2 = Dist(point, oldCc);
+					if (!has && num2 < weakR && d >= quiet && Open(terrain, objects, x, y) && k2 < 0.25 * (1.0 - num2 * num2 / (weakR * weakR)) * Math.Min(1.5, pop))
+					{
+						has = true;
+						name = "Weak" + count;
+						filled++;
+					}
+					// 4. The band between colonies.
+					bool inBand = colonies.Length >= 2 && d2 - d <= (double)(2 * BandHalfWidth) && d >= quiet;
+					if (!has && inBand && Open(terrain, objects, x, y) && k2 < BandChance * pop)
+					{
+						has = true;
+						name = BandType(random.NextDouble(), pop, d, pow) + count;
+						if (name.StartsWith("Powerful", StringComparison.Ordinal))
+						{
+							name = ((count <= 2) ? "Powerful1" : "Powerful2");
+						}
+						band++;
+						zombies.SetValue(Enum.Parse(enumType, name), x, y);
+						byClass[Array.IndexOf(classes, ClassOf(name))] += CountOf(name);
+						continue;
+					}
+					if (!has)
+					{
+						continue;
+					}
+					// 1. Quiet zones.
+					if (d < quiet && (d < quiet * QuietCore || k >= d * d / (quiet * quiet)))
+					{
+						zombies.SetValue(none, x, y);
+						removed++;
+						continue;
+					}
+					// 3. Types by the nearest colony.
+					string text = ClassOf(name);
+					if (text != null)
+					{
+						int level = ((text == "Powerful") ? ((name == "Powerful1") ? 2 : 3) : Math.Max(1, Math.Min(3, CountOf(name))));
+						string text2 = ((d < med || r < 50) ? "Weak" : ((r >= 60 && d >= pow) ? "Powerful" : ((d >= strong) ? "Strong" : "Medium")));
+						if (inBand && text2 != "Weak")
+						{
+							// In the band the game's own groups follow the band's mix too.
+							text2 = BandType(random.NextDouble(), pop, d, pow);
+						}
+						name = ((text2 == "Powerful") ? ((level <= 2) ? "Powerful1" : "Powerful2") : (text2 + level));
+						byClass[Array.IndexOf(classes, text2)] += CountOf(name);
+					}
+					zombies.SetValue(Enum.Parse(enumType, name), x, y);
+				}
+			}
+			Log.Info($"Multi-colony zombies: quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart): {removed} groups removed; the middle's old quiet zone filled with {filled} groups; band ({2 * BandHalfWidth} cells wide) {band} groups; types by the nearest colony (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, population x{pop:0.##})");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Multi-colony: placing the zombies failed (the map keeps the game's zombies)", e);
+		}
+	}
+
+	/// <summary>
+	/// The band's mix: mostly weak; medium 10 %, strong 3 % and (far enough out for the theme) powerful 1 % at population
+	/// x1, in proportion to the population (so Brutal x1.2 has a few more, Very Easy far fewer).
+	/// </summary>
+	private static string BandType(double u, double pop, double d, double pow)
+	{
+		double num = 0.01 * pop * ((d >= pow * 0.6) ? 1.0 : 0.0);
+		double num2 = 0.03 * pop;
+		double num3 = 0.1 * pop;
+		if (u < num)
+		{
+			return "Powerful";
+		}
+		if (u < num + num2)
+		{
+			return "Strong";
+		}
+		if (u < num + num2 + num3)
+		{
+			return "Medium";
+		}
+		return "Weak";
+	}
+
+	private static string ClassOf(string name)
+	{
+		if (name == null)
+		{
+			return null;
+		}
+		string[] array = new string[4] { "Weak", "Medium", "Strong", "Powerful" };
+		foreach (string text in array)
+		{
+			if (name.StartsWith(text, StringComparison.Ordinal))
+			{
+				return text;
+			}
+		}
+		return null;
+	}
+
+	private static int CountOf(string name)
+	{
+		if (string.IsNullOrEmpty(name) || !char.IsDigit(name[name.Length - 1]))
+		{
+			return 1;
+		}
+		return name[name.Length - 1] - 48;
+	}
+
+	private static bool Open(Array terrain, Array objects, int x, int y)
+	{
+		string text = terrain.GetValue(x, y)?.ToString();
+		if ((text == "Earth" || text == "Grass") && objects.GetValue(x, y)?.ToString() == "None")
+		{
+			return true;
+		}
+		return false;
 	}
 
 	/// <summary>

@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.0-mc8 (multi-colony test build): zombies are back, placed for several colonies - a quiet zone around
+every command center, the zombie types set by the distance to the nearest colony (so a colony near the map's edge
+isn't next to the strongest zombies), and a band of mostly weak zombies between the colonies, with a few stronger ones
+depending on the infected population setting. Doom villages, giants and mutants are still off.
+
 TABMP 0.20.0-mc7 (multi-colony test build): the forest, stone and iron patches added by --even-starts grow in
 irregular, stretched shapes (sometimes with a second lobe) instead of discs.
 
