@@ -100,7 +100,7 @@ public static class Mayors
 		get
 		{
 			Session s = Session.Instance;
-			if (s == null || !s.Coop || !_roundOpen)
+			if (s == null || !s.Coop || !_roundOpen || Colonies.On)
 			{
 				return null;
 			}
@@ -143,6 +143,7 @@ public static class Mayors
 		_female = G.F("Class39+<>c__DisplayClass208_0::zxmayor_1");
 		h.Patch(AccessTools.Constructor(_closure), null, new HarmonyMethod(typeof(Mayors), "CtorPostfix"));
 		h.Patch(_apply, new HarmonyMethod(typeof(Mayors), "ApplyPrefix"));
+		h.Patch(AccessTools.PropertySetter(typeof(DXGame), "Paused"), new HarmonyMethod(typeof(Mayors), "PausePrefix"));
 		try
 		{
 			MethodInfo original = G.M("Class39::method_31");
@@ -194,7 +195,7 @@ public static class Mayors
 			_round++;
 			_roundOpen = true;
 			Session instance = Session.Instance;
-			Log.Info($"Mayor window {_round} opening before tick {instance?.Lock?.NextTick}" + ((instance != null && instance.Coop) ? " (co-op vote)" : ""));
+			Log.Info($"Mayor window {_round} opening before tick {instance?.Lock?.NextTick}" + ((instance != null && instance.Coop) ? (Colonies.On ? " (this colony's own mayor)" : " (co-op vote)") : ""));
 		}
 	}
 
@@ -434,6 +435,25 @@ public static class Mayors
 		return false;
 	}
 
+	/// <summary>
+	/// mc17, multi-colony: a colony's mayor window doesn't pause the game (the other player keeps playing; with a pause
+	/// the two games got out of step around the choice). The other player's pause still applies.
+	/// </summary>
+	private static bool PausePrefix(bool value)
+	{
+		if (!value || !Colonies.On || !_roundOpen || !Session.LockstepRunning)
+		{
+			return true;
+		}
+		Session instance = Session.Instance;
+		if (instance == null || instance.ApplyingRemotePause)
+		{
+			return true;
+		}
+		Log.Info("  (the mayor window's own pause: skipped in multi-colony - the game goes on)");
+		return false;
+	}
+
 	/// <summary>The local choice already sent for the open window (one per window).</summary>
 	private static object _chosenFor;
 
@@ -455,14 +475,9 @@ public static class Mayors
 		string text3 = Id(mayor);
 		_names[text3] = MayorName(mayor);
 		Log.Info($"Mayor: this player ({instance.Me}) chooses {text3} for their colony");
-		if (instance.HostMode)
-		{
-			instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode((mayor == _male.GetValue(inst)) ? 0 : 1, text, text2, text3), instance.Me);
-		}
-		else
-		{
-			instance.CoopSendMayorVote(_round, instance.Me, text3, "MC|" + text + "|" + text2);
-		}
+		// mc17: an ordinary lockstep command from this player (the game isn't paused), applied at the same tick everywhere
+		instance.QueueCommand(CmdKind.ChooseMayor, Encode((mayor == _male.GetValue(inst)) ? 0 : 1, text, text2, text3));
+		instance.ShowNotice("You chose " + NameOf(text3) + " - taking office...", 3000);
 	}
 
 	/// <summary>

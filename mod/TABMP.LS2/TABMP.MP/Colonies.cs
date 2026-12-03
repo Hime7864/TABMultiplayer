@@ -93,6 +93,15 @@ public static class Colonies
 		{
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
+		try
+		{
+			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
+			Log.Info("Colonies: the HUD's command center patched");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: patching the colony state accessor failed", e);
+		}
 	}
 
 	private static int _teamSites;
@@ -123,6 +132,41 @@ public static class Colonies
 			return true;
 		}
 		__result = states[num];
+		return false;
+	}
+
+	private static FieldInfo _ccField;
+
+	/// <summary>
+	/// mc17: the HUD's own "current command center" (Class54, set at load to the first player command center; the build
+	/// menu is shown only for it, and colonists and zombie behaviours use it) answers per player like the colony state:
+	/// the acting player's, or this PC's player outside the simulation.
+	/// </summary>
+	private static bool HudCC_Prefix(ref object __result)
+	{
+		if (!On)
+		{
+			return true;
+		}
+		int num = Ownership.Acting;
+		if (num < 0)
+		{
+			num = (SimContext.InSim ? 0 : (Session.Instance?.Me ?? 0));
+		}
+		object[] states = _states;
+		if (num < 0 || num >= states.Length)
+		{
+			return true;
+		}
+		if (_ccField == null)
+		{
+			_ccField = G.F("ZX.ZXLevelState::commandCenter_0");
+		}
+		if (!(_ccField?.GetValue(states[num]) is DXEntity { Disposed: false } dXEntity))
+		{
+			return true;
+		}
+		__result = dXEntity;
 		return false;
 	}
 
