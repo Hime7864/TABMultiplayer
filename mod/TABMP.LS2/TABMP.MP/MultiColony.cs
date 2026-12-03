@@ -183,7 +183,7 @@ public static class MultiColony
 				}
 			}
 			// mc8: zombies for several colonies.
-			PlaceZombies(zombies, terrain, objects, spots, ccCell, p, theme0: Theme(p), seed, cfg);
+			PlaceZombies(zombies, terrain, objects, spots, ccCell, centre, half, p, theme0: Theme(p), seed, cfg);
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
 			cc.Cell = spots[0];
@@ -233,6 +233,9 @@ public static class MultiColony
 	/// <summary>Half the band's width, in cells of "how much nearer one colony is than the next" (|d1 - d2| / 2).</summary>
 	public const int BandHalfWidth = 6;
 
+	/// <summary>mc11: the band reaches out to where the nearest colony is this many times the colonies' distance apart away.</summary>
+	private const double BandReach = 1.0;
+
 	/// <summary>Chance per open cell in the band of a zombie group, per unit of infected population.</summary>
 	private const double BandChance = 0.28;
 
@@ -251,7 +254,7 @@ public static class MultiColony
 	/// infected population setting.</item>
 	/// </list>
 	/// </summary>
-	private static void PlaceZombies(Array zombies, Array terrain, Array objects, Point[] colonies, Point oldCc, object p, object theme0, int seed, Config cfg)
+	private static void PlaceZombies(Array zombies, Array terrain, Array objects, Point[] colonies, Point oldCc, Point centre, int half, object p, object theme0, int seed, Config cfg)
 	{
 		try
 		{
@@ -346,15 +349,19 @@ public static class MultiColony
 					bool isBand = false;
 					// 2. The game's own quiet zone at the middle, filled in (outside the colonies' quiet zones).
 					double num2 = Dist(point, oldCc);
-					if (!has && num2 < weakR && Open(terrain, objects, x, y) && k2 < density * Math.Min(1.0, (1.0 - num2 * num2 / (weakR * weakR)) / f))
+					// mc11: zombies are only added inside the playable diamond (the grid above x1 is 512 wide)
+					bool inside = Diamond(point, centre) <= half;
+					if (!has && inside && num2 < weakR && Open(terrain, objects, x, y) && k2 < density * Math.Min(1.0, (1.0 - num2 * num2 / (weakR * weakR)) / f))
 					{
 						has = true;
 						name = "Weak" + count;
 						filled++;
 					}
 					// 4. The band between colonies.
-					bool inBand = colonies.Length >= 2 && d2 - d <= (double)(2 * BandHalfWidth) && d >= quiet;
-					if (!has && inBand && Open(terrain, objects, x, y) && k2 < BandChance * pop)
+					// mc11: only between the colonies (d <= their distance apart), not along the whole bisector to the map's
+					// edges: |d1 - d2| <= 12 widens with the distance, and at x1.5 it added ~9,000 groups.
+					bool inBand = colonies.Length >= 2 && d2 - d <= (double)(2 * BandHalfWidth) && d >= quiet && d <= apart * BandReach;
+					if (!has && inside && inBand && Open(terrain, objects, x, y) && k2 < BandChance * pop)
 					{
 						has = true;
 						isBand = true;
@@ -375,7 +382,9 @@ public static class MultiColony
 					// mc10: the larger-map spread, by the diamond distance to the nearest colony (ZombieScale.Keep: near =
 					// normal density within a normal map's reach of a colony and fewer beyond; even = a normal map's
 					// share everywhere; vanilla = all). At x1 everything stays.
-					if (kSpread >= ZombieScale.Keep(spread, area, dd))
+					// mc11: by the nearer of the map's centre and the nearest colony (the colonies sit off the centre, so
+					// by the colony alone the far side of the map was thinned more than on a one-colony map); never at x1.
+					if (area > 1.0001 && kSpread >= ZombieScale.Keep(spread, area, Math.Min(dd, Diamond(point, centre))))
 					{
 						zombies.SetValue(none, x, y);
 						thinned++;
@@ -432,7 +441,7 @@ public static class MultiColony
 				}
 				zombies.SetValue(Enum.Parse(enumType, name), c.x, c.y);
 			}
-			string[] spreadText = new string[3] { "near the colonies (normal density within a normal map's reach of a colony, fewer beyond)", "even (a normal map's share everywhere)", "vanilla (normal density everywhere)" };
+			string[] spreadText = new string[3] { "near (normal density within a normal map's reach of the centre or a colony, fewer beyond)", "even (a normal map's share everywhere)", "vanilla (normal density everywhere)" };
 			Log.Info($"Multi-colony zombies: map area x{area:0.##}, spread {spreadText[spread]}: {thinned} groups thinned; quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart; empty within {Math.Sqrt(1.0 - f) * quiet:0}, like the game's), {removed} groups removed; the game's own zone at ({oldCc.X}, {oldCc.Y}) filled with {filled} groups at the map's density ({density:0.000} groups per open cell); band ({2 * BandHalfWidth} cells wide) {band} groups; types by the nearest colony, " + ((cfg.ZombieTypes == 0) ? $"stretched x{stretch:0.00}" : "at the game's distances") + $" (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, x{(before > 0 ? (double)byClass.Sum() / before : 1.0):0.00}; a normal map of this kind ~{(double)before / area:0}; population x{pop:0.##})");
 		}
 		catch (Exception e)
