@@ -337,6 +337,9 @@ internal static class Program
 			case "--quick-start":
 				config.QuickStart = true;
 				break;
+			case "--no-quick-techs":
+				config.QuickTechs = false;
+				break;
 			case "--harmony-engine":
 				config.HarmonyEngine = true;
 				break;

@@ -127,7 +127,18 @@ public static class LevelStats
 				{
 					continue;
 				}
-				_m53.Invoke(obj, null);
+				List<DXVision.DXEntity> hidden = (Colonies.On ? Colonies.HideOthers(p) : null);
+				try
+				{
+					_m53.Invoke(obj, null);
+				}
+				finally
+				{
+					if (hidden != null)
+					{
+						Colonies.ShowOthers(hidden);
+					}
+				}
 				Recomputes++;
 				Cheat.AfterRecompute(obj);
 			}

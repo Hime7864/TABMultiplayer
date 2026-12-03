@@ -153,7 +153,14 @@ public static class Cheat
 		}
 		try
 		{
-			GrantAllTechnologies(obj);
+			if (Config.Current == null || Config.Current.QuickTechs)
+			{
+				GrantAllTechnologies(obj);
+			}
+			else
+			{
+				Log.Info("Quick start: technologies left to research (--no-quick-techs)");
+			}
 		}
 		catch (Exception e3)
 		{

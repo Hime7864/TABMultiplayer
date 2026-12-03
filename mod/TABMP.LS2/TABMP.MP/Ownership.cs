@@ -117,6 +117,9 @@ public static class Ownership
 		return value;
 	}
 
+	/// <summary>Every (entity id, owner) in the table.</summary>
+	public static IEnumerable<KeyValuePair<ulong, byte>> Entries => _owner;
+
 	/// <summary>The table's order-free hash (for the checksum).</summary>
 	public static ulong Hash => (ulong)System.Threading.Interlocked.Read(ref _hash);
 
@@ -449,9 +452,9 @@ public static class Ownership
 
 	/// <summary>This PC's player can't select another player's entities (the HUD's own selection; a replayed command
 	/// builds its selection set directly and isn't affected).</summary>
-	private static void Selected_Prefix(object __instance, ref bool value)
+	private static void Selected_Prefix(object __instance, ref bool __0)
 	{
-		if (!value || !On || Replay.Active || SimContext.InSim)
+		if (!__0 || !On || Replay.Active || SimContext.InSim)
 		{
 			return;
 		}
@@ -463,7 +466,7 @@ public static class Ownership
 				int num = Of(dXComponent.Entity);
 				if (num >= 0 && num != instance.Me)
 				{
-					value = false;
+					__0 = false;
 					SelectRefused++;
 				}
 			}

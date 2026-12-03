@@ -145,7 +145,7 @@ public static class Replay
 			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player);
 			break;
 		case CmdKind.ChooseMayor:
-			Mayors.Apply(c.Data, c.Player == me);
+			Mayors.Apply(c.Data, c.Player == me, c.Player);
 			break;
 		case CmdKind.RepairAll:
 			ReplayRepairAll(c.Player == me);

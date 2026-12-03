@@ -44,11 +44,23 @@ public static class Colonies
 	private static MethodInfo _clone;
 
 	/// <summary>Per-player fields (decompiled names). Everything else is the world's.</summary>
-	private static readonly string[] PerPlayerValueNames = Enumerable.Range(2, 44).Select((int i) => "int_" + i).Concat(new string[2] { "float_0", "nullable_1" }).ToArray();
+	private static readonly string[] PerPlayerValueNames = Enumerable.Range(2, 44).Select((int i) => "int_" + i).Concat(new string[3] { "float_0", "nullable_1", "bool_2" }).ToArray();
 
 	private static readonly string[] PerPlayerRefNames = new string[11] { "commandCenter_0", "dictionary_2", "list_2", "list_3", "list_4", "list_5", "dictionary_3", "dictionary_5", "dictionary_6", "dictionary_7", "list_7" };
 
 	private static FieldInfo[] _perPlayer;
+
+	/// <summary>Runtime field -> decompiled name (the runtime names are obfuscated).</summary>
+	private static readonly Dictionary<FieldInfo, string> _dname = new Dictionary<FieldInfo, string>();
+
+	private static string DName(FieldInfo f)
+	{
+		if (!_dname.TryGetValue(f, out var value))
+		{
+			return f.Name;
+		}
+		return value;
+	}
 
 	/// <summary>World value fields kept equal between the states, with the value last made equal.</summary>
 	private static FieldInfo[] _shared;
@@ -75,8 +87,7 @@ public static class Colonies
 		try
 		{
 			h.Patch(G.M("ZX.ZXLevelState::smethod_0"), new HarmonyMethod(typeof(Colonies), "Accessor_Prefix"));
-			h.Patch(G.M("ZX.ZXLevelState::method_53"), null, null, new HarmonyMethod(typeof(Colonies), "Team_Transpiler"));
-			Log.Info($"Colonies: colony state accessor patched; colony stats: {_teamSites} team tests rewritten");
+			Log.Info("Colonies: colony state accessor patched");
 		}
 		catch (Exception e)
 		{
@@ -172,6 +183,7 @@ public static class Colonies
 			if (fieldInfo != null)
 			{
 				list.Add(fieldInfo);
+				_dname[fieldInfo] = item;
 			}
 			else
 			{
@@ -273,7 +285,8 @@ public static class Colonies
 			if (!item.FieldType.IsValueType)
 			{
 				object value = item.GetValue(ls);
-				item.SetValue(obj, CopyCollection(value, item.Name == "list_2" || item.Name == "list_3" || item.Name == "list_7", item.FieldType));
+				string text = DName(item);
+				item.SetValue(obj, CopyCollection(value, text == "list_2" || text == "list_3" || text == "list_7", item.FieldType));
 			}
 		}
 		// the dictionaries' locks
@@ -378,6 +391,59 @@ public static class Colonies
 		}
 	}
 
+	private static FieldInfo _teamField;
+
+	private static Action<object, int> _setTeam;
+
+	private static Func<object, int> _getTeam;
+
+	/// <summary>
+	/// mc16: before player p's colony stats are worked out (method_53 counts every entity whose team is Player; its
+	/// "catch when" filters keep Harmony from rewriting it), the other players' entities are set to team None (3) and
+	/// back afterwards (<see cref="ShowOthers"/>). The recompute runs on the tick thread before a tick, where nothing
+	/// else updates entities. Returns the entities changed.
+	/// </summary>
+	public static List<DXEntity> HideOthers(int p)
+	{
+		List<DXEntity> list = new List<DXEntity>();
+		if (!On)
+		{
+			return list;
+		}
+		if (_setTeam == null)
+		{
+			_teamField = G.F("ZX.Entities.ZXEntity::zxteamType_0");
+			System.Linq.Expressions.ParameterExpression o = System.Linq.Expressions.Expression.Parameter(typeof(object), "o");
+			System.Linq.Expressions.ParameterExpression v = System.Linq.Expressions.Expression.Parameter(typeof(int), "v");
+			System.Linq.Expressions.MemberExpression fld = System.Linq.Expressions.Expression.Field(System.Linq.Expressions.Expression.Convert(o, _teamField.DeclaringType), _teamField);
+			_setTeam = System.Linq.Expressions.Expression.Lambda<Action<object, int>>(System.Linq.Expressions.Expression.Assign(fld, System.Linq.Expressions.Expression.Convert(v, _teamField.FieldType)), new System.Linq.Expressions.ParameterExpression[2] { o, v }).Compile();
+			_getTeam = System.Linq.Expressions.Expression.Lambda<Func<object, int>>(System.Linq.Expressions.Expression.Convert(fld, typeof(int)), new System.Linq.Expressions.ParameterExpression[1] { o }).Compile();
+		}
+		DXGame current = DXGame.Current;
+		foreach (KeyValuePair<ulong, byte> entry in Ownership.Entries)
+		{
+			if (entry.Value == p)
+			{
+				continue;
+			}
+			DXEntity entityByID = current.GetEntityByID(entry.Key);
+			if (entityByID != null && !entityByID.Disposed && _teamField.DeclaringType.IsInstanceOfType(entityByID) && _getTeam(entityByID) == 0)
+			{
+				_setTeam(entityByID, 3);
+				list.Add(entityByID);
+			}
+		}
+		return list;
+	}
+
+	public static void ShowOthers(List<DXEntity> hidden)
+	{
+		foreach (DXEntity item in hidden)
+		{
+			_setTeam(item, 0);
+		}
+	}
+
 	/// <summary>The players' colony numbers for the checksum (player 0's are in the checksum's globals already).</summary>
 	public static ulong ExtraHash()
 	{
@@ -464,8 +530,9 @@ public static class Colonies
 					binaryWriter.Write(_perPlayer.Length);
 					foreach (FieldInfo item in _perPlayer)
 					{
-						binaryWriter.Write(item.Name);
-						if (item.Name == "commandCenter_0" || item.Name == "list_2" || item.Name == "list_3" || item.Name == "list_7")
+						string text = DName(item);
+						binaryWriter.Write(text);
+						if (text == "commandCenter_0" || text == "list_2" || text == "list_3" || text == "list_7")
 						{
 							binaryWriter.Write((byte)0);
 							continue;
@@ -474,7 +541,7 @@ public static class Colonies
 						if (array == null)
 						{
 							binaryWriter.Write((byte)0);
-							Log.Warn("Colonies: " + item.Name + " can't be carried over");
+							Log.Warn("Colonies: " + text + " (" + item.FieldType.Name + ") can't be carried over");
 							continue;
 						}
 						binaryWriter.Write((byte)1);
@@ -524,7 +591,7 @@ public static class Colonies
 		using (BinaryReader binaryReader = new BinaryReader(new MemoryStream(carry)))
 		{
 			int num2 = binaryReader.ReadInt32();
-			Dictionary<string, FieldInfo> dictionary = _perPlayer.ToDictionary((FieldInfo f) => f.Name);
+			Dictionary<string, FieldInfo> dictionary = _perPlayer.ToDictionary((FieldInfo f) => DName(f));
 			for (int i = 1; i < num2; i++)
 			{
 				int num3 = binaryReader.ReadInt32();
@@ -701,7 +768,7 @@ public static class Colonies
 		{
 			if (item.FieldType.IsValueType)
 			{
-				yield return (item.Name, item.GetValue(ls), item);
+				yield return (DName(item), item.GetValue(ls), item);
 			}
 		}
 	}

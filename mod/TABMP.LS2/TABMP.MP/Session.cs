@@ -4937,7 +4937,7 @@ public sealed partial class Session
 	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
 	/// other player(s), who apply it at the same point.
 	/// </summary>
-	public void RecordBetweenTicks(CmdKind kind, byte[] data)
+	public void RecordBetweenTicks(CmdKind kind, byte[] data, int player = 0)
 	{
 		if (Lock != null)
 		{
@@ -4945,7 +4945,7 @@ public sealed partial class Session
 			byte b = (byte)((Driver.DeferredRanFor != nextTick) ? 1 : 2);
 			NetCommand netCommand = new NetCommand
 			{
-				Player = 0,
+				Player = (byte)player,
 				Kind = (ushort)kind,
 				Data = data,
 				IssueTime = (long)Now,

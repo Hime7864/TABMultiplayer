@@ -218,6 +218,12 @@ public static class Mayors
 		catch
 		{
 		}
+		if (Colonies.On)
+		{
+			// mc16: multi-colony - every colony chooses its own mayor
+			instance.ShowNotice("Choose your colony's mayor", 6000);
+			return;
+		}
 		instance.ShowNotice("Choose your mayor: both players vote. Most votes wins; a tie is decided by a coin flip.", 8000);
 		if (!_votes.TryGetValue(_round, out var value))
 		{
@@ -251,7 +257,7 @@ public static class Mayors
 				return;
 			}
 		}
-		if (instance.HostMode)
+		if (instance.HostMode && !Colonies.On)
 		{
 			TryDecide();
 		}
@@ -304,6 +310,17 @@ public static class Mayors
 	public static void OnRemoteVote(int round, int player, string id, string name)
 	{
 		Session instance = Session.Instance;
+		// mc16: multi-colony - the other player chose their own colony's mayor ("MC|male|female")
+		if (Colonies.On && name != null && name.StartsWith("MC|", StringComparison.Ordinal))
+		{
+			string[] array = name.Split('|');
+			if (instance != null && instance.HostMode && array.Length >= 3)
+			{
+				Log.Info($"Mayor: player {player} chose {id} for their colony (candidates {array[1]} / {array[2]})");
+				instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode((id == array[1]) ? 0 : 1, array[1], array[2], id), player);
+			}
+			return;
+		}
 		if (!string.IsNullOrEmpty(name))
 		{
 			_names[id] = name;
@@ -395,6 +412,11 @@ public static class Mayors
 		{
 			return true;
 		}
+		if (Session.Instance.Coop && Colonies.On)
+		{
+			ColonyChoice(__instance, __0);
+			return false;
+		}
 		if (Session.Instance.Coop)
 		{
 			LocalVote(__instance, __0);
@@ -410,6 +432,77 @@ public static class Mayors
 			return false;
 		}
 		return false;
+	}
+
+	/// <summary>The local choice already sent for the open window (one per window).</summary>
+	private static object _chosenFor;
+
+	/// <summary>
+	/// mc16, multi-colony: this player chose their own colony's mayor. The host runs it as a between-ticks ChooseMayor
+	/// command for this player (a client sends it to the host first), so it applies to this player's colony state on
+	/// every PC.
+	/// </summary>
+	private static void ColonyChoice(object inst, object mayor)
+	{
+		Session instance = Session.Instance;
+		if (inst != _latest || _chosenFor == inst)
+		{
+			return;
+		}
+		_chosenFor = inst;
+		string text = Id(_male.GetValue(inst));
+		string text2 = Id(_female.GetValue(inst));
+		string text3 = Id(mayor);
+		_names[text3] = MayorName(mayor);
+		Log.Info($"Mayor: this player ({instance.Me}) chooses {text3} for their colony");
+		if (instance.HostMode)
+		{
+			instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode((mayor == _male.GetValue(inst)) ? 0 : 1, text, text2, text3), instance.Me);
+		}
+		else
+		{
+			instance.CoopSendMayorVote(_round, instance.Me, text3, "MC|" + text + "|" + text2);
+		}
+	}
+
+	/// <summary>
+	/// mc16, multi-colony: another player's ChooseMayor, applied straight to their colony state (this PC's own mayor
+	/// window, if one is open, is for this PC's colony and stays as it is): the mayor's own apply (its mayor record,
+	/// bonus technologies and buildings, extra resources), the window flag cleared, and the other candidate's portrait
+	/// marked used - what the window's button does.
+	/// </summary>
+	private static void ApplyToColony(byte[] data, int player)
+	{
+		BinaryReader binaryReader = new BinaryReader(new MemoryStream(data));
+		binaryReader.ReadByte();
+		string id = binaryReader.ReadString();
+		string id2 = binaryReader.ReadString();
+		string text = binaryReader.ReadString();
+		object obj = ById(text);
+		object obj2 = ById((text == id) ? id2 : id);
+		object obj3 = Colonies.StateOf(player);
+		if (obj == null || obj3 == null)
+		{
+			Log.Error($"ChooseMayor for player {player}: mayor {text} or the colony state not found");
+			return;
+		}
+		G.M("ZX.ZXMayor::method_1").Invoke(obj, new object[1] { obj3 });
+		G.M("ZX.ZXLevelState::method_4").Invoke(obj3, new object[1] { false });
+		try
+		{
+			object obj4 = obj2?.GetType().GetProperty("Image")?.GetValue(obj2);
+			object value = obj4?.GetType().GetProperty("ID")?.GetValue(obj4);
+			if (value != null && obj3.GetType().GetProperty("IDImagesUsedByMayors")?.GetValue(obj3) is IList list)
+			{
+				list.Add(value);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("ChooseMayor: other candidate's portrait: " + ex.Message);
+		}
+		Log.Info($"ChooseMayor: player {player}'s colony takes mayor {text}");
+		Session.Instance?.ShowNotice("The other player chose a mayor: " + (MayorName(obj) ?? text), 5000);
 	}
 
 	/// <summary>A mayor's id ("" if none).</summary>
@@ -464,8 +557,13 @@ public static class Mayors
 	/// Runs a ChooseMayor command: applies the chosen mayor to the open window and logs the bonus entities the colony
 	/// now gets. A client whose window isn't open yet keeps the result until it opens (<see cref="Frame"/>).
 	/// </summary>
-	public static void Apply(byte[] data, bool own)
+	public static void Apply(byte[] data, bool own, int player = -1)
 	{
+		if (Colonies.On && !own && player >= 0 && data.Length > 1)
+		{
+			ApplyToColony(data, player);
+			return;
+		}
 		object latest = _latest;
 		if (latest == null)
 		{
@@ -529,7 +627,14 @@ public static class Mayors
 		Replay.Active = true;
 		try
 		{
-			AnnounceResult(Id(obj));
+			if (Colonies.On)
+			{
+				Session.Instance?.ShowNotice("New mayor: " + NameOf(Id(obj)), 6000);
+			}
+			else
+			{
+				AnnounceResult(Id(obj));
+			}
 		}
 		catch (Exception ex)
 		{

@@ -51,6 +51,9 @@ public sealed class Config
 	/// <summary>--quick-start (testing): 20000 gold, all technologies, 999 of everything else and an early first wave (<see cref="TABMP.Sim.Cheat"/>).</summary>
 	public bool QuickStart;
 
+	/// <summary>mc16: the quick start also researches every technology (--no-quick-techs: resources and speed only, to test research).</summary>
+	public bool QuickTechs = true;
+
 	/// <summary>Retired A/B: the engine fixes as Harmony patches instead of the engine's hooks.</summary>
 	public bool HarmonyEngine;
 
@@ -439,6 +442,7 @@ public sealed class Config
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
+		if (k == "quicktechs") { QuickTechs = v != "0"; return; }
 		if (k == "colonyextras") { ColonyExtras = v != "0"; return; }
 		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
 		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
@@ -1092,6 +1096,7 @@ public sealed class Config
 		A("detailto", DetailTo);
 		A("ticksperframe", TicksPerFrame);
 		A("quickstart", QuickStart ? 1 : 0);
+		A("quicktechs", QuickTechs ? 1 : 0);
 		A("harmonyengine", HarmonyEngine ? 1 : 0);
 		A("fieldsevery", FieldsEvery);
 		A("lean", Lean ? 1 : 0);
