@@ -149,15 +149,26 @@ public static class MultiColony
 			};
 			int w = cc.CellSize.Width;
 			int h = cc.CellSize.Height;
-			Point[] spots = new Point[2];
-			for (int i = 0; i < 2; i++)
+			// mc3: the two spots are searched as a mirrored pair (offset o from one wanted spot, -o from the other), so the
+			// colonies stay symmetric; only inside the playable diamond (mc2 put colony 2 in the border, off the map);
+			// first fully open ground, then ground with trees (which are cleared).
+			int half = playable / 2;
+			int bw = w + 2 * Margin;
+			int bh = h + 2 * Margin;
+			Point[] spots = FindPair(wanted, bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, out int trees);
+			if (spots == null)
 			{
-				Point? point = FindFreeSpot(wanted[i], w + 2 * Margin, h + 2 * Margin, terrain, objects, extras, cc, units, nCells);
-				if (!point.HasValue)
+				Log.Warn("Multi-colony: no mirrored pair of free spots found - each colony placed at its nearest free spot");
+				spots = new Point[2];
+				for (int i = 0; i < 2; i++)
 				{
-					Log.Warn($"Multi-colony: no free {w + 2 * Margin}x{h + 2 * Margin} area near ({wanted[i].X}, {wanted[i].Y}) - colony {i + 1} placed there anyway");
+					spots[i] = FindFreeSpot(wanted[i], bw, bh, centre, half, terrain, objects, extras, cc, units, nCells) ?? wanted[i];
 				}
-				spots[i] = point ?? wanted[i];
+			}
+			else if (trees > 0)
+			{
+				ClearTrees(spots, bw, bh, objects);
+				Log.Info($"Multi-colony: cleared {trees} tree cells at the colonies' spots");
 			}
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
@@ -196,44 +207,117 @@ public static class MultiColony
 		}
 	}
 
-	/// <summary>The nearest spot (spiral search, up to 40 cells) whose surrounding area is open land: earth or grass, no
-	/// trees, mountains or other objects, and no generated entity in it (other than the colony being moved).</summary>
-	private static Point? FindFreeSpot(Point wanted, int bw, int bh, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells)
+	/// <summary>Within the playable diamond, at least this many cells from its edge (the game's border zone is ~14).</summary>
+	private const int EdgeMargin = 18;
+
+	/// <summary>
+	/// A mirrored pair of spots: wanted[0] + o and wanted[1] - o for the smallest offset o (spiral, up to 48 cells) where
+	/// both areas are placeable. First pass: open ground only; second pass: trees allowed (returned in trees).
+	/// </summary>
+	private static Point[] FindPair(Point[] wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells, out int trees)
 	{
-		List<Rectangle> taken = new List<Rectangle>();
-		foreach (object extra in extras)
+		List<Rectangle> taken = Taken(extras, cc, units);
+		for (int pass = 0; pass < 2; pass++)
 		{
-			if (extra is DXEntity dXEntity && dXEntity != cc && !units.Contains(dXEntity))
+			for (int r = 0; r <= 48; r++)
 			{
-				Rectangle cellArea = dXEntity.CellArea;
-				taken.Add((cellArea.Width > 0) ? cellArea : new Rectangle(dXEntity.CellX, dXEntity.CellY, 1, 1));
+				for (int dx = -r; dx <= r; dx++)
+				{
+					for (int dy = -r; dy <= r; dy++)
+					{
+						if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r)
+						{
+							continue;
+						}
+						Point a = new Point(wanted[0].X + dx, wanted[0].Y + dy);
+						Point b = new Point(wanted[1].X - dx, wanted[1].Y - dy);
+						int ta = Placeable(a, bw, bh, centre, half, terrain, objects, taken, nCells, pass == 1);
+						if (ta < 0)
+						{
+							continue;
+						}
+						int tb = Placeable(b, bw, bh, centre, half, terrain, objects, taken, nCells, pass == 1);
+						if (tb < 0)
+						{
+							continue;
+						}
+						trees = ta + tb;
+						return new Point[2] { a, b };
+					}
+				}
 			}
 		}
-		for (int r = 0; r <= 40; r++)
+		trees = 0;
+		return null;
+	}
+
+	/// <summary>The nearest single placeable spot (open ground, then with trees), or null.</summary>
+	private static Point? FindFreeSpot(Point wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells)
+	{
+		List<Rectangle> taken = Taken(extras, cc, units);
+		for (int pass = 0; pass < 2; pass++)
 		{
-			for (int dx = -r; dx <= r; dx++)
+			for (int r = 0; r <= 60; r++)
 			{
-				for (int dy = -r; dy <= r; dy++)
+				for (int dx = -r; dx <= r; dx++)
 				{
-					if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r)
+					for (int dy = -r; dy <= r; dy++)
 					{
-						continue;
+						if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == r)
+						{
+							Point point = new Point(wanted.X + dx, wanted.Y + dy);
+							int num = Placeable(point, bw, bh, centre, half, terrain, objects, taken, nCells, pass == 1);
+							if (num >= 0)
+							{
+								if (num > 0)
+								{
+									ClearTrees(new Point[1] { point }, bw, bh, objects);
+								}
+								return point;
+							}
+						}
 					}
-					Point point = new Point(wanted.X + dx, wanted.Y + dy);
-					Rectangle area = new Rectangle(point.X - bw / 2, point.Y - bh / 2, bw, bh);
-					if (area.Left < 2 || area.Top < 2 || area.Right > nCells - 2 || area.Bottom > nCells - 2 || !Open(area, terrain, objects) || taken.Any((Rectangle tr) => tr.IntersectsWith(area)))
-					{
-						continue;
-					}
-					return point;
 				}
 			}
 		}
 		return null;
 	}
 
-	private static bool Open(Rectangle area, Array terrain, Array objects)
+	/// <summary>
+	/// -1 if a colony can't stand here; else the number of tree cells in its area (0 when open). The area must be inside
+	/// the grid and the playable diamond (EdgeMargin from its edge), all earth or grass, with no mountain or other object
+	/// (trees only when allowed) and no generated entity in it.
+	/// </summary>
+	private static int Placeable(Point p, int bw, int bh, Point centre, int half, Array terrain, Array objects, List<Rectangle> taken, int nCells, bool treesOk)
 	{
+		Rectangle area = new Rectangle(p.X - bw / 2, p.Y - bh / 2, bw, bh);
+		if (area.Left < 2 || area.Top < 2 || area.Right > nCells - 2 || area.Bottom > nCells - 2)
+		{
+			return -1;
+		}
+		int limit = half - EdgeMargin;
+		Point[] array = new Point[4]
+		{
+			new Point(area.Left, area.Top),
+			new Point(area.Right, area.Top),
+			new Point(area.Left, area.Bottom),
+			new Point(area.Right, area.Bottom)
+		};
+		foreach (Point point in array)
+		{
+			if (Math.Abs(point.X - centre.X) + Math.Abs(point.Y - centre.Y) > limit)
+			{
+				return -1;
+			}
+		}
+		foreach (Rectangle item in taken)
+		{
+			if (item.IntersectsWith(area))
+			{
+				return -1;
+			}
+		}
+		int num = 0;
 		for (int x = area.Left; x < area.Right; x++)
 		{
 			for (int y = area.Top; y < area.Bottom; y++)
@@ -241,15 +325,55 @@ public static class MultiColony
 				string text = terrain.GetValue(x, y)?.ToString();
 				if (text != "Earth" && text != "Grass")
 				{
-					return false;
+					return -1;
 				}
-				if (objects.GetValue(x, y)?.ToString() != "None")
+				string text2 = objects.GetValue(x, y)?.ToString();
+				if (text2 == "None")
 				{
-					return false;
+					continue;
+				}
+				if (!treesOk || text2 != "Tree")
+				{
+					return -1;
+				}
+				num++;
+			}
+		}
+		return num;
+	}
+
+	private static List<Rectangle> Taken(IList extras, DXEntity cc, List<DXEntity> units)
+	{
+		List<Rectangle> list = new List<Rectangle>();
+		foreach (object extra in extras)
+		{
+			if (extra is DXEntity dXEntity && dXEntity != cc && !units.Contains(dXEntity) && !(dXEntity.GetType().Name == "UnitGenerator"))
+			{
+				Rectangle cellArea = dXEntity.CellArea;
+				list.Add((cellArea.Width > 0) ? cellArea : new Rectangle(dXEntity.CellX, dXEntity.CellY, 1, 1));
+			}
+		}
+		return list;
+	}
+
+	/// <summary>Removes the trees from the colonies' areas (the map is the host's own until it's saved).</summary>
+	private static void ClearTrees(Point[] spots, int bw, int bh, Array objects)
+	{
+		Type elementType = objects.GetType().GetElementType();
+		object value = Enum.Parse(elementType, "None");
+		foreach (Point point in spots)
+		{
+			for (int x = point.X - bw / 2; x < point.X - bw / 2 + bw; x++)
+			{
+				for (int y = point.Y - bh / 2; y < point.Y - bh / 2 + bh; y++)
+				{
+					if (objects.GetValue(x, y)?.ToString() == "Tree")
+					{
+						objects.SetValue(value, x, y);
+					}
 				}
 			}
 		}
-		return true;
 	}
 
 	/// <summary>Removes generated entities (pickups, ruins, ...) that would overlap a colony.</summary>
