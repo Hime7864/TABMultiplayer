@@ -275,6 +275,30 @@ public static class MultiColony
 				}
 			}
 			double quiet = Math.Max(12.0, Math.Min(weakR, apart / 2.0 - (double)BandHalfWidth - 4.0));
+			// mc9: the game's quiet zone is a cone subtracted from the zombie noise, with cells above 1 - f kept
+			// (f = InfectedFactor x population): a cell keeps its zombies with about 1 - s/f, s = 1 - r^2/R^2, i.e. none
+			// within sqrt(1 - f) R (about 3/4 of R). mc8 cleared only 0.4 R, so its zones were smaller than the game's
+			// (and the colony that landed on the game's own zone at the middle looked much quieter than the other).
+			double f = Convert.ToDouble(Prop(theme0, "InfectedFactor") ?? 0.38) * pop;
+			f = Math.Max(0.05, Math.Min(0.95, f));
+			// The zombie groups per open cell on the game's map, away from its own zone: the density used to fill that zone.
+			int openCells = 0;
+			int zCells = 0;
+			for (int x0 = 1; x0 < n - 1; x0++)
+			{
+				for (int y0 = 1; y0 < n - 1; y0++)
+				{
+					if (Dist(new Point(x0, y0), oldCc) > weakR + 4.0 && Open(terrain, objects, x0, y0))
+					{
+						openCells++;
+						if (Convert.ToInt32(zombies.GetValue(x0, y0)) != 0)
+						{
+							zCells++;
+						}
+					}
+				}
+			}
+			double density = ((openCells > 0) ? ((double)zCells / (double)openCells) : 0.2);
 			int before = 0;
 			int removed = 0;
 			int filled = 0;
@@ -315,7 +339,7 @@ public static class MultiColony
 					}
 					// 2. The game's own quiet zone at the middle, filled in (outside the colonies' quiet zones).
 					double num2 = Dist(point, oldCc);
-					if (!has && num2 < weakR && d >= quiet && Open(terrain, objects, x, y) && k2 < 0.25 * (1.0 - num2 * num2 / (weakR * weakR)) * Math.Min(1.5, pop))
+					if (!has && num2 < weakR && Open(terrain, objects, x, y) && k2 < density * Math.Min(1.0, (1.0 - num2 * num2 / (weakR * weakR)) / f))
 					{
 						has = true;
 						name = "Weak" + count;
@@ -341,7 +365,7 @@ public static class MultiColony
 						continue;
 					}
 					// 1. Quiet zones.
-					if (d < quiet && (d < quiet * QuietCore || k >= d * d / (quiet * quiet)))
+					if (d < quiet && k >= 1.0 - (1.0 - d * d / (quiet * quiet)) / f)
 					{
 						zombies.SetValue(none, x, y);
 						removed++;
@@ -364,7 +388,7 @@ public static class MultiColony
 					zombies.SetValue(Enum.Parse(enumType, name), x, y);
 				}
 			}
-			Log.Info($"Multi-colony zombies: quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart): {removed} groups removed; the middle's old quiet zone filled with {filled} groups; band ({2 * BandHalfWidth} cells wide) {band} groups; types by the nearest colony (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, population x{pop:0.##})");
+			Log.Info($"Multi-colony zombies: quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart; empty within {Math.Sqrt(1.0 - f) * quiet:0}, like the game's), {removed} groups removed; the game's own zone at ({oldCc.X}, {oldCc.Y}) filled with {filled} groups at the map's density ({density:0.000} groups per open cell); band ({2 * BandHalfWidth} cells wide) {band} groups; types by the nearest colony (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, population x{pop:0.##})");
 		}
 		catch (Exception e)
 		{

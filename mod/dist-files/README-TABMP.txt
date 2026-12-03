@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.0-mc9 (multi-colony test build): every colony's quiet zone now matches the game's own (empty out to about
+three quarters of its radius, then thinning out), and the game's own zone at the map's middle is filled in at the map's
+density - mc8 made smaller zones, and a colony that landed in the middle got the game's bigger one on top.
+
 TABMP 0.20.0-mc8 (multi-colony test build): zombies are back, placed for several colonies - a quiet zone around
 every command center, the zombie types set by the distance to the nearest colony (so a colony near the map's edge
 isn't next to the strongest zombies), and a band of mostly weak zombies between the colonies, with a few stronger ones
