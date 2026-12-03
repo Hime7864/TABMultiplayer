@@ -348,6 +348,10 @@ public static class Checksum
 			// mc14: who owns what is game state too
 			num2 = (num2 ^ TABMP.MP.Ownership.Hash) * 1099511628211L;
 		}
+		if (TABMP.MP.Colonies.On)
+		{
+			num2 = (num2 ^ TABMP.MP.Colonies.ExtraHash()) * 1099511628211L;
+		}
 		Snapshot snapshot = new Snapshot
 		{
 			Tick = tick,
@@ -392,6 +396,8 @@ public static class Checksum
 	private static long[] Globals()
 	{
 		List<long> list = new List<long> { SimContext.NextId };
+		// mc15: player 0's colony state, whichever PC this is (the others' are in Colonies.ExtraHash)
+		int savedActing = TABMP.MP.Ownership.Enter(0);
 		try
 		{
 			object obj = Hud.LevelState();
@@ -466,6 +472,10 @@ public static class Checksum
 		}
 		catch
 		{
+		}
+		finally
+		{
+			TABMP.MP.Ownership.Restore(savedActing);
 		}
 		return list.ToArray();
 	}

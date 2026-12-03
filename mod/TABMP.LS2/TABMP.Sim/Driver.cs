@@ -1560,6 +1560,7 @@ public static class Driver
 			}
 			TicksRun++;
 			Ownership.AfterTick(n);
+			Colonies.AfterTick();
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);

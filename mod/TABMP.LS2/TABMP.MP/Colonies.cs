@@ -1,0 +1,716 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using DXVision;
+using HarmonyLib;
+using TABMP.Game;
+using TABMP.Sim;
+
+namespace TABMP.MP;
+
+/// <summary>
+/// Multi-colony stage 2 (mc15, doc 26): one colony state per player. The game keeps the colony - resources, production,
+/// workers, food, energy, population, research, mayors, its command center - in one ZXLevelState, and all its code
+/// reaches it through one accessor (ZXLevelState.smethod_0). With ownership on, player 1 gets a copy, and the accessor
+/// answers with the acting player's state:
+/// <list type="bullet">
+/// <item>in the simulation: the updating entity's owner, or the running command's player; anyone else (zombies, the
+/// level's own events) acts as player 0;</item>
+/// <item>outside the simulation (the HUD, drawing, input): this PC's player.</item>
+/// </list>
+/// The copy shares everything that belongs to the world - the entities, the fog (shared vision), the zombie noise grid,
+/// the waves, script variables - by reference; value fields that belong to the world are kept equal after every tick
+/// (a change on either side wins). Per player: the resource and colony numbers, research (one-off commands finished),
+/// mayors, bonus templates, per-template counts, control groups and the command center.
+/// <para>The colony numbers are recomputed per player once per tick (LevelStats), with the game's "is it the player's"
+/// test (Team == Player) answering "no" for the other players' entities (TeamAs, rewritten into method_53).</para>
+/// <para>Rebuilt at every lockstep start on both PCs: player 1's state is a copy of player 0's (a new game: the same
+/// start), and over a save and reload (a resync) player 1's own values are carried in start.bin.</para>
+/// </summary>
+public static class Colonies
+{
+	/// <summary>Per-player colony states are in use.</summary>
+	public static volatile bool On;
+
+	/// <summary>The states by player (index 0 is the game's own).</summary>
+	private static object[] _states = new object[0];
+
+	private static Type _lsType;
+
+	private static MethodInfo _clone;
+
+	/// <summary>Per-player fields (decompiled names). Everything else is the world's.</summary>
+	private static readonly string[] PerPlayerValueNames = Enumerable.Range(2, 44).Select((int i) => "int_" + i).Concat(new string[2] { "float_0", "nullable_1" }).ToArray();
+
+	private static readonly string[] PerPlayerRefNames = new string[11] { "commandCenter_0", "dictionary_2", "list_2", "list_3", "list_4", "list_5", "dictionary_3", "dictionary_5", "dictionary_6", "dictionary_7", "list_7" };
+
+	private static FieldInfo[] _perPlayer;
+
+	/// <summary>World value fields kept equal between the states, with the value last made equal.</summary>
+	private static FieldInfo[] _shared;
+
+	private static object[] _sharedLast;
+
+	/// <summary>Player 1's carried state from before a save (or from start.bin), applied at the next start.</summary>
+	private static byte[] _carry;
+
+	private static Func<object, int> _team;
+
+	public static int Players => _states.Length;
+
+	/// <summary>Installed before the game runs, so no code calls an inlined copy of the accessor.</summary>
+	private static bool _installed;
+
+	public static void InstallEarly(Harmony h)
+	{
+		if (_installed)
+		{
+			return;
+		}
+		_installed = true;
+		try
+		{
+			h.Patch(G.M("ZX.ZXLevelState::smethod_0"), new HarmonyMethod(typeof(Colonies), "Accessor_Prefix"));
+			h.Patch(G.M("ZX.ZXLevelState::method_53"), null, null, new HarmonyMethod(typeof(Colonies), "Team_Transpiler"));
+			Log.Info($"Colonies: colony state accessor patched; colony stats: {_teamSites} team tests rewritten");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: patching the colony state accessor failed", e);
+		}
+	}
+
+	private static int _teamSites;
+
+	/// <summary>The acting player's colony state (see the class summary).</summary>
+	private static bool Accessor_Prefix(ref object __result)
+	{
+		if (!On)
+		{
+			return true;
+		}
+		int num = Ownership.Acting;
+		if (num < 0)
+		{
+			if (SimContext.InSim)
+			{
+				return true;
+			}
+			num = Session.Instance?.Me ?? 0;
+		}
+		if (num <= 0)
+		{
+			return true;
+		}
+		object[] states = _states;
+		if (num >= states.Length || states[num] == null)
+		{
+			return true;
+		}
+		__result = states[num];
+		return false;
+	}
+
+	/// <summary>method_53's "Team == Player" tests go through <see cref="TeamAs"/>.</summary>
+	private static IEnumerable<CodeInstruction> Team_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo getTeam = G.M("ZX.Entities.ZXEntity::get_Team");
+		MethodInfo teamAs = AccessTools.Method(typeof(Colonies), "TeamAs");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (getTeam != null && instruction.Calls(getTeam))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = teamAs;
+				_teamSites++;
+			}
+			yield return instruction;
+		}
+	}
+
+	/// <summary>An entity's team as the acting player sees it: another player's entity is "None" (3), not "Player".</summary>
+	public static int TeamAs(object e)
+	{
+		if (_team == null)
+		{
+			MethodInfo getMethod = G.M("ZX.Entities.ZXEntity::get_Team");
+			System.Linq.Expressions.ParameterExpression parameterExpression = System.Linq.Expressions.Expression.Parameter(typeof(object), "o");
+			_team = System.Linq.Expressions.Expression.Lambda<Func<object, int>>(System.Linq.Expressions.Expression.Convert(System.Linq.Expressions.Expression.Call(System.Linq.Expressions.Expression.Convert(parameterExpression, getMethod.DeclaringType), getMethod), typeof(int)), new System.Linq.Expressions.ParameterExpression[1] { parameterExpression }).Compile();
+		}
+		int num = _team(e);
+		if (num == 0 && On)
+		{
+			int acting = Ownership.Acting;
+			if (acting >= 0)
+			{
+				int num2 = Ownership.Of(e as DXEntity);
+				if (num2 >= 0 && num2 != acting)
+				{
+					return 3;
+				}
+			}
+		}
+		return num;
+	}
+
+	private static void Init(object ls)
+	{
+		if (_lsType != null)
+		{
+			return;
+		}
+		_lsType = ls.GetType();
+		_clone = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic);
+		List<FieldInfo> list = new List<FieldInfo>();
+		foreach (string item in PerPlayerValueNames.Concat(PerPlayerRefNames))
+		{
+			FieldInfo fieldInfo = G.F("ZX.ZXLevelState::" + item);
+			if (fieldInfo != null)
+			{
+				list.Add(fieldInfo);
+			}
+			else
+			{
+				Log.Warn("Colonies: level state field " + item + " not found");
+			}
+		}
+		_perPlayer = list.ToArray();
+		HashSet<FieldInfo> per = new HashSet<FieldInfo>(_perPlayer);
+		List<FieldInfo> list2 = new List<FieldInfo>();
+		for (Type type = _lsType; type != null && type != typeof(object); type = type.BaseType)
+		{
+			FieldInfo[] fields = type.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (FieldInfo fieldInfo2 in fields)
+			{
+				if (fieldInfo2.FieldType.IsValueType && !per.Contains(fieldInfo2))
+				{
+					list2.Add(fieldInfo2);
+				}
+			}
+		}
+		_shared = list2.OrderBy((FieldInfo f) => G.NeutralTypeName(f.DeclaringType) + "::" + G.NeutralFieldName(f), StringComparer.Ordinal).ToArray();
+		Log.Info($"Colonies: {_perPlayer.Length} per-player fields, {_shared.Length} world value fields kept equal: " + string.Join(", ", _shared.Select((FieldInfo f) => G.ReadableFieldName("ZX.ZXLevelState", f.Name))));
+	}
+
+	/// <summary>The lockstep starts (after Ownership.Begin, both PCs): one state per player.</summary>
+	public static void Begin(DXGame g)
+	{
+		On = false;
+		_states = new object[0];
+		byte[] carry = _carry;
+		_carry = null;
+		if (!Ownership.On)
+		{
+			return;
+		}
+		object obj = Hud.LevelStateCurrent.Invoke(null, null);
+		if (obj == null)
+		{
+			Log.Warn("Colonies: no colony state - one shared colony");
+			return;
+		}
+		try
+		{
+			Init(obj);
+			List<DXEntity> source = Engine.Entities(g).Where((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter").ToList();
+			int num = Math.Max(2, source.Select((DXEntity c) => Ownership.Of(c)).DefaultIfEmpty(0).Max() + 1);
+			object[] array = new object[num];
+			array[0] = obj;
+			for (int i = 1; i < num; i++)
+			{
+				array[i] = MakeCopy(obj);
+			}
+			FieldInfo cc = G.F("ZX.ZXLevelState::commandCenter_0");
+			FieldInfo ccCell = G.F("ZX.ZXLevelState::nullable_1");
+			for (int j = 0; j < num; j++)
+			{
+				DXEntity dXEntity = source.Where((DXEntity c) => Ownership.Of(c) == j).OrderBy((DXEntity c) => c.ID).FirstOrDefault();
+				if (dXEntity != null && cc != null && cc.FieldType.IsInstanceOfType(dXEntity))
+				{
+					cc.SetValue(array[j], dXEntity);
+					ccCell?.SetValue(array[j], dXEntity.Cell);
+				}
+			}
+			string text = "";
+			if (carry != null)
+			{
+				text = ApplyCarry(carry, array);
+			}
+			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
+			_states = array;
+			On = true;
+			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: making the per-player colony states failed - one shared colony", e);
+			On = false;
+			_states = new object[0];
+		}
+	}
+
+	/// <summary>Player p's state (player 0's for an unknown player), or null when off.</summary>
+	public static object StateOf(int p)
+	{
+		object[] states = _states;
+		if (states.Length == 0)
+		{
+			return null;
+		}
+		return states[(p >= 0 && p < states.Length) ? p : 0];
+	}
+
+	/// <summary>A copy of the colony state: the world shared, the player's own collections fresh copies.</summary>
+	private static object MakeCopy(object ls)
+	{
+		object obj = _clone.Invoke(ls, null);
+		foreach (FieldInfo item in _perPlayer)
+		{
+			if (!item.FieldType.IsValueType)
+			{
+				object value = item.GetValue(ls);
+				item.SetValue(obj, CopyCollection(value, item.Name == "list_2" || item.Name == "list_3" || item.Name == "list_7", item.FieldType));
+			}
+		}
+		// the dictionaries' locks
+		foreach (string item2 in new string[2] { "dxsimpleLock_1", "dxsimpleLock_2" })
+		{
+			FieldInfo fieldInfo = G.F("ZX.ZXLevelState::" + item2);
+			if (fieldInfo != null)
+			{
+				try
+				{
+					fieldInfo.SetValue(obj, Activator.CreateInstance(fieldInfo.FieldType, nonPublic: true));
+				}
+				catch
+				{
+				}
+			}
+		}
+		return obj;
+	}
+
+	/// <summary>A copy of a list, dictionary or array of lists (empty when <paramref name="empty"/>); null stays null.</summary>
+	private static object CopyCollection(object v, bool empty, Type declared)
+	{
+		if (v == null)
+		{
+			return null;
+		}
+		Type type = v.GetType();
+		if (type.IsArray)
+		{
+			Array array = (Array)v;
+			Array array2 = Array.CreateInstance(type.GetElementType(), array.Length);
+			for (int i = 0; i < array.Length; i++)
+			{
+				object value = array.GetValue(i);
+				array2.SetValue((value == null) ? null : CopyCollection(value, empty, type.GetElementType()), i);
+			}
+			return array2;
+		}
+		if (v is IDictionary dictionary)
+		{
+			IDictionary dictionary2 = (IDictionary)Activator.CreateInstance(type);
+			if (!empty)
+			{
+				foreach (DictionaryEntry item in dictionary)
+				{
+					dictionary2[item.Key] = item.Value;
+				}
+			}
+			return dictionary2;
+		}
+		if (v is IList list)
+		{
+			IList list2 = (IList)Activator.CreateInstance(type);
+			if (!empty)
+			{
+				foreach (object item2 in list)
+				{
+					list2.Add(item2);
+				}
+			}
+			return list2;
+		}
+		// an entity (the command center) or anything else: the same object
+		return v;
+	}
+
+	/// <summary>After every tick (both PCs): the world's value fields made equal again (a change on either side wins).</summary>
+	public static void AfterTick()
+	{
+		if (!On)
+		{
+			return;
+		}
+		object[] states = _states;
+		for (int i = 0; i < _shared.Length; i++)
+		{
+			FieldInfo fieldInfo = _shared[i];
+			object obj = _sharedLast[i];
+			object obj2 = fieldInfo.GetValue(states[0]);
+			object obj3 = obj2;
+			if (object.Equals(obj2, obj))
+			{
+				for (int j = 1; j < states.Length; j++)
+				{
+					object value = fieldInfo.GetValue(states[j]);
+					if (!object.Equals(value, obj))
+					{
+						obj3 = value;
+						break;
+					}
+				}
+			}
+			for (int k = 0; k < states.Length; k++)
+			{
+				if (!object.Equals(fieldInfo.GetValue(states[k]), obj3))
+				{
+					fieldInfo.SetValue(states[k], obj3);
+				}
+			}
+			_sharedLast[i] = obj3;
+		}
+	}
+
+	/// <summary>The players' colony numbers for the checksum (player 0's are in the checksum's globals already).</summary>
+	public static ulong ExtraHash()
+	{
+		if (!On)
+		{
+			return 0uL;
+		}
+		ulong num = 1469598103934665603uL;
+		object[] states = _states;
+		for (int i = 1; i < states.Length; i++)
+		{
+			foreach (FieldInfo item in _perPlayer)
+			{
+				if (item.FieldType.IsValueType)
+				{
+					num = (num ^ (ulong)ValueBits(item.GetValue(states[i]))) * 1099511628211L;
+				}
+			}
+		}
+		return num;
+	}
+
+	private static long ValueBits(object v)
+	{
+		if (v == null)
+		{
+			return 0L;
+		}
+		if (v is float value)
+		{
+			return BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+		}
+		if (v is double value2)
+		{
+			return BitConverter.DoubleToInt64Bits(value2);
+		}
+		if (v is bool flag)
+		{
+			return flag ? 1 : 0;
+		}
+		if (v is System.Drawing.Point point)
+		{
+			return ((long)point.X << 32) ^ (uint)point.Y;
+		}
+		try
+		{
+			return Convert.ToInt64(v);
+		}
+		catch
+		{
+			return v.GetHashCode();
+		}
+	}
+
+	private static string Describe(object ls)
+	{
+		try
+		{
+			Type type = ls.GetType();
+			return string.Join(" ", new string[6] { "Wood", "Stone", "Iron", "Oil", "Gold", "MaxColonists" }.Select((string n) => n + " " + type.GetProperty(n)?.GetValue(ls)));
+		}
+		catch
+		{
+			return "?";
+		}
+	}
+
+	/// <summary>Before the session's save: the other players' own values, to carry over the reload.</summary>
+	public static void SnapshotForSave()
+	{
+		_carry = null;
+		if (_states.Length < 2 || !Ownership.On)
+		{
+			return;
+		}
+		try
+		{
+			using MemoryStream memoryStream = new MemoryStream();
+			using (BinaryWriter binaryWriter = new BinaryWriter(memoryStream))
+			{
+				binaryWriter.Write(_states.Length);
+				for (int i = 1; i < _states.Length; i++)
+				{
+					binaryWriter.Write(_perPlayer.Length);
+					foreach (FieldInfo item in _perPlayer)
+					{
+						binaryWriter.Write(item.Name);
+						if (item.Name == "commandCenter_0" || item.Name == "list_2" || item.Name == "list_3" || item.Name == "list_7")
+						{
+							binaryWriter.Write((byte)0);
+							continue;
+						}
+						byte[] array = Ser(item.FieldType, item.GetValue(_states[i]));
+						if (array == null)
+						{
+							binaryWriter.Write((byte)0);
+							Log.Warn("Colonies: " + item.Name + " can't be carried over");
+							continue;
+						}
+						binaryWriter.Write((byte)1);
+						binaryWriter.Write(array.Length);
+						binaryWriter.Write(array);
+					}
+				}
+			}
+			_carry = memoryStream.ToArray();
+			Log.Info($"Colonies: player 1's colony state kept for the reload ({_carry.Length} bytes; {Describe(_states[1])})");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: keeping the colony states failed", e);
+			_carry = null;
+		}
+	}
+
+	/// <summary>At the end of start.bin (after the owners).</summary>
+	public static void Write(BinaryWriter w)
+	{
+		w.Write(0x314C4F43);
+		byte[] array = _carry ?? new byte[0];
+		w.Write(array.Length);
+		w.Write(array);
+	}
+
+	public static void Read(BinaryReader r)
+	{
+		_carry = null;
+		Stream baseStream = r.BaseStream;
+		if (baseStream.Length - baseStream.Position < 8 || r.ReadInt32() != 0x314C4F43)
+		{
+			return;
+		}
+		int num = r.ReadInt32();
+		if (num > 0)
+		{
+			_carry = r.ReadBytes(num);
+			Log.Info($"Colonies: colony states received with the start state ({num} bytes)");
+		}
+	}
+
+	private static string ApplyCarry(byte[] carry, object[] states)
+	{
+		int num = 0;
+		using (BinaryReader binaryReader = new BinaryReader(new MemoryStream(carry)))
+		{
+			int num2 = binaryReader.ReadInt32();
+			Dictionary<string, FieldInfo> dictionary = _perPlayer.ToDictionary((FieldInfo f) => f.Name);
+			for (int i = 1; i < num2; i++)
+			{
+				int num3 = binaryReader.ReadInt32();
+				for (int j = 0; j < num3; j++)
+				{
+					string key = binaryReader.ReadString();
+					if (binaryReader.ReadByte() == 0)
+					{
+						continue;
+					}
+					byte[] b = binaryReader.ReadBytes(binaryReader.ReadInt32());
+					if (i < states.Length && dictionary.TryGetValue(key, out var value))
+					{
+						value.SetValue(states[i], Deser(value.FieldType, b));
+						num++;
+					}
+				}
+			}
+		}
+		return $", {num} carried values applied";
+	}
+
+	// A small serializer for the colony state's own fields: primitives, enums, strings, nullable and plain structs,
+	// lists and dictionaries of those. Returns null for anything else.
+	private static byte[] Ser(Type t, object v)
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using BinaryWriter w = new BinaryWriter(memoryStream);
+		if (!SerValue(w, t, v, 0))
+		{
+			return null;
+		}
+		w.Flush();
+		return memoryStream.ToArray();
+	}
+
+	private static bool SerValue(BinaryWriter w, Type t, object v, int depth)
+	{
+		if (depth > 4)
+		{
+			return false;
+		}
+		if (t == typeof(string))
+		{
+			w.Write(v != null);
+			if (v != null)
+			{
+				w.Write((string)v);
+			}
+			return true;
+		}
+		if (t.IsPrimitive || t.IsEnum || (t.IsValueType && StateSync.IsPlain(t)))
+		{
+			StateSync.WriteValue(w, t, v);
+			return true;
+		}
+		if (t.IsValueType)
+		{
+			foreach (FieldInfo item in StructFieldsOf(t))
+			{
+				if (!SerValue(w, item.FieldType, item.GetValue(v), depth + 1))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		if (v == null)
+		{
+			w.Write(-1);
+			return true;
+		}
+		if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Dictionary<, >))
+		{
+			Type[] genericArguments = t.GetGenericArguments();
+			IDictionary dictionary = (IDictionary)v;
+			w.Write(dictionary.Count);
+			foreach (DictionaryEntry item2 in dictionary)
+			{
+				if (!SerValue(w, genericArguments[0], item2.Key, depth + 1) || !SerValue(w, genericArguments[1], item2.Value, depth + 1))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(List<>))
+		{
+			Type t2 = t.GetGenericArguments()[0];
+			IList list = (IList)v;
+			w.Write(list.Count);
+			foreach (object item3 in list)
+			{
+				if (!SerValue(w, t2, item3, depth + 1))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private static object Deser(Type t, byte[] b)
+	{
+		using BinaryReader r = new BinaryReader(new MemoryStream(b));
+		return DeserValue(r, t, 0);
+	}
+
+	private static object DeserValue(BinaryReader r, Type t, int depth)
+	{
+		if (t == typeof(string))
+		{
+			if (!r.ReadBoolean())
+			{
+				return null;
+			}
+			return r.ReadString();
+		}
+		if (t.IsPrimitive || t.IsEnum || (t.IsValueType && StateSync.IsPlain(t)))
+		{
+			return StateSync.ReadValue(r, t);
+		}
+		if (t.IsValueType)
+		{
+			object obj = Activator.CreateInstance(t);
+			foreach (FieldInfo item in StructFieldsOf(t))
+			{
+				item.SetValue(obj, DeserValue(r, item.FieldType, depth + 1));
+			}
+			return obj;
+		}
+		int num = r.ReadInt32();
+		if (num < 0)
+		{
+			return null;
+		}
+		if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Dictionary<, >))
+		{
+			Type[] genericArguments = t.GetGenericArguments();
+			IDictionary dictionary = (IDictionary)Activator.CreateInstance(t);
+			for (int i = 0; i < num; i++)
+			{
+				object key = DeserValue(r, genericArguments[0], depth + 1);
+				dictionary[key] = DeserValue(r, genericArguments[1], depth + 1);
+			}
+			return dictionary;
+		}
+		Type t2 = t.GetGenericArguments()[0];
+		IList list = (IList)Activator.CreateInstance(t);
+		for (int j = 0; j < num; j++)
+		{
+			list.Add(DeserValue(r, t2, depth + 1));
+		}
+		return list;
+	}
+
+	private static FieldInfo[] StructFieldsOf(Type t)
+	{
+		return (from f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+			orderby f.MetadataToken
+			select f).ToArray();
+	}
+
+	/// <summary>Repairs: player p's per-player value fields as name/value text (to compare and correct).</summary>
+	public static IEnumerable<(string name, object value, FieldInfo f)> PlayerValues(int p)
+	{
+		object ls = StateOf(p);
+		if (ls == null)
+		{
+			yield break;
+		}
+		foreach (FieldInfo item in _perPlayer)
+		{
+			if (item.FieldType.IsValueType)
+			{
+				yield return (item.Name, item.GetValue(ls), item);
+			}
+		}
+	}
+
+	/// <summary>The session ends or a new game starts.</summary>
+	public static void Reset()
+	{
+		On = false;
+		_states = new object[0];
+		_carry = null;
+	}
+}

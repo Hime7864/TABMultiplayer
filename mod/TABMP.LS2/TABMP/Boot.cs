@@ -220,6 +220,7 @@ public sealed class Boot : MarshalByRefObject
 	{
 		_game = game;
 		G.Init(game);
+		TABMP.MP.Colonies.InstallEarly(new HarmonyLib.Harmony("tabmp.colonies"));
 		TABMP.MP.MainMenu.Install();
 	}
 
@@ -264,6 +265,7 @@ public sealed class Boot : MarshalByRefObject
 	private static void InstallHarness(Assembly game, Config cfg)
 	{
 		G.Init(game);
+		TABMP.MP.Colonies.InstallEarly(new HarmonyLib.Harmony("tabmp.colonies"));
 		Hud.Init();
 		Patches.Install();
 		new Session(cfg);

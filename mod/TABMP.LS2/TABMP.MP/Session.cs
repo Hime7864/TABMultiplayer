@@ -2570,6 +2570,7 @@ public sealed partial class Session
 	private void HostNewSurvival()
 	{
 		Ownership.Reset();
+		Colonies.Reset();
 		try
 		{
 			int durIdx = SeedBook.DurationIndex(Cfg.NewDuration);
@@ -3867,6 +3868,7 @@ public sealed partial class Session
 			}
 			// mc14: the owners by type and position (entity ids change with the save and load)
 			Ownership.SnapshotForSave();
+			Colonies.SnapshotForSave();
 			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { RecSave, null, false, true });
 			string path = SaveDir();
 			File.Copy(Path.Combine(path, RecSave + ".zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);
@@ -4079,6 +4081,7 @@ public sealed partial class Session
 				binaryWriter.Write(array.Length);
 				binaryWriter.Write(array);
 				Ownership.Write(binaryWriter);
+				Colonies.Write(binaryWriter);
 			}
 			num = list.Count;
 			num2 = array.Length / 1024;
@@ -4412,6 +4415,7 @@ public sealed partial class Session
 				}
 				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
 				Ownership.Read(binaryReader);
+				Colonies.Read(binaryReader);
 				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
 				long tWalls = sw.ElapsedMilliseconds;
@@ -4886,6 +4890,7 @@ public sealed partial class Session
 			RecordSeed();
 		}
 		Ownership.Begin(DXGame.Current);
+		Colonies.Begin(DXGame.Current);
 		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
@@ -5502,6 +5507,8 @@ public sealed partial class Session
 		_w = null;
 		Lock = null;
 		SimContext.Active = false;
+		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
+		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
 	}
 
