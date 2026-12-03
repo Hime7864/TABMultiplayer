@@ -568,6 +568,71 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// 0.19.9: true while a co-op game is between lockstep sessions - its start state saved or being loaded, or a resync
+	/// under way - with the other player still connected. The player's orders are held then: run by the game as in single
+	/// player, they changed this PC's game only (units moving, gold spent) and the next ticks desynced. Seen online, where
+	/// the start and every resync take long enough for the players to start giving orders.
+	/// </summary>
+	public static bool OrdersOnHold
+	{
+		get
+		{
+			Session s = Instance;
+			if (s == null || !s.Coop || s.Replaying || Replay.Active || SimContext.InSim)
+			{
+				return false;
+			}
+			if (s.State == SessionState.Running && s.Lock != null)
+			{
+				return false;
+			}
+			if (s.State == SessionState.Saving || s.State == SessionState.Loading)
+			{
+				return true;
+			}
+			return s.PartnerConnected && InLevel();
+		}
+	}
+
+	/// <summary>0.19.9: the other player (or any player of a party) is connected.</summary>
+	private bool PartnerConnected
+	{
+		get
+		{
+			if (_peer != null && _peer.Connected)
+			{
+				return true;
+			}
+			foreach (PartyPeer item in _pp)
+			{
+				if (item?.P != null && item.P.Connected)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	private static DateTime _holdNoticeAt;
+
+	/// <summary>0.19.9: called when an order is held (see <see cref="OrdersOnHold"/>): logs it and tells the player, at most every 3 s.</summary>
+	public static void OrderHeld(string what)
+	{
+		HeldOrders++;
+		if (DateTime.UtcNow < _holdNoticeAt)
+		{
+			return;
+		}
+		_holdNoticeAt = DateTime.UtcNow.AddSeconds(3.0);
+		Log.Info("Order held (" + what + "): the co-op game isn't running yet - orders work once both games are in step");
+		Instance?.ShowNotice("Please wait - orders work once both games are in step", 3000);
+	}
+
+	/// <summary>0.19.9: orders held so far this run (for the log).</summary>
+	public static int HeldOrders;
+
 	/// <summary>True when this game's state is the authority (host, record or replay): everything but a client.</summary>
 	public bool IsHost => Cfg.Mode != Mode.Join;
 
