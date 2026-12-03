@@ -188,8 +188,25 @@ public static class Mayors
 	}
 
 	/// <summary>A mayor window is opening: starts a new round.</summary>
-	private static void ShowPrefix()
+	private static bool _showBlocked;
+
+	private static bool ShowPrefix()
 	{
+		_showBlocked = false;
+		// mc18: a colony's mayor window opens only on that player's PC
+		if (Colonies.On && Session.LockstepRunning)
+		{
+			if (_myShowPending)
+			{
+				_myShowPending = false;
+			}
+			else if ((Session.Instance?.Me ?? 0) != 0)
+			{
+				Log.Info("Mayor window for player 0's colony: not shown on this PC");
+				_showBlocked = true;
+				return false;
+			}
+		}
 		if (Session.LockstepRunning)
 		{
 			_round++;
@@ -197,12 +214,13 @@ public static class Mayors
 			Session instance = Session.Instance;
 			Log.Info($"Mayor window {_round} opening before tick {instance?.Lock?.NextTick}" + ((instance != null && instance.Coop) ? (Colonies.On ? " (this colony's own mayor)" : " (co-op vote)") : ""));
 		}
+		return true;
 	}
 
 	/// <summary>Co-op: records the candidates' names, tells the player how the vote works, and shows any vote that came in early.</summary>
 	private static void ShowPostfix()
 	{
-		if (!Session.LockstepRunning)
+		if (!Session.LockstepRunning || _showBlocked)
 		{
 			return;
 		}
@@ -452,6 +470,87 @@ public static class Mayors
 		}
 		Log.Info("  (the mayor window's own pause: skipped in multi-colony - the game goes on)");
 		return false;
+	}
+
+	/// <summary>mc18: this PC's colony reached a mayor milestone (ColonyTick) and its window is due; consumed by ShowPrefix.</summary>
+	private static bool _myShowPending;
+
+	private static MethodInfo _m3, _m4, _m23, _need, _ext, _campaign;
+
+	private static PropertyInfo _allow, _states;
+
+	/// <summary>
+	/// mc18, multi-colony: the game checks for a new mayor in the HUD system's update, which runs in the simulation
+	/// and so sees player 0's colony on every PC (both players got player 0's window). Player 0's check stays the game's;
+	/// this does the same check for every other player's colony, every 60 ticks on both PCs (the same result), and
+	/// opens the window only on that player's PC. ShowPrefix lets player 0's window open only on player 0's PC.
+	/// </summary>
+	public static void ColonyTick(long tick)
+	{
+		if (!Colonies.On || tick % 60 != 0L || !Session.LockstepRunning)
+		{
+			return;
+		}
+		try
+		{
+			if (_m3 == null)
+			{
+				_m3 = G.M("ZX.ZXLevelState::method_3");
+				_m4 = G.M("ZX.ZXLevelState::method_4");
+				_m23 = G.M("ZX.ZXLevelState::method_23");
+				_need = G.M("ZX.ZXMayor::smethod_0");
+				_ext = G.M("ZX.GameSystems.ZXLevelExtension::smethod_0");
+				_campaign = G.M("ZX.ZXCampaign::smethod_0");
+				_allow = _ext.ReturnType.GetProperty("AllowMayors");
+				_states = Hud.LevelStateCurrent.ReturnType.GetProperty("MayorStates");
+			}
+			object obj = _ext.Invoke(null, null);
+			if (obj == null || !(bool)_allow.GetValue(obj) || _campaign.Invoke(null, null) != null)
+			{
+				return;
+			}
+			int me = Session.Instance?.Me ?? 0;
+			for (int p = 1; p < Colonies.Players; p++)
+			{
+				object obj2 = Colonies.StateOf(p);
+				int saved = Ownership.Enter(p);
+				try
+				{
+					if ((bool)_m3.Invoke(obj2, null))
+					{
+						continue;
+					}
+					int num = ((IList)_states.GetValue(obj2)).Count;
+					int num2 = (int)_m23.Invoke(obj2, null);
+					for (int i = num + 1; i <= 4; i++)
+					{
+						if (num2 < (int)_need.Invoke(null, new object[1] { i }))
+						{
+							continue;
+						}
+						_m4.Invoke(obj2, new object[1] { true });
+						Log.Info($"Mayor: player {p}'s colony reached {num2} colonists - mayor {i} due" + ((p == me) ? " (window on this PC in 6 s)" : ""));
+						if (p == me)
+						{
+							_myShowPending = true;
+							DXHelper_Task.ExecuteWithDelay(6000, delegate
+							{
+								G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+							});
+						}
+						break;
+					}
+				}
+				finally
+				{
+					Ownership.Restore(saved);
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Mayor check for the other colonies: " + (ex.InnerException ?? ex).Message);
+		}
 	}
 
 	/// <summary>The local choice already sent for the open window (one per window).</summary>

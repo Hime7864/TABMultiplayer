@@ -299,6 +299,7 @@ public static class Colonies
 			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
 			_states = array;
 			On = true;
+			PointHudAtMyColony();
 			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
 		}
 		catch (Exception e)
@@ -306,6 +307,48 @@ public static class Colonies
 			Log.Error("Colonies: making the per-player colony states failed - one shared colony", e);
 			On = false;
 			_states = new object[0];
+		}
+	}
+
+	/// <summary>
+	/// mc18: the HUD's own command center field (Class54.commandCenter_0) - the build menu lists its commands, the
+	/// "select command center" key and the camera use it - is set to this PC's player's command center. The HUD sets it
+	/// at load to the first command center; reads from other classes go through the patched getter.
+	/// </summary>
+	private static void PointHudAtMyColony()
+	{
+		try
+		{
+			int num = Session.Instance?.Me ?? 0;
+			object obj = G.M("Class54::smethod_1").Invoke(null, null);
+			FieldInfo fieldInfo = G.F("Class54::commandCenter_0");
+			if (_ccField == null)
+			{
+				_ccField = G.F("ZX.ZXLevelState::commandCenter_0");
+			}
+			if (obj == null || fieldInfo == null || !(_ccField.GetValue(StateOf(num)) is DXEntity dXEntity))
+			{
+				Log.Warn("Colonies: the HUD's command center couldn't be set");
+				return;
+			}
+			fieldInfo.SetValue(obj, dXEntity);
+			try
+			{
+				PropertyInfo property = obj.GetType().GetProperty("NewCameraCenter");
+				object obj2 = dXEntity.SceneObject?.GetType().GetProperty("Center")?.GetValue(dXEntity.SceneObject);
+				if (property != null && obj2 != null)
+				{
+					property.SetValue(obj, obj2);
+				}
+			}
+			catch
+			{
+			}
+			Log.Info($"Colonies: the HUD's command center is player {num}'s at ({dXEntity.CellX}, {dXEntity.CellY})");
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Colonies: setting the HUD's command center: " + (ex.InnerException ?? ex).Message);
 		}
 	}
 

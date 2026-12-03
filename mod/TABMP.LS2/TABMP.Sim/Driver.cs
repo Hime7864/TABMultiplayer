@@ -1561,6 +1561,7 @@ public static class Driver
 			TicksRun++;
 			Ownership.AfterTick(n);
 			Colonies.AfterTick();
+			Mayors.ColonyTick(n);
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);
