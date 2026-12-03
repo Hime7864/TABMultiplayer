@@ -427,6 +427,9 @@ internal static class Program
 			case "--even-starts":
 				config.EvenStarts = true;
 				break;
+			case "--no-colony-extras":
+				config.ColonyExtras = false;
+				break;
 			case "--band-density":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BandDensity);
 				config.BandDensity = Math.Max(0.0, Math.Min(4.0, config.BandDensity));

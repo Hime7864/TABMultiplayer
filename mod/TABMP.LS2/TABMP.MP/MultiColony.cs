@@ -43,6 +43,12 @@ public static class MultiColony
 		{
 			return null;
 		}
+		if (cfg.ColonyExtras)
+		{
+			// mc13: the game makes its doom villages, giants, mutants and ravens (scaled on larger maps as with one colony);
+			// AfterGenerate moves the ones too near a colony.
+			return ZombieScale.BeforeGenerate(p, cfg);
+		}
 		object theme = Theme(p);
 		if (theme == null)
 		{
@@ -105,7 +111,7 @@ public static class MultiColony
 			int removedZombies = 0;
 			for (int num = extras.Count - 1; num >= 0; num--)
 			{
-				if (extras[num] is DXEntity dXEntity && IsZombie(dXEntity))
+				if (extras[num] is DXEntity dXEntity && IsZombie(dXEntity) && !(cfg.ColonyExtras && ExtraKind(dXEntity) != null))
 				{
 					extras.RemoveAt(num);
 					removedZombies++;
@@ -182,8 +188,18 @@ public static class MultiColony
 					EvenStart(i + 1, spots[i], terrain, objects, centre, half, random);
 				}
 			}
+			// mc13: the doom villages away from the colonies (before the zombies, which avoid their buildings).
+			List<(Point c, int r)> villages = new List<(Point, int)>();
+			if (cfg.ColonyExtras)
+			{
+				villages = PlaceVillages(extras, terrain, objects, spots, w, h, centre, half, nCells, new Random(seed * 19 + 3));
+			}
 			// mc8: zombies for several colonies.
 			PlaceZombies(zombies, terrain, objects, spots, ccCell, centre, half, p, theme0: Theme(p), seed, cfg);
+			if (cfg.ColonyExtras)
+			{
+				PlaceRoamers(extras, zombies, terrain, objects, spots, ccCell, villages, centre, half, w, h, new Random(seed * 23 + 9));
+			}
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
 			cc.Cell = spots[0];
@@ -448,6 +464,276 @@ public static class MultiColony
 		{
 			Log.Error("Multi-colony: placing the zombies failed (the map keeps the game's zombies)", e);
 		}
+	}
+
+	/// <summary>mc13: what kind of generated extra this is: "village" (a doom building), "giant", "mutant", "raven", or null.</summary>
+	private static string ExtraKind(DXEntity e)
+	{
+		string tn = e.TemplateName ?? "";
+		for (Type type = e.GetType(); type != null; type = type.BaseType)
+		{
+			if (type.Name == "DoomBuilding")
+			{
+				return "village";
+			}
+		}
+		if (tn.IndexOf("Giant", StringComparison.OrdinalIgnoreCase) >= 0 || e.GetType().Name.IndexOf("Giant", StringComparison.OrdinalIgnoreCase) >= 0)
+		{
+			return "giant";
+		}
+		if (tn.IndexOf("Mutant", StringComparison.OrdinalIgnoreCase) >= 0 || e.GetType().Name.IndexOf("Mutant", StringComparison.OrdinalIgnoreCase) >= 0)
+		{
+			return "mutant";
+		}
+		if (tn.IndexOf("Raven", StringComparison.OrdinalIgnoreCase) >= 0 || e.GetType().Name.IndexOf("Raven", StringComparison.OrdinalIgnoreCase) >= 0)
+		{
+			return "raven";
+		}
+		return null;
+	}
+
+	/// <summary>mc13: a village's centre may not be nearer a colony than this (the game: 16 + 1.4 x size, max-axis; here at
+	/// least 25 + size straight-line, so its clearing never reaches a colony's even-start iron at 18-23).</summary>
+	private static bool VillageFarEnough(Point v, int r, Point[] colonies)
+	{
+		foreach (Point c in colonies)
+		{
+			int maxAxis = Math.Max(Math.Abs(v.X - c.X), Math.Abs(v.Y - c.Y));
+			if (maxAxis < (int)(16f + (float)r * 1.4f) || Dist(v, c) < (double)(25 + r))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// mc13: the game placed its doom villages (a big doom building and smaller ones around it, on a cleared circle) at
+	/// the old command center's distances. A village too near a colony is moved whole: a new centre at the game's own
+	/// rules measured from every colony (and at most n/2 - 60 - size from the map's centre, as the game), at least 20 from
+	/// the other villages, its circle clear of other generated things; the circle is cleared like the game does it (objects
+	/// removed, water to earth) and the buildings shifted. The old site keeps its clearing. Returns every village (centre,
+	/// radius).
+	/// </summary>
+	private static List<(Point c, int r)> PlaceVillages(IList extras, Array terrain, Array objects, Point[] colonies, int ccW, int ccH, Point centre, int half, int n, Random random)
+	{
+		List<DXEntity> nests = extras.OfType<DXEntity>().Where((DXEntity e) => ExtraKind(e) == "village").ToList();
+		List<List<DXEntity>> groups = new List<List<DXEntity>>();
+		// The villages are at least 20 apart and their buildings within their size (5..12) of the centre: link within 9.
+		foreach (DXEntity nest in nests)
+		{
+			List<List<DXEntity>> near = groups.Where((List<DXEntity> g) => g.Any((DXEntity o) => Dist(o.Cell, nest.Cell) <= 9.0)).ToList();
+			List<DXEntity> joined = new List<DXEntity> { nest };
+			foreach (List<DXEntity> g2 in near)
+			{
+				joined.AddRange(g2);
+				groups.Remove(g2);
+			}
+			groups.Add(joined);
+		}
+		List<(Point c, int r)> result = new List<(Point, int)>();
+		List<(Point c, int r, List<DXEntity> g)> villages = new List<(Point, int, List<DXEntity>)>();
+		foreach (List<DXEntity> g3 in groups)
+		{
+			// the centre: the biggest building (the game puts it at the centre first)
+			DXEntity main = g3.OrderByDescending((DXEntity e) => e.CellSize.Width * e.CellSize.Height).First();
+			int r = Math.Max(5, (int)Math.Ceiling(g3.Max((DXEntity e) => Dist(e.Cell, main.Cell))) + 1);
+			villages.Add((main.Cell, r, g3));
+		}
+		int moved = 0;
+		int failed = 0;
+		List<string> notes = new List<string>();
+		for (int i = 0; i < villages.Count; i++)
+		{
+			var v = villages[i];
+			if (VillageFarEnough(v.c, v.r, colonies))
+			{
+				result.Add((v.c, v.r));
+				continue;
+			}
+			HashSet<DXEntity> own = new HashSet<DXEntity>(v.g);
+			Point? found = null;
+			for (int tries = 0; tries < 20000 && !found.HasValue; tries++)
+			{
+				Point q = new Point(random.Next(v.r + 2, n - v.r - 2), random.Next(v.r + 2, n - v.r - 2));
+				if (Diamond(q, centre) > half - EdgeMargin - v.r || Math.Max(Math.Abs(q.X - centre.X), Math.Abs(q.Y - centre.Y)) > n / 2 - 60 - v.r && n <= 256)
+				{
+					continue;
+				}
+				if (!VillageFarEnough(q, v.r, colonies))
+				{
+					continue;
+				}
+				if (result.Any(((Point c, int r) o) => Dist(o.c, q) < 20.0) || villages.Where((_, j) => j > i).Any(o => Dist(o.c, q) < 20.0))
+				{
+					continue;
+				}
+				bool clear = true;
+				foreach (object extra in extras)
+				{
+					if (extra is DXEntity e && !own.Contains(e) && e.GetType().Name != "UnitGenerator" && Dist(e.Cell, q) <= (double)(v.r + 3))
+					{
+						clear = false;
+						break;
+					}
+				}
+				if (clear)
+				{
+					found = q;
+				}
+			}
+			if (!found.HasValue)
+			{
+				failed++;
+				result.Add((v.c, v.r));
+				notes.Add($"({v.c.X}, {v.c.Y}) r {v.r}: no spot, left");
+				continue;
+			}
+			Point to = found.Value;
+			object earth = Enum.ToObject(terrain.GetType().GetElementType(), 0);
+			object noObject = Enum.ToObject(objects.GetType().GetElementType(), 0);
+			for (int x = to.X - v.r; x <= to.X + v.r; x++)
+			{
+				for (int y = to.Y - v.r; y <= to.Y + v.r; y++)
+				{
+					if (x < 1 || y < 1 || x >= n - 1 || y >= n - 1 || Dist(new Point(x, y), to) > (double)v.r)
+					{
+						continue;
+					}
+					string t = terrain.GetValue(x, y).ToString();
+					if (t != "Earth" && t != "Grass")
+					{
+						terrain.SetValue(earth, x, y);
+					}
+					objects.SetValue(noObject, x, y);
+				}
+			}
+			foreach (DXEntity e2 in v.g)
+			{
+				e2.Cell = new Point(e2.CellX - v.c.X + to.X, e2.CellY - v.c.Y + to.Y);
+			}
+			moved++;
+			notes.Add($"({v.c.X}, {v.c.Y}) -> ({to.X}, {to.Y}) r {v.r}, {v.g.Count} buildings");
+			result.Add((to, v.r));
+		}
+		Log.Info($"Multi-colony: {villages.Count} doom villages ({nests.Count} buildings); {moved} moved away from the colonies" + ((failed > 0) ? $", {failed} left (no spot)" : "") + ((notes.Count > 0) ? (": " + string.Join("; ", notes)) : "") + "; nearest colony now " + string.Join(", ", result.Select(((Point c, int r) x) => colonies.Min((Point c) => Dist(c, x.c)).ToString("0"))));
+		return result;
+	}
+
+	/// <summary>
+	/// mc13: the giants (at least 70 from the command center in the game, 40 apart), the mutants (64, 10 apart) and the
+	/// ravens (the game: anywhere within n/4 of the command center).
+	/// <list type="bullet">
+	/// <item>A giant or mutant nearer a colony than the game allows is moved to a random open cell inside the map, at the
+	/// game's distances from every colony and from the others, not in a village.</item>
+	/// <item>Ravens: each keeps where it was relative to the game's command center, but around the colonies in turn
+	/// (raven 1 by colony 1, raven 2 by colony 2, ...), so every colony gets its share at the game's distances.</item>
+	/// </list>
+	/// No zombie groups are left on the village buildings.
+	/// </summary>
+	private static void PlaceRoamers(IList extras, Array zombies, Array terrain, Array objects, Point[] colonies, Point oldCc, List<(Point c, int r)> villages, Point centre, int half, int ccW, int ccH, Random random)
+	{
+		int n = zombies.GetLength(0);
+		List<Rectangle> colonyBoxes = colonies.Select((Point c) => new Rectangle(c.X - ccW / 2 - Margin, c.Y - ccH / 2 - Margin, ccW + 2 * Margin, ccH + 2 * Margin)).ToList();
+		Func<Point, bool> inVillage = (Point q) => villages.Any(((Point c, int r) v) => Dist(v.c, q) <= (double)(v.r + 1));
+		int[] moved = new int[3];
+		int[] total = new int[3];
+		string[] kinds = new string[3] { "giant", "mutant", "raven" };
+		Dictionary<string, List<DXEntity>> placed = new Dictionary<string, List<DXEntity>>
+		{
+			{ "giant", new List<DXEntity>() },
+			{ "mutant", new List<DXEntity>() }
+		};
+		int ravenIndex = 0;
+		foreach (DXEntity e in extras.OfType<DXEntity>().ToList())
+		{
+			string kind = ExtraKind(e);
+			if (kind == null || kind == "village")
+			{
+				continue;
+			}
+			int k = Array.IndexOf(kinds, kind);
+			total[k]++;
+			if (kind == "raven")
+			{
+				Point c = colonies[ravenIndex % colonies.Length];
+				ravenIndex++;
+				Point want = new Point(c.X + e.CellX - oldCc.X, c.Y + e.CellY - oldCc.Y);
+				Point? spot = null;
+				for (int rr = 0; rr <= 12 && !spot.HasValue; rr++)
+				{
+					for (int dx = -rr; dx <= rr && !spot.HasValue; dx++)
+					{
+						for (int dy = -rr; dy <= rr; dy++)
+						{
+							if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != rr)
+							{
+								continue;
+							}
+							Point q = new Point(want.X + dx, want.Y + dy);
+							if (q.X > 1 && q.Y > 1 && q.X < n - 2 && q.Y < n - 2 && Diamond(q, centre) <= half - EdgeMargin && Open(terrain, objects, q.X, q.Y) && !colonyBoxes.Any((Rectangle b) => b.Contains(q)) && !inVillage(q))
+							{
+								spot = q;
+								break;
+							}
+						}
+					}
+				}
+				if (spot.HasValue && spot.Value != e.Cell)
+				{
+					e.Cell = spot.Value;
+					moved[k]++;
+				}
+				continue;
+			}
+			double min = (kind == "giant") ? 70.0 : 64.0;
+			double apartMin = (kind == "giant") ? 40.0 : 10.0;
+			List<DXEntity> others = placed[kind];
+			bool ok = colonies.All((Point c) => Dist(c, e.Cell) >= min) && !others.Any((DXEntity o) => Math.Max(Math.Abs(o.CellX - e.CellX), Math.Abs(o.CellY - e.CellY)) <= apartMin);
+			if (!ok)
+			{
+				for (int tries = 0; tries < 20000; tries++)
+				{
+					Point q = new Point(random.Next(2, n - 2), random.Next(2, n - 2));
+					if (Diamond(q, centre) > half - EdgeMargin || !Open(terrain, objects, q.X, q.Y) || inVillage(q))
+					{
+						continue;
+					}
+					if (colonies.Any((Point c) => Dist(c, q) < min) || others.Any((DXEntity o) => Math.Max(Math.Abs(o.CellX - q.X), Math.Abs(o.CellY - q.Y)) <= apartMin))
+					{
+						continue;
+					}
+					e.Cell = q;
+					moved[k]++;
+					break;
+				}
+			}
+			others.Add(e);
+		}
+		// No zombie groups on the village buildings (the game keeps its zombie noise off them).
+		object none = Enum.ToObject(zombies.GetType().GetElementType(), 0);
+		int cleared = 0;
+		foreach (DXEntity nest in extras.OfType<DXEntity>().Where((DXEntity e) => ExtraKind(e) == "village"))
+		{
+			Rectangle a = nest.CellArea;
+			if (a.Width <= 0)
+			{
+				a = new Rectangle(nest.CellX, nest.CellY, 1, 1);
+			}
+			for (int x = a.Left - 1; x <= a.Right; x++)
+			{
+				for (int y = a.Top - 1; y <= a.Bottom; y++)
+				{
+					if (x >= 0 && y >= 0 && x < n && y < n && Convert.ToInt32(zombies.GetValue(x, y)) != 0)
+					{
+						zombies.SetValue(none, x, y);
+						cleared++;
+					}
+				}
+			}
+		}
+		string Dists(string kind) => string.Join(", ", extras.OfType<DXEntity>().Where((DXEntity e) => ExtraKind(e) == kind).Select((DXEntity e) => colonies.Min((Point c) => Dist(c, e.Cell)).ToString("0")));
+		Log.Info($"Multi-colony: giants {total[0]} ({moved[0]} moved; nearest colony {Dists("giant")}), mutants {total[1]} ({moved[1]} moved; {Dists("mutant")}), ravens {total[2]} ({moved[2]} placed around the colonies in turn); {cleared} zombie groups cleared off village buildings");
 	}
 
 	/// <summary>
