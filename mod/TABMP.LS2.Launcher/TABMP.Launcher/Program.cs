@@ -427,6 +427,10 @@ internal static class Program
 			case "--even-starts":
 				config.EvenStarts = true;
 				break;
+			case "--band-density":
+				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BandDensity);
+				config.BandDensity = Math.Max(0.0, Math.Min(4.0, config.BandDensity));
+				break;
 			case "--colonies":
 				int.TryParse(next(), out config.Colonies);
 				config.Colonies = Math.Max(1, Math.Min(2, config.Colonies));

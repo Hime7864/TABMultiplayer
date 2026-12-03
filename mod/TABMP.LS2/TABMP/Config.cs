@@ -144,6 +144,10 @@ public sealed class Config
 	/// (--even-starts).</summary>
 	public bool EvenStarts;
 
+	/// <summary>Multi-colony (mc12): the band of zombies between the colonies at this many times its normal density
+	/// (--band-density; 0 = none).</summary>
+	public double BandDensity = 1.0;
+
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
@@ -431,6 +435,7 @@ public sealed class Config
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
+		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
 		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
 		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
@@ -1137,6 +1142,7 @@ public sealed class Config
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
 		A("colonies", Colonies);
+		A("banddensity", BandDensity.ToString(CultureInfo.InvariantCulture));
 		A("evenstarts", EvenStarts ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);

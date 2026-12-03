@@ -361,7 +361,7 @@ public static class MultiColony
 					// mc11: only between the colonies (d <= their distance apart), not along the whole bisector to the map's
 					// edges: |d1 - d2| <= 12 widens with the distance, and at x1.5 it added ~9,000 groups.
 					bool inBand = colonies.Length >= 2 && d2 - d <= (double)(2 * BandHalfWidth) && d >= quiet && d <= apart * BandReach;
-					if (!has && inside && inBand && Open(terrain, objects, x, y) && k2 < BandChance * pop)
+					if (!has && inside && inBand && Open(terrain, objects, x, y) && k2 < BandChance * pop * cfg.BandDensity)
 					{
 						has = true;
 						isBand = true;
@@ -442,7 +442,7 @@ public static class MultiColony
 				zombies.SetValue(Enum.Parse(enumType, name), c.x, c.y);
 			}
 			string[] spreadText = new string[3] { "near (normal density within a normal map's reach of the centre or a colony, fewer beyond)", "even (a normal map's share everywhere)", "vanilla (normal density everywhere)" };
-			Log.Info($"Multi-colony zombies: map area x{area:0.##}, spread {spreadText[spread]}: {thinned} groups thinned; quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart; empty within {Math.Sqrt(1.0 - f) * quiet:0}, like the game's), {removed} groups removed; the game's own zone at ({oldCc.X}, {oldCc.Y}) filled with {filled} groups at the map's density ({density:0.000} groups per open cell); band ({2 * BandHalfWidth} cells wide) {band} groups; types by the nearest colony, " + ((cfg.ZombieTypes == 0) ? $"stretched x{stretch:0.00}" : "at the game's distances") + $" (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, x{(before > 0 ? (double)byClass.Sum() / before : 1.0):0.00}; a normal map of this kind ~{(double)before / area:0}; population x{pop:0.##})");
+			Log.Info($"Multi-colony zombies: map area x{area:0.##}, spread {spreadText[spread]}: {thinned} groups thinned; quiet zones of {quiet:0} cells around each colony (theme {weakR:0}, colonies {apart:0} apart; empty within {Math.Sqrt(1.0 - f) * quiet:0}, like the game's), {removed} groups removed; the game's own zone at ({oldCc.X}, {oldCc.Y}) filled with {filled} groups at the map's density ({density:0.000} groups per open cell); band ({2 * BandHalfWidth} cells wide, density x{cfg.BandDensity:0.##}) {band} groups; types by the nearest colony, " + ((cfg.ZombieTypes == 0) ? $"stretched x{stretch:0.00}" : "at the game's distances") + $" (medium {med:0}, strong {strong:0}, powerful {pow:0} cells); {before} zombies before, now weak {byClass[0]}, medium {byClass[1]}, strong {byClass[2]}, powerful {byClass[3]} ({byClass.Sum()} in all, x{(before > 0 ? (double)byClass.Sum() / before : 1.0):0.00}; a normal map of this kind ~{(double)before / area:0}; population x{pop:0.##})");
 		}
 		catch (Exception e)
 		{

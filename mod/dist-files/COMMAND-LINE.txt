@@ -104,6 +104,8 @@ RECORDING NAMES
                                command centers with their starting units, left and right of the centre)
       --even-starts            with --colonies 2: the same start for every colony - a clearing around each command
                                center, and forest, stone and iron topped up nearby to the game's own guarantees
+      --band-density X         with --colonies 2: the zombie band between the colonies at X times its normal density
+                               (0 = no band, 1 = default, e.g. 0.5 or 2 to compare)
       --show-full-map          test: the game's "show the full map" flag (the Great Telescope's effect) - the whole
                                map and every zombie are shown, e.g. to check the zombie density (not for co-op)
       --quit-after-map         test: close the game as soon as the map is made and its map report is written
