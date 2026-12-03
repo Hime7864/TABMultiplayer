@@ -29,7 +29,7 @@ public static class MultiColony
 	public const double SpreadShare = 0.45;
 
 	/// <summary>Extra free cells wanted around a command center (its starting units stand within this margin).</summary>
-	private const int Margin = 6;
+	private const int Margin = 4;
 
 	public static bool On(Config cfg)
 	{
@@ -149,31 +149,39 @@ public static class MultiColony
 			};
 			int w = cc.CellSize.Width;
 			int h = cc.CellSize.Height;
-			// mc3: the two spots are searched as a mirrored pair (offset o from one wanted spot, -o from the other), so the
-			// colonies stay symmetric; only inside the playable diamond (mc2 put colony 2 in the border, off the map);
-			// first fully open ground, then ground with trees (which are cleared).
+			// mc5 (user: no need for perfect symmetry or placement, just not right against trees, water or mountains):
+			// each colony is searched on its own near its wanted spot; colony 2 keeps MinApart cells from colony 1. Tiers:
+			// open ground with buildable room all round; then trees allowed (cleared); then only the colony itself buildable.
 			int half = playable / 2;
 			int bw = w + 2 * Margin;
 			int bh = h + 2 * Margin;
-			// mc4: the game's buildable area (Class54.smethod_5: the playable scene rectangle shrunk by 12 +
-			// ExtraCellsInBuildableLimit, a little less on maps narrower than 255). Each colony must have DefenseRoom cells
-			// of buildable ground on every side of its command center.
 			_buildable = BuildableRect(level);
 			_room = new Size(w + 2 * DefenseRoom, h + 2 * DefenseRoom);
-			Point[] spots = FindPair(wanted, bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, out int trees);
-			if (spots == null)
+			int minApart = Math.Max(40, playable / 5);
+			Point[] spots = new Point[2];
+			List<Rectangle> claimed = new List<Rectangle>();
+			for (int i = 0; i < 2; i++)
 			{
-				Log.Warn("Multi-colony: no mirrored pair of free spots found - each colony placed at its nearest free spot");
-				spots = new Point[2];
-				for (int i = 0; i < 2; i++)
+				Point? point = null;
+				int tier = 0;
+				for (; tier < 3; tier++)
 				{
-					spots[i] = FindFreeSpot(wanted[i], bw, bh, centre, half, terrain, objects, extras, cc, units, nCells) ?? wanted[i];
+					point = FindSpot(wanted[i], bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, claimed, (i == 0) ? null : new Point?(spots[0]), minApart, tier >= 1, tier < 2);
+					if (point.HasValue)
+					{
+						break;
+					}
 				}
-			}
-			else if (trees > 0)
-			{
-				ClearTrees(spots, bw, bh, objects);
-				Log.Info($"Multi-colony: cleared {trees} tree cells at the colonies' spots");
+				if (!point.HasValue)
+				{
+					Log.Warn($"Multi-colony: no spot for colony {i + 1} near ({wanted[i].X}, {wanted[i].Y}) - placed there anyway");
+					point = wanted[i];
+					tier = 3;
+				}
+				spots[i] = point.Value;
+				claimed.Add(new Rectangle(spots[i].X - bw / 2, spots[i].Y - bh / 2, bw, bh));
+				int num3 = ClearTrees(new Point[1] { spots[i] }, bw, bh, objects);
+				Log.Info($"Multi-colony: colony {i + 1} at ({spots[i].X}, {spots[i].Y}), {Dist(spots[i], wanted[i]):0} cells from its wanted spot ({wanted[i].X}, {wanted[i].Y}); " + new string[4] { "open ground with room to build", "trees cleared", "little room to build", "no free spot found" }[tier] + ((num3 > 0) ? $" ({num3} tree cells cleared)" : ""));
 			}
 			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
@@ -182,7 +190,6 @@ public static class MultiColony
 			{
 				item.Cell = new Point(item.CellX + offset1.X, item.CellY + offset1.Y);
 			}
-			ClearAround(spots[0], w, h, extras, cc, units);
 			DXEntity cc2 = Copy(cc);
 			if (cc2 == null)
 			{
@@ -202,7 +209,14 @@ public static class MultiColony
 					units2.Add(dXEntity2);
 				}
 			}
-			ClearAround(spots[1], w, h, extras, cc2, units2);
+			// mc5: both colonies' spots are cleared of generated entities after both exist (mc4's fallback put colony 2
+			// on colony 1 and removed colony 1's units as "in the way").
+			List<DXEntity> keep = new List<DXEntity>(units);
+			keep.AddRange(units2);
+			keep.Add(cc);
+			keep.Add(cc2);
+			ClearAround(spots[0], w, h, extras, cc, keep);
+			ClearAround(spots[1], w, h, extras, cc2, keep);
 			double d = Dist(spots[0], spots[1]);
 			Log.Info($"Multi-colony: 2 colonies at ({spots[0].X}, {spots[0].Y}) and ({spots[1].X}, {spots[1].Y}) (wanted ({wanted[0].X}, {wanted[0].Y}) and ({wanted[1].X}, {wanted[1].Y})), {d:0} cells apart; edge distance (|dx|+|dy| from the centre vs the half-width {playable / 2}): {Diamond(spots[0], centre)} and {Diamond(spots[1], centre)}; colony 2 got {units2.Count} of {units.Count} starting units");
 		}
@@ -216,7 +230,7 @@ public static class MultiColony
 	private const int EdgeMargin = 18;
 
 	/// <summary>mc4: buildable cells wanted on every side of a command center (room for walls and towers).</summary>
-	public const int DefenseRoom = 14;
+	public const int DefenseRoom = 8;
 
 	private static RectangleF? _buildable;
 
@@ -311,6 +325,33 @@ public static class MultiColony
 		return null;
 	}
 
+	/// <summary>mc5: the nearest placeable spot (spiral, up to 64 cells) away from the claimed areas and at least minApart
+	/// cells from <paramref name="other"/>.</summary>
+	private static Point? FindSpot(Point wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells, List<Rectangle> claimed, Point? other, int minApart, bool treesOk, bool useRoom)
+	{
+		List<Rectangle> taken = Taken(extras, cc, units);
+		taken.AddRange(claimed);
+		for (int r = 0; r <= 64; r++)
+		{
+			for (int dx = -r; dx <= r; dx++)
+			{
+				for (int dy = -r; dy <= r; dy++)
+				{
+					if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r)
+					{
+						continue;
+					}
+					Point point = new Point(wanted.X + dx, wanted.Y + dy);
+					if ((!other.HasValue || !(Dist(point, other.Value) < (double)minApart)) && Placeable(point, bw, bh, centre, half, terrain, objects, taken, nCells, treesOk, useRoom) >= 0)
+					{
+						return point;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	/// <summary>The nearest single placeable spot (open ground, then with trees), or null.</summary>
 	private static Point? FindFreeSpot(Point wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells)
 	{
@@ -348,7 +389,7 @@ public static class MultiColony
 	/// the grid and the playable diamond (EdgeMargin from its edge), all earth or grass, with no mountain or other object
 	/// (trees only when allowed) and no generated entity in it.
 	/// </summary>
-	private static int Placeable(Point p, int bw, int bh, Point centre, int half, Array terrain, Array objects, List<Rectangle> taken, int nCells, bool treesOk)
+	private static int Placeable(Point p, int bw, int bh, Point centre, int half, Array terrain, Array objects, List<Rectangle> taken, int nCells, bool treesOk, bool useRoom = true)
 	{
 		Rectangle area = new Rectangle(p.X - bw / 2, p.Y - bh / 2, bw, bh);
 		if (area.Left < 2 || area.Top < 2 || area.Right > nCells - 2 || area.Bottom > nCells - 2)
@@ -371,7 +412,8 @@ public static class MultiColony
 			}
 		}
 		// mc4: room to build all round (the buildable area is a rectangle on screen: its corners decide).
-		Rectangle room = new Rectangle(p.X - _room.Width / 2, p.Y - _room.Height / 2, _room.Width, _room.Height);
+		Size size = (useRoom ? _room : new Size(bw, bh));
+		Rectangle room = new Rectangle(p.X - size.Width / 2, p.Y - size.Height / 2, size.Width, size.Height);
 		if (!Buildable(room.Left, room.Top) || !Buildable(room.Right - 1, room.Top) || !Buildable(room.Left, room.Bottom - 1) || !Buildable(room.Right - 1, room.Bottom - 1))
 		{
 			return -1;
@@ -423,8 +465,9 @@ public static class MultiColony
 	}
 
 	/// <summary>Removes the trees from the colonies' areas (the map is the host's own until it's saved).</summary>
-	private static void ClearTrees(Point[] spots, int bw, int bh, Array objects)
+	private static int ClearTrees(Point[] spots, int bw, int bh, Array objects)
 	{
+		int cleared = 0;
 		Type elementType = objects.GetType().GetElementType();
 		object value = Enum.Parse(elementType, "None");
 		foreach (Point point in spots)
@@ -436,10 +479,12 @@ public static class MultiColony
 					if (objects.GetValue(x, y)?.ToString() == "Tree")
 					{
 						objects.SetValue(value, x, y);
+						cleared++;
 					}
 				}
 			}
 		}
+		return cleared;
 	}
 
 	/// <summary>Removes generated entities (pickups, ruins, ...) that would overlap a colony.</summary>
