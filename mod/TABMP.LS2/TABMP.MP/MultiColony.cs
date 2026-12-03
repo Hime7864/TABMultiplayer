@@ -355,9 +355,86 @@ public static class MultiColony
 			{
 				break;
 			}
-			num += BlobCells(objects, terrain, point, blobR, c, minD - 1, centre, half, value);
+			// mc7: an irregular blob grown cell by cell (mc6 stamped a disc, which looked round or square where the map
+			// has few trees around it).
+			num += GrowBlob(objects, terrain, point, (int)Math.Round(Math.PI * blobR * blobR * (0.8 + random.NextDouble() * 0.5)), c, minD - 1, centre, half, value, random);
 		}
 		return num;
+	}
+
+	/// <summary>
+	/// mc7: grows an irregular patch of up to <paramref name="target"/> open-earth cells from <paramref name="start"/>: each
+	/// step takes the frontier cell with the lowest score, where the score is the distance along a randomly stretched and
+	/// turned ellipse plus a random amount (and patches can bud a second lobe). Returns the cells set.
+	/// </summary>
+	private static int GrowBlob(Array objects, Array terrain, Point start, int target, Point c, int keepOut, Point centre, int half, object value, Random random)
+	{
+		int length = objects.GetLength(0);
+		double num = random.NextDouble() * Math.PI;
+		double num2 = 1.0 + random.NextDouble() * 1.4;
+		double cos = Math.Cos(num);
+		double sin = Math.Sin(num);
+		HashSet<Point> hashSet = new HashSet<Point>();
+		Dictionary<Point, double> dictionary = new Dictionary<Point, double>();
+		Point origin = start;
+		// A second lobe sometimes: growth is measured from a seed that jumps once the patch is half grown.
+		bool flag = random.NextDouble() < 0.5;
+		Point point = new Point(start.X + (int)Math.Round(cos * (2.0 + random.NextDouble() * 2.0)), start.Y + (int)Math.Round(sin * (2.0 + random.NextDouble() * 2.0)));
+		Func<Point, bool> ok = delegate(Point q)
+		{
+			if (q.X < 1 || q.Y < 1 || q.X >= length - 1 || q.Y >= length - 1 || Dist(q, c) < (double)keepOut || Math.Abs(q.X - centre.X) + Math.Abs(q.Y - centre.Y) > half - EdgeMargin || hashSet.Contains(q))
+			{
+				return false;
+			}
+			string text = terrain.GetValue(q.X, q.Y)?.ToString();
+			return (text == "Earth" || text == "Grass") && objects.GetValue(q.X, q.Y)?.ToString() == "None";
+		};
+		Func<Point, double> score = delegate(Point q)
+		{
+			double num3 = (double)(q.X - origin.X);
+			double num4 = (double)(q.Y - origin.Y);
+			double num5 = num3 * cos + num4 * sin;
+			double num6 = (0.0 - num3) * sin + num4 * cos;
+			return Math.Sqrt(num5 * num5 / (num2 * num2) + num6 * num6) + random.NextDouble() * 1.6;
+		};
+		if (!ok(start))
+		{
+			return 0;
+		}
+		dictionary[start] = 0.0;
+		while (hashSet.Count < target && dictionary.Count > 0)
+		{
+			Point key = dictionary.OrderBy((KeyValuePair<Point, double> kv) => kv.Value).First().Key;
+			dictionary.Remove(key);
+			if (!ok(key))
+			{
+				continue;
+			}
+			hashSet.Add(key);
+			if (value != null)
+			{
+				objects.SetValue(value, key.X, key.Y);
+			}
+			if (flag && hashSet.Count == target / 2)
+			{
+				origin = point;
+			}
+			Point[] array = new Point[4]
+			{
+				new Point(key.X + 1, key.Y),
+				new Point(key.X - 1, key.Y),
+				new Point(key.X, key.Y + 1),
+				new Point(key.X, key.Y - 1)
+			};
+			foreach (Point point2 in array)
+			{
+				if (!dictionary.ContainsKey(point2) && ok(point2))
+				{
+					dictionary[point2] = score(point2);
+				}
+			}
+		}
+		return hashSet.Count;
 	}
 
 	/// <summary>The open-earth cells of a blob (not too close to the colony, inside the map); sets them to value if given.</summary>
