@@ -172,6 +172,15 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>0.19.8: leaves one level of simulation scope whose <see cref="Scope"/> was never disposed (a frame abandoned by a native fault).</summary>
+	public static void LeaveAbandoned()
+	{
+		if (_depth > 0)
+		{
+			_depth--;
+		}
+	}
+
 	/// <summary>Enters simulation scope on this thread (use with <c>using</c>).</summary>
 	public static Scope Enter()
 	{

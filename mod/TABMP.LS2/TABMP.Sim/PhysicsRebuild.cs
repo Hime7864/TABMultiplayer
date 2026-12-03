@@ -213,12 +213,57 @@ public static class PhysicsRebuild
 
 	private static readonly HashSet<string> _readFailLogged = new HashSet<string>();
 
+	/// <summary>0.19.8: how much of a native body (a Chipmunk cpBody, about 0xB8 bytes) must be readable before it is read.</summary>
+	private const int BodyBytes = 0xC0;
+
+	/// <summary>0.19.8: the body being read (for the log if a read faults in a way .NET can't catch).</summary>
+	public static DXPhysicBody Reading;
+
+	/// <summary>0.19.8: what <see cref="Run"/> was doing; still set on the next frame if the run never finished.</summary>
+	public static string Doing;
+
+	/// <summary>0.19.8: true while <see cref="Run"/> holds DXPhysicWorld.Sync (still true if a fault skipped its exit).</summary>
+	public static bool HoldsSync;
+
+	/// <summary>0.19.8: set after a rebuild was abandoned by a fault .NET couldn't catch: later rebuilds are skipped.</summary>
+	public static bool Faulted;
+
+	/// <summary>0.19.8: a short description of the body being read, for the log.</summary>
+	public static string ReadingText()
+	{
+		DXPhysicBody b = Reading;
+		if (b == null)
+		{
+			return "no body";
+		}
+		try
+		{
+			DXEntity e = b.GameEntity;
+			return (e == null ? "no entity" : e.GetType().Name + " #" + e.ID.ToString("X")) + ", " + b.Shape + ", handle 0x" + b.Handle.ToInt64().ToString("X");
+		}
+		catch (Exception ex)
+		{
+			return "? (" + ex.GetType().Name + ")";
+		}
+	}
+
 	[HandleProcessCorruptedStateExceptions]
 	[SecurityCritical]
 	/// <summary>Reads a body's native state; false if reading throws (an AccessViolation for some bodies - logged once per type).</summary>
 	private static bool TryRead(DXPhysicBody b, out Rec r)
 	{
 		r = null;
+		// 0.19.8: never touch a body whose native memory isn't there (under Wine/Proton the fault can't be caught)
+		Reading = b;
+		if (!NativeMem.CanRead(b.Handle, BodyBytes))
+		{
+			string k0 = b?.GameEntity?.GetType().Name ?? "no entity";
+			if (_readFailLogged.Add(k0))
+			{
+				Log.Info("Physics: a " + k0 + " body can't be read: its native memory isn't there (stale handle)");
+			}
+			return false;
+		}
 		try
 		{
 			IntPtr handle = b.Handle;
@@ -494,10 +539,21 @@ public static class PhysicsRebuild
 		string text = "start";
 		_undo.Clear();
 		bool flag = false;
+		if (Faulted)
+		{
+			Log.Warn("Physics rebuild skipped (an earlier one was stopped by a native fault)");
+			return;
+		}
+		NativeMem.Reset();
+		Reading = null;
+		Doing = "start";
 		try
 		{
 			lock (DXPhysicWorld.Sync)
 			{
+				HoldsSync = true;
+				try
+				{
 				DXPostMethodManager obj = typeof(DXPhysicWorld).GetField("PostMethods", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) as DXPostMethodManager;
 				ConcurrentQueue<Action> concurrentQueue = typeof(DXPostMethodManager).GetField("_PendingMethods", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj) as ConcurrentQueue<Action>;
 				Log.Info($"Physics: running {concurrentQueue?.Count ?? (-1)} queued physics actions");
@@ -509,7 +565,7 @@ public static class PhysicsRebuild
 					num++;
 				}
 				Log.Info($"Physics: ran {num} queued actions, {concurrentQueue?.Count ?? (-1)} left");
-				text = "listing bodies";
+				text = Doing = "listing bodies";
 				List<DXPhysicBody> list = DXPhysicWorld.Bodies.Where((DXPhysicBody b) => b != null && b.Handle != IntPtr.Zero).ToList();
 				List<Rec> list2 = new List<Rec>(list.Count);
 				Dictionary<string, int> dictionary = new Dictionary<string, int>();
@@ -528,7 +584,7 @@ public static class PhysicsRebuild
 				Log.Info("Physics bodies: " + string.Join(", ", from x in list2
 					group x by string.Format("{0}/{1}/{2}", x.B.Shape, x.Type, (x.B.GameEntity == null) ? "no entity" : ((x.B.GameEntity.Body == x.B) ? "main" : "extra")) into g
 					select g.Key + " x" + g.Count()));
-				text = "learning sizes";
+				text = Doing = "learning sizes";
 				LearnRadius(list2);
 				List<DXPhysicalShape> list3 = (from x in list2
 					where x.B.Shape != DXPhysicalShape.Rectangle && !_radius.ContainsKey(x.B.Shape)
@@ -538,13 +594,13 @@ public static class PhysicsRebuild
 					Log.Warn("Physics rebuild skipped (unknown size semantics for " + string.Join(",", list3) + ")");
 					return;
 				}
-				text = "sorting";
+				text = Doing = "sorting";
 				foreach (Rec item5 in list2)
 				{
 					item5.K = KeyOf(item5);
 				}
 				list2.Sort((Rec a, Rec c) => a.K.CompareTo(c.K));
-				text = "creating space";
+				text = Doing = "creating space";
 				IntPtr intPtr = (IntPtr)Call("Space_Create", 0f, 0f, 10);
 				object value2 = typeof(DXPhysicWorld).GetField("CollisionCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
 				object value3 = typeof(DXPhysicWorld).GetField("SeparationCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
@@ -553,7 +609,7 @@ public static class PhysicsRebuild
 				int num2 = 0;
 				int num3 = 0;
 				int num4 = 0;
-				text = "recreating bodies";
+				text = Doing = "recreating bodies";
 				foreach (Rec item6 in list2)
 				{
 					DXPhysicBody b2 = item6.B;
@@ -600,10 +656,10 @@ public static class PhysicsRebuild
 					num2++;
 				}
 				List<(DXPhysicBody, Key)> list4 = list2.Select((Rec r) => (b: r.B, k: r.K)).ToList();
-				text = "switching space";
+				text = Doing = "switching space";
 				DXPhysicWorld.Handle = intPtr;
 				flag = true;
-				text = "reordering list";
+				text = Doing = "reordering list";
 				FieldInfo field = typeof(DXPhysicBody).GetField("_Index", BindingFlags.Instance | BindingFlags.NonPublic);
 				List<DXPhysicBody> bodies = DXPhysicWorld.Bodies;
 				HashSet<DXPhysicBody> moved = new HashSet<DXPhysicBody>(list4.Select<(DXPhysicBody, Key), DXPhysicBody>(((DXPhysicBody b, Key k) k) => k.b));
@@ -630,10 +686,17 @@ public static class PhysicsRebuild
 				{
 					RecreateUnreadable(list5, concurrentQueue);
 				}
+				}
+				finally
+				{
+					HoldsSync = false;
+				}
 			}
+			Doing = null;
 		}
 		catch (Exception ex)
 		{
+			Doing = null;
 			Log.Error("Physics rebuild failed while " + text, ex.InnerException ?? ex);
 			if (!flag && _undo.Count > 0)
 			{
