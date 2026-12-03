@@ -3499,6 +3499,10 @@ public sealed partial class Session
 		{
 			NoFog.FullMapFrame();
 		}
+		if (InLevel())
+		{
+			MultiColony.InGameFrame(Cfg);
+		}
 		if (_levelShownPending)
 		{
 			CheckLevelReady();

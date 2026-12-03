@@ -274,8 +274,62 @@ public static class MultiColony
 		{
 			return null;
 		}
-		MethodInfo method = template.GetType().GetMethods(Inst).FirstOrDefault((MethodInfo m) => m.Name == "CreateInstance" && m.GetParameters().Length == 0);
-		return method?.Invoke(template, null) as DXEntity;
+		// mc2: DXEntityTemplate.CreateInstance(DXRandom random = null) - one optional parameter (mc1 looked for none).
+		MethodInfo method = template.GetType().GetMethods(Inst).FirstOrDefault((MethodInfo m) => m.Name == "CreateInstance" && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.Name == "DXRandom");
+		return method?.Invoke(template, new object[1]) as DXEntity;
+	}
+
+	private static int _inGameLogged;
+
+	private static double _inGameAt;
+
+	/// <summary>
+	/// mc2: once the level is running (and again 10 s later), logs every command center and starting unit actually in
+	/// the game: where it is, whether it's enabled, in the scene and drawn. To see what became of the placed colonies.
+	/// </summary>
+	public static void InGameFrame(Config cfg)
+	{
+		if (!On(cfg) || _inGameLogged >= 2)
+		{
+			return;
+		}
+		try
+		{
+			DXGame current = DXGame.Current;
+			if (current == null)
+			{
+				return;
+			}
+			double num = (double)Environment.TickCount / 1000.0;
+			if (_inGameLogged == 0 && _inGameAt == 0.0)
+			{
+				_inGameAt = num + 3.0;
+				return;
+			}
+			if (num < _inGameAt)
+			{
+				return;
+			}
+			_inGameLogged++;
+			_inGameAt = num + 10.0;
+			Type type = G.T("ZX.Entities.CommandCenter");
+			Type type2 = G.T("ZX.Entities.Unit");
+			List<DXEntity> list = current.EntitiesOfType(type).ToList();
+			Log.Info($"Multi-colony (in game, check {_inGameLogged}): {list.Count} command center(s), {current.EntitiesOfType(type2).Count()} units, {current.EntitiesOfType(typeof(DXEntity)).Count()} entities in all");
+			foreach (DXEntity item in list)
+			{
+				Log.Info($"  CommandCenter id {item.ID} at ({item.CellX}, {item.CellY}), position ({item.Position.X:0.0}, {item.Position.Y:0.0}), enabled {Prop(item, "Enabled") ?? "?"}, disposed {item.Disposed}, in scene {item.InScene}, scene object {((item.SceneObject == null) ? "none" : ("visible " + item.SceneObject.Visible))}");
+			}
+			foreach (DXEntity item2 in current.EntitiesOfType(type2).Where((DXEntity u) => IsStartingUnit(u)).Take(12))
+			{
+				Log.Info($"  {item2.GetType().Name} id {item2.ID} at ({item2.CellX}, {item2.CellY}), enabled {Prop(item2, "Enabled") ?? "?"}");
+			}
+		}
+		catch (Exception e)
+		{
+			_inGameLogged = 2;
+			Log.Error("Multi-colony: the in-game check failed", e);
+		}
 	}
 
 	private static bool IsZombie(DXEntity e)
