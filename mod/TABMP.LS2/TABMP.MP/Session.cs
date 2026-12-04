@@ -4175,6 +4175,7 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("verbose", Cfg.Verbose ? "1" : "0"),
 			new KeyValuePair<string, string>("tickstats", Cfg.TickStats ? "1" : "0"),
 			new KeyValuePair<string, string>("quickstart", Cheat.Active ? "1" : "0"),
+			new KeyValuePair<string, string>("quicktechs", Cfg.QuickTechs ? "1" : "0"),
 			new KeyValuePair<string, string>("enginefixes", EngineHooks.Active ? "hooks" : "harmony"),
 			new KeyValuePair<string, string>("pools", Cfg.ClearPools ? "cleared" : "kept"),
 			new KeyValuePair<string, string>("lean", Cfg.Lean ? "1" : "0"),
@@ -4207,6 +4208,9 @@ public sealed partial class Session
 				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
 			}
 			Cheat.Active = _ref.TryGetValue("quickstart", out var value2) && value2 == "1";
+			// mc21: whether the quick start researched every technology is the host's choice (it was taken from this PC's
+			// own settings, so a client granted every technology the host had left to research)
+			Cfg.QuickTechs = !_ref.TryGetValue("quicktechs", out var valueQt) || valueQt != "0";
 			if (Cheat.Active)
 			{
 				Log.Info("Quick-start recording: storage held at " + 999 + " as in the recording");
@@ -4366,6 +4370,7 @@ public sealed partial class Session
 			Boot.ApplyAffinity(Cfg.Affinity);
 		}
 		Cheat.WaveName = Get("quickwave");
+		Cfg.QuickTechs = Get("quicktechs") != "0";
 		AdoptSimulationMode();
 		if (Cheat.Active && Get("resync") != "1")
 		{

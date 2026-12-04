@@ -540,6 +540,19 @@ public static class Colonies
 		}
 		ulong num = 1469598103934665603uL;
 		object[] states = _states;
+		// mc21: research (one-off commands finished), bonus templates and mayors, every player's (these are
+		// collections, so the checksum's globals never saw them: a client granted every technology still matched)
+		for (int j = 0; j < states.Length; j++)
+		{
+			foreach (FieldInfo item2 in _perPlayer)
+			{
+				string text = DName(item2);
+				if (text == "dictionary_2" || text == "dictionary_3" || text == "list_5")
+				{
+					num = (num ^ CollectionHash(item2.GetValue(states[j]))) * 1099511628211L;
+				}
+			}
+		}
 		for (int i = 1; i < states.Length; i++)
 		{
 			foreach (FieldInfo item in _perPlayer)
@@ -551,6 +564,26 @@ public static class Colonies
 			}
 		}
 		return num;
+	}
+
+	/// <summary>An order-free hash of a dictionary's entries or a list's length.</summary>
+	private static ulong CollectionHash(object v)
+	{
+		if (v is IDictionary dictionary)
+		{
+			ulong num = (ulong)dictionary.Count;
+			foreach (DictionaryEntry item in dictionary)
+			{
+				ulong num2 = (ulong)ValueBits(item.Key) * 0x9E3779B97F4A7C15uL + (ulong)ValueBits(item.Value);
+				num += num2 ^ (num2 >> 31);
+			}
+			return num;
+		}
+		if (v is IList list)
+		{
+			return (ulong)(list.Count + 1);
+		}
+		return 0uL;
 	}
 
 	private static long ValueBits(object v)
