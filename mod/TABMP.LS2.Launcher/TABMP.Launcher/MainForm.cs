@@ -237,6 +237,8 @@ internal sealed class MainForm : Form
 
 	private DarkCheck _dCoopQuick;
 
+	private DarkCheck _dCoopQuickNoResearch;
+
 	private DarkCheck _dDump;
 
 	private DarkCheck _dAuto;
@@ -2022,6 +2024,7 @@ internal sealed class MainForm : Form
 		_s.JoinPort = (int)_joinPort.Value;
 		_s.Delay = ((_delay.SelectedIndex == 3) ? 9 : ((_delay.SelectedIndex == 2) ? 6 : ((_delay.SelectedIndex == 1) ? 3 : 0)));
 		_s.QuickStart = _dCoopQuick.Checked;
+		_s.QuickNoResearch = _dCoopQuickNoResearch.Checked;
 		_s.AutoResync = true;   // 0.14.8: always on (the checkbox is gone)
 		_s.JoinAddress = _joinAddr.Text.Trim();
 		_s.Window = (new string[4] { "", "1280x720", "1600x900", "1920x1080" })[Math.Max(0, _window.SelectedIndex)];
@@ -2184,7 +2187,8 @@ internal sealed class MainForm : Form
 		c.Players = _s.Players;
 		c.InputDelay = ((_s.Delay > 0) ? _s.Delay : 3);
 		c.AutoDelay = _s.Delay <= 0;
-		c.QuickStart = _s.Hosting && _s.QuickStart;
+		c.QuickStart = _s.Hosting && (_s.QuickStart || _s.QuickNoResearch);
+		c.QuickTechs = !_s.QuickNoResearch;
 		c.MultiCore = _s.Hosting;
 		// 0.14.8: c.AutoResync is left as it is - on, unless --no-auto-resync (testing) turned it off; the checkbox is gone.
 		c.JoinAddress = _s.JoinAddress;
@@ -2331,13 +2335,31 @@ internal sealed class MainForm : Form
 		panel.Controls.Add(panel2);
 		Panel panel3 = Theme.CardPanel("Co-op diagnostics", 28, 294, 712, 136);
 		_dCoop = Theme.Check("Full diagnostic logging in co-op games (slower - turn on to reproduce a bug)", _s.CoopDiagnostics, 16, 46);
-		_dCoopQuick = Theme.Check("Quick start", _s.QuickStart, 16, 74);
+		_dCoopQuick = Theme.Check("Quick start", _s.QuickStart && !_s.QuickNoResearch, 16, 74);
+		_dCoopQuickNoResearch = Theme.Check("Quick start without research", _s.QuickNoResearch, 200, 74);
+		// one or the other
+		_dCoopQuick.CheckedChanged += delegate
+		{
+			if (_dCoopQuick.Checked)
+			{
+				_dCoopQuickNoResearch.Checked = false;
+			}
+		};
+		_dCoopQuickNoResearch.CheckedChanged += delegate
+		{
+			if (_dCoopQuickNoResearch.Checked)
+			{
+				_dCoopQuick.Checked = false;
+			}
+		};
+		tip.SetToolTip(_dCoopQuickNoResearch, "For testing research: like the quick start (20000 gold, 999 of everything else, faster building,\nearly waves), but no technologies are researched.");
 		_dEnd = Theme.Check("Test keys: Ctrl+Shift+F11 win, F12 lose, D / G / O force a desync", _s.EndTestKeys, 16, 102);
 		tip.SetToolTip(_dCoop, "Writes detailed logs in co-op games (what each player ran, every tick). Makes bug reports far more useful.");
 		tip.SetToolTip(_dCoopQuick, "For testing: co-op games you host and solo recordings start with 20000 gold,\nall technologies, 999 of everything else and early waves.");
 		tip.SetToolTip(_dEnd, "For testing, during a co-op game:\nCtrl+Shift+F11 / F12 end the game at once (the win and loss screens).\nCtrl+Shift+D moves a zombie, Ctrl+Shift+G adds 10 wood, Ctrl+Shift+O gives one of your units\na move order - each on this PC only:\nthe two games go out of step, to test the desync report and the resync.\nWorks on the host's and the joining player's PC.\nAlso runs the map test at every new game you host or record (map-test.txt in its recording folder).");
 		panel3.Controls.Add(_dCoop);
 		panel3.Controls.Add(_dCoopQuick);
+		panel3.Controls.Add(_dCoopQuickNoResearch);
 		panel3.Controls.Add(_dEnd);
 		panel.Controls.Add(panel3);
 		// 0.14.8: the card is laid out in three rows with dividers - the report, where to send it, the recordings -
@@ -2528,7 +2550,8 @@ internal sealed class MainForm : Form
 		Config cfg = _cfg;
 		ApplyOptions(cfg);
 		cfg.Mode = Mode.Record;
-		cfg.QuickStart = _dCoopQuick.Checked;
+		cfg.QuickStart = _dCoopQuick.Checked || _dCoopQuickNoResearch.Checked;
+		cfg.QuickTechs = !_dCoopQuickNoResearch.Checked;
 		cfg.MultiCore = true;
 		cfg.FieldsPlayer = _dDump.Checked;
 		cfg.Verbose = _dDump.Checked;

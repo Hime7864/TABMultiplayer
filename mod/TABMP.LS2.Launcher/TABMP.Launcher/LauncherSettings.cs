@@ -42,6 +42,9 @@ internal sealed class LauncherSettings
 	/// <summary>Quick start: the colony starts with 999 of every resource (for testing).</summary>
 	public bool QuickStart;
 
+	/// <summary>mc19: quick start without researching every technology (to test research).</summary>
+	public bool QuickNoResearch;
+
 	/// <summary>Repair or resync automatically after a desync.</summary>
 	public bool AutoResync = true;
 
@@ -191,6 +194,9 @@ internal sealed class LauncherSettings
 				case "quickstart":
 					launcherSettings.QuickStart = B();
 					break;
+				case "quicknoresearch":
+					launcherSettings.QuickNoResearch = B();
+					break;
 				case "multicore":
 					launcherSettings.MultiCore = B();
 					break;
@@ -329,6 +335,7 @@ internal sealed class LauncherSettings
 			"recent=" + Recent,
 			"window=" + Window,
 			"quickstart=" + b(QuickStart),
+			"quicknoresearch=" + b(QuickNoResearch),
 			"multicore=" + b(MultiCore),
 			"threads=" + Threads,
 			"smooth=" + b(Smooth),

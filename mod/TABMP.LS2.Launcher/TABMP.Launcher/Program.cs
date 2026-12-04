@@ -169,6 +169,7 @@ internal static class Program
 			config.Recording = config2.Recording;
 			config.Instance = config2.Instance;
 			config.QuickStart = config2.QuickStart;
+			config.QuickTechs = config2.QuickTechs;
 			config.Verbose = config2.Verbose;
 			config.Fields = config2.Fields;
 			config.FieldsPlayer = config2.FieldsPlayer;
@@ -338,6 +339,10 @@ internal static class Program
 				config.QuickStart = true;
 				break;
 			case "--no-quick-techs":
+				config.QuickTechs = false;
+				break;
+			case "--quick-start-no-research":
+				config.QuickStart = true;
 				config.QuickTechs = false;
 				break;
 			case "--harmony-engine":
