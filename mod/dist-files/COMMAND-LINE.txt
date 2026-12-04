@@ -74,7 +74,8 @@ RECORDING NAMES
                              the chosen role with the launcher's settings.
   --auto-delay               Automatic input delay (the default since 0.10.21; after --delay N it starts at N ticks):
                              each PC sets its own from the measured round trip, in 1-tick (33 ms) steps, 2..12 ticks.
-  --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else and early waves (testing).
+  --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else, building, training
+                             and research 5x faster, and early waves (testing).
   --quick-start-no-research  The quick start without research: no technologies are researched (to test research).
   --no-quick-techs           With --quick-start: no technologies researched (resources and speed only, e.g. to test research).
                              Works with --record and --host.

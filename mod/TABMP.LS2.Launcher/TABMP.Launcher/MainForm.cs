@@ -2352,7 +2352,7 @@ internal sealed class MainForm : Form
 				_dCoopQuick.Checked = false;
 			}
 		};
-		tip.SetToolTip(_dCoopQuickNoResearch, "For testing research: like the quick start (20000 gold, 999 of everything else, faster building,\nearly waves), but no technologies are researched.");
+		tip.SetToolTip(_dCoopQuickNoResearch, "For testing research: like the quick start (20000 gold, 999 of everything else, building and research 5x faster,\nearly waves), but no technologies are researched.");
 		_dEnd = Theme.Check("Test keys: Ctrl+Shift+F11 win, F12 lose, D / G / O force a desync", _s.EndTestKeys, 16, 102);
 		tip.SetToolTip(_dCoop, "Writes detailed logs in co-op games (what each player ran, every tick). Makes bug reports far more useful.");
 		tip.SetToolTip(_dCoopQuick, "For testing: co-op games you host and solo recordings start with 20000 gold,\nall technologies, 999 of everything else and early waves.");
