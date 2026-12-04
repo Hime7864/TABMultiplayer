@@ -93,6 +93,7 @@ public static class Colonies
 		{
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
+		PatchInstanceLimits(h);
 		try
 		{
 			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
@@ -168,6 +169,99 @@ public static class Colonies
 		}
 		__result = dXEntity;
 		return false;
+	}
+
+	private static MethodInfo _entitiesOfType;
+
+	/// <summary>
+	/// mc22: limits per building type (MaxInstances: one research workshop, one of each wonder; the colonists needed
+	/// growing with each one built) count every entity of the type in the game (DXGame.EntitiesOfType(Type)). In the
+	/// build and research commands' code (ZX.Commands.Build, ZX.Commands.Technology and their compiler-made classes)
+	/// those calls are rewritten to <see cref="OwnEntitiesOfType"/>: only the acting player's entities.
+	/// </summary>
+	private static void PatchInstanceLimits(Harmony h)
+	{
+		int num = 0;
+		int num2 = 0;
+		try
+		{
+			_entitiesOfType = AccessTools.Method(typeof(DXGame), "EntitiesOfType", new Type[1] { typeof(Type) });
+			List<Type> list = new List<Type>();
+			foreach (string item in new string[2] { "ZX.Commands.Build", "ZX.Commands.Technology" })
+			{
+				Type type = G.T(item);
+				if (type != null)
+				{
+					list.Add(type);
+					list.AddRange(type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
+				}
+			}
+			foreach (Type item2 in list)
+			{
+				MethodInfo[] methods = item2.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+				foreach (MethodInfo methodInfo in methods)
+				{
+					if (methodInfo.IsAbstract || methodInfo.ContainsGenericParameters)
+					{
+						continue;
+					}
+					try
+					{
+						if (!PatchProcessor.ReadMethodBody(methodInfo).Any((KeyValuePair<OpCode, object> i) => i.Value is MethodInfo mi && mi == _entitiesOfType))
+						{
+							continue;
+						}
+						h.Patch(methodInfo, null, null, new HarmonyMethod(typeof(Colonies), "Limits_Transpiler"));
+						num++;
+					}
+					catch (Exception ex)
+					{
+						num2++;
+						Log.Warn("Colonies: building limit in " + item2.Name + "::" + methodInfo.Name + " not made per player: " + ex.Message);
+					}
+				}
+			}
+			Log.Info($"Colonies: building-type limits counted per player in {num} methods" + ((num2 > 0) ? $" ({num2} failed)" : ""));
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: patching the building-type limits failed", e);
+		}
+	}
+
+	private static IEnumerable<CodeInstruction> Limits_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo operand = AccessTools.Method(typeof(Colonies), "OwnEntitiesOfType");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.Calls(_entitiesOfType))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = operand;
+			}
+			yield return instruction;
+		}
+	}
+
+	/// <summary>The game's entities of a type, only the acting player's (this PC's player outside the simulation)
+	/// when colonies are on; all of them otherwise (and in the simulation with nobody acting).</summary>
+	public static IEnumerable<DXEntity> OwnEntitiesOfType(DXGame g, Type t)
+	{
+		IEnumerable<DXEntity> enumerable = g.EntitiesOfType(t);
+		if (!On)
+		{
+			return enumerable;
+		}
+		int p = Ownership.Acting;
+		if (p < 0)
+		{
+			if (SimContext.InSim)
+			{
+				return enumerable;
+			}
+			p = Session.Instance?.Me ?? 0;
+		}
+		return enumerable.Where((DXEntity e) => Ownership.Of(e) == p).ToList();
 	}
 
 	/// <summary>method_53's "Team == Player" tests go through <see cref="TeamAs"/>.</summary>
