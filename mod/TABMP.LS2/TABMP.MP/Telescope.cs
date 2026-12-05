@@ -64,6 +64,97 @@ public static class Telescope
 		}
 	}
 
+	private static FieldInfo _engineField;
+
+	private static PropertyInfo _engineName;
+
+	private static MethodInfo _engineRestart;
+
+	private static PropertyInfo _showFullMap;
+
+	/// <summary>
+	/// mc27: the game turns the Beholder on - the whole map revealed (ShowFullMap) and the command center's rotating part
+	/// switched to the telescope - in the command center's scene update, which runs only while it is on this PC's screen.
+	/// So the host revealed the map when its own Beholder was finished and the client, looking at its own colony, didn't
+	/// (a desync). Done here in the simulation, after every tick on both PCs: each command center's rotating part follows
+	/// its telescope, and a finished Beholder reveals the map (a world value: every colony state gets it).
+	/// </summary>
+	public static void AfterTick()
+	{
+		try
+		{
+			DXGame current = DXGame.Current;
+			if (current == null)
+			{
+				return;
+			}
+			Type type = G.T("ZX.Entities.CommandCenter");
+			if (type == null)
+			{
+				return;
+			}
+			bool flag = false;
+			foreach (DXEntity item in current.EntitiesOfType(type))
+			{
+				if (item == null || item.Disposed)
+				{
+					continue;
+				}
+				_enabled = _enabled ?? item.GetType().GetProperty("TelescopeEnabled");
+				_building = _building ?? G.P("ZX.Entities.Structure", "IsBeingBuilt");
+				_engineField = _engineField ?? G.F("ZX.Entities.CommandCenter::crotatingEngine_0");
+				_engineRestart = _engineRestart ?? G.M("ZX.Components.CRotatingEngine::method_1");
+				bool flag2 = (bool)_enabled.GetValue(item);
+				object obj = _engineField?.GetValue(item);
+				if (obj != null)
+				{
+					_engineName = _engineName ?? obj.GetType().GetProperty("EngineName");
+					string text = (flag2 ? "@Telescope" : "@Engine");
+					if ((string)_engineName.GetValue(obj) != text)
+					{
+						_engineName.SetValue(obj, text);
+						_engineRestart.Invoke(obj, null);
+					}
+				}
+				if (flag2 && !(bool)_building.GetValue(item))
+				{
+					flag = true;
+				}
+			}
+			if (!flag)
+			{
+				return;
+			}
+			int saved = Ownership.Enter(0);
+			try
+			{
+				object obj2 = Hud.LevelState();
+				if (obj2 != null)
+				{
+					_showFullMap = _showFullMap ?? obj2.GetType().GetProperty("ShowFullMap");
+					if (!(bool)_showFullMap.GetValue(obj2))
+					{
+						_showFullMap.SetValue(obj2, true);
+						Log.Info("Telescope: a Silent Beholder is finished - the map is revealed (in the simulation, on every PC)");
+					}
+				}
+			}
+			finally
+			{
+				Ownership.Restore(saved);
+			}
+		}
+		catch (Exception ex)
+		{
+			if (_errors++ < 3)
+			{
+				Log.Warn("Telescope tick: " + (ex.InnerException ?? ex).Message);
+			}
+		}
+	}
+
+	private static int _errors;
+
 	/// <summary>Every 30 frames: a command center whose Beholder is finished gets its colour back.</summary>
 	public static void Frame()
 	{

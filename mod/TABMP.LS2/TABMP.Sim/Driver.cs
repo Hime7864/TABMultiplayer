@@ -1560,6 +1560,7 @@ public static class Driver
 			}
 			TicksRun++;
 			Ownership.AfterTick(n);
+			Telescope.AfterTick();
 			Colonies.AfterTick();
 			Mayors.ColonyTick(n);
 			if (Trace.Enabled && _detail)
