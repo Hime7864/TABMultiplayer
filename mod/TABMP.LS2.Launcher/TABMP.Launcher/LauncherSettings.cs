@@ -111,6 +111,9 @@ internal sealed class LauncherSettings
 	/// EvenStarts, BandDensity, ColonyExtras).</summary>
 	public int Colonies = 1;
 
+	/// <summary>mc39: the Multi-colony tick box (off: the game's own single colony; on: 2 colonies for now).</summary>
+	public bool MultiColony;
+
 	public bool EvenStarts = true;
 
 	public double BandDensity = 1.0;
@@ -297,6 +300,9 @@ internal sealed class LauncherSettings
 				case "colonies":
 					launcherSettings.Colonies = Math.Max(1, Math.Min(2, I(1)));
 					break;
+				case "multicolony":
+					launcherSettings.MultiColony = B();
+					break;
 				case "evenstarts":
 					launcherSettings.EvenStarts = B();
 					break;
@@ -391,6 +397,7 @@ internal sealed class LauncherSettings
 			"zombietypes=" + ZombieTypes,
 			"zombieextras=" + ZombieExtras,
 			"colonies=" + Colonies,
+			"multicolony=" + b(MultiColony),
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
 			"colonyextras=" + b(ColonyExtras),
