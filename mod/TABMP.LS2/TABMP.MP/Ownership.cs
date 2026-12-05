@@ -228,6 +228,9 @@ public static class Ownership
 		return (int)Math.Round(v * 64f);
 	}
 
+	/// <summary>mc43: how many owners the last snapshot (or start.bin / a .tabmp) carries.</summary>
+	public static int CarryCount => _carry.Count;
+
 	/// <summary>Before the session's save (StartRecording): the owners by entity type and position.</summary>
 	public static void SnapshotForSave()
 	{

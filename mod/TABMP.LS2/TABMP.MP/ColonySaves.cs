@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
@@ -66,17 +67,20 @@ public static class ColonySaves
 				return;
 			}
 			string path = SidecarFor(text);
-			if (!Colonies.On || !Ownership.On)
+			// mc43: also right after the session (the game's "save and exit" saves again once the level is left: mc42
+			// emptied the .tabmp there) - the colonies are still in memory; a single-colony game writes nothing (a
+			// stale .tabmp beside a single-colony save is ignored at the load: the level has one command center)
+			if (!Ownership.On)
 			{
-				// a single-colony game saved over a multi-colony save's name: its .tabmp no longer applies (emptied)
-				if (File.Exists(path))
-				{
-					File.WriteAllBytes(path, new byte[0]);
-				}
 				return;
 			}
 			Ownership.SnapshotForSave();
 			Colonies.SnapshotForSave();
+			if (Ownership.CarryCount == 0)
+			{
+				Log.Info("Colony saves: \"" + text + "\" - no owners to keep (not a multi-colony game any more); its .tabmp is left as it is");
+				return;
+			}
 			using (BinaryWriter binaryWriter = new BinaryWriter(File.Create(path)))
 			{
 				binaryWriter.Write(Magic);
@@ -133,6 +137,13 @@ public static class ColonySaves
 		}
 		try
 		{
+			Type type = G.T("ZX.Entities.CommandCenter");
+			int num = ((type != null) ? DXGame.Current.EntitiesOfType(type).Count() : 0);
+			if (num < 2)
+			{
+				Log.Info($"Colony saves: {Path.GetFileName(pending)} ignored - the loaded game has {num} command center(s) (a single-colony save under that name)");
+				return;
+			}
 			using BinaryReader binaryReader = new BinaryReader(File.OpenRead(pending));
 			if (binaryReader.ReadInt32() != Magic || binaryReader.ReadInt32() != 1)
 			{
