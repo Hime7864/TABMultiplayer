@@ -3569,6 +3569,7 @@ public sealed partial class Session
 		if (InLevel())
 		{
 			MultiColony.InGameFrame(Cfg);
+			Telescope.Frame();
 		}
 		if (_levelShownPending)
 		{

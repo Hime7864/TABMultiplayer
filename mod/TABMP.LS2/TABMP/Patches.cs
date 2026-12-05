@@ -410,6 +410,7 @@ public static class Patches
 		P("Mayors", delegate
 		{
 			Mayors.Patch(_h);
+			Telescope.Patch(_h);
 		});
 		P("End of the game", delegate
 		{
