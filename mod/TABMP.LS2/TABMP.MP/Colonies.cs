@@ -94,6 +94,7 @@ public static class Colonies
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
 		PatchInstanceLimits(h);
+		ColonyParams.InstallEarly(h);
 		try
 		{
 			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
@@ -351,6 +352,7 @@ public static class Colonies
 	{
 		On = false;
 		_states = new object[0];
+		ColonyParams.Reset();
 		byte[] carry = _carry;
 		_carry = null;
 		if (!Ownership.On)
@@ -393,6 +395,7 @@ public static class Colonies
 			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
 			_states = array;
 			On = true;
+			ColonyParams.Begin(array);
 			PointHudAtMyColony();
 			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
 		}
@@ -530,6 +533,20 @@ public static class Colonies
 	}
 
 	/// <summary>Player p's state (player 0's for an unknown player), or null when off.</summary>
+	/// <summary>mc29: the player whose colony state this is (-1 if none).</summary>
+	public static int IndexOf(object state)
+	{
+		object[] states = _states;
+		for (int i = 0; i < states.Length; i++)
+		{
+			if (states[i] == state)
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	public static object StateOf(int p)
 	{
 		object[] states = _states;
@@ -715,7 +732,7 @@ public static class Colonies
 		{
 			return 0uL;
 		}
-		ulong num = 1469598103934665603uL;
+		ulong num = 1469598103934665603uL ^ ColonyParams.Hash();
 		object[] states = _states;
 		// mc21: research (one-off commands finished), bonus templates and mayors, every player's (these are
 		// collections, so the checksum's globals never saw them: a client granted every technology still matched)
