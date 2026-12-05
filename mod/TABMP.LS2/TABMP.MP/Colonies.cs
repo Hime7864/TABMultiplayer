@@ -525,6 +525,18 @@ public static class Colonies
 				return;
 			}
 			fieldInfo.SetValue(obj, dXEntity);
+			// mc41: the game selected its "first" command center as the level started (Class54: CurrentCommandCenter =
+			// the first CC, then method_2(true) selects it) - on the PC whose colony that isn't, the other player's CC
+			// stayed selected and the command panel showed its build menu. method_2(true) does what the game does when
+			// the selection isn't the HUD's CC: clears the selection, closes any command category, selects our CC.
+			try
+			{
+				G.M("Class54::method_2")?.Invoke(obj, new object[1] { true });
+			}
+			catch (Exception ex2)
+			{
+				Log.Warn("Colonies: selecting our command center: " + (ex2.InnerException ?? ex2).Message);
+			}
 			try
 			{
 				PropertyInfo property = obj.GetType().GetProperty("NewCameraCenter");
