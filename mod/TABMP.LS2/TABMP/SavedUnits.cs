@@ -259,6 +259,41 @@ public static class SavedUnits
 		}
 	}
 
+	/// <summary>
+	/// Test (Ctrl+Shift+H with the test keys, host): removes every horde generator from this game, as a save that lost them,
+	/// to try <see cref="RestoreGenerators"/>. The client keeps its own, so the save should be made and loaded right away.
+	/// </summary>
+	public static int RemoveGeneratorsForTest()
+	{
+		try
+		{
+			Type type = G.T("ZX.Components.CUnitGenerator");
+			IEnumerable enumerable = (IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(type).Invoke(DXGame.Current, null);
+			List<DXEntity> list = new List<DXEntity>();
+			foreach (object item in enumerable)
+			{
+				if (item is DXComponent dXComponent && dXComponent.Entity != null)
+				{
+					list.Add(dXComponent.Entity);
+				}
+			}
+			List<string> list2 = new List<string>();
+			foreach (DXEntity item2 in list.Distinct())
+			{
+				list2.Add($"#{item2.ID:X} at ({item2.Position.X:0}, {item2.Position.Y:0})");
+				item2.RemoveFromScene();
+				item2.Dispose();
+			}
+			Log.Info($"TEST (Ctrl+Shift+H): {list2.Count} horde generators removed from this game: " + string.Join(", ", list2));
+			return list2.Count;
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("TEST (Ctrl+Shift+H): removing the horde generators failed: " + (ex.InnerException ?? ex).Message);
+			return 0;
+		}
+	}
+
 	private static object Prop(object o, string name)
 	{
 		if (o == null)

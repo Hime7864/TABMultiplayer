@@ -199,7 +199,7 @@ public sealed partial class Session
 	/// <summary>Key states in the previous frame (Ctrl+Shift+R and the test keys D, G, O), to react to presses only.</summary>
 	private bool _resyncKey;
 
-	private bool _testKeyD, _testKeyG, _testKeyO;
+	private bool _testKeyD, _testKeyG, _testKeyO, _testKeyH;
 
 	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
@@ -1066,6 +1066,15 @@ public sealed partial class Session
 					if (kd && !_testKeyD) { _testNudge = 1; ShowNotice("TEST: a zombie moves on this PC only at the next tick (forced desync)", 5000); }
 					if (kg && !_testKeyG) { _testNudge = 2; ShowNotice("TEST: +10 wood on this PC only at the next tick (forced desync)", 5000); }
 					_testKeyD = kd; _testKeyG = kg;
+					// 0.20.0 (issue #3) test: Ctrl+Shift+H removes the horde generators from the host's game, to make a save that
+					// lost them (save, quit to the menu, load it: the host should put them back).
+					bool kh = ctrlShift && Replay.IsRealKeyDown(DXKeys.H);
+					if (kh && !_testKeyH && !IsClient)
+					{
+						int removed = SavedUnits.RemoveGeneratorsForTest();
+						ShowNotice($"TEST: {removed} horde spawn points removed from the host's game - save now, quit to the menu and load the save", 8000);
+					}
+					_testKeyH = kh;
 				}
 			}
 			// 0.11.2: after a resync the game resumes by itself
