@@ -3593,6 +3593,7 @@ public sealed partial class Session
 			return;
 		}
 		EndGame.Frame();
+		Mayors.ForceKeyFrame();
 		Pings.Frame();
 		OrderMarkers.Frame();
 		if (Coop && !Replaying)

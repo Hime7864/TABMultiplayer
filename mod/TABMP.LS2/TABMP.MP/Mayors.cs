@@ -485,6 +485,46 @@ public static class Mayors
 	/// this does the same check for every other player's colony, every 60 ticks on both PCs (the same result), and
 	/// opens the window only on that player's PC. ShowPrefix lets player 0's window open only on player 0's PC.
 	/// </summary>
+	private static bool _forceKey;
+
+	/// <summary>
+	/// mc30 test key, multi-colony with quick start or the test keys (--end-test): Ctrl+Shift+M opens this PC's
+	/// colony's mayor window now (the next mayor level, up to 4), to try the mayors' bonuses. Only the window is local;
+	/// the choice is an ordinary ChooseMayor command, so both PCs apply it as usual.
+	/// </summary>
+	public static void ForceKeyFrame()
+	{
+		Session instance = Session.Instance;
+		if (instance == null || !Colonies.On || !Session.LockstepRunning || instance.Replaying || (!Cheat.Active && !instance.Cfg.EndTest))
+		{
+			_forceKey = false;
+			return;
+		}
+		bool flag = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.M);
+		if (flag && !_forceKey)
+		{
+			if (_latest != null || _myShowPending)
+			{
+				Log.Info("Mayor test key: a mayor window is already open or due");
+			}
+			else
+			{
+				try
+				{
+					_myShowPending = true;
+					Log.Info($"Mayor test key (Ctrl+Shift+M): player {instance.Me}'s mayor window opened");
+					G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+				}
+				catch (Exception ex)
+				{
+					_myShowPending = false;
+					Log.Warn("Mayor test key: " + (ex.InnerException ?? ex).Message);
+				}
+			}
+		}
+		_forceKey = flag;
+	}
+
 	public static void ColonyTick(long tick)
 	{
 		if (!Colonies.On || tick % 60 != 0L || !Session.LockstepRunning)
