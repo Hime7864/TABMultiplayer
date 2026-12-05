@@ -376,6 +376,10 @@ public static class Patches
 		}
 		// 0.20.0 (issue #3): the game gives an entity a new id when its id is already taken. During a deterministic load that id
 		// comes from the load band (the same on both PCs: SimContext.BeginReid); every case is counted and the first ones logged.
+		P("Save diagnostics", delegate
+		{
+			_h.Patch(G.M("ZX.ZXLevelState::vmethod_0"), null, Pre("SaveGather_Postfix"));
+		});
 		P("Id clash log", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXGame), "AddEntityToList"), Pre("AddEntity_Prefix"), Pre("AddEntity_Postfix"), null, Pre("AddEntity_Finalizer"));
@@ -1243,6 +1247,11 @@ public static class Patches
 		{
 			Log.Warn("Level load: reserving the saved ids failed: " + ex.Message);
 		}
+	}
+
+	private static void SaveGather_Postfix(object __instance)
+	{
+		SavedUnits.AfterSaveGather(__instance);
 	}
 
 	private static void SavedUnits_Postfix(DXLevel __0)

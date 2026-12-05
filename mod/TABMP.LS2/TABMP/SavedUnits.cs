@@ -218,17 +218,19 @@ public static class SavedUnits
 			Type type = G.T("ZX.Components.CUnitGenerator");
 			HashSet<string> hashSet2 = new HashSet<string>(StringComparer.Ordinal);
 			IEnumerable enumerable2 = (IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(type).Invoke(DXGame.Current, null);
+			List<string> present = new List<string>();
 			foreach (object item2 in enumerable2)
 			{
 				if (Prop(Prop(item2, "Configuration"), "Name") is string item3)
 				{
+					present.Add(item3 + ((item2 is DXComponent dc && dc.Entity != null) ? $" #{dc.Entity.ID:X}" : ""));
 					hashSet2.Add(item3);
 				}
 			}
 			List<string> list = hashSet.Where((string n) => !hashSet2.Contains(n)).ToList();
 			if (list.Count == 0)
 			{
-				Log.Info("Level load: horde generators present (" + string.Join(", ", hashSet2.OrderBy((string n) => n)) + ")");
+				Log.Info("Level load: horde generators present (" + string.Join(", ", present.OrderBy((string n) => n)) + ")");
 				return;
 			}
 			if (!(G.M("Class44::smethod_2").Invoke(null, new object[1] { level }) is IEnumerable enumerable3))
@@ -256,6 +258,37 @@ public static class SavedUnits
 		catch (Exception ex)
 		{
 			Log.Warn("Level load: checking the horde generators failed: " + (ex.InnerException ?? ex).Message);
+		}
+	}
+
+	/// <summary>Diagnostics: after the game gathers a save's units (ZXLevelState.vmethod_0), how many there are and which generators.</summary>
+	public static void AfterSaveGather(object levelState)
+	{
+		try
+		{
+			if (!(Prop(levelState, "LevelEntities") is IDictionary dictionary))
+			{
+				return;
+			}
+			Type type = G.T("ZX.Components.CUnitGenerator");
+			MethodInfo getComponent = typeof(DXEntity).GetMethods().First((MethodInfo m) => m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0).MakeGenericMethod(type);
+			List<string> list = new List<string>();
+			foreach (object value in dictionary.Values)
+			{
+				if (value is DXEntity dXEntity)
+				{
+					object obj = getComponent.Invoke(dXEntity, null);
+					if (obj != null)
+					{
+						list.Add($"{Prop(Prop(obj, "Configuration"), "Name")} #{dXEntity.ID:X}");
+					}
+				}
+			}
+			Log.Info($"Save: {dictionary.Count} units kept, horde generators: " + ((list.Count > 0) ? string.Join(", ", list.OrderBy((string n) => n)) : "none"));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Save: checking the kept units failed: " + ex.Message);
 		}
 	}
 
@@ -293,6 +326,14 @@ public static class SavedUnits
 					}
 				}
 				removeEntity.Invoke(DXGame.Current, new object[1] { item2 });
+				try
+				{
+					DXLevel.Current?.Entities?.Remove(item2);
+					(Prop(Prop(DXLevel.Current?.Extension, "MapDrawer"), "ExtraEntities") as IList)?.Remove(item2);
+				}
+				catch
+				{
+				}
 			}
 			int num = ((IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(type).Invoke(DXGame.Current, null)).Cast<object>().Count();
 			Log.Info($"TEST (Ctrl+Shift+H): {list2.Count} horde generators removed from this game: " + string.Join(", ", list2) + $"; {num} left in the game's lists");
