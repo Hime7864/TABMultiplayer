@@ -44,7 +44,7 @@ public static class Colonies
 	private static MethodInfo _clone;
 
 	/// <summary>Per-player fields (decompiled names). Everything else is the world's.</summary>
-	private static readonly string[] PerPlayerValueNames = Enumerable.Range(2, 44).Select((int i) => "int_" + i).Concat(new string[3] { "float_0", "nullable_1", "bool_2" }).ToArray();
+	private static readonly string[] PerPlayerValueNames = Enumerable.Range(2, 44).Select((int i) => "int_" + i).Concat(new string[4] { "float_0", "nullable_1", "bool_2", "point_0" }).ToArray();
 
 	private static readonly string[] PerPlayerRefNames = new string[11] { "commandCenter_0", "dictionary_2", "list_2", "list_3", "list_4", "list_5", "dictionary_3", "dictionary_5", "dictionary_6", "dictionary_7", "list_7" };
 
@@ -123,9 +123,17 @@ public static class Colonies
 		{
 			if (SimContext.InSim)
 			{
-				return true;
+				// mc36: an unowned entity's update (a zombie): the colony of the nearest command center
+				num = Ownership.Target;
+				if (num <= 0)
+				{
+					return true;
+				}
 			}
-			num = Session.Instance?.Me ?? 0;
+			else
+			{
+				num = Session.Instance?.Me ?? 0;
+			}
 		}
 		if (num <= 0)
 		{
@@ -156,7 +164,7 @@ public static class Colonies
 		int num = Ownership.Acting;
 		if (num < 0)
 		{
-			num = (SimContext.InSim ? 0 : (Session.Instance?.Me ?? 0));
+			num = (SimContext.InSim ? Math.Max(0, Ownership.Target) : (Session.Instance?.Me ?? 0));
 		}
 		object[] states = _states;
 		if (num < 0 || num >= states.Length)
@@ -389,6 +397,11 @@ public static class Colonies
 				{
 					cc.SetValue(array[j], dXEntity);
 					ccCell?.SetValue(array[j], dXEntity.Cell);
+					// mc36: where the infected head (DefaultCellInfectedDestiny): this colony's command center
+					if (carry == null)
+					{
+						G.F("ZX.ZXLevelState::point_0")?.SetValue(array[j], dXEntity.Cell);
+					}
 				}
 			}
 			string text = "";
@@ -398,7 +411,9 @@ public static class Colonies
 			}
 			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
 			_states = array;
+			RefreshCCs();
 			On = true;
+			Log.Info("Colonies: entities nobody owns (zombies, giants, mutants) face the nearest command center's colony; infected head for: " + string.Join(", ", Enumerable.Range(0, num).Select((int p) => $"player {p} {G.F("ZX.ZXLevelState::point_0")?.GetValue(array[p])}")));
 			ColonyParams.Begin(array);
 			ColonyPower.Begin(num);
 			PointHudAtMyColony();
@@ -641,12 +656,56 @@ public static class Colonies
 	}
 
 	/// <summary>After every tick (both PCs): the world's value fields made equal again (a change on either side wins).</summary>
+	private static DXEntity[] _ccs = new DXEntity[0];
+
+	private static int _nearestLogged;
+
+	/// <summary>mc36: each colony's command center (from its state), for <see cref="NearestPlayer"/>.</summary>
+	private static void RefreshCCs()
+	{
+		object[] states = _states;
+		DXEntity[] array = new DXEntity[states.Length];
+		_ccField = _ccField ?? G.F("ZX.ZXLevelState::commandCenter_0");
+		for (int i = 0; i < states.Length; i++)
+		{
+			array[i] = _ccField.GetValue(states[i]) as DXEntity;
+		}
+		_ccs = array;
+	}
+
+	/// <summary>mc36: the player whose command center is nearest to an entity (-1: none standing).</summary>
+	public static int NearestPlayer(DXEntity e)
+	{
+		DXEntity[] ccs = _ccs;
+		int result = -1;
+		float num = float.MaxValue;
+		System.Drawing.PointF position = e.Position;
+		for (int i = 0; i < ccs.Length; i++)
+		{
+			DXEntity dXEntity = ccs[i];
+			if (dXEntity != null && !dXEntity.Disposed)
+			{
+				System.Drawing.PointF position2 = dXEntity.Position;
+				float num2 = position2.X - position.X;
+				float num3 = position2.Y - position.Y;
+				float num4 = num2 * num2 + num3 * num3;
+				if (num4 < num)
+				{
+					num = num4;
+					result = i;
+				}
+			}
+		}
+		return result;
+	}
+
 	public static void AfterTick()
 	{
 		if (!On)
 		{
 			return;
 		}
+		RefreshCCs();
 		object[] states = _states;
 		for (int i = 0; i < _shared.Length; i++)
 		{

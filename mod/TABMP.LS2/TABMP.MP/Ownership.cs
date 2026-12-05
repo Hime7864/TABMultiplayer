@@ -77,25 +77,45 @@ public static class Ownership
 		}
 	}
 
+	/// <summary>
+	/// mc36: the colony an updating entity nobody owns (zombies, giants, mutants, doom buildings) faces, + 1 (0: none):
+	/// the player of the nearest command center. The colony state accessor and the HUD's command center answer with it
+	/// in the simulation when nobody acts, so "the command center" in the zombies' code is the nearest one. It doesn't
+	/// make anyone act (new entities aren't given to that player).
+	/// </summary>
+	[ThreadStatic]
+	private static int _target;
+
+	public static int Target => _target - 1;
+
 	/// <summary>Swaps the acting player in; returns the previous one (give it back to <see cref="Restore"/>).</summary>
 	public static int Enter(int player)
 	{
-		int acting = _acting;
+		int result = _acting | (_target << 16);
 		_acting = player + 1;
-		return acting;
+		return result;
 	}
 
 	public static void Restore(int saved)
 	{
-		_acting = saved;
+		_acting = saved & 0xFFFF;
+		_target = saved >> 16;
 	}
 
 	/// <summary>An entity's update starts: its owner acts (returns the previous acting player for <see cref="Restore"/>).</summary>
 	public static int EnterEntity(DXEntity e)
 	{
-		int acting = _acting;
-		_acting = (_owner.TryGetValue(e.ID, out var value) ? (value + 1) : 0);
-		return acting;
+		int result = _acting | (_target << 16);
+		if (_owner.TryGetValue(e.ID, out var value))
+		{
+			_acting = value + 1;
+		}
+		else
+		{
+			_acting = 0;
+			_target = (Colonies.On ? (Colonies.NearestPlayer(e) + 1) : 0);
+		}
+		return result;
 	}
 
 	/// <summary>The owner of an entity, or -1.</summary>
