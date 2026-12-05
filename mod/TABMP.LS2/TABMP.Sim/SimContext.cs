@@ -532,14 +532,14 @@ public static class SimContext
 	}
 
 	/// <summary>
-	/// 0.20.0 (issue #3): called before the game sets a level up (Class54::method_5), with the level's units as read from the
-	/// save. A save keeps its units' ids, and many are in the host's local band. While the level is set up, the game makes
-	/// thousands of other objects with ids from this PC's local counter; if one takes the id a saved unit carries before
-	/// that unit is added, the game (DXGame.AddEntityToList) gives the saved unit a new id - on this PC only. The other PC
-	/// (another band) keeps the saved id, and every resync failed again with "units exist on one PC only" until this PC's
-	/// counter happened to have passed the save's ids. Now the counter moves past them first, so a collision can't happen.
+	/// 0.20.0 (issue #3): called before the game sets a level up (Class54::method_5), with every id the save holds (see
+	/// TABMP.SavedUnits). A save keeps its units' ids, and many are in the host's local band. While the level is set up,
+	/// the game makes about 50k scenery objects with ids from this PC's local counter; a saved unit whose id one of them
+	/// took was left out (or, for a zombie, given a new id) - on this PC only. The other PC (another band) kept it, and
+	/// every resync failed with "units exist on one PC only" until this PC's counter happened to have passed the save's
+	/// ids; a save that had lost its horde generators this way had no hordes again. Now the counter moves past them first.
 	/// </summary>
-	public static void ReserveSavedIds(IEnumerable<DXEntity> saved)
+	public static void ReserveSavedIds(IEnumerable<ulong> saved, string what)
 	{
 		if (saved == null)
 		{
@@ -547,42 +547,28 @@ public static class SimContext
 		}
 		long num = 0L;
 		int num2 = 0;
-		int num3 = 0;
-		try
+		foreach (ulong item in saved)
 		{
-			foreach (DXEntity item in saved)
+			if ((uint)(item >> 32) == LocalHi)
 			{
-				if (item == null)
+				long num3 = (long)(item & 0x7FFFFFFF);
+				if (num3 > num)
 				{
-					continue;
+					num = num3;
 				}
-				num3++;
-				if ((uint)(item.ID >> 32) == LocalHi)
-				{
-					long num4 = (long)(item.ID & 0x7FFFFFFF);
-					if (num4 > num)
-					{
-						num = num4;
-					}
-					num2++;
-				}
+				num2++;
 			}
-		}
-		catch (Exception ex)
-		{
-			Log.Warn("Level load: scanning the saved ids failed: " + ex.Message);
-			return;
 		}
 		lock (_idLock)
 		{
 			if (num > _localId)
 			{
-				Log.Info($"Level load: {num2} of {num3} saved units carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - the counter moves past them before the level is set up");
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - the counter moves past them before the level is set up");
 				_localId = num;
 			}
 			else
 			{
-				Log.Info($"Level load: {num2} of {num3} saved units carry this PC's local-band ids, up to {num} - the local counter ({_localId}) is already past them");
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} - the local counter ({_localId}) is already past them");
 			}
 		}
 	}

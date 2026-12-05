@@ -406,6 +406,9 @@ internal static class Program
 			case "--no-reserve-load-ids":
 				config.ReserveLoadIds = false;
 				break;
+			case "--no-restore-generators":
+				config.RestoreGenerators = false;
+				break;
 			case "--no-steam-physics-path":
 				config.SteamPhysicsPath = false;
 				break;

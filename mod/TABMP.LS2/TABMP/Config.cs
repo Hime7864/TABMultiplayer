@@ -274,6 +274,9 @@ public sealed class Config
 	/// <summary>0.20.0 (issue #3): before the game sets a level up, this PC's id counter moves past the ids the level's saved units carry in this PC's band, so nothing made while loading takes one of them (--no-reserve-load-ids).</summary>
 	public bool ReserveLoadIds = true;
 
+	/// <summary>0.20.0 (issue #3): the host puts back a save's lost horde generators (N, S, E, W) when it loads it (--no-restore-generators).</summary>
+	public bool RestoreGenerators = true;
+
 	/// <summary>0.13.10, Steam build: the physics DLL's integrity check is shown the real TheyAreBillions.exe instead of the launcher (<see cref="SteamPhysicsPath"/>; --no-steam-physics-path).</summary>
 	public bool SteamPhysicsPath = true;
 
@@ -434,6 +437,7 @@ public sealed class Config
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
 		if (k == "reserveloadids") { ReserveLoadIds = v != "0"; return; }
+		if (k == "restoregenerators") { RestoreGenerators = v != "0"; return; }
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
@@ -1128,6 +1132,7 @@ public sealed class Config
 		A("skipintro", SkipIntro ? 1 : 0);
 		A("repairneighbours", RepairNeighbours ? 1 : 0);
 		A("reserveloadids", ReserveLoadIds ? 1 : 0);
+		A("restoregenerators", RestoreGenerators ? 1 : 0);
 		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);

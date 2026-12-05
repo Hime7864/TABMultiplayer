@@ -367,7 +367,7 @@ public static class Patches
 		{
 			P("Saved ids reserved", delegate
 			{
-				_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"));
+				_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"), Pre("SavedUnits_Postfix"));
 			});
 		}
 		else
@@ -1238,11 +1238,24 @@ public static class Patches
 	{
 		try
 		{
-			SimContext.ReserveSavedIds(__0?.Entities);
+			SavedUnits.BeforeSetup(__0);
 		}
 		catch (Exception ex)
 		{
 			Log.Warn("Level load: reserving the saved ids failed: " + ex.Message);
+		}
+	}
+
+	private static void SavedUnits_Postfix(DXLevel __0)
+	{
+		try
+		{
+			// The host (or a single game) puts back lost horde generators; a client loads the host's save, which has them.
+			SavedUnits.AfterSetup(__0, SimContext.LocalHi != SimContext.ClientLocalHi && (Config.Current == null || Config.Current.RestoreGenerators));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: checking the saved units failed: " + ex.Message);
 		}
 	}
 

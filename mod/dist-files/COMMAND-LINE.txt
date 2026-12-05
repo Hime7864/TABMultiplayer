@@ -188,10 +188,13 @@ RECORDING NAMES
   --no-repair-neighbours      Test (A/B): a repair sends only the units that differ (before 0.13.6), not also the moving
                               units within 3 tiles of them.
   --no-reserve-load-ids       Test (A/B): the loading of ids as before 0.20.0. This PC's id counter isn't moved past a
-                              save's ids before the level is set up, so something made while loading can take a saved
-                              unit's id; and a unit whose id is taken gets a new id of this PC's own band, not of the
-                              load band both PCs share. Either way the unit then exists on one PC only (a desync at
-                              tick 0 after a reload).
+                              save's ids before the level is set up, so the map's scenery, made again while loading,
+                              can take a saved unit's id: the game then leaves the unit out (a zombie gets a new id of
+                              this PC's own band, not of the load band both PCs share). The unit then exists on one PC
+                              only (a desync at tick 0 after a reload), and lost horde generators mean no hordes.
+  --no-restore-generators     Test (A/B): the host doesn't put back a save's lost horde generators (N, S, E, W) when it
+                              loads it (before 0.20.0). A save that lost them has no hordes ("Scanning Events
+                              Generator: Generator not found").
   --no-intro-skip             Test (A/B): a hosted or recorded new map plays its 6 s intro before it is saved (before
                               0.13.0).
   --no-body-fix               Test (A/B): physics bodies the rebuild can't read stay in the old physics world (before

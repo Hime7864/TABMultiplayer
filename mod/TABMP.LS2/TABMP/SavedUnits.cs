@@ -1,0 +1,254 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using DXVision;
+using TABMP.Game;
+using TABMP.Sim;
+
+namespace TABMP;
+
+/// <summary>
+/// 0.20.0 (issue #3): a saved game's units while the game sets the level up again (Class54::method_5).
+/// <para>
+/// How the game loads a survival save: the map's scenery is made again from the map's seed (about 50k objects, with
+/// new ids from this PC's counter); then the saved units (ZXLevelState.LevelEntities: buildings, units, the horde
+/// generators, ...) are added - each one only if no scenery object has its id - and the zombies
+/// (LevelFastSerializedEntities: template, id, position) are made and given their saved ids, and the game gives one a
+/// new id if its id is taken. A save keeps its units' ids, many in the host's local band, so when the counter passed
+/// over them while the scenery was made, saved units were silently left out (on this PC only) and zombies got new ids
+/// (on this PC only): "units exist on one PC only" after a reload, and once the four horde generators (N, S, E, W) had
+/// been left out, the save had none and no hordes came ("Scanning Events Generator: Generator not found").
+/// </para>
+/// </summary>
+public static class SavedUnits
+{
+	private static readonly Dictionary<Type, PropertyInfo> _tupleA = new Dictionary<Type, PropertyInfo>();
+
+	/// <summary>Before the level is set up: this PC's id counter moves past every saved id (see SimContext.ReserveSavedIds).</summary>
+	public static void BeforeSetup(DXLevel level)
+	{
+		List<ulong> list = new List<ulong>();
+		int levelEntities = 0;
+		int salvable = 0;
+		int fast = 0;
+		int extra = 0;
+		if (level?.Entities != null)
+		{
+			foreach (DXEntity entity in level.Entities)
+			{
+				if (entity != null)
+				{
+					list.Add(entity.ID);
+					levelEntities++;
+				}
+			}
+		}
+		object obj = Hud.LevelState();
+		if (obj != null)
+		{
+			if (Prop(obj, "LevelEntities") is IDictionary dictionary)
+			{
+				foreach (object key in dictionary.Keys)
+				{
+					if (key is ulong item)
+					{
+						list.Add(item);
+						salvable++;
+					}
+				}
+			}
+			if (Prop(obj, "LevelFastSerializedEntities") is IDictionary dictionary2)
+			{
+				foreach (object value in dictionary2.Values)
+				{
+					if (!(value is IEnumerable enumerable))
+					{
+						continue;
+					}
+					foreach (object item2 in enumerable)
+					{
+						if (item2 != null && TupleA(item2) is ulong item3)
+						{
+							list.Add(item3);
+							fast++;
+						}
+					}
+				}
+			}
+		}
+		try
+		{
+			if (Prop(Prop(level?.Extension, "MapDrawer"), "ExtraEntities") is IEnumerable enumerable2)
+			{
+				foreach (object item4 in enumerable2)
+				{
+					if (item4 is DXEntity dXEntity)
+					{
+						list.Add(dXEntity.ID);
+						extra++;
+					}
+				}
+			}
+		}
+		catch
+		{
+		}
+		SimContext.ReserveSavedIds(list, $"{salvable} saved units, {fast} zombies, {levelEntities} level objects, {extra} map extras");
+	}
+
+	/// <summary>After the level is set up: saved units the game left out are logged; missing horde generators are made again (host).</summary>
+	public static void AfterSetup(DXLevel level, bool restoreGenerators)
+	{
+		object obj = Hud.LevelState();
+		if (obj == null)
+		{
+			return;
+		}
+		DXGame current = DXGame.Current;
+		if (current != null && Prop(obj, "LevelEntities") is IDictionary dictionary)
+		{
+			int num = 0;
+			int num2 = 0;
+			Dictionary<string, int> dictionary2 = new Dictionary<string, int>();
+			foreach (object value in dictionary.Values)
+			{
+				if (value is DXEntity dXEntity)
+				{
+					num2++;
+					if (current.GetEntityByID(dXEntity.ID) != dXEntity)
+					{
+						num++;
+						string key = G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name;
+						dictionary2.TryGetValue(key, out var value2);
+						dictionary2[key] = value2 + 1;
+						if (num <= 12)
+						{
+							DXEntity entityByID = current.GetEntityByID(dXEntity.ID);
+							Log.Warn($"Level load: saved {key} #{dXEntity.ID:X} at ({dXEntity.Position.X:0.#}, {dXEntity.Position.Y:0.#}) was left out - its id is taken by {((entityByID == null) ? "nothing (?)" : (G.ReadableTypeName(entityByID.GetType()) ?? entityByID.GetType().Name))}");
+						}
+					}
+				}
+			}
+			if (num > 0)
+			{
+				Log.Warn($"Level load: {num} of {num2} saved units were left out by the game (their ids were taken): " + string.Join(", ", dictionary2.Select((KeyValuePair<string, int> p) => $"{p.Key} x{p.Value}")));
+			}
+			else
+			{
+				Log.Info($"Level load: all {num2} saved units are in the game");
+			}
+		}
+		if (restoreGenerators)
+		{
+			RestoreGenerators(level, obj);
+		}
+	}
+
+	/// <summary>
+	/// A survival map's hordes come from four generator objects named N, S, E and W at the map's edges (Class44.smethod_2).
+	/// A save that lost them (see above) never has hordes again; the ones the level's events name and the game lacks are
+	/// made again here, the way the game makes them for a new map.
+	/// </summary>
+	private static void RestoreGenerators(DXLevel level, object levelState)
+	{
+		try
+		{
+			if (level == null || G.M("ZX.ZXCampaign::smethod_0").Invoke(null, null) != null)
+			{
+				return;
+			}
+			object obj = Prop(level.Extension, "LevelType");
+			if (obj == null || obj.ToString() != "Exterior")
+			{
+				return;
+			}
+			HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
+			if (Prop(levelState, "LevelEvents") is IEnumerable enumerable)
+			{
+				foreach (object item in enumerable)
+				{
+					if (!(Prop(item, "Generators") is string text) || string.IsNullOrWhiteSpace(text))
+					{
+						continue;
+					}
+					string[] array = text.Trim().ToUpperInvariant().Replace("AND", "&").Replace("OR", "|")
+						.Split(new char[2] { '&', '|' }, StringSplitOptions.RemoveEmptyEntries);
+					foreach (string text2 in array)
+					{
+						string text3 = text2.Trim().Split(new char[3] { ' ', '\t', '(' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+						if (!string.IsNullOrEmpty(text3))
+						{
+							hashSet.Add(text3);
+						}
+					}
+				}
+			}
+			if (hashSet.Count == 0)
+			{
+				return;
+			}
+			Type type = G.T("ZX.Components.CUnitGenerator");
+			HashSet<string> hashSet2 = new HashSet<string>(StringComparer.Ordinal);
+			IEnumerable enumerable2 = (IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(type).Invoke(DXGame.Current, null);
+			foreach (object item2 in enumerable2)
+			{
+				if (Prop(Prop(item2, "Configuration"), "Name") is string item3)
+				{
+					hashSet2.Add(item3);
+				}
+			}
+			List<string> list = hashSet.Where((string n) => !hashSet2.Contains(n)).ToList();
+			if (list.Count == 0)
+			{
+				Log.Info("Level load: horde generators present (" + string.Join(", ", hashSet2.OrderBy((string n) => n)) + ")");
+				return;
+			}
+			if (!(G.M("Class44::smethod_2").Invoke(null, new object[1] { level }) is IEnumerable enumerable3))
+			{
+				Log.Warn("Level load: the horde generators " + string.Join(", ", list) + " are missing, and the game made none to put back");
+				return;
+			}
+			MethodInfo methodInfo = typeof(DXEntity).GetMethods().First((MethodInfo m) => m.Name == "AddComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0).MakeGenericMethod(G.T("ZX.Components.CSalvable"));
+			MethodInfo getComponent = typeof(DXEntity).GetMethods().First((MethodInfo m) => m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0).MakeGenericMethod(type);
+			List<string> list2 = new List<string>();
+			HashSet<string> hashSet3 = new HashSet<string>(StringComparer.Ordinal);
+			foreach (object item4 in enumerable3)
+			{
+				if (item4 is DXEntity dXEntity && Prop(Prop(getComponent.Invoke(dXEntity, null), "Configuration"), "Name") is string text4 && list.Contains(text4) && hashSet3.Add(text4))
+				{
+					// CSalvable: a save keeps the objects that have it, so the generator is saved with the game from now on
+					methodInfo.Invoke(dXEntity, null);
+					dXEntity.AddToScene();
+					list2.Add($"{text4} #{dXEntity.ID:X} at ({dXEntity.Position.X:0}, {dXEntity.Position.Y:0})");
+				}
+			}
+			List<string> list3 = list.Where((string n) => !hashSet3.Contains(n)).ToList();
+			Log.Warn("Level load: the save had lost horde generators (no hordes could come): made again " + ((list2.Count > 0) ? string.Join("; ", list2) : "none") + ((list3.Count > 0) ? (" - still missing (not one of the game's own N/S/E/W): " + string.Join(", ", list3)) : ""));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: checking the horde generators failed: " + (ex.InnerException ?? ex).Message);
+		}
+	}
+
+	private static object Prop(object o, string name)
+	{
+		if (o == null)
+		{
+			return null;
+		}
+		return o.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(o);
+	}
+
+	private static object TupleA(object t)
+	{
+		Type type = t.GetType();
+		if (!_tupleA.TryGetValue(type, out var value))
+		{
+			value = (_tupleA[type] = type.GetProperty("A"));
+		}
+		return value?.GetValue(t);
+	}
+}
