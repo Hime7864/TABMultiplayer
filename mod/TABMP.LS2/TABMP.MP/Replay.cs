@@ -260,6 +260,9 @@ public static class Replay
 		object value6 = Hud.F_MouseCell.GetValue(obj);
 		object value7 = Hud.F_Bool4.GetValue(obj);
 		object value8 = Hud.F_Reentry.GetValue(obj);
+		// mc23: the HUD's own command center is the command's player's while it runs (the build panel's commands run
+		// from it: the Silent Beholder is built on it)
+		object hudCC = Colonies.SetHudCC(player);
 		try
 		{
 			Hud.SelectionSet.SetValue(null, Hud.MakeSelectionSet(list));
@@ -345,6 +348,7 @@ public static class Replay
 			Hud.F_MouseCell.SetValue(obj, value6);
 			Hud.F_Bool4.SetValue(obj, value7);
 			Hud.F_Reentry.SetValue(obj, value8);
+			Colonies.RestoreHudCC(hudCC);
 		}
 	}
 }

@@ -446,6 +446,56 @@ public static class Colonies
 		}
 	}
 
+	private static FieldInfo _hudCCField;
+
+	private static readonly object NoSwap = new object();
+
+	/// <summary>mc23: sets the HUD's own command center field to player p's while their command runs; returns what to
+	/// give back to <see cref="RestoreHudCC"/>.</summary>
+	public static object SetHudCC(int p)
+	{
+		if (!On || p < 0)
+		{
+			return NoSwap;
+		}
+		try
+		{
+			object obj = G.M("Class54::smethod_1").Invoke(null, null);
+			_hudCCField = _hudCCField ?? G.F("Class54::commandCenter_0");
+			_ccField = _ccField ?? G.F("ZX.ZXLevelState::commandCenter_0");
+			if (obj == null || _hudCCField == null || !(_ccField.GetValue(StateOf(p)) is DXEntity dXEntity))
+			{
+				return NoSwap;
+			}
+			object value = _hudCCField.GetValue(obj);
+			_hudCCField.SetValue(obj, dXEntity);
+			return value;
+		}
+		catch
+		{
+			return NoSwap;
+		}
+	}
+
+	public static void RestoreHudCC(object saved)
+	{
+		if (saved == NoSwap)
+		{
+			return;
+		}
+		try
+		{
+			object obj = G.M("Class54::smethod_1").Invoke(null, null);
+			if (obj != null)
+			{
+				_hudCCField.SetValue(obj, saved);
+			}
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>Player p's state (player 0's for an unknown player), or null when off.</summary>
 	public static object StateOf(int p)
 	{
