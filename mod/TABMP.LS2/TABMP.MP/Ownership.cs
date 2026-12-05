@@ -153,6 +153,7 @@ public static class Ownership
 			_owner[id] = b;
 			_hash ^= Mix(id, b);
 		}
+		ColonyParams.OwnerChanged(id, player);
 	}
 
 	private static void Remove(ulong id)

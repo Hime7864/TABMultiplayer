@@ -24,10 +24,10 @@ namespace TABMP.MP;
 ///   acting player; with nobody (a level script in the simulation) to every player's. While it runs, the game's
 ///   set and applied-mod list are swapped for that player's, and its refresh of existing entities (life, building
 ///   supply) only reaches that player's entities;
-/// - the readers answer with the right player's copy: an entity's parameters (ZXEntity.method_22) are its owner's
-///   (the acting rule if it has none); a command's (ZXCommand.method_15) and the type lookups (Class39.method_0 /
-///   method_1 / method_4: costs in the build menu) the acting player's, player 0's in the simulation with nobody
-///   acting, this PC's player outside it.
+/// - an entity's parameter field points at its owner's copy (mc31: set at Begin, at init and on an owner change,
+///   so ZXEntity.method_22 stays a plain field read); a command's (ZXCommand.method_15) and the type lookups
+///   (Class39.method_0 / method_1 / method_4: costs in the build menu) answer with the acting player's copy, player
+///   0's in the simulation with nobody acting, this PC's player outside it.
 /// These getters are patched early (before the game runs), like the colony state accessor, so callers don't keep
 /// inlined copies.
 /// </summary>
@@ -112,7 +112,8 @@ public static class ColonyParams
 				Log.Error("Colony parameters: the game's parameter set wasn't found - parameters stay shared");
 				return;
 			}
-			h.Patch(G.M("ZX.Entities.ZXEntity::method_22"), null, new HarmonyMethod(typeof(ColonyParams), "Entity_Postfix"));
+			_entityParams = G.F("ZX.Entities.ZXEntity::zxentityDefaultParams_0");
+			h.Patch(G.M("ZX.Entities.ZXEntity::method_26"), null, new HarmonyMethod(typeof(ColonyParams), "Init_Postfix"));
 			h.Patch(G.M("ZX.Commands.ZXCommand::method_15"), null, new HarmonyMethod(typeof(ColonyParams), "Acting_Postfix"));
 			foreach (string item in new string[3] { "Class39::method_0", "Class39::method_1", "Class39::method_4" })
 			{
@@ -138,6 +139,7 @@ public static class ColonyParams
 		_map = new Dictionary<object, object>[0];
 		_lists = new object[0];
 		_applied = new object[0];
+		_orig = new Dictionary<object, object>(RefEq.I);
 	}
 
 	/// <summary>Colonies.Begin, once the colony states (and any carry) are in place: each player's copy of the set.</summary>
@@ -159,6 +161,7 @@ public static class ColonyParams
 			Dictionary<object, object>[] array = new Dictionary<object, object>[num];
 			object[] array2 = new object[num];
 			object[] array3 = new object[num];
+			Dictionary<object, object> dictionary2 = new Dictionary<object, object>(RefEq.I);
 			array2[0] = list;
 			array3[0] = obj;
 			for (int i = 1; i < num; i++)
@@ -171,6 +174,7 @@ public static class ColonyParams
 					_resetToDefaults.Invoke(obj2, null);
 					list3.Add(obj2);
 					dictionary[item] = obj2;
+					dictionary2[obj2] = item;
 				}
 				array[i] = dictionary;
 				array2[i] = list3;
@@ -179,7 +183,9 @@ public static class ColonyParams
 			_map = array;
 			_lists = array2;
 			_applied = array3;
+			_orig = dictionary2;
 			_ready = true;
+			BindAll(DXGame.Current);
 			int num2 = 0;
 			for (int j = 1; j < num; j++)
 			{
@@ -273,14 +279,92 @@ public static class ColonyParams
 		}
 	}
 
-	private static void Entity_Postfix(object __instance, ref object __result)
+	private static FieldInfo _entityParams;
+
+	/// <summary>Every player's copy -> the game's own object.</summary>
+	private static Dictionary<object, object> _orig = new Dictionary<object, object>(RefEq.I);
+
+	private static long _rebound;
+
+	/// <summary>
+	/// mc31: an entity's parameter field points at its owner's copy (the game's own object for player 0 and for
+	/// entities nobody owns, zombies included), so ZXEntity.method_22 - read many times per entity per tick - stays the
+	/// plain field read it is in the game. Set at Begin, at init (ZXEntity.method_26, also on a pooled entity's reuse)
+	/// and when an owner is set or changes (Ownership.Set).
+	/// </summary>
+	private static void Bind(DXEntity e, int p)
+	{
+		if (_entityParams == null || e == null || e.Disposed || !_entityParams.DeclaringType.IsInstanceOfType(e))
+		{
+			return;
+		}
+		object value = _entityParams.GetValue(e);
+		if (value == null)
+		{
+			return;
+		}
+		if (_orig.TryGetValue(value, out var value2))
+		{
+			value = value2;
+		}
+		object obj = value;
+		Dictionary<object, object>[] map = _map;
+		if (p >= 1 && p < map.Length && map[p].TryGetValue(value, out var value3))
+		{
+			obj = value3;
+		}
+		if (obj != _entityParams.GetValue(e))
+		{
+			_entityParams.SetValue(e, obj);
+			System.Threading.Interlocked.Increment(ref _rebound);
+		}
+	}
+
+	/// <summary>ZXEntity.method_26 (init: the parameters from the type): the owner's copy - the acting player's if the
+	/// owner isn't recorded yet (the same player Ownership.Created gives it).</summary>
+	private static void Init_Postfix(object __instance)
+	{
+		if (!_ready || !Colonies.On || !(__instance is DXEntity dXEntity))
+		{
+			return;
+		}
+		int num = Ownership.Of(dXEntity);
+		if (num < 0)
+		{
+			num = Ownership.Acting;
+		}
+		Bind(dXEntity, num);
+	}
+
+	/// <summary>Ownership.Set: an owner set or changed.</summary>
+	public static void OwnerChanged(ulong id, int player)
 	{
 		if (!_ready || !Colonies.On)
 		{
 			return;
 		}
-		int num = ((__instance is DXEntity dXEntity) ? Ownership.Of(dXEntity) : (-1));
-		Swap(ref __result, (num >= 0) ? num : ActingRule());
+		try
+		{
+			Bind(DXGame.Current?.GetEntityByID(id), player);
+		}
+		catch
+		{
+		}
+	}
+
+	private static void BindAll(DXGame g)
+	{
+		int num = 0;
+		foreach (DXEntity item in Engine.Entities(g))
+		{
+			int num2 = Ownership.Of(item);
+			Bind(item, num2);
+			if (num2 >= 1)
+			{
+				num++;
+			}
+		}
+		Log.Info($"Colony parameters: {num} entities of other players than player 0 point at their owner's parameters");
 	}
 
 	private static void Acting_Postfix(ref object __result)
