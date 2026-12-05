@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using TABMP.Game;
@@ -419,7 +420,8 @@ public static class Cheat
 			return;
 		}
 		int num = 0;
-		foreach (object item in enumerable)
+		// mc35: the other colonies' parameter copies too (multi-colony: only player 0's were sped up)
+		foreach (object item in enumerable.Cast<object>().Concat(TABMP.MP.ColonyParams.OtherPlayersParams()))
 		{
 			if (item != null && _entityParams.IsInstanceOfType(item))
 			{
@@ -444,6 +446,8 @@ public static class Cheat
 
 	private static MethodInfo _cmdParams;
 
+	private static FieldInfo _cmdParamsField;
+
 	/// <summary>mc20: every technology's research time factor x 0.2 too (research 5x faster), held the same way.</summary>
 	private static void HoldResearchTimes()
 	{
@@ -463,23 +467,29 @@ public static class Cheat
 				{
 					continue;
 				}
-				object obj2 = _cmdParams.Invoke(item, null);
-				if (obj2 == null)
+				// the game's own object (the field: method_15 answers with the acting / this PC's colony's copy)
+				_cmdParamsField = _cmdParamsField ?? G.F("ZX.Commands.ZXCommand::zxcommandDefaultParams_0");
+				object obj3 = ((_cmdParamsField != null) ? _cmdParamsField.GetValue(item) : _cmdParams.Invoke(item, null));
+				if (obj3 == null)
 				{
 					continue;
 				}
-				_cbtf = _cbtf ?? obj2.GetType().GetProperty("BuildingTimeFactor");
-				if (_cbtf == null || !_cbtf.CanWrite)
+				// mc35: and each other colony's copy of it
+				foreach (object obj2 in new object[1] { obj3 }.Concat(TABMP.MP.ColonyParams.CopiesOf(obj3)))
 				{
-					return;
-				}
-				float num2 = (float)_cbtf.GetValue(obj2);
-				if (!_factorSet.TryGetValue(obj2, out var value) || value != num2)
-				{
-					float num3 = ((num2 <= 0f) ? num2 : Math.Max(num2 * 0.2f, 0.02f));
-					_cbtf.SetValue(obj2, num3);
-					_factorSet[obj2] = num3;
-					num++;
+					_cbtf = _cbtf ?? obj2.GetType().GetProperty("BuildingTimeFactor");
+					if (_cbtf == null || !_cbtf.CanWrite)
+					{
+						return;
+					}
+					float num2 = (float)_cbtf.GetValue(obj2);
+					if (!_factorSet.TryGetValue(obj2, out var value) || value != num2)
+					{
+						float num3 = ((num2 <= 0f) ? num2 : Math.Max(num2 * 0.2f, 0.02f));
+						_cbtf.SetValue(obj2, num3);
+						_factorSet[obj2] = num3;
+						num++;
+					}
 				}
 			}
 			if (num > 0)

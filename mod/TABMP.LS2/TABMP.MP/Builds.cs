@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -76,7 +77,7 @@ public static class Builds
 			ParameterExpression y = Expression.Parameter(typeof(int), "y");
 			_siteCall = Expression.Lambda<Func<object, int, int, bool>>(Expression.Call(Expression.Convert(o, _siteCheck.DeclaringType), _siteCheck, x, y), o, x, y).Compile();
 			h.Patch(original, null, null, new HarmonyMethod(typeof(Builds), "Place_Transpiler"));
-			Log.Info($"Builds: the placement's site check also keeps the same-building margin from recent orders ({_siteSites} call)");
+			Log.Info($"Builds: the placement's site check also sees buildings placed by orders a moment ago ({_siteSites} call)");
 		}
 		catch (Exception e)
 		{
@@ -105,76 +106,76 @@ public static class Builds
 		}
 	}
 
-	/// <summary>The placement's site check: the game's own (virtual), then the margin from recent orders.</summary>
+	private static readonly AccessTools.FieldRef<DXGame, Dictionary<Type, HashSet<DXEntity>>> _perType = AccessTools.FieldRefAccess<DXGame, Dictionary<Type, HashSet<DXEntity>>>("_EntitiesPerType");
+
+	/// <summary>
+	/// mc35: the placement's site check. A building placed by an order goes into the game's entity lists only at the
+	/// start of the next frame (InvokeOnStartFrame -> AddToScene), so a second order in the same tick - a drag - was
+	/// checked without it (hunter cottages side by side: the margins and resource-area overlap rules look only at listed
+	/// buildings). While a replayed placement is checked, the buildings placed by recent orders and not listed yet are
+	/// put in the game's per-type lists for the check and taken out again.
+	/// </summary>
 	public static bool SiteCheck(object e, int x, int y)
 	{
-		bool __result = _siteCall(e, x, y);
-		Site_Postfix(e, x, y, ref __result);
-		return __result;
+		if (_inPlace == 0 || !_replay)
+		{
+			return _siteCall(e, x, y);
+		}
+		DXGame current = DXGame.Current;
+		List<DXEntity> list = null;
+		lock (_recent)
+		{
+			_recent.RemoveAll(((long tick, DXEntity e) r) => r.e == null || r.e.Disposed || SimContext.Tick - r.tick > 3 || current.GetEntityByID(r.e.ID) != null);
+			if (_recent.Count > 0)
+			{
+				list = _recent.Select(((long tick, DXEntity e) r) => r.e).Where((DXEntity d) => d != e).ToList();
+			}
+		}
+		if (list == null || list.Count == 0 || current == null)
+		{
+			return _siteCall(e, x, y);
+		}
+		if (!_siteCall(e, x, y))
+		{
+			return false;
+		}
+		Dictionary<Type, HashSet<DXEntity>> dictionary = _perType(current);
+		List<(HashSet<DXEntity>, DXEntity)> list2 = new List<(HashSet<DXEntity>, DXEntity)>();
+		bool flag;
+		try
+		{
+			foreach (DXEntity item in list)
+			{
+				Type type = item.GetType();
+				while (type != null && type != typeof(DXEntity))
+				{
+					if (dictionary.TryGetValue(type, out var value) && value.Add(item))
+					{
+						list2.Add((value, item));
+					}
+					type = type.BaseType;
+				}
+			}
+			flag = _siteCall(e, x, y);
+		}
+		finally
+		{
+			foreach (var (hashSet, item2) in list2)
+			{
+				hashSet.Remove(item2);
+			}
+		}
+		if (!flag && _marginDrops++ < 30)
+		{
+			Log.Info($"Build placement: cell ({x}, {y}) refused - too close to a building placed by an order a moment ago, not listed by the game yet");
+		}
+		return flag;
 	}
 
 	/// <summary>Buildings placed by replayed orders in the last few ticks (the game may not list them yet).</summary>
 	private static readonly List<(long tick, DXEntity e)> _recent = new List<(long, DXEntity)>();
 
-	private static PropertyInfo _sameType;
-
-	private static PropertyInfo _margin;
-
 	private static int _marginDrops;
-
-	/// <summary>
-	/// mc33: Structure.vmethod_7(x, y), the site check, during a replayed placement: also keeps the same-building margin
-	/// (hunter cottages etc.) from buildings placed by orders of the last few ticks. A drag places several in one tick,
-	/// and the game's check only sees buildings it already lists, so they went up right next to each other.
-	/// </summary>
-	private static void Site_Postfix(object __instance, int __0, int __1, ref bool __result)
-	{
-		if (!__result || _inPlace == 0 || !_replay)
-		{
-			return;
-		}
-		try
-		{
-			object obj = _params.Invoke(__instance, null);
-			_margin = _margin ?? obj.GetType().GetProperty("SameBuildingMargin");
-			int num = (int)_margin.GetValue(obj);
-			if (num <= 0)
-			{
-				return;
-			}
-			_sameType = _sameType ?? G.T("ZX.Entities.Structure").GetProperty("SameBuildingType");
-			Type type = _sameType.GetValue(__instance) as Type;
-			if (type == null)
-			{
-				return;
-			}
-			lock (_recent)
-			{
-				_recent.RemoveAll(((long tick, DXEntity e) r) => r.e == null || r.e.Disposed || SimContext.Tick - r.tick > 3);
-				foreach (var (_, dXEntity) in _recent)
-				{
-					if (dXEntity != __instance && type.IsInstanceOfType(dXEntity))
-					{
-						Rectangle cellArea = dXEntity.CellArea;
-						cellArea.Inflate(num, num);
-						if (cellArea.Contains(__0, __1))
-						{
-							__result = false;
-							if (_marginDrops++ < 20)
-							{
-								Log.Info($"Build placement: within {num} cells of {G.ReadableTypeName(dXEntity.GetType())} {dXEntity.CellArea} placed by a recent order - refused (same-building margin)");
-							}
-							return;
-						}
-					}
-				}
-			}
-		}
-		catch (Exception ex)
-		{
-			Log.Warn("Site check: " + (ex.InnerException ?? ex).Message);
-		}
-	}
 
 	/// <summary>Logs an exception thrown by a replayed command and lets it propagate unchanged.</summary>
 	private static Exception Method19_Finalizer(Exception __exception)

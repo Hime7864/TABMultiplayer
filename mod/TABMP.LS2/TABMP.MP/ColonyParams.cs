@@ -553,6 +553,44 @@ public static class ColonyParams
 		return enumerable.Where((T e) => InPass(e)).ToList();
 	}
 
+	/// <summary>mc35: every parameter object of the players above 0 (for quick start's build / research times).</summary>
+	public static List<object> OtherPlayersParams()
+	{
+		List<object> list = new List<object>();
+		if (!_ready)
+		{
+			return list;
+		}
+		object[] lists = _lists;
+		for (int i = 1; i < lists.Length; i++)
+		{
+			if (lists[i] is IEnumerable enumerable)
+			{
+				list.AddRange(enumerable.Cast<object>());
+			}
+		}
+		return list;
+	}
+
+	/// <summary>mc35: the copies of one of the game's parameter objects, one per player above 0.</summary>
+	public static List<object> CopiesOf(object game)
+	{
+		List<object> list = new List<object>();
+		if (!_ready || game == null)
+		{
+			return list;
+		}
+		Dictionary<object, object>[] map = _map;
+		for (int i = 1; i < map.Length; i++)
+		{
+			if (map[i] != null && map[i].TryGetValue(game, out var value))
+			{
+				list.Add(value);
+			}
+		}
+		return list;
+	}
+
 	/// <summary>For the checksum: how many mods each player's set has had.</summary>
 	public static ulong Hash()
 	{
