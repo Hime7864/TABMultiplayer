@@ -232,6 +232,19 @@ public static class Replay
 	}
 
 	/// <summary>Runs a HUD command or right click with the snapshot's HUD state (see the class summary). Units that no longer exist are left out of the selection.</summary>
+	/// <summary>mc26: a Build order whose building goes onto the builder itself (the Silent Beholder on a command center).</summary>
+	private static bool BuildsOnto(object cmd)
+	{
+		try
+		{
+			return cmd?.GetType().GetProperty("Entity")?.GetValue(cmd)?.GetType().Name == "TheGreatTelescope";
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
 	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player)
 	{
 		object obj = Hud.Current();
@@ -297,9 +310,11 @@ public static class Replay
 						return;
 					}
 					// Two players can place on the same spot in the same tick; the game would place both (it checks only this PC's preview).
-					if (Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
+					// mc26: the Silent Beholder is built onto the command center, not on a site: its "site" is wherever the mouse
+					// was, so the overlap check dropped it whenever that was over one of the player's buildings
+					if (!BuildsOnto(Hud.F_Command.GetValue(obj)) && Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
 					{
-						Log.Debug("Replay: placement overlaps " + what + ", dropped");
+						Log.Info("Replay: placement overlaps " + what + ", dropped");
 						return;
 					}
 				}
