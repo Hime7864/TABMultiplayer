@@ -3789,6 +3789,17 @@ public sealed partial class Session
 		{
 			Log.Info(steamPhysics);
 		}
+		// 0.20.0 (issue #3): saved units the game left out are logged. Lost horde generators are put back only by the host
+		// (or a recording) on a level of its own, before it saves the start state for the other player - never on the
+		// session's own load, which both PCs make from the same save.
+		try
+		{
+			SavedUnits.CheckReady(!_expectingLoad && Recording && !Replaying && !IsClient && Cfg.RestoreGenerators);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: checking the saved units failed: " + ex.Message);
+		}
 		if (_expectingLoad)
 		{
 			_expectingLoad = false;

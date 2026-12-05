@@ -1250,8 +1250,8 @@ public static class Patches
 	{
 		try
 		{
-			// The host (or a single game) puts back lost horde generators; a client loads the host's save, which has them.
-			SavedUnits.AfterSetup(__0, SimContext.LocalHi != SimContext.ClientLocalHi && (Config.Current == null || Config.Current.RestoreGenerators));
+			// Checked when the level is ready (Session.OnLevelReady): the game adds the units over the next frames.
+			SavedUnits.AfterSetup(__0);
 		}
 		catch (Exception ex)
 		{

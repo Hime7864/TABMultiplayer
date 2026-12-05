@@ -98,8 +98,31 @@ public static class SavedUnits
 		SimContext.ReserveSavedIds(list, $"{salvable} saved units, {fast} zombies, {levelEntities} level objects, {extra} map extras");
 	}
 
-	/// <summary>After the level is set up: saved units the game left out are logged; missing horde generators are made again (host).</summary>
-	public static void AfterSetup(DXLevel level, bool restoreGenerators)
+	/// <summary>The level set up last (Class54::method_5), checked when it is ready (<see cref="CheckReady"/>).</summary>
+	private static DXLevel _pending;
+
+	/// <summary>After the level is set up: its units are only added to the game over the next frames, so the check waits.</summary>
+	public static void AfterSetup(DXLevel level)
+	{
+		_pending = level;
+	}
+
+	/// <summary>
+	/// The level is ready (Session.OnLevelReady): saved units the game left out are logged; with <paramref name="restoreGenerators"/>
+	/// (the host, before it saves the start state for the other player) missing horde generators are made again.
+	/// </summary>
+	public static void CheckReady(bool restoreGenerators)
+	{
+		DXLevel level = _pending;
+		_pending = null;
+		if (level == null)
+		{
+			return;
+		}
+		CheckLevel(level, restoreGenerators);
+	}
+
+	private static void CheckLevel(DXLevel level, bool restoreGenerators)
 	{
 		object obj = Hud.LevelState();
 		if (obj == null)
