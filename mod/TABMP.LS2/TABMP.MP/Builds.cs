@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Linq.Expressions;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
@@ -67,12 +69,48 @@ public static class Builds
 		_params = G.M("ZX.Entities.ZXEntity::method_22");
 		try
 		{
-			h.Patch(G.M("ZX.Entities.Structure::vmethod_7"), null, new HarmonyMethod(typeof(Builds), "Site_Postfix"));
+			// mc34: Structure.vmethod_7 itself can't be patched (exception filters), so its call in the placement is
+			_siteCheck = G.M("ZX.Entities.ZXEntity::vmethod_7");
+			ParameterExpression o = Expression.Parameter(typeof(object), "o");
+			ParameterExpression x = Expression.Parameter(typeof(int), "x");
+			ParameterExpression y = Expression.Parameter(typeof(int), "y");
+			_siteCall = Expression.Lambda<Func<object, int, int, bool>>(Expression.Call(Expression.Convert(o, _siteCheck.DeclaringType), _siteCheck, x, y), o, x, y).Compile();
+			h.Patch(original, null, null, new HarmonyMethod(typeof(Builds), "Place_Transpiler"));
+			Log.Info($"Builds: the placement's site check also keeps the same-building margin from recent orders ({_siteSites} call)");
 		}
 		catch (Exception e)
 		{
 			Log.Error("Builds: patching the site check failed", e);
 		}
+	}
+
+	private static MethodInfo _siteCheck;
+
+	private static Func<object, int, int, bool> _siteCall;
+
+	private static int _siteSites;
+
+	private static IEnumerable<CodeInstruction> Place_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo operand = AccessTools.Method(typeof(Builds), "SiteCheck");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.operand is MethodInfo methodInfo && methodInfo.Name == _siteCheck.Name && methodInfo.GetParameters().Length == 2 && methodInfo.DeclaringType.IsAssignableFrom(_siteCheck.DeclaringType))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = operand;
+				_siteSites++;
+			}
+			yield return instruction;
+		}
+	}
+
+	/// <summary>The placement's site check: the game's own (virtual), then the margin from recent orders.</summary>
+	public static bool SiteCheck(object e, int x, int y)
+	{
+		bool __result = _siteCall(e, x, y);
+		Site_Postfix(e, x, y, ref __result);
+		return __result;
 	}
 
 	/// <summary>Buildings placed by replayed orders in the last few ticks (the game may not list them yet).</summary>

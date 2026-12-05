@@ -94,8 +94,6 @@ public static class Colonies
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
 		PatchInstanceLimits(h);
-		ColonyParams.InstallEarly(h);
-		ColonyPower.InstallEarly(h);
 		try
 		{
 			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
@@ -105,6 +103,10 @@ public static class Colonies
 		{
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
+		// mc34: after the HUD's command center getter - a patched method compiled before it is patched keeps the
+		// game's own getter inlined (the energy sweep read this PC's command center for every colony: desyncs)
+		ColonyParams.InstallEarly(h);
+		ColonyPower.InstallEarly(h);
 	}
 
 	private static int _teamSites;

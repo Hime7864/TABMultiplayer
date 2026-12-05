@@ -112,7 +112,6 @@ public static class ColonyPower
 				}
 			}
 			h.Patch(G.M("Class52::method_4"), new HarmonyMethod(typeof(ColonyPower), "Area_Prefix"), null, null, new HarmonyMethod(typeof(ColonyPower), "Restore_Finalizer"));
-			h.Patch(G.M("ZX.Entities.Building::method_50"), new HarmonyMethod(typeof(ColonyPower), "Building_Prefix"), null, null, new HarmonyMethod(typeof(ColonyPower), "Restore_Finalizer"));
 			_sweep = G.M("ZX.Components.CEnergyTransferer::method_4");
 			h.Patch(_sweep, new HarmonyMethod(typeof(ColonyPower), "Sweep_Prefix"), null, new HarmonyMethod(typeof(ColonyPower), "Sweep_Transpiler"));
 			Log.Info($"Colony power: {num} energy grid methods patched ({_sites} reads){((num2 > 0) ? $", {num2} failed" : "")}; one power grid per colony when colonies are on");
@@ -365,6 +364,31 @@ public static class ColonyPower
 		return enumerable.Where((T c) => Math.Max(0, Ownership.Of(c.Entity)) == p).ToList();
 	}
 
+	private static bool _late;
+
+	/// <summary>
+	/// mc34: Building.method_50 is patched at the first Begin, not early: its patched copy is compiled when it is
+	/// patched, and compiled before the harness's patches it kept the game's own build-mode getters
+	/// (Class54.InBuildingModeExtraEnergyEnabled) inlined, so the simulation read this PC's build mode.
+	/// </summary>
+	private static void InstallLate()
+	{
+		if (_late || _gridField == null)
+		{
+			return;
+		}
+		_late = true;
+		try
+		{
+			new Harmony("tabmp.colonypower").Patch(G.M("ZX.Entities.Building::method_50"), new HarmonyMethod(typeof(ColonyPower), "Building_Prefix"), null, null, new HarmonyMethod(typeof(ColonyPower), "Restore_Finalizer"));
+			Log.Info("Colony power: the building power check patched (each building on its owner's grid)");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colony power: patching the building power check failed", e);
+		}
+	}
+
 	public static void Reset()
 	{
 		_on = false;
@@ -380,6 +404,7 @@ public static class ColonyPower
 		{
 			return;
 		}
+		InstallLate();
 		try
 		{
 			object value = _inst.GetValue(null);
