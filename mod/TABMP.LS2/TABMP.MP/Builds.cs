@@ -65,6 +65,77 @@ public static class Builds
 		h.Patch(original, null, null, null, new HarmonyMethod(typeof(Builds), "Method19_Finalizer"));
 		_targetArea = G.M("ZX.Commands.ZXCommandTarget::method_6");
 		_params = G.M("ZX.Entities.ZXEntity::method_22");
+		try
+		{
+			h.Patch(G.M("ZX.Entities.Structure::vmethod_7"), null, new HarmonyMethod(typeof(Builds), "Site_Postfix"));
+		}
+		catch (Exception e)
+		{
+			Log.Error("Builds: patching the site check failed", e);
+		}
+	}
+
+	/// <summary>Buildings placed by replayed orders in the last few ticks (the game may not list them yet).</summary>
+	private static readonly List<(long tick, DXEntity e)> _recent = new List<(long, DXEntity)>();
+
+	private static PropertyInfo _sameType;
+
+	private static PropertyInfo _margin;
+
+	private static int _marginDrops;
+
+	/// <summary>
+	/// mc33: Structure.vmethod_7(x, y), the site check, during a replayed placement: also keeps the same-building margin
+	/// (hunter cottages etc.) from buildings placed by orders of the last few ticks. A drag places several in one tick,
+	/// and the game's check only sees buildings it already lists, so they went up right next to each other.
+	/// </summary>
+	private static void Site_Postfix(object __instance, int __0, int __1, ref bool __result)
+	{
+		if (!__result || _inPlace == 0 || !_replay)
+		{
+			return;
+		}
+		try
+		{
+			object obj = _params.Invoke(__instance, null);
+			_margin = _margin ?? obj.GetType().GetProperty("SameBuildingMargin");
+			int num = (int)_margin.GetValue(obj);
+			if (num <= 0)
+			{
+				return;
+			}
+			_sameType = _sameType ?? G.T("ZX.Entities.Structure").GetProperty("SameBuildingType");
+			Type type = _sameType.GetValue(__instance) as Type;
+			if (type == null)
+			{
+				return;
+			}
+			lock (_recent)
+			{
+				_recent.RemoveAll(((long tick, DXEntity e) r) => r.e == null || r.e.Disposed || SimContext.Tick - r.tick > 3);
+				foreach (var (_, dXEntity) in _recent)
+				{
+					if (dXEntity != __instance && type.IsInstanceOfType(dXEntity))
+					{
+						Rectangle cellArea = dXEntity.CellArea;
+						cellArea.Inflate(num, num);
+						if (cellArea.Contains(__0, __1))
+						{
+							__result = false;
+							if (_marginDrops++ < 20)
+							{
+								Log.Info($"Build placement: within {num} cells of {G.ReadableTypeName(dXEntity.GetType())} {dXEntity.CellArea} placed by a recent order - refused (same-building margin)");
+							}
+							return;
+						}
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Site check: " + (ex.InnerException ?? ex).Message);
+		}
 	}
 
 	/// <summary>Logs an exception thrown by a replayed command and lets it propagate unchanged.</summary>
@@ -211,6 +282,10 @@ public static class Builds
 				_placedThisTick.Clear();
 			}
 			_placedThisTick.Add(dXEntity.CellArea);
+			lock (_recent)
+			{
+				_recent.Add((SimContext.Tick, dXEntity));
+			}
 		}
 		if (_replay && (_failed || flag) && __result == null && !__3)
 		{

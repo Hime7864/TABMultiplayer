@@ -247,20 +247,35 @@ public static class ColonyPower
 		_gpSet = true;
 	}
 
-	/// <summary>Class52.method_4(entity, cell, +1/-1, radius, preview): the transferer's owner's grid.</summary>
-	private static void Area_Prefix(object __0, out Saved __state)
+	/// <summary>
+	/// Class52.method_4(entity, cell, +1/-1, radius, preview): the transferer's owner's grid.
+	/// mc33: in co-op the build-mode preview (OCellAreaCursor adds the area of the building on the cursor, preview =
+	/// true, outside the simulation) is left out: it went into the real grid on the placing PC only, so that PC's
+	/// simulation saw power and building range the other PC didn't (desyncs, a placement refused on one PC only).
+	/// </summary>
+	private static bool Area_Prefix(object __0, bool __4, out Saved __state)
 	{
-		if (!_on)
+		__state = new Saved
 		{
-			__state = new Saved
+			Gp = _gp,
+			Set = _gpSet
+		};
+		if (__4 && Session.LockstepRunning && !SimContext.InSim)
+		{
+			if (_previewsSkipped++ == 0)
 			{
-				Gp = _gp,
-				Set = _gpSet
-			};
-			return;
+				Log.Info("Colony power: the build-mode energy preview is left out of the energy grid in co-op (it changed this PC's simulation only)");
+			}
+			return false;
 		}
-		Enter(OwnerOr(__0), out __state);
+		if (_on)
+		{
+			Enter(OwnerOr(__0), out __state);
+		}
+		return true;
 	}
+
+	private static int _previewsSkipped;
 
 	/// <summary>Building.method_50: is it powered - the building's owner's grid.</summary>
 	private static void Building_Prefix(object __instance, out Saved __state)
@@ -396,6 +411,12 @@ public static class ColonyPower
 			_grids = array2;
 			_paths = array3;
 			_on = true;
+			// mc33: as the game's own full rebuild (Class52.method_3) does, no "connected to a command center" pruning
+			// while the areas go back in: it depends on the order (a far Tesla tower added before the one linking it
+			// lost its area). Disconnected ones are cut off by the energy system's sweep on the first tick.
+			FieldInfo prune = G.F("Class52::bool_6");
+			object pruneWas = prune?.GetValue(value);
+			prune?.SetValue(value, false);
 			// Every transferer's area again, into its owner's grid (bool_0 = "my area is in the grid").
 			FieldInfo fieldInfo = G.F("ZX.Components.CEnergyTransferer::bool_0");
 			MethodInfo methodInfo = G.M("ZX.Components.CEnergyTransferer::method_1");
@@ -423,6 +444,10 @@ public static class ColonyPower
 				{
 					array4[num2]++;
 				}
+			}
+			if (prune != null && pruneWas != null)
+			{
+				prune.SetValue(value, pruneWas);
 			}
 			MethodInfo methodInfo2 = G.M("ZX.Entities.Building::method_50");
 			Type type = G.T("ZX.Entities.Building");
