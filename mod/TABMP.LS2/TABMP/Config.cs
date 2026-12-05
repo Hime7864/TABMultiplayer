@@ -51,6 +51,9 @@ public sealed class Config
 	/// <summary>--quick-start (testing): 20000 gold, all technologies, 999 of everything else and an early first wave (<see cref="TABMP.Sim.Cheat"/>).</summary>
 	public bool QuickStart;
 
+	/// <summary>mc16: the quick start also researches every technology (--no-quick-techs: resources and speed only, to test research).</summary>
+	public bool QuickTechs = true;
+
 	/// <summary>Retired A/B: the engine fixes as Harmony patches instead of the engine's hooks.</summary>
 	public bool HarmonyEngine;
 
@@ -135,6 +138,22 @@ public sealed class Config
 
 	/// <summary>0.19.6: test - the level's "show the full map" flag, zombies included (--show-full-map; not for co-op).</summary>
 	public bool ShowFullMap;
+
+	/// <summary>Multi-colony (branch multicolony, stage 1): the number of colonies on a new map (--colonies; 1 = the game's
+	/// own). With 2: no zombies or extras, and two command centers with their starting units (MultiColony).</summary>
+	public int Colonies = 1;
+
+	/// <summary>Multi-colony (mc6): even starts - a clearing, forest, stone and iron guaranteed around every colony
+	/// (--even-starts).</summary>
+	public bool EvenStarts;
+
+	/// <summary>Multi-colony (mc12): the band of zombies between the colonies at this many times its normal density
+	/// (--band-density; 0 = none).</summary>
+	public double BandDensity = 1.0;
+
+	/// <summary>Multi-colony (mc13): doom villages, giants, mutants and ravens as the game makes them (scaled on larger
+	/// maps), moved away from the colonies; off (--no-colony-extras): none, as before mc13.</summary>
+	public bool ColonyExtras = true;
 
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
@@ -423,6 +442,11 @@ public sealed class Config
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
+		if (k == "quicktechs") { QuickTechs = v != "0"; return; }
+		if (k == "colonyextras") { ColonyExtras = v != "0"; return; }
+		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
+		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
+		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1072,6 +1096,7 @@ public sealed class Config
 		A("detailto", DetailTo);
 		A("ticksperframe", TicksPerFrame);
 		A("quickstart", QuickStart ? 1 : 0);
+		A("quicktechs", QuickTechs ? 1 : 0);
 		A("harmonyengine", HarmonyEngine ? 1 : 0);
 		A("fieldsevery", FieldsEvery);
 		A("lean", Lean ? 1 : 0);
@@ -1126,6 +1151,10 @@ public sealed class Config
 		A("quitaftermap", QuitAfterMap ? 1 : 0);
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
+		A("colonies", Colonies);
+		A("colonyextras", ColonyExtras ? 1 : 0);
+		A("banddensity", BandDensity.ToString(CultureInfo.InvariantCulture));
+		A("evenstarts", EvenStarts ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

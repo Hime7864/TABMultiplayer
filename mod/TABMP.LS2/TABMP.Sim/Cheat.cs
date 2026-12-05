@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using TABMP.Game;
@@ -8,7 +9,7 @@ using TABMP.Game;
 namespace TABMP.Sim;
 
 /// <summary>
-/// The quick start (--quick-start, a testing aid): 20000 gold, 999 of the other resources, 999 extra food and workers,
+/// The quick start (--quick-start, a testing aid): 20000 gold, 999 of the other resources, 999 extra food and workers, research 5x faster,
 /// every technology, building and training 5x faster, and the first zombie wave moved early and held to a fixed
 /// schedule (24, 72, 144 colony hours). It changes game state, so it is applied identically on every PC (the
 /// recording's header says whether it is on) and at fixed points: at the start, and after each colony recompute.
@@ -153,7 +154,14 @@ public static class Cheat
 		}
 		try
 		{
-			GrantAllTechnologies(obj);
+			if (Config.Current == null || Config.Current.QuickTechs)
+			{
+				GrantAllTechnologies(obj);
+			}
+			else
+			{
+				Log.Info("Quick start: technologies left to research (--no-quick-techs)");
+			}
 		}
 		catch (Exception e3)
 		{
@@ -412,7 +420,8 @@ public static class Cheat
 			return;
 		}
 		int num = 0;
-		foreach (object item in enumerable)
+		// mc35: the other colonies' parameter copies too (multi-colony: only player 0's were sped up)
+		foreach (object item in enumerable.Cast<object>().Concat(TABMP.MP.ColonyParams.OtherPlayersParams()))
 		{
 			if (item != null && _entityParams.IsInstanceOfType(item))
 			{
@@ -429,6 +438,71 @@ public static class Cheat
 		if (num > 0)
 		{
 			Log.Info($"Quick start: building/training 5x faster (time factor x{0.2f}) applied to {num} unit/building types");
+		}
+		HoldResearchTimes();
+	}
+
+	private static PropertyInfo _cbtf;
+
+	private static MethodInfo _cmdParams;
+
+	private static FieldInfo _cmdParamsField;
+
+	/// <summary>mc20: every technology's research time factor x 0.2 too (research 5x faster), held the same way.</summary>
+	private static void HoldResearchTimes()
+	{
+		try
+		{
+			Type type = G.T("ZX.Commands.Technology");
+			object obj = G.M("Class39::smethod_2").Invoke(null, null);
+			if (type == null || obj == null || !(G.F("Class39::list_0").GetValue(obj) is IEnumerable enumerable))
+			{
+				return;
+			}
+			_cmdParams = _cmdParams ?? G.M("ZX.Commands.ZXCommand::method_15");
+			int num = 0;
+			foreach (object item in enumerable)
+			{
+				if (item == null || !type.IsInstanceOfType(item))
+				{
+					continue;
+				}
+				// the game's own object (the field: method_15 answers with the acting / this PC's colony's copy)
+				_cmdParamsField = _cmdParamsField ?? G.F("ZX.Commands.ZXCommand::zxcommandDefaultParams_0");
+				object obj3 = ((_cmdParamsField != null) ? _cmdParamsField.GetValue(item) : _cmdParams.Invoke(item, null));
+				if (obj3 == null)
+				{
+					continue;
+				}
+				// mc35: and each other colony's copy of it
+				foreach (object obj2 in new object[1] { obj3 }.Concat(TABMP.MP.ColonyParams.CopiesOf(obj3)))
+				{
+					_cbtf = _cbtf ?? obj2.GetType().GetProperty("BuildingTimeFactor");
+					if (_cbtf == null || !_cbtf.CanWrite)
+					{
+						return;
+					}
+					float num2 = (float)_cbtf.GetValue(obj2);
+					if (!_factorSet.TryGetValue(obj2, out var value) || value != num2)
+					{
+						float num3 = ((num2 <= 0f) ? num2 : Math.Max(num2 * 0.2f, 0.02f));
+						_cbtf.SetValue(obj2, num3);
+						_factorSet[obj2] = num3;
+						num++;
+					}
+				}
+			}
+			if (num > 0)
+			{
+				Log.Info($"Quick start: research 5x faster (time factor x{0.2f}) applied to {num} technologies");
+			}
+		}
+		catch (Exception e)
+		{
+			if (_btErrors++ < 3)
+			{
+				Log.Error("Quick start research times", e);
+			}
 		}
 	}
 }

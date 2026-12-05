@@ -19,6 +19,8 @@ public enum CmdKind : ushort
 	TestEnd = 7,
 	/// <summary>Cancel a queued production order (<see cref="Queue"/>).</summary>
 	CancelOrder = 8,
+	/// <summary>mc37 test key: a command center overrun as by a zombie's hit (<see cref="Fallen"/>).</summary>
+	TestFallCC = 9,
 	/// <summary>Reserved (a diagnostics dump; ignored).</summary>
 	DebugDump = 50,
 	Custom = 100

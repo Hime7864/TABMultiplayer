@@ -853,6 +853,7 @@ public sealed partial class Session
 		_beginPending = false;
 		_earlyPeer = null;
 		EndGame.Reset();
+		Fallen.Reset();
 		Mayors.Reset();
 		if (IsClient)
 		{
@@ -2569,6 +2570,9 @@ public sealed partial class Session
 	/// </summary>
 	private void HostNewSurvival()
 	{
+		Ownership.Reset();
+		Colonies.Reset();
+		ColonySaves.Clear();
 		try
 		{
 			int durIdx = SeedBook.DurationIndex(Cfg.NewDuration);
@@ -2645,7 +2649,7 @@ public sealed partial class Session
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
 				// 0.19.1: zombies on larger maps: the theme's extras scaled for the making, the zombie layer after it.
-				Action undoExtras = ZombieScale.BeforeGenerate(p, Cfg);
+				Action undoExtras = (MultiColony.On(Cfg) ? MultiColony.BeforeGenerate(p, Cfg) : ZombieScale.BeforeGenerate(p, Cfg));
 				object obj4;
 				try
 				{
@@ -2655,7 +2659,14 @@ public sealed partial class Session
 				{
 					undoExtras?.Invoke();
 				}
-				ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				if (MultiColony.On(Cfg))
+				{
+					MultiColony.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
+				else
+				{
+					ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
 				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
 				MapReport.Write(obj4, p, usedSeed);
 				if (Cfg.QuitAfterMap)
@@ -3557,6 +3568,11 @@ public sealed partial class Session
 		{
 			NoFog.FullMapFrame();
 		}
+		if (InLevel())
+		{
+			MultiColony.InGameFrame(Cfg);
+			Telescope.Frame();
+		}
 		if (_levelShownPending)
 		{
 			CheckLevelReady();
@@ -3579,6 +3595,8 @@ public sealed partial class Session
 			return;
 		}
 		EndGame.Frame();
+		Mayors.ForceKeyFrame();
+		Fallen.KeyFrame();
 		Pings.Frame();
 		OrderMarkers.Frame();
 		if (Coop && !Replaying)
@@ -3835,6 +3853,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		string text = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 		_runDir = Path.Combine(RunsDir(), "rec-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 		Directory.CreateDirectory(_runDir);
@@ -3852,6 +3871,14 @@ public sealed partial class Session
 			if (Cfg.EndTest && !_resync)
 			{
 				GenTestBefore();
+			}
+			// mc14: the owners by type and position (entity ids change with the save and load)
+			Ownership.SnapshotForSave();
+			Colonies.SnapshotForSave();
+			// mc42: a loaded save's colonies and owners (its .tabmp) on the session's first start
+			if (!_resync)
+			{
+				ColonySaves.TakePending();
 			}
 			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { RecSave, null, false, true });
 			string path = SaveDir();
@@ -4064,6 +4091,8 @@ public sealed partial class Session
 				}
 				binaryWriter.Write(array.Length);
 				binaryWriter.Write(array);
+				Ownership.Write(binaryWriter);
+				Colonies.Write(binaryWriter);
 			}
 			num = list.Count;
 			num2 = array.Length / 1024;
@@ -4157,6 +4186,7 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("verbose", Cfg.Verbose ? "1" : "0"),
 			new KeyValuePair<string, string>("tickstats", Cfg.TickStats ? "1" : "0"),
 			new KeyValuePair<string, string>("quickstart", Cheat.Active ? "1" : "0"),
+			new KeyValuePair<string, string>("quicktechs", Cfg.QuickTechs ? "1" : "0"),
 			new KeyValuePair<string, string>("enginefixes", EngineHooks.Active ? "hooks" : "harmony"),
 			new KeyValuePair<string, string>("pools", Cfg.ClearPools ? "cleared" : "kept"),
 			new KeyValuePair<string, string>("lean", Cfg.Lean ? "1" : "0"),
@@ -4189,6 +4219,9 @@ public sealed partial class Session
 				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
 			}
 			Cheat.Active = _ref.TryGetValue("quickstart", out var value2) && value2 == "1";
+			// mc21: whether the quick start researched every technology is the host's choice (it was taken from this PC's
+			// own settings, so a client granted every technology the host had left to research)
+			Cfg.QuickTechs = !_ref.TryGetValue("quicktechs", out var valueQt) || valueQt != "0";
 			if (Cheat.Active)
 			{
 				Log.Info("Quick-start recording: storage held at " + 999 + " as in the recording");
@@ -4348,6 +4381,7 @@ public sealed partial class Session
 			Boot.ApplyAffinity(Cfg.Affinity);
 		}
 		Cheat.WaveName = Get("quickwave");
+		Cfg.QuickTechs = Get("quicktechs") != "0";
 		AdoptSimulationMode();
 		if (Cheat.Active && Get("resync") != "1")
 		{
@@ -4396,6 +4430,8 @@ public sealed partial class Session
 					});
 				}
 				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
+				Ownership.Read(binaryReader);
+				Colonies.Read(binaryReader);
 				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
 				long tWalls = sw.ElapsedMilliseconds;
@@ -4566,6 +4602,7 @@ public sealed partial class Session
 		Paths.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		if (InLevel() && IntroRunning())
 		{
 			Log.Info("Waiting for the level intro to finish before loading");
@@ -4840,6 +4877,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		Cheat.ResetSession();
 		if (Cfg.ClearPools)
 		{
@@ -4869,6 +4907,8 @@ public sealed partial class Session
 		{
 			RecordSeed();
 		}
+		Ownership.Begin(DXGame.Current);
+		Colonies.Begin(DXGame.Current);
 		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
@@ -4915,7 +4955,7 @@ public sealed partial class Session
 	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
 	/// other player(s), who apply it at the same point.
 	/// </summary>
-	public void RecordBetweenTicks(CmdKind kind, byte[] data)
+	public void RecordBetweenTicks(CmdKind kind, byte[] data, int player = 0)
 	{
 		if (Lock != null)
 		{
@@ -4923,7 +4963,7 @@ public sealed partial class Session
 			byte b = (byte)((Driver.DeferredRanFor != nextTick) ? 1 : 2);
 			NetCommand netCommand = new NetCommand
 			{
-				Player = 0,
+				Player = (byte)player,
 				Kind = (ushort)kind,
 				Data = data,
 				IssueTime = (long)Now,
@@ -5485,6 +5525,8 @@ public sealed partial class Session
 		_w = null;
 		Lock = null;
 		SimContext.Active = false;
+		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
+		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
 	}
 

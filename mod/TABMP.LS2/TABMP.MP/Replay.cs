@@ -123,7 +123,32 @@ public static class Replay
 	/// <summary>Runs one command (called by the driver, in simulation scope, with the command's own random stream).</summary>
 	public static void Execute(NetCommand c, int me)
 	{
+		// mc14: the command's player acts (what it makes is theirs)
+		int saved = Ownership.Enter(c.Player);
+		try
+		{
+			ExecuteAs(c, me);
+		}
+		finally
+		{
+			Ownership.Restore(saved);
+		}
+	}
+
+	private static int _outDropped;
+
+	private static void ExecuteAs(NetCommand c, int me)
+	{
 		CmdKind kind = (CmdKind)c.Kind;
+		// mc37: a player whose colony has fallen gives no more orders (every PC drops them at the same tick)
+		if (Colonies.IsOut(c.Player) && (kind == CmdKind.HudExecute || kind == CmdKind.HudRightClick || kind == CmdKind.RepairAll || kind == CmdKind.CancelOrder || kind == CmdKind.ChooseMayor))
+		{
+			if (_outDropped++ < 20)
+			{
+				Log.Info($"Replay: player {c.Player}'s colony has fallen - their {kind} is dropped");
+			}
+			return;
+		}
 		switch (kind)
 		{
 		case CmdKind.HudExecute:
@@ -131,7 +156,7 @@ public static class Replay
 			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player);
 			break;
 		case CmdKind.ChooseMayor:
-			Mayors.Apply(c.Data, c.Player == me);
+			Mayors.Apply(c.Data, c.Player == me, c.Player);
 			break;
 		case CmdKind.RepairAll:
 			ReplayRepairAll(c.Player == me);
@@ -141,6 +166,9 @@ public static class Replay
 			break;
 		case CmdKind.TestEnd:
 			EndGame.Execute(c.Data);
+			break;
+		case CmdKind.TestFallCC:
+			Fallen.Execute(c.Data);
 			break;
 		case CmdKind.DebugDump:
 			Session.Instance?.OnDebugDump();
@@ -218,6 +246,19 @@ public static class Replay
 	}
 
 	/// <summary>Runs a HUD command or right click with the snapshot's HUD state (see the class summary). Units that no longer exist are left out of the selection.</summary>
+	/// <summary>mc26: a Build order whose building goes onto the builder itself (the Silent Beholder on a command center).</summary>
+	private static bool BuildsOnto(object cmd)
+	{
+		try
+		{
+			return cmd?.GetType().GetProperty("Entity")?.GetValue(cmd)?.GetType().Name == "TheGreatTelescope";
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
 	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player)
 	{
 		object obj = Hud.Current();
@@ -231,6 +272,8 @@ public static class Replay
 			select game.GetEntityByID(id) into e
 			where e != null && !e.Disposed
 			select e).ToList();
+		// mc14: a player's command moves only their own entities (the same cut on every PC)
+		list = Ownership.OwnOnly(list, player);
 		if (list.Count == 0 && s.Selection.Length != 0)
 		{
 			Log.Debug("Replay: selection gone, skipping " + kind);
@@ -244,6 +287,9 @@ public static class Replay
 		object value6 = Hud.F_MouseCell.GetValue(obj);
 		object value7 = Hud.F_Bool4.GetValue(obj);
 		object value8 = Hud.F_Reentry.GetValue(obj);
+		// mc23: the HUD's own command center is the command's player's while it runs (the build panel's commands run
+		// from it: the Silent Beholder is built on it)
+		object hudCC = Colonies.SetHudCC(player);
 		try
 		{
 			Hud.SelectionSet.SetValue(null, Hud.MakeSelectionSet(list));
@@ -278,9 +324,11 @@ public static class Replay
 						return;
 					}
 					// Two players can place on the same spot in the same tick; the game would place both (it checks only this PC's preview).
-					if (Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
+					// mc26: the Silent Beholder is built onto the command center, not on a site: its "site" is wherever the mouse
+					// was, so the overlap check dropped it whenever that was over one of the player's buildings
+					if (!BuildsOnto(Hud.F_Command.GetValue(obj)) && Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
 					{
-						Log.Debug("Replay: placement overlaps " + what + ", dropped");
+						Log.Info("Replay: placement overlaps " + what + ", dropped");
 						return;
 					}
 				}
@@ -294,6 +342,10 @@ public static class Replay
 					Log.Info($"Replay {value9.GetType().Name} slot {Hud.SlotOf(value9)} tick {SimContext.Tick} on {list.FirstOrDefault()?.GetType().Name}");
 				}
 				Diagnose(obj, list, s);
+				if (Colonies.On)
+				{
+					Colonies.LogBuild($"replayed (player {player})", value9, list);
+				}
 				Hud.ExecuteCommand.Invoke(obj, new object[1] { s.Flag });
 				if (!own && value9 != null)
 				{
@@ -329,6 +381,7 @@ public static class Replay
 			Hud.F_MouseCell.SetValue(obj, value6);
 			Hud.F_Bool4.SetValue(obj, value7);
 			Hud.F_Reentry.SetValue(obj, value8);
+			Colonies.RestoreHudCC(hudCC);
 		}
 	}
 }

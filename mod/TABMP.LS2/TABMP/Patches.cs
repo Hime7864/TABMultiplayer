@@ -410,6 +410,9 @@ public static class Patches
 		P("Mayors", delegate
 		{
 			Mayors.Patch(_h);
+			Telescope.Patch(_h);
+			Fallen.Patch(_h);
+			ColonySaves.Patch(_h);
 		});
 		P("End of the game", delegate
 		{
@@ -1304,6 +1307,10 @@ public static class Patches
 			}
 			Session.Instance.QueueCommand(CmdKind.HudExecute, array);
 			Log.Debug("Captured HudExecute " + hudSnapshot);
+			if (Colonies.On)
+			{
+				Colonies.LogBuild("captured", value, list);
+			}
 			if (Hud.SlotOf(value) >= 0)
 			{
 				Log.Info($"Captured {value.GetType().Name}{SlotText(value)} on {list[0].GetType().Name} -> {hudSnapshot.Target.Pos}");

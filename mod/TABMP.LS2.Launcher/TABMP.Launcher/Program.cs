@@ -169,6 +169,7 @@ internal static class Program
 			config.Recording = config2.Recording;
 			config.Instance = config2.Instance;
 			config.QuickStart = config2.QuickStart;
+			config.QuickTechs = config2.QuickTechs;
 			config.Verbose = config2.Verbose;
 			config.Fields = config2.Fields;
 			config.FieldsPlayer = config2.FieldsPlayer;
@@ -337,6 +338,13 @@ internal static class Program
 			case "--quick-start":
 				config.QuickStart = true;
 				break;
+			case "--no-quick-techs":
+				config.QuickTechs = false;
+				break;
+			case "--quick-start-no-research":
+				config.QuickStart = true;
+				config.QuickTechs = false;
+				break;
 			case "--harmony-engine":
 				config.HarmonyEngine = true;
 				break;
@@ -424,6 +432,20 @@ internal static class Program
 				config.ZombieSpread = ((zs == "even") ? 1 : ((zs == "vanilla") ? 2 : 0));
 				break;
 			}
+			case "--even-starts":
+				config.EvenStarts = true;
+				break;
+			case "--no-colony-extras":
+				config.ColonyExtras = false;
+				break;
+			case "--band-density":
+				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BandDensity);
+				config.BandDensity = Math.Max(0.0, Math.Min(4.0, config.BandDensity));
+				break;
+			case "--colonies":
+				int.TryParse(next(), out config.Colonies);
+				config.Colonies = Math.Max(1, Math.Min(2, config.Colonies));
+				break;
 			case "--show-full-map":
 				config.ShowFullMap = true;
 				break;

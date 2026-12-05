@@ -42,6 +42,9 @@ internal sealed class LauncherSettings
 	/// <summary>Quick start: the colony starts with 999 of every resource (for testing).</summary>
 	public bool QuickStart;
 
+	/// <summary>mc19: quick start without researching every technology (to test research).</summary>
+	public bool QuickNoResearch;
+
 	/// <summary>Repair or resync automatically after a desync.</summary>
 	public bool AutoResync = true;
 
@@ -103,6 +106,19 @@ internal sealed class LauncherSettings
 	public int ZombieTypes;
 
 	public int ZombieExtras;
+
+	/// <summary>Multi-colony: colonies on a new map (1 = the game's own), and their options (see Config.Colonies,
+	/// EvenStarts, BandDensity, ColonyExtras).</summary>
+	public int Colonies = 1;
+
+	/// <summary>mc39: the Multi-colony tick box (off: the game's own single colony; on: 2 colonies for now).</summary>
+	public bool MultiColony;
+
+	public bool EvenStarts = true;
+
+	public double BandDensity = 1.0;
+
+	public bool ColonyExtras = true;
 
 	public bool SeedRandom = true;
 
@@ -191,6 +207,9 @@ internal sealed class LauncherSettings
 				case "quickstart":
 					launcherSettings.QuickStart = B();
 					break;
+				case "quicknoresearch":
+					launcherSettings.QuickNoResearch = B();
+					break;
 				case "multicore":
 					launcherSettings.MultiCore = B();
 					break;
@@ -278,6 +297,24 @@ internal sealed class LauncherSettings
 				case "zombieextras":
 					launcherSettings.ZombieExtras = Math.Max(0, Math.Min(1, I(0)));
 					break;
+				case "colonies":
+					launcherSettings.Colonies = Math.Max(1, Math.Min(2, I(1)));
+					break;
+				case "multicolony":
+					launcherSettings.MultiColony = B();
+					break;
+				case "evenstarts":
+					launcherSettings.EvenStarts = B();
+					break;
+				case "banddensity":
+				{
+					double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var bd);
+					launcherSettings.BandDensity = Math.Max(0.0, Math.Min(4.0, bd));
+					break;
+				}
+				case "colonyextras":
+					launcherSettings.ColonyExtras = B();
+					break;
 				case "hostpassword":
 					launcherSettings.HostPassword = v;
 					break;
@@ -329,6 +366,7 @@ internal sealed class LauncherSettings
 			"recent=" + Recent,
 			"window=" + Window,
 			"quickstart=" + b(QuickStart),
+			"quicknoresearch=" + b(QuickNoResearch),
 			"multicore=" + b(MultiCore),
 			"threads=" + Threads,
 			"smooth=" + b(Smooth),
@@ -358,6 +396,11 @@ internal sealed class LauncherSettings
 			"zombiespread=" + ZombieSpread,
 			"zombietypes=" + ZombieTypes,
 			"zombieextras=" + ZombieExtras,
+			"colonies=" + Colonies,
+			"multicolony=" + b(MultiColony),
+			"evenstarts=" + b(EvenStarts),
+			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			"colonyextras=" + b(ColonyExtras),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,
 			"upnp=" + b(Upnp),

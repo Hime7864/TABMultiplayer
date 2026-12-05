@@ -370,6 +370,11 @@ public static class SimContext
 				{
 					n = ++NextId;
 				}
+				// mc14: the acting player (the updating entity's owner, or the command's player) owns the new entity.
+				if (TABMP.MP.Ownership.On)
+				{
+					TABMP.MP.Ownership.Created(((ulong)result << 32) | (ulong)(n & 0x7FFFFFFF));
+				}
 				if (IdTraceLogged < 3000)
 				{
 					Config current = Config.Current;

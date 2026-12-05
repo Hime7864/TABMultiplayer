@@ -192,7 +192,7 @@ public static class ZombieScale
 	}
 
 	/// <summary>The chance a zombie cell at diamond distance <paramref name="dd"/> from the colony stays.</summary>
-	private static double Keep(int spread, double area, double dd)
+	public static double Keep(int spread, double area, double dd)
 	{
 		switch (spread)
 		{
