@@ -72,6 +72,17 @@ internal sealed class MainForm : Form
 
 	private ComboBox _gZExtras;
 
+	// multi-colony (mc38): colonies on a new map and their options
+	private ComboBox _gColonies;
+
+	private ComboBox _gBand;
+
+	private DarkCheck _gEven;
+
+	private DarkCheck _gColExtras;
+
+	private static readonly double[] BandValues = new double[6] { 0.0, 0.5, 1.0, 1.5, 2.0, 3.0 };
+
 	private Label _gSavesNote;
 
 	/// <summary>What the game reported last time it ran (save folder, map themes and which are locked), see <see cref="LoadGameInfo"/>.</summary>
@@ -299,7 +310,7 @@ internal sealed class MainForm : Form
 	{
 		_info = LoadGameInfo();
 		Panel panel = Page("Game setup", null);
-		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 376);   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
+		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 446);   // mc38: and the colonies rows   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
@@ -326,7 +337,7 @@ internal sealed class MainForm : Form
 		_gpNew = new Panel
 		{
 			Location = new Point(16, 88),
-			Size = new Size(680, 276),
+			Size = new Size(680, 346),
 			BackColor = Theme.Card
 		};
 		_gpNew.Controls.Add(Theme.L("Game name (the save's name)", 0, 0, Theme.Small, Theme.Sub));
@@ -450,7 +461,49 @@ internal sealed class MainForm : Form
 		_gpNew.Controls.Add(_gZTypes);
 		_gpNew.Controls.Add(_gZExtras);
 		ZombieOptionsEnabled();
-		_gThemeNote = Theme.L("", 0, 236, Theme.Small, Theme.Sub, 680);
+		// mc38: multi-colony - each player gets their own colony (command center, starting units, economy)
+		_gpNew.Controls.Add(Theme.L("Colonies", 0, 236, Theme.Small, Theme.Sub));
+		_gColonies = Theme.Combo(0, 254, 232);
+		_gColonies.Items.AddRange(new object[2] { "1 - one shared colony (classic co-op)", "2 - a colony per player" });
+		_gColonies.SelectedIndex = Math.Max(0, Math.Min(1, _s.Colonies - 1));
+		_gColonies.SelectedIndexChanged += delegate
+		{
+			_s.Colonies = _gColonies.SelectedIndex + 1;
+			ColonyOptionsEnabled();
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gColonies, "1: the game's own - one command center that every player builds and commands together.\n2: each player has their own command center, starting units, resources, research and mayors, on opposite sides of the map.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.");
+		_gpNew.Controls.Add(Theme.L("Zombies between the colonies", 248, 236, Theme.Small, Theme.Sub));
+		_gBand = Theme.Combo(248, 254, 200);
+		_gBand.Items.AddRange(new object[6] { "None", "Half", "Normal", "1.5x", "Double", "Triple" });
+		int num2 = Array.IndexOf(BandValues, _s.BandDensity);
+		_gBand.SelectedIndex = ((num2 >= 0) ? num2 : 2);
+		_gBand.SelectedIndexChanged += delegate
+		{
+			_s.BandDensity = BandValues[Math.Max(0, _gBand.SelectedIndex)];
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gBand, "The band of zombies on the line half-way between the colonies, at this many times its normal density.\nNone: no band - the colonies are only kept apart by the map's own zombies.");
+		_gEven = Theme.Check("Even starts", _s.EvenStarts, 464, 256, 216);
+		_gEven.CheckedChanged += delegate
+		{
+			_s.EvenStarts = _gEven.Checked;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gEven, "Every colony starts the same: a clearing around its command center, and forest, stone and iron nearby\ntopped up to the game's own guarantees.");
+		_gColExtras = Theme.Check("Villages, giants and mutants", _s.ColonyExtras, 464, 284, 216);
+		_gColExtras.CheckedChanged += delegate
+		{
+			_s.ColonyExtras = _gColExtras.Checked;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gColExtras, "On: doom villages, giants, mutants and ravens as the game makes them (scaled on larger maps), kept away from the colonies.\nOff: none.");
+		_gpNew.Controls.Add(_gColonies);
+		_gpNew.Controls.Add(_gBand);
+		_gpNew.Controls.Add(_gEven);
+		_gpNew.Controls.Add(_gColExtras);
+		ColonyOptionsEnabled();
+		_gThemeNote = Theme.L("", 0, 314, Theme.Small, Theme.Sub, 680);
 		Control[] array2 = new Control[7] { _gName, _gTheme, _gDur, _gPop, _gSeed, _gRandom, _gThemeNote };
 		foreach (Control value2 in array2)
 		{
@@ -489,7 +542,7 @@ internal sealed class MainForm : Form
 		_gpHand.Controls.Add(Theme.L("When the game has started, start a new game or load a save in its menu, as usual. The other players join it at the start.", 0, 0, Theme.Body, Theme.Sub, 680));
 		panel2.Controls.Add(_gpHand);
 		panel.Controls.Add(panel2);
-		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 480, 712, 244);
+		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 550, 712, 244);
 		_gSeeds = new Panel
 		{
 			Location = new Point(16, 46),
@@ -628,6 +681,24 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	/// <summary>mc38: the colony options only matter with 2 colonies.</summary>
+	private void ColonyOptionsEnabled()
+	{
+		bool enabled = _s.Colonies > 1;
+		if (_gBand != null)
+		{
+			_gBand.Enabled = enabled;
+		}
+		if (_gEven != null)
+		{
+			_gEven.Enabled = enabled;
+		}
+		if (_gColExtras != null)
+		{
+			_gColExtras.Enabled = enabled;
+		}
+	}
+
 	private void MapSizeNote()
 	{
 		if (_gSizeText == null)
@@ -670,12 +741,18 @@ internal sealed class MainForm : Form
 		return text;
 	}
 
+	private string _gBandText()
+	{
+		int num = Array.IndexOf(BandValues, _s.BandDensity);
+		return (num >= 0) ? new string[6] { "none", "half", "normal", "1.5x", "double", "triple" }[num] : ("x" + _s.BandDensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+	}
+
 	/// <summary>The line on the Play page saying what the host will start.</summary>
 	private void UpdateHostGameSummary()
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + ((_s.Colonies > 1) ? (", 2 colonies (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -2205,6 +2282,11 @@ internal sealed class MainForm : Form
 		c.ZombieSpread = _s.ZombieSpread;
 		c.ZombieTypes = _s.ZombieTypes;
 		c.ZombieExtras = _s.ZombieExtras;
+		// mc38: multi-colony (only a new map the host makes; the joining player gets the host's map)
+		c.Colonies = ((_s.Hosting && _s.HostGame == "new") ? Math.Max(1, Math.Min(2, _s.Colonies)) : 1);
+		c.EvenStarts = _s.EvenStarts;
+		c.BandDensity = _s.BandDensity;
+		c.ColonyExtras = _s.ColonyExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;
 		c.Verbose = false;

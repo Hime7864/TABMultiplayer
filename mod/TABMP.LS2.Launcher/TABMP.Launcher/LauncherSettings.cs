@@ -107,6 +107,16 @@ internal sealed class LauncherSettings
 
 	public int ZombieExtras;
 
+	/// <summary>Multi-colony: colonies on a new map (1 = the game's own), and their options (see Config.Colonies,
+	/// EvenStarts, BandDensity, ColonyExtras).</summary>
+	public int Colonies = 1;
+
+	public bool EvenStarts = true;
+
+	public double BandDensity = 1.0;
+
+	public bool ColonyExtras = true;
+
 	public bool SeedRandom = true;
 
 	/// <summary>The game password set when hosting, and the one used to join.</summary>
@@ -284,6 +294,21 @@ internal sealed class LauncherSettings
 				case "zombieextras":
 					launcherSettings.ZombieExtras = Math.Max(0, Math.Min(1, I(0)));
 					break;
+				case "colonies":
+					launcherSettings.Colonies = Math.Max(1, Math.Min(2, I(1)));
+					break;
+				case "evenstarts":
+					launcherSettings.EvenStarts = B();
+					break;
+				case "banddensity":
+				{
+					double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var bd);
+					launcherSettings.BandDensity = Math.Max(0.0, Math.Min(4.0, bd));
+					break;
+				}
+				case "colonyextras":
+					launcherSettings.ColonyExtras = B();
+					break;
 				case "hostpassword":
 					launcherSettings.HostPassword = v;
 					break;
@@ -365,6 +390,10 @@ internal sealed class LauncherSettings
 			"zombiespread=" + ZombieSpread,
 			"zombietypes=" + ZombieTypes,
 			"zombieextras=" + ZombieExtras,
+			"colonies=" + Colonies,
+			"evenstarts=" + b(EvenStarts),
+			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			"colonyextras=" + b(ColonyExtras),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,
 			"upnp=" + b(Upnp),
