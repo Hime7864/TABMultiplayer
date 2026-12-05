@@ -2572,6 +2572,7 @@ public sealed partial class Session
 	{
 		Ownership.Reset();
 		Colonies.Reset();
+		ColonySaves.Clear();
 		try
 		{
 			int durIdx = SeedBook.DurationIndex(Cfg.NewDuration);
@@ -3874,6 +3875,11 @@ public sealed partial class Session
 			// mc14: the owners by type and position (entity ids change with the save and load)
 			Ownership.SnapshotForSave();
 			Colonies.SnapshotForSave();
+			// mc42: a loaded save's colonies and owners (its .tabmp) on the session's first start
+			if (!_resync)
+			{
+				ColonySaves.TakePending();
+			}
 			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { RecSave, null, false, true });
 			string path = SaveDir();
 			File.Copy(Path.Combine(path, RecSave + ".zxsav"), Path.Combine(_runDir, "session.zxsav"), overwrite: true);

@@ -412,6 +412,7 @@ public static class Patches
 			Mayors.Patch(_h);
 			Telescope.Patch(_h);
 			Fallen.Patch(_h);
+			ColonySaves.Patch(_h);
 		});
 		P("End of the game", delegate
 		{
