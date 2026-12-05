@@ -448,6 +448,39 @@ public static class Colonies
 
 	private static FieldInfo _hudCCField;
 
+	/// <summary>mc24 diagnostics: a build order (captured here, or replayed) with what the game says about it on each
+	/// selected entity - visible / possible, and the reason when not - and the HUD's command center at the time.</summary>
+	public static void LogBuild(string what, object cmd, List<DXEntity> sel)
+	{
+		try
+		{
+			Type type = G.T("ZX.Commands.Build");
+			if (cmd == null || type == null || !type.IsInstanceOfType(cmd))
+			{
+				return;
+			}
+			object obj = cmd.GetType().GetProperty("Entity")?.GetValue(cmd);
+			MethodInfo methodInfo = G.M("ZX.Commands.ZXCommand::vmethod_17");
+			MethodInfo methodInfo2 = G.M("ZX.Commands.ZXCommand::vmethod_18");
+			FieldInfo fieldInfo = G.F("ZX.Commands.ZXCommand::string_1");
+			List<string> list = new List<string>();
+			foreach (DXEntity item in sel)
+			{
+				bool flag = (bool)methodInfo2.Invoke(cmd, new object[1] { item });
+				bool flag2 = (bool)methodInfo.Invoke(cmd, new object[1] { item });
+				list.Add($"{item.GetType().Name}#{item.ID:X} (player {Ownership.Of(item)}): visible {flag}, possible {flag2}" + (flag2 ? "" : (" - " + fieldInfo?.GetValue(cmd))));
+			}
+			object obj2 = G.M("Class54::smethod_1").Invoke(null, null);
+			_hudCCField = _hudCCField ?? G.F("Class54::commandCenter_0");
+			DXEntity dXEntity = ((obj2 == null) ? null : (_hudCCField.GetValue(obj2) as DXEntity));
+			Log.Info($"Build {what}: {obj?.GetType().Name} acting {Ownership.Acting}, HUD's CC #{dXEntity?.ID:X} (player {Ownership.Of(dXEntity)}); " + string.Join("; ", list));
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Build log: " + (ex.InnerException ?? ex).Message);
+		}
+	}
+
 	private static readonly object NoSwap = new object();
 
 	/// <summary>mc23: sets the HUD's own command center field to player p's while their command runs; returns what to

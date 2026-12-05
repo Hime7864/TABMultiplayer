@@ -313,6 +313,10 @@ public static class Replay
 					Log.Info($"Replay {value9.GetType().Name} slot {Hud.SlotOf(value9)} tick {SimContext.Tick} on {list.FirstOrDefault()?.GetType().Name}");
 				}
 				Diagnose(obj, list, s);
+				if (Colonies.On)
+				{
+					Colonies.LogBuild($"replayed (player {player})", value9, list);
+				}
 				Hud.ExecuteCommand.Invoke(obj, new object[1] { s.Flag });
 				if (!own && value9 != null)
 				{
