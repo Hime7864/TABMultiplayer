@@ -95,6 +95,7 @@ public static class Colonies
 		}
 		PatchInstanceLimits(h);
 		ColonyParams.InstallEarly(h);
+		ColonyPower.InstallEarly(h);
 		try
 		{
 			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
@@ -353,6 +354,7 @@ public static class Colonies
 		On = false;
 		_states = new object[0];
 		ColonyParams.Reset();
+		ColonyPower.Reset();
 		byte[] carry = _carry;
 		_carry = null;
 		if (!Ownership.On)
@@ -396,6 +398,7 @@ public static class Colonies
 			_states = array;
 			On = true;
 			ColonyParams.Begin(array);
+			ColonyPower.Begin(num);
 			PointHudAtMyColony();
 			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
 		}
