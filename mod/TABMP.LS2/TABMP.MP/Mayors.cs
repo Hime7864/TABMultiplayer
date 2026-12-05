@@ -552,6 +552,10 @@ public static class Mayors
 			int me = Session.Instance?.Me ?? 0;
 			for (int p = 1; p < Colonies.Players; p++)
 			{
+				if (Colonies.IsOut(p))
+				{
+					continue;
+				}
 				object obj2 = Colonies.StateOf(p);
 				int saved = Ownership.Enter(p);
 				try

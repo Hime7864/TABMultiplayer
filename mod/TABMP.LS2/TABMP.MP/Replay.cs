@@ -135,9 +135,20 @@ public static class Replay
 		}
 	}
 
+	private static int _outDropped;
+
 	private static void ExecuteAs(NetCommand c, int me)
 	{
 		CmdKind kind = (CmdKind)c.Kind;
+		// mc37: a player whose colony has fallen gives no more orders (every PC drops them at the same tick)
+		if (Colonies.IsOut(c.Player) && (kind == CmdKind.HudExecute || kind == CmdKind.HudRightClick || kind == CmdKind.RepairAll || kind == CmdKind.CancelOrder || kind == CmdKind.ChooseMayor))
+		{
+			if (_outDropped++ < 20)
+			{
+				Log.Info($"Replay: player {c.Player}'s colony has fallen - their {kind} is dropped");
+			}
+			return;
+		}
 		switch (kind)
 		{
 		case CmdKind.HudExecute:
@@ -155,6 +166,9 @@ public static class Replay
 			break;
 		case CmdKind.TestEnd:
 			EndGame.Execute(c.Data);
+			break;
+		case CmdKind.TestFallCC:
+			Fallen.Execute(c.Data);
 			break;
 		case CmdKind.DebugDump:
 			Session.Instance?.OnDebugDump();

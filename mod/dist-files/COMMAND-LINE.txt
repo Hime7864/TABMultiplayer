@@ -87,6 +87,8 @@ RECORDING NAMES
   --end-test                 Ctrl+Shift+F11 wins / Ctrl+Shift+F12 loses the game at once (tests the end screens).
                              Multi-colony, with --end-test or a quick start: Ctrl+Shift+M opens your colony's mayor
                              window now (the next mayor, up to the 4th), to try the mayors' bonuses.
+                             Ctrl+Shift+K overruns the selected command center as zombies would (only that
+                             player is out while another colony stands).
   --new-game                 Host: create a new survival game by itself once the game has started (otherwise
                              the host starts or loads one in the game's menu). With:
       --map N                  the map theme: 1 = BR, 2 = TM, 3 = AL, 4 = DS, 5 = FA, 6 = VO (the game's theme

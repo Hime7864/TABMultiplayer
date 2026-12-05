@@ -658,6 +658,19 @@ public static class Colonies
 	/// <summary>After every tick (both PCs): the world's value fields made equal again (a change on either side wins).</summary>
 	private static DXEntity[] _ccs = new DXEntity[0];
 
+	/// <summary>mc37: players whose command center is overrun or gone (updated after every tick, on every PC).</summary>
+	private static bool[] _out = new bool[0];
+
+	public static bool IsOut(int p)
+	{
+		bool[] @out = _out;
+		if (On && p >= 0 && p < @out.Length)
+		{
+			return @out[p];
+		}
+		return false;
+	}
+
 	private static int _nearestLogged;
 
 	/// <summary>mc36: each colony's command center (from its state), for <see cref="NearestPlayer"/>.</summary>
@@ -671,6 +684,19 @@ public static class Colonies
 			array[i] = _ccField.GetValue(states[i]) as DXEntity;
 		}
 		_ccs = array;
+		bool[] array2 = new bool[array.Length];
+		bool[] @out = _out;
+		for (int j = 0; j < array.Length; j++)
+		{
+			array2[j] = array[j] == null || array[j].Disposed || Fallen.IsInfected(array[j]);
+			if (array2[j] && (j >= @out.Length || !@out[j]) && On)
+			{
+				int num = Session.Instance?.Me ?? (-1);
+				Log.Info($"Colonies: player {j}'s colony has fallen at tick {SimContext.Tick} - out (their orders are dropped; zombies go for the other colonies)");
+				Session.Instance?.ShowNotice((j == num) ? "Your command center has fallen - your colony is out. You can keep watching." : $"Player {j + 1}'s command center has fallen - their colony is out.", 10000);
+			}
+		}
+		_out = array2;
 	}
 
 	/// <summary>mc36: the player whose command center is nearest to an entity (-1: none standing).</summary>
@@ -683,7 +709,7 @@ public static class Colonies
 		for (int i = 0; i < ccs.Length; i++)
 		{
 			DXEntity dXEntity = ccs[i];
-			if (dXEntity != null && !dXEntity.Disposed)
+			if (dXEntity != null && !dXEntity.Disposed && (i >= _out.Length || !_out[i]))
 			{
 				System.Drawing.PointF position2 = dXEntity.Position;
 				float num2 = position2.X - position.X;

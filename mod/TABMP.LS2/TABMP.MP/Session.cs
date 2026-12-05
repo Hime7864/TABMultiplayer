@@ -853,6 +853,7 @@ public sealed partial class Session
 		_beginPending = false;
 		_earlyPeer = null;
 		EndGame.Reset();
+		Fallen.Reset();
 		Mayors.Reset();
 		if (IsClient)
 		{
@@ -3594,6 +3595,7 @@ public sealed partial class Session
 		}
 		EndGame.Frame();
 		Mayors.ForceKeyFrame();
+		Fallen.KeyFrame();
 		Pings.Frame();
 		OrderMarkers.Frame();
 		if (Coop && !Replaying)
@@ -3850,6 +3852,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		string text = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 		_runDir = Path.Combine(RunsDir(), "rec-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 		Directory.CreateDirectory(_runDir);
@@ -4593,6 +4596,7 @@ public sealed partial class Session
 		Paths.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		if (InLevel() && IntroRunning())
 		{
 			Log.Info("Waiting for the level intro to finish before loading");
@@ -4867,6 +4871,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		Cheat.ResetSession();
 		if (Cfg.ClearPools)
 		{
