@@ -539,7 +539,7 @@ public static class SimContext
 	/// every resync failed with "units exist on one PC only" until this PC's counter happened to have passed the save's
 	/// ids; a save that had lost its horde generators this way had no hordes again. Now the counter moves past them first.
 	/// </summary>
-	public static void ReserveSavedIds(IEnumerable<ulong> saved, string what)
+	public static void ReserveSavedIds(IEnumerable<ulong> saved, string what, bool move = true)
 	{
 		if (saved == null)
 		{
@@ -561,7 +561,11 @@ public static class SimContext
 		}
 		lock (_idLock)
 		{
-			if (num > _localId)
+			if (num > _localId && !move)
+			{
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} (the local counter is {_localId}) - not reserved (--no-reserve-load-ids): what the level makes now can take their ids");
+			}
+			else if (num > _localId)
 			{
 				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - the counter moves past them before the level is set up");
 				_localId = num;

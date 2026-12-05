@@ -363,16 +363,15 @@ public static class Patches
 			_h.Patch(G.M("Class54::method_5"), Pre("LevelSetup_Prefix"), Pre("LevelSetup_Postfix"));
 		});
 		// 0.20.0 (issue #3): a level's saved units keep their ids while the level is set up (see SimContext.ReserveSavedIds).
-		if (Config.Current == null || Config.Current.ReserveLoadIds)
+		// (The check of the saved units after the load runs either way: with --no-reserve-load-ids it shows what goes wrong.)
+		P("Saved ids reserved", delegate
 		{
-			P("Saved ids reserved", delegate
-			{
-				_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"), Pre("SavedUnits_Postfix"));
-			});
-		}
-		else
+			_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"), Pre("SavedUnits_Postfix"));
+		});
+		if (Config.Current != null && !Config.Current.ReserveLoadIds)
 		{
 			_reidInLoadBand = false;
+			SavedUnits.Reserve = false;
 			Log.Info("Saved ids: not reserved before a level is set up, and a unit whose id is taken gets one of this PC's band (--no-reserve-load-ids)");
 		}
 		// 0.20.0 (issue #3): the game gives an entity a new id when its id is already taken. During a deterministic load that id

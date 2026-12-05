@@ -24,6 +24,9 @@ namespace TABMP;
 /// </summary>
 public static class SavedUnits
 {
+	/// <summary>The local counter moves past the saved ids (off with --no-reserve-load-ids: the ids are only counted).</summary>
+	public static bool Reserve = true;
+
 	private static readonly Dictionary<Type, PropertyInfo> _tupleA = new Dictionary<Type, PropertyInfo>();
 
 	/// <summary>Before the level is set up: this PC's id counter moves past every saved id (see SimContext.ReserveSavedIds).</summary>
@@ -95,7 +98,7 @@ public static class SavedUnits
 		catch
 		{
 		}
-		SimContext.ReserveSavedIds(list, $"{salvable} saved units, {fast} zombies, {levelEntities} level objects, {extra} map extras");
+		SimContext.ReserveSavedIds(list, $"{salvable} saved units, {fast} zombies, {levelEntities} level objects, {extra} map extras", Reserve);
 	}
 
 	/// <summary>The level set up last (Class54::method_5), checked when it is ready (<see cref="CheckReady"/>).</summary>
