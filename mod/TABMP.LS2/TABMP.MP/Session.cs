@@ -903,6 +903,38 @@ public sealed partial class Session
 		CoopInit();
 	}
 
+	/// <summary>0.20.0: sends a game-log message to the other players (<see cref="GameLogs"/>); false if no one got it.</summary>
+	private bool GameLogSend(byte[] payload)
+	{
+		if (Party && HostMode)
+		{
+			bool result = false;
+			foreach (PartyPeer item in _pp)
+			{
+				if (item.Welcomed && item.P.Connected)
+				{
+					item.P.Send(MsgType.GameLog, payload);
+					result |= item.P.Connected;
+				}
+			}
+			return result;
+		}
+		Peer peer = _peer;
+		if (peer == null || !peer.Connected || !_helloDone)
+		{
+			return false;
+		}
+		peer.Send(MsgType.GameLog, payload);
+		return peer.Connected;
+	}
+
+	/// <summary>0.20.0, host: a player joined or rejoined - every player sends all its game logs again.</summary>
+	private void GameLogsResend()
+	{
+		GameLogs.ResendAll();
+		GameLogSend(GameLogs.ResendMessage());
+	}
+
 	/// <summary>
 	/// Every frame in co-op: handshake and messages, connection loss (the host keeps the game and resyncs when the
 	/// player is back), the planned resync, the resync and test keys, the automatic resume after a resync, the start
@@ -910,6 +942,7 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopPump()
 	{
+		GameLogs.Frame(HostMode, GameLogSend);
 		if (HostMode && Now - _statusAt > 1000.0)
 		{
 			_statusAt = Now;
@@ -1274,6 +1307,7 @@ public sealed partial class Session
 			_helloDone = true;
 			NotePeerEngine(text7, "the client");
 			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ")");
+			GameLogsResend();
 			if (_coopWait == 0)
 			{
 				ShowNotice("The other player is connected. Start or load a game: it joins at the start.", 10000);
@@ -1614,6 +1648,9 @@ public sealed partial class Session
 		}
 		case MsgType.Chat:
 			ShowNotice("Other player: " + Secure.Str(r));
+			break;
+		case MsgType.GameLog:
+			GameLogs.OnMessage(r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position)), Me);
 			break;
 		case (MsgType)5:
 		case (MsgType)6:
@@ -3088,6 +3125,7 @@ public sealed partial class Session
 			NotePeerEngine(text2, pp.Label);
 			_names[slot] = PlayerName(text3);
 			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
+			GameLogsResend();
 			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);
 			// A player joining a running game gets in through a resync.
 			if (State == SessionState.Running && InLevel() && !EndGame.Active)
@@ -3216,6 +3254,17 @@ public sealed partial class Session
 		case MsgType.Chat:
 			ShowNotice(pp.Label + ": " + Secure.Str(r));
 			break;
+		case MsgType.GameLog:
+		{
+			// a player's logs: kept here and passed on to the other players
+			byte[] gl = r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position));
+			GameLogs.OnMessage(gl, 0);
+			PartyBroadcast(MsgType.GameLog, delegate(BinaryWriter w)
+			{
+				w.Write(gl);
+			}, pp, welcomedToo: true);
+			break;
+		}
 		}
 	}
 
@@ -3891,6 +3940,11 @@ public sealed partial class Session
 			if (Cfg.EndTest && !_resync)
 			{
 				GenTestBefore();
+			}
+			// 0.20.0: a new game (a new map or a loaded save; not a resync) gets a log folder of its own
+			if (!_resync)
+			{
+				GameLogs.NewGame(CurrentMap()?.ThemeName);
 			}
 			// mc14: the owners by type and position (entity ids change with the save and load)
 			Ownership.SnapshotForSave();
@@ -5545,6 +5599,8 @@ public sealed partial class Session
 		_w = null;
 		Lock = null;
 		SimContext.Active = false;
+		// 0.20.0: the run's text files and the game's own log go into the game's log folder (and to the other players)
+		GameLogs.OnSessionEnd(IsClient ? _recDir : _runDir);
 		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
 		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);

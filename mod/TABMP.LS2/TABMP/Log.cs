@@ -21,6 +21,82 @@ public static class Log
 
 	public static string FilePath { get; private set; }
 
+	/// <summary>A copy of the log for the current game (<see cref="SetCopy"/>), or null.</summary>
+	private static StreamWriter _copy;
+
+	/// <summary>The current game's copy of this log (logs\&lt;game&gt;\&lt;role&gt;\TABMP.log), or null.</summary>
+	public static string CopyPath { get; private set; }
+
+	/// <summary>
+	/// 0.20.0: from now on every line is also written to <paramref name="path"/> (the current game's log folder, see
+	/// TABMP.MP.GameLogs), which starts with this run's log so far (its first and last 2 MB if it is longer). Null stops
+	/// the copy.
+	/// </summary>
+	public static void SetCopy(string path)
+	{
+		lock (_lock)
+		{
+			try
+			{
+				_copy?.Dispose();
+			}
+			catch
+			{
+			}
+			_copy = null;
+			CopyPath = null;
+			if (path == null)
+			{
+				return;
+			}
+			try
+			{
+				using (FileStream fileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+				{
+					if (FilePath != null && File.Exists(FilePath))
+					{
+						using FileStream fileStream2 = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+						long length = fileStream2.Length;
+						if (length <= 4194304)
+						{
+							fileStream2.CopyTo(fileStream);
+						}
+						else
+						{
+							CopyPart(fileStream2, fileStream, 0L, 2097152L);
+							byte[] bytes = Encoding.UTF8.GetBytes($"\r\n... ({(length - 4194304) / 1048576} MB of this run's log left out here - the whole log is in logs\\{Path.GetFileName(FilePath)}) ...\r\n");
+							fileStream.Write(bytes, 0, bytes.Length);
+							CopyPart(fileStream2, fileStream, length - 2097152, 2097152L);
+						}
+					}
+				}
+				_copy = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+				_copy.AutoFlush = true;
+				CopyPath = path;
+			}
+			catch
+			{
+				_copy = null;
+			}
+		}
+	}
+
+	private static void CopyPart(Stream from, Stream to, long start, long count)
+	{
+		from.Position = start;
+		byte[] array = new byte[65536];
+		while (count > 0)
+		{
+			int num = from.Read(array, 0, (int)Math.Min(array.Length, count));
+			if (num <= 0)
+			{
+				break;
+			}
+			to.Write(array, 0, num);
+			count -= num;
+		}
+	}
+
 	/// <summary>Opens the log file (shared for reading, so it can be viewed while the game runs).</summary>
 	public static void Init(string path)
 	{
@@ -58,6 +134,13 @@ public static class Log
 			try
 			{
 				_w?.WriteLine(value);
+			}
+			catch
+			{
+			}
+			try
+			{
+				_copy?.WriteLine(value);
 			}
 			catch
 			{

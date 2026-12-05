@@ -61,5 +61,7 @@ public enum MsgType : byte
 	/// <summary>The rest of the start state after the save was sent early (the client loads the save meanwhile).</summary>
 	SyncRest = 40,
 	/// <summary>Another player's building placement preview (presentation only).</summary>
-	Ghost = 41
+	Ghost = 41,
+	/// <summary>0.20.0: the game's log folder and the players' logs for it (by kind byte, see TABMP.MP.GameLogs).</summary>
+	GameLog = 42
 }
