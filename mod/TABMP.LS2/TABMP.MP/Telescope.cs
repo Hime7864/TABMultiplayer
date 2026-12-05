@@ -6,6 +6,7 @@ using System.Reflection;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Sim;
 
 namespace TABMP.MP;
 
@@ -34,12 +35,116 @@ public static class Telescope
 		{
 			h.Patch(G.M("ZX.Commands.Build::smethod_6"), new HarmonyMethod(typeof(Telescope), "Build_Prefix"));
 			Log.Info("Telescope: command center colour kept over the Silent Beholder's build");
+			MethodInfo scene = G.T("ZX.Entities.CommandCenter")?.GetMethod("OnUpdateSceneObject", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+			if (scene != null)
+			{
+				h.Patch(scene, new HarmonyMethod(typeof(Telescope), "Scene_Prefix"), new HarmonyMethod(typeof(Telescope), "Scene_Postfix"));
+				Log.Info("Telescope: the command center's scene update no longer reveals the map in co-op (done in the simulation)");
+			}
 		}
 		catch (Exception e)
 		{
 			Log.Error("Telescope: patching the build failed", e);
 		}
 	}
+
+	/// <summary>
+	/// mc28: CommandCenter.OnUpdateSceneObject (on this PC's screen only) sets ShowFullMap when its Beholder is finished.
+	/// That happened on the host before the simulation's AfterTick did it, and the HUD frame then switched the fog off a
+	/// tick or more early there. In co-op the scene update's ShowFullMap is undone; AfterTick sets it on both PCs.
+	/// </summary>
+	private static void Scene_Prefix(out bool __state)
+	{
+		__state = false;
+		try
+		{
+			if (!SimContext.Active)
+			{
+				return;
+			}
+			object st = Hud.LevelState();
+			if (st != null)
+			{
+				_showFullMap = _showFullMap ?? st.GetType().GetProperty("ShowFullMap");
+				__state = !(bool)_showFullMap.GetValue(st);
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static void Scene_Postfix(bool __state)
+	{
+		if (!__state)
+		{
+			return;
+		}
+		try
+		{
+			object st = Hud.LevelState();
+			if (st != null && (bool)_showFullMap.GetValue(st))
+			{
+				_showFullMap.SetValue(st, false);
+				if (!_sceneLogged)
+				{
+					_sceneLogged = true;
+					Log.Info("Telescope: the command center's on-screen update tried to reveal the map - left to the simulation");
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static bool _sceneLogged;
+
+	private static object _fogSystem;
+
+	private static PropertyInfo _fogEnabled;
+
+	private static PropertyInfo _shadowEnabled;
+
+	/// <summary>
+	/// mc28: with ShowFullMap set, the HUD's frame (Class54.OnStartFrame, per PC) switches the fog system's FogEnabled /
+	/// ShadowEnabled off - and while the fog is off, the game treats every cell as seen, which zombies and behaviours read
+	/// in the simulation (Zombie, ZombieGiant, ZXBehaviour). Each PC did that at its own frame, so a tick apart. Done here
+	/// after the tick on both PCs, so the frame finds it already off.
+	/// </summary>
+	private static void FogOffInSim(object levelState)
+	{
+		if (_fogEnabled == null)
+		{
+			Type t = G.T("Class52");
+			_fogEnabled = t.GetProperty("FogEnabled", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			_shadowEnabled = t.GetProperty("ShadowEnabled", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (FieldInfo f in t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+			{
+				if (f.FieldType == t)
+				{
+					_fogField = f;
+					break;
+				}
+			}
+		}
+		_fogSystem = _fogField?.GetValue(null);
+		if (_fogSystem == null)
+		{
+			return;
+		}
+		if ((bool)_fogEnabled.GetValue(_fogSystem))
+		{
+			_fogEnabled.SetValue(_fogSystem, false);
+			Log.Info("Telescope: the full map is shown - the fog switched off in the simulation at tick " + SimContext.Tick);
+		}
+		if (_shadowEnabled != null && (bool)_shadowEnabled.GetValue(_fogSystem))
+		{
+			_shadowEnabled.SetValue(_fogSystem, false);
+		}
+	}
+
+	private static FieldInfo _fogField;
 
 	/// <summary>Build.smethod_6(builder, target, type, ...): before the Beholder goes on a command center, its look.</summary>
 	private static void Build_Prefix(object __0, Type __2)
@@ -121,10 +226,6 @@ public static class Telescope
 					flag = true;
 				}
 			}
-			if (!flag)
-			{
-				return;
-			}
 			int saved = Ownership.Enter(0);
 			try
 			{
@@ -132,10 +233,15 @@ public static class Telescope
 				if (obj2 != null)
 				{
 					_showFullMap = _showFullMap ?? obj2.GetType().GetProperty("ShowFullMap");
-					if (!(bool)_showFullMap.GetValue(obj2))
+					bool shown = (bool)_showFullMap.GetValue(obj2);
+					if (flag || shown)
+					{
+						FogOffInSim(obj2);
+					}
+					if (flag && !shown)
 					{
 						_showFullMap.SetValue(obj2, true);
-						Log.Info("Telescope: a Silent Beholder is finished - the map is revealed (in the simulation, on every PC)");
+						Log.Info("Telescope: a Silent Beholder is finished - the map is revealed (in the simulation, on every PC) at tick " + SimContext.Tick);
 					}
 				}
 			}
