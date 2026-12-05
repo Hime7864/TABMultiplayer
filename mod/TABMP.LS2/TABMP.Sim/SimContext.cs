@@ -458,11 +458,49 @@ public static class SimContext
 		DeterministicLoad = true;
 	}
 
-	/// <summary>The start state is ready: local ids given so far belong to the shared level.</summary>
+	/// <summary>
+	/// The start state is ready: local ids given so far belong to the shared level.
+	/// 0.20.0 (issue #2): a save keeps its entities' ids, and a game's entities carry ids of the host's local band (the map
+	/// is made, and the game's own load gives ids, outside the simulation). After the host's game restarted, its local
+	/// counter began again from 1, so a loaded save's entities with higher counters counted as this PC's private objects
+	/// (scenery, effects): left out of the checksum, the census, the start state and the repairs, and updated as local -
+	/// while the other PC (another band) counted them as shared. The CC, the units and the zombies were "only on the
+	/// client" and every resync failed again. Now the local counter is moved past every loaded id in this band first.
+	/// </summary>
 	public static void MarkLoadReady()
 	{
+		long num = 0L;
+		int num2 = 0;
+		try
+		{
+			DXGame current = DXGame.Current;
+			if (current != null)
+			{
+				foreach (DXEntity item in TABMP.Game.Engine.Entities(current))
+				{
+					if (item != null && (uint)(item.ID >> 32) == LocalHi)
+					{
+						long num3 = (long)(item.ID & 0x7FFFFFFF);
+						if (num3 > num)
+						{
+							num = num3;
+						}
+						num2++;
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Load ready: scanning the loaded ids failed: " + ex.Message);
+		}
 		lock (_idLock)
 		{
+			if (num > _localId)
+			{
+				Log.Info($"Load ready: {num2} loaded entities carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - all shared; the local counter continues after them");
+				_localId = num;
+			}
 			_localAtReady = _localId;
 		}
 	}
