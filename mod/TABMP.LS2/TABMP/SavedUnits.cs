@@ -277,14 +277,25 @@ public static class SavedUnits
 					list.Add(dXComponent.Entity);
 				}
 			}
+			// A generator has no scene object (it isn't drawn), so RemoveFromScene did nothing and the save kept it (the save
+			// takes every object with CSalvable from the game's component lists): take it out of the game's lists directly.
+			MethodInfo removeComponent = typeof(DXGame).GetMethod("RemoveComponentFromList", BindingFlags.Instance | BindingFlags.NonPublic);
+			MethodInfo removeEntity = typeof(DXGame).GetMethod("RemoveEntityFromList", BindingFlags.Instance | BindingFlags.NonPublic);
 			List<string> list2 = new List<string>();
 			foreach (DXEntity item2 in list.Distinct())
 			{
 				list2.Add($"#{item2.ID:X} at ({item2.Position.X:0}, {item2.Position.Y:0})");
-				item2.RemoveFromScene();
-				item2.Dispose();
+				if (Prop(item2, "Components") is IEnumerable enumerable2)
+				{
+					foreach (object item3 in enumerable2.Cast<object>().ToList())
+					{
+						removeComponent.Invoke(DXGame.Current, new object[1] { item3 });
+					}
+				}
+				removeEntity.Invoke(DXGame.Current, new object[1] { item2 });
 			}
-			Log.Info($"TEST (Ctrl+Shift+H): {list2.Count} horde generators removed from this game: " + string.Join(", ", list2));
+			int num = ((IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(type).Invoke(DXGame.Current, null)).Cast<object>().Count();
+			Log.Info($"TEST (Ctrl+Shift+H): {list2.Count} horde generators removed from this game: " + string.Join(", ", list2) + $"; {num} left in the game's lists");
 			return list2.Count;
 		}
 		catch (Exception ex)
