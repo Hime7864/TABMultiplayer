@@ -107,6 +107,82 @@ public static class Colonies
 		// game's own getter inlined (the energy sweep read this PC's command center for every colony: desyncs)
 		ColonyParams.InstallEarly(h);
 		ColonyPower.InstallEarly(h);
+		// mc40: colonists wander between their own colony's buildings
+		try
+		{
+			_scList = G.F("ZX.Systems.SysColonists::list_0");
+			_scIndex = G.F("ZX.Systems.SysColonists::int_0");
+			_scLock = G.F("ZX.Systems.SysColonists::dxsimpleLock_0");
+			h.Patch(G.M("ZX.Systems.SysColonists::method_1"), new HarmonyMethod(typeof(Colonies), "Wander_Prefix"));
+			Log.Info("Colonies: colonists' wandering patched (a building of their own colony)");
+		}
+		catch (Exception e2)
+		{
+			Log.Error("Colonies: patching the colonists' wandering failed", e2);
+		}
+	}
+
+	private static FieldInfo _scList;
+
+	private static FieldInfo _scIndex;
+
+	private static FieldInfo _scLock;
+
+	private static int _wanderLogged;
+
+	/// <summary>
+	/// mc40: SysColonists.method_1, "a random working building" for a colonist to walk to (30 % of the time the command
+	/// center, else the next building in the game's list of every player building, in turn). With colonies on, the next
+	/// building of the acting player's (the colonist's owner's) colony; none: their command center, as the game does with
+	/// an empty list. Same lock and turn counter as the game, so it stays the same on every PC.
+	/// </summary>
+	private static bool Wander_Prefix(object __instance, ref object __result)
+	{
+		if (!On)
+		{
+			return true;
+		}
+		int acting = Ownership.Acting;
+		if (acting < 0)
+		{
+			return true;
+		}
+		DXSimpleLock dXSimpleLock = _scLock.GetValue(__instance) as DXSimpleLock;
+		object obj = null;
+		dXSimpleLock?.Enter();
+		try
+		{
+			if (_scList.GetValue(__instance) is IList { Count: var count } list && count > 0)
+			{
+				int num = (int)_scIndex.GetValue(__instance);
+				for (int i = 1; i <= count; i++)
+				{
+					int num2 = (num + i) % count;
+					if (list[num2] is DXEntity e && Math.Max(0, Ownership.Of(e)) == acting)
+					{
+						_scIndex.SetValue(__instance, num2);
+						obj = e;
+						break;
+					}
+				}
+			}
+		}
+		finally
+		{
+			dXSimpleLock?.Exit();
+		}
+		if (obj == null)
+		{
+			_ccField = _ccField ?? G.F("ZX.ZXLevelState::commandCenter_0");
+			object obj2 = StateOf(acting);
+			obj = ((obj2 != null) ? _ccField.GetValue(obj2) : null);
+		}
+		if (_wanderLogged++ == 0)
+		{
+			Log.Info($"Colonies: a colonist of player {acting} wanders to {obj?.GetType().Name} (its own colony's buildings only)");
+		}
+		__result = obj;
+		return false;
 	}
 
 	private static int _teamSites;
