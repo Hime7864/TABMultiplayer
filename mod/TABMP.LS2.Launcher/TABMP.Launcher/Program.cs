@@ -441,6 +441,9 @@ internal static class Program
 			case "--even-starts":
 				config.EvenStarts = true;
 				break;
+			case "--small-quiet-zones":
+				config.SmallQuietZones = true;
+				break;
 			case "--no-colony-extras":
 				config.ColonyExtras = false;
 				break;

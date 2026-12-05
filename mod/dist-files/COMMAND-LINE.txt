@@ -113,6 +113,9 @@ RECORDING NAMES
                                center, and forest, stone and iron topped up nearby to the game's own guarantees
       --band-density X         with --colonies 2: the zombie band between the colonies at X times its normal density
                                (0 = no band, 1 = default, e.g. 0.5 or 2 to compare)
+      --small-quiet-zones      with --colonies 2, test (A/B): the quiet zone around each colony shrinks when the
+                               colonies are close, as before 0.20.0 (at x1 about 20 cells, empty within ~15, instead
+                               of the game's 34, empty within ~26)
       --no-colony-extras       with --colonies 2: no doom villages, giants, mutants or ravens (by default the game's
                                own are kept, scaled on larger maps, and moved away from the colonies)
       --show-full-map          test: the game's "show the full map" flag (the Great Telescope's effect) - the whole

@@ -151,6 +151,10 @@ public sealed class Config
 	/// (--band-density; 0 = none).</summary>
 	public double BandDensity = 1.0;
 
+	/// <summary>Multi-colony (mc44), test (A/B): the quiet zones shrink when the colonies are close, as before mc44
+	/// (--small-quiet-zones); by default every colony has the game's own.</summary>
+	public bool SmallQuietZones;
+
 	/// <summary>Multi-colony (mc13): doom villages, giants, mutants and ravens as the game makes them (scaled on larger
 	/// maps), moved away from the colonies; off (--no-colony-extras): none, as before mc13.</summary>
 	public bool ColonyExtras = true;
@@ -455,6 +459,7 @@ public sealed class Config
 		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
 		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
 		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
+		if (k == "smallquietzones") { SmallQuietZones = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1165,6 +1170,7 @@ public sealed class Config
 		A("colonyextras", ColonyExtras ? 1 : 0);
 		A("banddensity", BandDensity.ToString(CultureInfo.InvariantCulture));
 		A("evenstarts", EvenStarts ? 1 : 0);
+		A("smallquietzones", SmallQuietZones ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);
