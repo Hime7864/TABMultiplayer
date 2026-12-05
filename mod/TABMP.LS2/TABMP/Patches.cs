@@ -362,6 +362,25 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class54::method_5"), Pre("LevelSetup_Prefix"), Pre("LevelSetup_Postfix"));
 		});
+		// 0.20.0 (issue #3): a level's saved units keep their ids while the level is set up (see SimContext.ReserveSavedIds).
+		if (Config.Current == null || Config.Current.ReserveLoadIds)
+		{
+			P("Saved ids reserved", delegate
+			{
+				_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"));
+			});
+		}
+		else
+		{
+			_reidInLoadBand = false;
+			Log.Info("Saved ids: not reserved before a level is set up, and a unit whose id is taken gets one of this PC's band (--no-reserve-load-ids)");
+		}
+		// 0.20.0 (issue #3): the game gives an entity a new id when its id is already taken. During a deterministic load that id
+		// comes from the load band (the same on both PCs: SimContext.BeginReid); every case is counted and the first ones logged.
+		P("Id clash log", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "AddEntityToList"), Pre("AddEntity_Prefix"), Pre("AddEntity_Postfix"), null, Pre("AddEntity_Finalizer"));
+		});
 		P("ChangeScene", delegate
 		{
 			_h.Patch(G.M("Class39::method_33"), Pre("LevelSetup_Prefix"));
@@ -1213,6 +1232,61 @@ public static class Patches
 	private static void LevelSetup_Prefix()
 	{
 		Session.LevelSetupDone = false;
+	}
+
+	private static void ReserveSavedIds_Prefix(DXLevel __0)
+	{
+		try
+		{
+			SimContext.ReserveSavedIds(__0?.Entities);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: reserving the saved ids failed: " + ex.Message);
+		}
+	}
+
+	/// <summary>Entities the game gave a new id because theirs was taken (DXGame.AddEntityToList), since the start.</summary>
+	public static int IdClashes;
+
+	/// <summary>A new id the game gives during a deterministic load comes from the load band (off with --no-reserve-load-ids).</summary>
+	private static bool _reidInLoadBand = true;
+
+	private static void AddEntity_Prefix(DXEntity entity, out ulong __state)
+	{
+		__state = entity?.ID ?? 0uL;
+		if (_reidInLoadBand)
+		{
+			SimContext.BeginReid();
+		}
+	}
+
+	private static Exception AddEntity_Finalizer(Exception __exception)
+	{
+		SimContext.EndReid();
+		return __exception;
+	}
+
+	private static void AddEntity_Postfix(DXEntity entity, ulong __state)
+	{
+		if (entity == null || __state == 0L || entity.ID == __state)
+		{
+			return;
+		}
+		int num = Interlocked.Increment(ref IdClashes);
+		if (num > 20)
+		{
+			return;
+		}
+		try
+		{
+			DXEntity dXEntity = DXGame.Current?.GetEntityByID(__state);
+			bool flag = Hud.ZXEntityType.IsInstanceOfType(entity);
+			Log.Warn(string.Format("Id clash #{0}: {1} #{2:X} was already taken by {3} - the game gave it #{4:X}{5}", num, G.ReadableTypeName(entity.GetType()) ?? entity.GetType().Name, __state, (dXEntity == null) ? "?" : ((G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name) + (Hud.ZXEntityType.IsInstanceOfType(dXEntity) ? " (a unit)" : "")), entity.ID, (!flag) ? "" : (((uint)(entity.ID >> 32) == SimContext.LoadHi) ? " (a unit; the new id is from the load band, the same on both PCs)" : " (a unit: a desync if it was shared)")));
+		}
+		catch
+		{
+		}
 	}
 
 	private static void LevelSetup_Postfix()

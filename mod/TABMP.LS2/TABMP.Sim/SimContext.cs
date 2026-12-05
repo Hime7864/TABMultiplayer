@@ -121,6 +121,10 @@ public static class SimContext
 
 	private static long _loadId;
 
+	[ThreadStatic]
+	/// <summary>0.20.0 (issue #3): this thread is in DXGame.AddEntityToList during a deterministic load (see <see cref="BeginReid"/>).</summary>
+	private static int _reidScope;
+
 	/// <summary>Diagnostics: the first few thousand sim ids are logged with their call site.</summary>
 	public static long IdTraceUntil = -1L;
 
@@ -385,7 +389,7 @@ public static class SimContext
 					}
 				}
 			}
-			else if (_deserializing > 0)
+			else if (_deserializing > 0 || _reidScope > 0)
 			{
 				result = 2147483643u;
 				n = ++_loadId;
@@ -448,6 +452,28 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>
+	/// 0.20.0 (issue #3): around DXGame.AddEntityToList on this thread. The game gives an entity a new id there when its id
+	/// is taken (or 0). During a deterministic load that id now comes from the load band, whose counter is the same on both
+	/// PCs, so a save that holds two objects with one id loads the same way on both (before, each PC gave the unit an id
+	/// of its own band, and it existed "on one PC only").
+	/// </summary>
+	public static void BeginReid()
+	{
+		if (DeterministicLoad)
+		{
+			_reidScope++;
+		}
+	}
+
+	public static void EndReid()
+	{
+		if (_reidScope > 0)
+		{
+			_reidScope--;
+		}
+	}
+
 	/// <summary>A load of the start state begins: the load counter restarts at 0 (the same on every PC).</summary>
 	public static void StartLoad()
 	{
@@ -502,6 +528,62 @@ public static class SimContext
 				_localId = num;
 			}
 			_localAtReady = _localId;
+		}
+	}
+
+	/// <summary>
+	/// 0.20.0 (issue #3): called before the game sets a level up (Class54::method_5), with the level's units as read from the
+	/// save. A save keeps its units' ids, and many are in the host's local band. While the level is set up, the game makes
+	/// thousands of other objects with ids from this PC's local counter; if one takes the id a saved unit carries before
+	/// that unit is added, the game (DXGame.AddEntityToList) gives the saved unit a new id - on this PC only. The other PC
+	/// (another band) keeps the saved id, and every resync failed again with "units exist on one PC only" until this PC's
+	/// counter happened to have passed the save's ids. Now the counter moves past them first, so a collision can't happen.
+	/// </summary>
+	public static void ReserveSavedIds(IEnumerable<DXEntity> saved)
+	{
+		if (saved == null)
+		{
+			return;
+		}
+		long num = 0L;
+		int num2 = 0;
+		int num3 = 0;
+		try
+		{
+			foreach (DXEntity item in saved)
+			{
+				if (item == null)
+				{
+					continue;
+				}
+				num3++;
+				if ((uint)(item.ID >> 32) == LocalHi)
+				{
+					long num4 = (long)(item.ID & 0x7FFFFFFF);
+					if (num4 > num)
+					{
+						num = num4;
+					}
+					num2++;
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: scanning the saved ids failed: " + ex.Message);
+			return;
+		}
+		lock (_idLock)
+		{
+			if (num > _localId)
+			{
+				Log.Info($"Level load: {num2} of {num3} saved units carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - the counter moves past them before the level is set up");
+				_localId = num;
+			}
+			else
+			{
+				Log.Info($"Level load: {num2} of {num3} saved units carry this PC's local-band ids, up to {num} - the local counter ({_localId}) is already past them");
+			}
 		}
 	}
 

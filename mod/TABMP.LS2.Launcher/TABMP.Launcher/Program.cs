@@ -403,6 +403,9 @@ internal static class Program
 			case "--no-repair-neighbours":
 				config.RepairNeighbours = false;
 				break;
+			case "--no-reserve-load-ids":
+				config.ReserveLoadIds = false;
+				break;
 			case "--no-steam-physics-path":
 				config.SteamPhysicsPath = false;
 				break;
