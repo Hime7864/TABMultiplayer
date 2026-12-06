@@ -476,6 +476,18 @@ public static class Patches
 		{
 			Smooth.Patch(_h);
 		});
+		// 0.20.1: a farm's dropped crops leave the world grid in the tick, not when their fade-out ends (see Crops).
+		if (Config.Current == null || Config.Current.CropFix)
+		{
+			P("Crops", delegate
+			{
+				TABMP.Sim.Crops.Install(_h);
+			});
+		}
+		else
+		{
+			Log.Info("Crops: not patched (--no-crop-fix)");
+		}
 		// Class53.method_2 counts resources around a building site; local-only scenery entities mustn't count.
 		P("Resource cells ignore local scenery", delegate
 		{
@@ -1230,6 +1242,7 @@ public static class Patches
 	{
 		Session.MenuShown = true;
 		Log.Info("Main menu shown");
+		TABMP.Sim.BehaviourTable.Prepare("at the main menu");
 	}
 
 	private static void LevelSetup_Prefix()

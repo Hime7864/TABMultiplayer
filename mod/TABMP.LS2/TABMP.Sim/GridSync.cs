@@ -288,6 +288,12 @@ public static class GridSync
 				if (apply)
 				{
 					FreezeResources("copied from the recording");
+					// 0.20.1: the farms' crops were made from this PC's own map - made again from the shared one (at a
+					// session's start only: in a repair the host's crops may be mid-change, and the map isn't new)
+					if (!SimContext.Active)
+					{
+						Crops.Rebuild((num5 == 0) ? "map identical" : $"{num5} map cells differed");
+					}
 				}
 			}
 		}

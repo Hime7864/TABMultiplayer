@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.1: fixes for co-op desyncs (GitHub issue #2). Buildings placed on a farm's field (e.g. hunting lodges) no
+longer desync the game, or cause a resync loop after loading a save. A player whose game had already played a game
+before joining no longer desyncs at the start. Games with 3 or more players now write a desync report too.
+
 TABMP 0.20.0: MULTI-COLONY. Each player can have a colony of their own: in the launcher, Game setup > Multi-colony
 (tick the box; 2 colonies). Every colony has its own command center, resources, research, buildings, power grid and
 mayors, its own safe zone like the game's, and a band of zombies between the colonies. A colony that falls leaves its

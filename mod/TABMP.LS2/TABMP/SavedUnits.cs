@@ -32,6 +32,7 @@ public static class SavedUnits
 	/// <summary>Before the level is set up: this PC's id counter moves past every saved id (see SimContext.ReserveSavedIds).</summary>
 	public static void BeforeSetup(DXLevel level)
 	{
+		TABMP.Sim.BehaviourTable.Prepare("as a level was set up (the main menu's call didn't come)");
 		List<ulong> list = new List<ulong>();
 		int levelEntities = 0;
 		int salvable = 0;

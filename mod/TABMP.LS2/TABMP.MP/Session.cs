@@ -258,6 +258,11 @@ public sealed partial class Session
 
 	private long _myDeepTick = -1L;
 
+	/// <summary>0.20.1, 3+ player game (host): the player the desync report compares with (slot, -1 = none) and their name.</summary>
+	private int _reportSlot = -1;
+
+	private string _reportWho = "the other player";
+
 	/// <summary>Host setup: the theme list was written to the log once.</summary>
 	private bool _infoWritten;
 
@@ -2210,6 +2215,8 @@ public sealed partial class Session
 		_theirDeep = null;
 		_theirDeepTick = (_theirSnapTick = (_myDeepTick = -1L));
 		_reportDone = false;
+		_reportSlot = -1;
+		_reportWho = "the other player";
 	}
 
 	/// <summary>
@@ -2218,7 +2225,9 @@ public sealed partial class Session
 	/// </summary>
 	private void DesyncDetected(long tick)
 	{
-		if (!Party && _peer != null)
+		// 0.20.1: a player of a 3+ player game sends its material to the host as well (the host compares with the first
+		// player whose checksum differed: PartyDesyncDetected)
+		if ((!Party || IsClient) && _peer != null)
 		{
 			_desyncTick = tick;
 			long val = Lock?.NextTick ?? tick;
@@ -2421,26 +2430,32 @@ public sealed partial class Session
 		}
 		if (HostMode)
 		{
-			switch (b)
-			{
-			case 1:
-				_theirSnapD = array;
-				_theirSnapTick = num;
-				break;
-			case 2:
-				_theirDeep = array;
-				_theirDeepTick = num;
-				break;
-			}
-			Log.Info(string.Format("Desync report: the other player's {0} of tick {1} arrived ({2} KB)", (b == 1) ? "positions" : "field dump", num, num2 / 1024));
-			TryReport();
+			OnDesyncMaterial(b, num, array);
 		}
+	}
+
+	/// <summary>Host: a piece of the desync report's material from the other player (1 positions, 2 field dump).</summary>
+	private void OnDesyncMaterial(byte b, long num, byte[] array)
+	{
+		switch (b)
+		{
+		case 1:
+			_theirSnapD = array;
+			_theirSnapTick = num;
+			break;
+		case 2:
+			_theirDeep = array;
+			_theirDeepTick = num;
+			break;
+		}
+		Log.Info(string.Format("Desync report: {0}'s {1} of tick {2} arrived ({3} KB)", _reportWho, (b == 1) ? "positions" : "field dump", num, array.Length / 1024));
+		TryReport();
 	}
 
 	/// <summary>Host: the resync waits for the desync report, at most <see cref="ReportWaitMs"/> after its planned time.</summary>
 	private bool DesyncReportPending(double resyncAt)
 	{
-		if (HostMode && !Party && _desyncTick >= 0 && !_reportDone)
+		if (HostMode && _desyncTick >= 0 && !_reportDone)
 		{
 			return Now < resyncAt + 8000.0;
 		}
@@ -2470,7 +2485,7 @@ public sealed partial class Session
 	{
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.AppendLine(string.Format("TABMP {0} desync report ({1} build), {2:yyyy-MM-dd HH:mm:ss}", (TABMP.ModInfo.Version), ModInfo.Build.Name, DateTime.Now));
-		stringBuilder.AppendLine($"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' the other player.");
+		stringBuilder.AppendLine($"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' {_reportWho}.");
 		stringBuilder.AppendLine();
 		stringBuilder.AppendLine($"== Entity positions at tick {_desyncTick} (what the checksum saw first)");
 		if (_mySnapD != null && _theirSnapD != null && _theirSnapTick == _desyncTick)
@@ -3270,6 +3285,26 @@ public sealed partial class Session
 		case MsgType.Chat:
 			ShowNotice(pp.Label + ": " + Secure.Str(r));
 			break;
+		case MsgType.DesyncDump:
+		{
+			// 0.20.1: the desync report's material from the player the report compares with (others' are dropped; no
+			// repairs in a 3+ player game)
+			byte kind = r.ReadByte();
+			long dtick = r.ReadInt64();
+			int len = r.ReadInt32();
+			if (len < 0 || len > 62914560)
+			{
+				break;
+			}
+			byte[] bytes = r.ReadBytes(len);
+			if (pp.Slot != _reportSlot || (kind != DumpSnap && kind != DumpDeep))
+			{
+				Log.Info($"Desync report: {pp.Label}'s {(kind == DumpSnap ? "positions" : "field dump")} of tick {dtick} not used (the report compares with {_reportWho})");
+				break;
+			}
+			OnDesyncMaterial(kind, dtick, bytes);
+			break;
+		}
 		case MsgType.GameLog:
 		{
 			// a player's logs: kept here and passed on to the other players
@@ -3432,6 +3467,7 @@ public sealed partial class Session
 		{
 			CoopFirstDesync = tick;
 			QuietAutoDelay();
+			PartyDesyncDetected(pp, tick);
 		}
 		string text = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
 		CoopNote(text);
@@ -3448,6 +3484,35 @@ public sealed partial class Session
 		{
 			ShowNotice("CO-OP " + text + ". Ctrl+Shift+R resyncs", 30000);
 		}
+	}
+
+	/// <summary>
+	/// 0.20.1: the desync report in a 3+ player game (host). Before, a 3+ player game wrote none, so a desync there left
+	/// nothing to find its cause with. The host keeps its snapshot of the desync tick and takes its field dump
+	/// <see cref="DumpLag"/> ticks later, as in a 2-player game; the first player whose checksum differed sends theirs
+	/// (DesyncDetected on their side), and the resync waits for them (<see cref="DesyncReportPending"/>).
+	/// </summary>
+	private void PartyDesyncDetected(PartyPeer pp, long tick)
+	{
+		if (_desyncTick >= 0)
+		{
+			return;
+		}
+		_reportSlot = pp.Slot;
+		_reportWho = pp.Label;
+		_desyncTick = tick;
+		long val = Lock?.NextTick ?? tick;
+		_dumpTick = Math.Max(tick + DumpLag, val);
+		Checksum.Snapshot snapshot = Checksum.Get(tick);
+		if (snapshot != null)
+		{
+			_mySnapD = Checksum.Serialize(snapshot);
+		}
+		else
+		{
+			Log.Warn($"Desync report: this machine no longer has its snapshot of tick {tick}");
+		}
+		Log.Info($"Desync report: compared with {_reportWho}; positions of tick {tick} kept; field dump at the end of tick {_dumpTick}");
 	}
 
 	/// <summary>The co-op line on the overlay in a 3+ player game: each player's link and sync state.</summary>
@@ -4190,6 +4255,9 @@ public sealed partial class Session
 			File.WriteAllBytes(Path.Combine(_runDir, "grid.bin"), GridSync.Capture());
 			// From here the grid's resource cells must change only inside the simulation.
 			GridSync.FreezeResources("captured for the recording");
+			// 0.20.1: the host's crops are made again from the map it sends, like the other players' (a load leaves crops
+			// under buildings for a few ticks, which the others' rebuilt fields don't have)
+			TABMP.Sim.Crops.Rebuild("the host's map, as sent");
 			// 0.11.2: where the start state's capture spends its time (a resync waits for it)
 			Log.Info($"Start state captured in {sw.ElapsedMilliseconds} ms: physics queue {tQueue}, static walls {tWalls - tQueue}, entity state {tState - tWalls}, start.bin {tWrite - tState}, grid {sw.ElapsedMilliseconds - tWrite}" + ResyncT);
 		}
