@@ -3093,7 +3093,8 @@ internal sealed class MainForm : Form
 	{
 		try
 		{
-			if (_scrub && TextTypes.Contains(Path.GetExtension(path).ToLowerInvariant()))
+			bool flag = Path.GetExtension(path).Equals(".ini", StringComparison.OrdinalIgnoreCase);
+			if ((_scrub && TextTypes.Contains(Path.GetExtension(path).ToLowerInvariant())) || flag)
 			{
 				string t;
 				using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -3102,7 +3103,12 @@ internal sealed class MainForm : Form
 					t = streamReader.ReadToEnd();
 				}
 				using StreamWriter streamWriter = new StreamWriter(z.CreateEntry(name, CompressionLevel.Optimal).Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-				streamWriter.Write(Scrub(t));
+				// the settings' passwords never go into a report
+				if (flag)
+				{
+					t = TABMP.Privacy.HidePasswords(t);
+				}
+				streamWriter.Write(_scrub ? Scrub(t) : t);
 				return;
 			}
 			using FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

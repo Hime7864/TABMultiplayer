@@ -10,6 +10,16 @@ namespace TABMP;
 /// </summary>
 public static class Privacy
 {
+	/// <summary>0.20.0: settings text with every password value hidden (always, whatever the anonymize setting).</summary>
+	public static string HidePasswords(string t)
+	{
+		if (string.IsNullOrEmpty(t))
+		{
+			return t;
+		}
+		return Regex.Replace(t, "(?im)^(\\s*[\\w.]*password\\s*=)[^\\r\\n]*", "$1<hidden>");
+	}
+
 	public static string Scrub(string t)
 	{
 		if (string.IsNullOrEmpty(t))

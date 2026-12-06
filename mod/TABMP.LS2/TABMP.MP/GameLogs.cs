@@ -176,6 +176,7 @@ public static class GameLogs
 				{
 					File.WriteAllText(path, $"game={gameId}\r\nmap={mapName ?? MapOf(gameId)}\r\nstarted={DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\nversion={ModInfo.Version}\r\n");
 				}
+				WriteSettings(text2);
 				Log.Info($"Game logs: this game's logs go to logs\\{gameId}\\ ({role}: this PC; the other players' logs arrive in their folders)");
 				_nextFlush = 0.0;
 			}
@@ -186,6 +187,36 @@ public static class GameLogs
 			}
 		}
 		Cleanup();
+	}
+
+	/// <summary>This PC's settings (TABMP.ini, TABMP_launcher.ini) as settings.txt in its folder, passwords hidden.</summary>
+	private static void WriteSettings(string roleDir)
+	{
+		try
+		{
+			string text = Config.Current?.ModDir;
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			string[] array = new string[2] { "TABMP.ini", "TABMP_launcher.ini" };
+			foreach (string text2 in array)
+			{
+				string path = Path.Combine(text, text2);
+				if (File.Exists(path))
+				{
+					stringBuilder.Append("[" + text2 + "]\r\n").Append(Privacy.HidePasswords(File.ReadAllText(path))).Append("\r\n");
+				}
+			}
+			if (stringBuilder.Length > 0)
+			{
+				File.WriteAllText(Path.Combine(roleDir, "settings.txt"), stringBuilder.ToString());
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private static string LogFile(int n)
