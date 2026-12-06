@@ -12,9 +12,9 @@ the internet or a LAN.
 
 ## What it does
 
-This mod adds co-op multiplayer functionality to They Are Billions. Players independently control the same units and buildings, and share the resource pool
+This mod adds co-op multiplayer functionality to They Are Billions.
 
-- **Co-op for 2+ players.** Both control the same colony. Either player can pause; mayor choices are a vote.
+- **Co-op for 2+ players.** Players can either control the same colony or have their own separate ones.
   3 to 8 players is an experimental mode.
 - **Hosting and joining:** generate an invite link to share, auto UPnP port forwarding, a firewall check, and hosting or joining
   from the launcher or the game's own main menu.
