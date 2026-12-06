@@ -66,6 +66,103 @@ public static class Crops
 		return false;
 	}
 
+	/// <summary>
+	/// 0.20.1 (second test): after a load each PC has made its farms' crops from its own terrain resource map, which
+	/// differs from the host's in about a thousand cells (the terrain objects that write it load in no fixed order); the
+	/// start state then copies the host's map in (GridSync), but the crops stay as made. So the farmers' fields differed
+	/// from the first tick. Called right after the map is copied: every farm's crops are made again from the shared map
+	/// and the buildings now in the world grid - the same cells on every PC.
+	/// </summary>
+	public static void Rebuild(string why)
+	{
+		if (Config.Current != null && !Config.Current.CropFix)
+		{
+			return;
+		}
+		try
+		{
+			if (_farmer == null || _dict == null)
+			{
+				_farmer = G.T("ZX.Components.CFarmer");
+				_dict = G.F("ZX.Components.CFarmer::dictionary_0");
+			}
+			Array array = G.T("Class53").GetProperty("TerrainResourceCells").GetValue(G.M("Class53::smethod_1").Invoke(null, null)) as Array;
+			DXEntityTemplate dXEntityTemplate = G.M("ZX.Components.CFarmer::smethod_1").Invoke(null, null) as DXEntityTemplate;
+			if (array == null || dXEntityTemplate == null || DXGame.Current == null)
+			{
+				return;
+			}
+			int num = 0;
+			int num2 = 0;
+			int num3 = 0;
+			IEnumerable enumerable = (IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(_farmer).Invoke(DXGame.Current, null);
+			List<object> list = new List<object>();
+			foreach (object item in enumerable)
+			{
+				list.Add(item);
+			}
+			foreach (object item2 in list)
+			{
+				DXEntity dXEntity = (item2 as DXComponent)?.Entity;
+				if (!(_dict.GetValue(item2) is IDictionary dictionary) || dXEntity == null || !dXEntity.InScene)
+				{
+					continue;
+				}
+				num++;
+				object obj = item2.GetType().GetProperty("Params")?.GetValue(item2);
+				int num4 = Convert.ToInt32(obj?.GetType().GetProperty("ResourceCollectionRadius")?.GetValue(obj) ?? ((object)0));
+				System.Drawing.Rectangle cellArea = dXEntity.CellArea;
+				HashSet<System.Drawing.Point> hashSet = new HashSet<System.Drawing.Point>();
+				for (int i = cellArea.X - num4; i < cellArea.Right + num4; i++)
+				{
+					for (int j = cellArea.Y - num4; j < cellArea.Bottom + num4; j++)
+					{
+						if (DXWorldGrid.ExistCell(i, j) && !cellArea.Contains(i, j) && Convert.ToInt32(array.GetValue(i, j)) == 30 && DXWorldGrid.EntitiesAtCell(i, j, 2048u).Count == 0)
+						{
+							hashSet.Add(new System.Drawing.Point(i, j));
+						}
+					}
+				}
+				// crops on cells that aren't field any more go (off the grid now; gone from the screen next frame)
+				List<object> list2 = new List<object>();
+				foreach (object key in dictionary.Keys)
+				{
+					if (!(key is System.Drawing.Point item3) || !hashSet.Contains(item3))
+					{
+						list2.Add(key);
+					}
+				}
+				foreach (object item4 in list2)
+				{
+					if (dictionary[item4] is DXEntity dXEntity2)
+					{
+						DXWorldGrid.ClearCellFor(dXEntity2);
+						dXEntity2.Dispose();
+					}
+					dictionary.Remove(item4);
+					num2++;
+				}
+				// field cells without a crop get one
+				foreach (System.Drawing.Point item5 in hashSet)
+				{
+					if (!dictionary.Contains(item5))
+					{
+						DXEntity dXEntity3 = dXEntityTemplate.CreateInstance();
+						dXEntity3.Cell = item5;
+						dXEntity3.AddToScene();
+						dictionary.Add(item5, dXEntity3);
+						num3++;
+					}
+				}
+			}
+			Log.Info($"Crops: farm fields made from the shared terrain map ({why}): {num} farms, {num2} crops removed, {num3} added");
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Crops: rebuilding the farm fields failed: " + (ex.InnerException ?? ex).Message);
+		}
+	}
+
 	/// <summary>The crops before the farm's update (only when it has any).</summary>
 	private static void Update_Prefix(object __instance, out List<DXEntity> __state)
 	{
