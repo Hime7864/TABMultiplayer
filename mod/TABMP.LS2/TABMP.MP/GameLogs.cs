@@ -82,6 +82,11 @@ public static class GameLogs
 
 	private static double _nextFlush;
 
+	/// <summary>When this game's folder was set up, and the one before (other log files written since go into the folder).</summary>
+	private static DateTime _startedUtc;
+
+	private static DateTime _prevStartedUtc;
+
 	private static Task<List<Part>> _prep;
 
 	private static string _prepGame;
@@ -148,6 +153,8 @@ public static class GameLogs
 				string text2 = Path.Combine(text, role);
 				Directory.CreateDirectory(text2);
 				GameId = gameId;
+				_prevStartedUtc = _startedUtc;
+				_startedUtc = DateTime.UtcNow;
 				_gameDir = text;
 				_myRole = role;
 				_myDir = text2;
@@ -267,7 +274,38 @@ public static class GameLogs
 			Log.Warn("Game logs: copying the run's text files failed: " + ex.Message);
 		}
 		Diag.CopyGameLogTo(Path.Combine(myDir, _zxName ?? "ZXLog.txt"));
+		CopyOtherLogs(myDir);
 		_nextFlush = 0.0;
+	}
+
+	/// <summary>
+	/// The other files in the logs folder written during this game (the map report, the behaviour-node table, ...): copied
+	/// into this PC's folder. Not the run logs (TABMP_*.log: this game's part is already there), the game's own log
+	/// (ZXLog.txt) or the launcher's. "During this game" reaches back 10 minutes before the folder was made (the map
+	/// report is written while the map is made), but not into the game before.
+	/// </summary>
+	private static void CopyOtherLogs(string myDir)
+	{
+		try
+		{
+			DateTime dateTime = _startedUtc.AddMinutes(-10.0);
+			if (_prevStartedUtc > dateTime)
+			{
+				dateTime = _prevStartedUtc;
+			}
+			foreach (FileInfo item in new DirectoryInfo(LogsDir).GetFiles())
+			{
+				string name = item.Name;
+				string text = item.Extension.ToLowerInvariant();
+				if ((text == ".txt" || text == ".log") && !name.StartsWith("TABMP_", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("ZXLog_", StringComparison.OrdinalIgnoreCase) && item.LastWriteTimeUtc >= dateTime && item.Length <= 8388608 && SafeName.IsMatch(name))
+				{
+					item.CopyTo(Path.Combine(myDir, name), overwrite: true);
+				}
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>The game is closing: the game's own log is copied in (there is no time left to send it).</summary>
@@ -362,6 +400,7 @@ public static class GameLogs
 			return;
 		}
 		Diag.CopyGameLogTo(Path.Combine(myDir, _zxName ?? "ZXLog.txt"));
+		CopyOtherLogs(myDir);
 		try
 		{
 			List<Part> parts = Prepare(gameId);

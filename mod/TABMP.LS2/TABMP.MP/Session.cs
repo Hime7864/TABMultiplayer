@@ -201,6 +201,9 @@ public sealed partial class Session
 
 	private bool _testKeyD, _testKeyG, _testKeyO, _testKeyH;
 
+	/// <summary>0.20.0: the game is closing (<see cref="Shutdown"/>).</summary>
+	private bool _closing;
+
 	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
 
@@ -2130,6 +2133,19 @@ public sealed partial class Session
 				try
 				{
 					File.WriteAllLines(Path.Combine(_runDir, "coop.txt"), _coopLog);
+				}
+				catch
+				{
+				}
+			}
+			// 0.20.0: the game is closing - the run's text files (coop.txt just written) go to the other players before the
+			// goodbye (the host drops the connection when it gets it)
+			if (_closing)
+			{
+				try
+				{
+					GameLogs.OnSessionEnd(IsClient ? _recDir : _runDir);
+					GameLogs.FinalFlush(HostMode, GameLogSend);
 				}
 				catch
 				{
@@ -5637,6 +5653,7 @@ public sealed partial class Session
 	public void Shutdown(string reason)
 	{
 		// 0.20.0: the last of this PC's game logs go to the other players before the goodbye
+		_closing = true;
 		if (Coop && !Replaying)
 		{
 			try

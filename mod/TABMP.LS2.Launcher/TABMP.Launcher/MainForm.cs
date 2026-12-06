@@ -2983,7 +2983,8 @@ internal sealed class MainForm : Form
 						FileInfo[] files2 = item4.GetFiles("*", SearchOption.AllDirectories);
 						foreach (FileInfo fileInfo in files2)
 						{
-							if (withRuns || TextTypes.Contains(fileInfo.Extension.ToLowerInvariant()))
+							// a game's folder already has its recordings' text files (every player's)
+							if (withRuns || (set.Dir == null && TextTypes.Contains(fileInfo.Extension.ToLowerInvariant())))
 							{
 								Add(zipArchive, fileInfo.FullName, "runs/" + fileInfo.FullName.Substring(directoryInfo.FullName.Length + 1).Replace('\\', '/'));
 								num++;
@@ -3001,7 +3002,7 @@ internal sealed class MainForm : Form
 					}
 					using StreamWriter streamWriter = new StreamWriter(zipArchive.CreateEntry("about.txt").Open());
 					bool ok;
-					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : $"{list.Count}, text files only");
+					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : ((set.Dir == null) ? $"{list.Count}, text files only" : "text files only (in the players' runs folders)"));
 					streamWriter.Write(_scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
 				}
 				long kb = new FileInfo(text2).Length / 1024;
