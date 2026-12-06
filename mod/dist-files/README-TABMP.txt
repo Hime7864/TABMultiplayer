@@ -9,39 +9,14 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
-TABMP 0.20.0-mc9 (multi-colony test build): every colony's quiet zone now matches the game's own (empty out to about
-three quarters of its radius, then thinning out), and the game's own zone at the map's middle is filled in at the map's
-density - mc8 made smaller zones, and a colony that landed in the middle got the game's bigger one on top.
-
-TABMP 0.20.0-mc8 (multi-colony test build): zombies are back, placed for several colonies - a quiet zone around
-every command center, the zombie types set by the distance to the nearest colony (so a colony near the map's edge
-isn't next to the strongest zombies), and a band of mostly weak zombies between the colonies, with a few stronger ones
-depending on the infected population setting. Doom villages, giants and mutants are still off.
-
-TABMP 0.20.0-mc7 (multi-colony test build): the forest, stone and iron patches added by --even-starts grow in
-irregular, stretched shapes (sometimes with a second lobe) instead of discs.
-
-TABMP 0.20.0-mc6 (multi-colony test build): --even-starts gives every colony the same start - a clearing of 8 cells
-around the command center (water filled in, mountains and trees removed, ragged edge), and forest, stone and iron
-topped up nearby where there's too little (at least 24 tree cells within 14, 6 stone within 10, 12 iron 18-23 away).
-
-TABMP 0.20.0-mc5 (multi-colony test build): relaxed placement - each colony goes to the nearest open spot near its
-side of the map (not necessarily mirrored), at least ~50 cells apart (x1), with a few cells of open ground around the
-command center and some room to build; the colonies can no longer land on each other.
-
-TABMP 0.20.0-mc4 (multi-colony test build): each command center gets at least 14 cells of buildable ground on
-every side (the game's no-build zone along the map edge is respected), and the spots no longer drift outwards looking
-for open ground (trees are cleared instead).
-
-TABMP 0.20.0-mc3 (multi-colony test build): the two colonies are placed as a mirrored pair inside the playable
-map (mc2 could put one in the border, off the map), clearing trees from their spots when there's no open ground.
-
-TABMP 0.20.0-mc2 (multi-colony test build): the second colony is copied correctly; the log lists the command
-centers and starting units found in the running game.
-
-TABMP 0.20.0-mc1 (multi-colony test build, not a release): --colonies 2 makes a new map with no zombies and no
-doom villages, giants, mutants or ravens, and two command centers with their starting units, left and right of the
-centre. Spawning only: control and resources are not split yet.
+TABMP 0.20.0: MULTI-COLONY. Each player can have a colony of their own: in the launcher, Game setup > Multi-colony
+(tick the box; 2 colonies). Every colony has its own command center, resources, research, buildings, power grid and
+mayors, its own safe zone like the game's, and a band of zombies between the colonies. A colony that falls leaves its
+player watching; the game goes on while one colony stands. Multi-colony saves keep the colonies.
+BUG REPORTS: every co-op game keeps its logs in a folder of its own (logs\<map>_<date>), with every player's logs in
+it - the players' games send their logs to each other while they play - so either player can send a complete report,
+and a game's logs survive the next games (the newest 10 are kept). In the launcher, Diagnostics > Bug report: pick the
+game, and the zip has its logs without the large recordings ("Include recordings" adds them, when asked for).
 
 TABMP 0.19.7: the launcher keeps its own log, logs\TABMP_launcher.log (or %TEMP%\TABMP_launcher.log if the mod
 folder can't be written): Windows and .NET versions, the folders and whether they can be written, the game's key
