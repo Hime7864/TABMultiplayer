@@ -199,6 +199,10 @@ RECORDING NAMES
                               only when their fade-out ends, and are compared and copied between PCs (before 0.20.1).
                               A building placed on a farm's field could then send its farmers to different cells on
                               the two PCs (a desync, and a resync loop after reloading).
+  --no-behaviour-table        Test (A/B): the game's behaviour-node table (the numbers units' saved AI is kept as) is
+                              made as before 0.20.1, at the first AI update of a game. A game that has just started
+                              then loads a save without it and one that has already played a game with it, so the
+                              units' AI goes on differently on the two (a desync at the start, until a resync).
   --no-restore-generators     Test (A/B): the host doesn't put back a save's lost horde generators (N, S, E, W) when it
                               loads it (before 0.20.0). A save that lost them has no hordes ("Scanning Events
                               Generator: Generator not found").

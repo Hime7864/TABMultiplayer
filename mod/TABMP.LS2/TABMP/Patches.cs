@@ -1242,6 +1242,7 @@ public static class Patches
 	{
 		Session.MenuShown = true;
 		Log.Info("Main menu shown");
+		TABMP.Sim.BehaviourTable.Prepare("at the main menu");
 	}
 
 	private static void LevelSetup_Prefix()

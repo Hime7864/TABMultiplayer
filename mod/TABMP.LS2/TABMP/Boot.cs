@@ -251,6 +251,7 @@ public sealed class Boot : MarshalByRefObject
 			new Session(cfg);
 			Session.MenuShown = true;
 			_harness = true;
+			TABMP.Sim.BehaviourTable.Prepare("at the main menu (harness installed late)");
 			return true;
 		}
 		catch (Exception ex)
