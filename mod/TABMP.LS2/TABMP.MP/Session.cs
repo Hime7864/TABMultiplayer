@@ -5636,6 +5636,17 @@ public sealed partial class Session
 	/// <summary>The game is closing: finishes a running replay (writing its report) or ends the game.</summary>
 	public void Shutdown(string reason)
 	{
+		// 0.20.0: the last of this PC's game logs go to the other players before the goodbye
+		if (Coop && !Replaying)
+		{
+			try
+			{
+				GameLogs.FinalFlush(HostMode, GameLogSend);
+			}
+			catch
+			{
+			}
+		}
 		if (State == SessionState.Running && Replaying)
 		{
 			FinishReplayNoExit(reason);

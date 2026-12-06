@@ -320,23 +320,65 @@ public static class GameLogs
 		{
 			return;
 		}
-		foreach (Part item in prep.Result)
+		SendParts(prep.Result, send);
+	}
+
+	private static int SendParts(List<Part> parts, Func<byte[], bool> send)
+	{
+		int num = 0;
+		foreach (Part part in parts)
 		{
-			if (!send(item.Payload))
+			if (!send(part.Payload))
 			{
 				break;
 			}
+			num++;
 			lock (_lock)
 			{
-				if (item.Upto >= 0)
+				if (part.Upto >= 0)
 				{
-					_sentUpto[item.Rel] = item.Upto;
+					_sentUpto[part.Rel] = part.Upto;
 				}
 				else
 				{
-					_sentStamp[item.Rel] = item.Stamp;
+					_sentStamp[part.Rel] = part.Stamp;
 				}
 			}
+		}
+		return num;
+	}
+
+	/// <summary>
+	/// The game is closing (any way: the X, Alt+F4, the game's menu): the game's own log is copied in and everything not
+	/// sent yet goes to the other players now, before the goodbye message. (A crash leaves this PC's own copy, written line
+	/// by line; the others keep what they got up to 20 s before.)
+	/// </summary>
+	public static void FinalFlush(bool host, Func<byte[], bool> send)
+	{
+		string gameId = GameId;
+		string myDir = _myDir;
+		if (gameId == null || myDir == null)
+		{
+			return;
+		}
+		Diag.CopyGameLogTo(Path.Combine(myDir, _zxName ?? "ZXLog.txt"));
+		try
+		{
+			List<Part> parts = Prepare(gameId);
+			if (host && !send(Message(KindGame, delegate(BinaryWriter w)
+			{
+				w.Write(gameId);
+			})))
+			{
+				Log.Info("Game logs: the other players aren't connected - this PC's logs stay in its own folder");
+				return;
+			}
+			int num = SendParts(parts, send);
+			Log.Info($"Game logs: the last of this PC's logs sent to the other players ({num} of {parts.Count} parts)");
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Game logs: sending the last logs failed: " + ex.Message);
 		}
 	}
 

@@ -2850,7 +2850,7 @@ internal sealed class MainForm : Form
 		}
 		list.Add(new LogSet
 		{
-			Text = "The latest logs (this PC's logs folder, as before 0.20.0)"
+			Text = "The latest logs"
 		});
 		_dLogSet.BeginUpdate();
 		_dLogSet.Items.Clear();
