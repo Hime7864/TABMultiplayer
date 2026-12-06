@@ -311,7 +311,7 @@ public static class GameLogs
 
 	/// <summary>
 	/// The other files in the logs folder written during this game (the map report, the behaviour-node table, ...): copied
-	/// into this PC's folder. Not the run logs (TABMP_*.log: this game's part is already there), the game's own log
+	/// into this PC's folder (a map report is moved). Not the run logs (TABMP_*.log: this game's part is already there), the game's own log
 	/// (ZXLog.txt) or the launcher's. "During this game" reaches back 10 minutes before the folder was made (the map
 	/// report is written while the map is made), but not into the game before.
 	/// </summary>
@@ -328,9 +328,33 @@ public static class GameLogs
 			{
 				string name = item.Name;
 				string text = item.Extension.ToLowerInvariant();
-				if ((text == ".txt" || text == ".log") && !name.StartsWith("TABMP_", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("ZXLog_", StringComparison.OrdinalIgnoreCase) && item.LastWriteTimeUtc >= dateTime && item.Length <= 8388608 && SafeName.IsMatch(name))
+				if ((text != ".txt" && text != ".log") || name.StartsWith("TABMP_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("ZXLog_", StringComparison.OrdinalIgnoreCase) || !SafeName.IsMatch(name))
 				{
-					item.CopyTo(Path.Combine(myDir, name), overwrite: true);
+					continue;
+				}
+				// A map report is written once per map: it moves into the game's folder (and goes with it after 10
+				// games), so they don't pile up in logs\; one a game didn't take (it crashed first) goes after a day.
+				bool flag = name.StartsWith("map-report-", StringComparison.OrdinalIgnoreCase);
+				if (flag && _myRole != "host")
+				{
+					continue;   // the host makes the map (and two games on one PC share logs\)
+				}
+				if (item.LastWriteTimeUtc >= dateTime && item.Length <= 8388608)
+				{
+					string text2 = Path.Combine(myDir, name);
+					if (flag)
+					{
+						File.Copy(item.FullName, text2, overwrite: true);
+						item.Delete();
+					}
+					else
+					{
+						item.CopyTo(text2, overwrite: true);
+					}
+				}
+				else if (flag && item.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1.0))
+				{
+					item.Delete();
 				}
 			}
 		}
