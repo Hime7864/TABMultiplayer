@@ -95,6 +95,7 @@ public static class Crops
 			int num = 0;
 			int num2 = 0;
 			int num3 = 0;
+			List<long> fieldCells = new List<long>();
 			IEnumerable enumerable = (IEnumerable)typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(_farmer).Invoke(DXGame.Current, null);
 			List<object> list = new List<object>();
 			foreach (object item in enumerable)
@@ -145,6 +146,7 @@ public static class Crops
 				// field cells without a crop get one
 				foreach (System.Drawing.Point item5 in hashSet)
 				{
+					fieldCells.Add(((long)dXEntity.ID & 0xFFFFFFFFL) * 1000003L ^ ((long)item5.X << 16) ^ item5.Y);
 					if (!dictionary.Contains(item5))
 					{
 						DXEntity dXEntity3 = dXEntityTemplate.CreateInstance();
@@ -155,7 +157,14 @@ public static class Crops
 					}
 				}
 			}
-			Log.Info($"Crops: farm fields made from the shared terrain map ({why}): {num} farms, {num2} crops removed, {num3} added");
+			// the fields' fingerprint (farm and cell, in order): the same on every PC when the fields are
+			fieldCells.Sort();
+			ulong num7 = 14695981039346656037uL;
+			foreach (long item6 in fieldCells)
+			{
+				num7 = (num7 ^ (ulong)item6) * 1099511628211uL;
+			}
+			Log.Info($"Crops: farm fields made from the shared terrain map ({why}): {num} farms, {num2} crops removed, {num3} added; fields {fieldCells.Count} cells, hash {num7:X16} (the same on every PC)");
 		}
 		catch (Exception ex)
 		{
