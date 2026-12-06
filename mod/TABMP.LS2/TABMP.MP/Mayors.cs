@@ -100,7 +100,7 @@ public static class Mayors
 		get
 		{
 			Session s = Session.Instance;
-			if (s == null || !s.Coop || !_roundOpen)
+			if (s == null || !s.Coop || !_roundOpen || Colonies.On)
 			{
 				return null;
 			}
@@ -143,6 +143,7 @@ public static class Mayors
 		_female = G.F("Class39+<>c__DisplayClass208_0::zxmayor_1");
 		h.Patch(AccessTools.Constructor(_closure), null, new HarmonyMethod(typeof(Mayors), "CtorPostfix"));
 		h.Patch(_apply, new HarmonyMethod(typeof(Mayors), "ApplyPrefix"));
+		h.Patch(AccessTools.PropertySetter(typeof(DXGame), "Paused"), new HarmonyMethod(typeof(Mayors), "PausePrefix"));
 		try
 		{
 			MethodInfo original = G.M("Class39::method_31");
@@ -187,21 +188,39 @@ public static class Mayors
 	}
 
 	/// <summary>A mayor window is opening: starts a new round.</summary>
-	private static void ShowPrefix()
+	private static bool _showBlocked;
+
+	private static bool ShowPrefix()
 	{
+		_showBlocked = false;
+		// mc18: a colony's mayor window opens only on that player's PC
+		if (Colonies.On && Session.LockstepRunning)
+		{
+			if (_myShowPending)
+			{
+				_myShowPending = false;
+			}
+			else if ((Session.Instance?.Me ?? 0) != 0)
+			{
+				Log.Info("Mayor window for player 0's colony: not shown on this PC");
+				_showBlocked = true;
+				return false;
+			}
+		}
 		if (Session.LockstepRunning)
 		{
 			_round++;
 			_roundOpen = true;
 			Session instance = Session.Instance;
-			Log.Info($"Mayor window {_round} opening before tick {instance?.Lock?.NextTick}" + ((instance != null && instance.Coop) ? " (co-op vote)" : ""));
+			Log.Info($"Mayor window {_round} opening before tick {instance?.Lock?.NextTick}" + ((instance != null && instance.Coop) ? (Colonies.On ? " (this colony's own mayor)" : " (co-op vote)") : ""));
 		}
+		return true;
 	}
 
 	/// <summary>Co-op: records the candidates' names, tells the player how the vote works, and shows any vote that came in early.</summary>
 	private static void ShowPostfix()
 	{
-		if (!Session.LockstepRunning)
+		if (!Session.LockstepRunning || _showBlocked)
 		{
 			return;
 		}
@@ -217,6 +236,12 @@ public static class Mayors
 		}
 		catch
 		{
+		}
+		if (Colonies.On)
+		{
+			// mc16: multi-colony - every colony chooses its own mayor
+			instance.ShowNotice("Choose your colony's mayor", 6000);
+			return;
 		}
 		instance.ShowNotice("Choose your mayor: both players vote. Most votes wins; a tie is decided by a coin flip.", 8000);
 		if (!_votes.TryGetValue(_round, out var value))
@@ -251,7 +276,7 @@ public static class Mayors
 				return;
 			}
 		}
-		if (instance.HostMode)
+		if (instance.HostMode && !Colonies.On)
 		{
 			TryDecide();
 		}
@@ -304,6 +329,17 @@ public static class Mayors
 	public static void OnRemoteVote(int round, int player, string id, string name)
 	{
 		Session instance = Session.Instance;
+		// mc16: multi-colony - the other player chose their own colony's mayor ("MC|male|female")
+		if (Colonies.On && name != null && name.StartsWith("MC|", StringComparison.Ordinal))
+		{
+			string[] array = name.Split('|');
+			if (instance != null && instance.HostMode && array.Length >= 3)
+			{
+				Log.Info($"Mayor: player {player} chose {id} for their colony (candidates {array[1]} / {array[2]})");
+				instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode((id == array[1]) ? 0 : 1, array[1], array[2], id), player);
+			}
+			return;
+		}
 		if (!string.IsNullOrEmpty(name))
 		{
 			_names[id] = name;
@@ -395,6 +431,11 @@ public static class Mayors
 		{
 			return true;
 		}
+		if (Session.Instance.Coop && Colonies.On)
+		{
+			ColonyChoice(__instance, __0);
+			return false;
+		}
 		if (Session.Instance.Coop)
 		{
 			LocalVote(__instance, __0);
@@ -410,6 +451,216 @@ public static class Mayors
 			return false;
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// mc17, multi-colony: a colony's mayor window doesn't pause the game (the other player keeps playing; with a pause
+	/// the two games got out of step around the choice). The other player's pause still applies.
+	/// </summary>
+	private static bool PausePrefix(bool value)
+	{
+		if (!value || !Colonies.On || !_roundOpen || !Session.LockstepRunning)
+		{
+			return true;
+		}
+		Session instance = Session.Instance;
+		if (instance == null || instance.ApplyingRemotePause)
+		{
+			return true;
+		}
+		Log.Info("  (the mayor window's own pause: skipped in multi-colony - the game goes on)");
+		return false;
+	}
+
+	/// <summary>mc18: this PC's colony reached a mayor milestone (ColonyTick) and its window is due; consumed by ShowPrefix.</summary>
+	private static bool _myShowPending;
+
+	private static MethodInfo _m3, _m4, _m23, _need, _ext, _campaign;
+
+	private static PropertyInfo _allow, _states;
+
+	/// <summary>
+	/// mc18, multi-colony: the game checks for a new mayor in the HUD system's update, which runs in the simulation
+	/// and so sees player 0's colony on every PC (both players got player 0's window). Player 0's check stays the game's;
+	/// this does the same check for every other player's colony, every 60 ticks on both PCs (the same result), and
+	/// opens the window only on that player's PC. ShowPrefix lets player 0's window open only on player 0's PC.
+	/// </summary>
+	private static bool _forceKey;
+
+	/// <summary>
+	/// mc30 test key, multi-colony with quick start or the test keys (--end-test): Ctrl+Shift+M opens this PC's
+	/// colony's mayor window now (the next mayor level, up to 4), to try the mayors' bonuses. Only the window is local;
+	/// the choice is an ordinary ChooseMayor command, so both PCs apply it as usual.
+	/// </summary>
+	public static void ForceKeyFrame()
+	{
+		Session instance = Session.Instance;
+		if (instance == null || !Colonies.On || !Session.LockstepRunning || instance.Replaying || (!Cheat.Active && !instance.Cfg.EndTest))
+		{
+			_forceKey = false;
+			return;
+		}
+		bool flag = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.M);
+		if (flag && !_forceKey)
+		{
+			if (_latest != null || _myShowPending)
+			{
+				Log.Info("Mayor test key: a mayor window is already open or due");
+			}
+			else
+			{
+				try
+				{
+					_myShowPending = true;
+					Log.Info($"Mayor test key (Ctrl+Shift+M): player {instance.Me}'s mayor window opened");
+					G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+				}
+				catch (Exception ex)
+				{
+					_myShowPending = false;
+					Log.Warn("Mayor test key: " + (ex.InnerException ?? ex).Message);
+				}
+			}
+		}
+		_forceKey = flag;
+	}
+
+	public static void ColonyTick(long tick)
+	{
+		if (!Colonies.On || tick % 60 != 0L || !Session.LockstepRunning)
+		{
+			return;
+		}
+		try
+		{
+			if (_m3 == null)
+			{
+				_m3 = G.M("ZX.ZXLevelState::method_3");
+				_m4 = G.M("ZX.ZXLevelState::method_4");
+				_m23 = G.M("ZX.ZXLevelState::method_23");
+				_need = G.M("ZX.ZXMayor::smethod_0");
+				_ext = G.M("ZX.GameSystems.ZXLevelExtension::smethod_0");
+				_campaign = G.M("ZX.ZXCampaign::smethod_0");
+				_allow = _ext.ReturnType.GetProperty("AllowMayors");
+				_states = Hud.LevelStateCurrent.ReturnType.GetProperty("MayorStates");
+			}
+			object obj = _ext.Invoke(null, null);
+			if (obj == null || !(bool)_allow.GetValue(obj) || _campaign.Invoke(null, null) != null)
+			{
+				return;
+			}
+			int me = Session.Instance?.Me ?? 0;
+			for (int p = 1; p < Colonies.Players; p++)
+			{
+				if (Colonies.IsOut(p))
+				{
+					continue;
+				}
+				object obj2 = Colonies.StateOf(p);
+				int saved = Ownership.Enter(p);
+				try
+				{
+					if ((bool)_m3.Invoke(obj2, null))
+					{
+						continue;
+					}
+					int num = ((IList)_states.GetValue(obj2)).Count;
+					int num2 = (int)_m23.Invoke(obj2, null);
+					for (int i = num + 1; i <= 4; i++)
+					{
+						if (num2 < (int)_need.Invoke(null, new object[1] { i }))
+						{
+							continue;
+						}
+						_m4.Invoke(obj2, new object[1] { true });
+						Log.Info($"Mayor: player {p}'s colony reached {num2} colonists - mayor {i} due" + ((p == me) ? " (window on this PC in 6 s)" : ""));
+						if (p == me)
+						{
+							_myShowPending = true;
+							DXHelper_Task.ExecuteWithDelay(6000, delegate
+							{
+								G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+							});
+						}
+						break;
+					}
+				}
+				finally
+				{
+					Ownership.Restore(saved);
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Mayor check for the other colonies: " + (ex.InnerException ?? ex).Message);
+		}
+	}
+
+	/// <summary>The local choice already sent for the open window (one per window).</summary>
+	private static object _chosenFor;
+
+	/// <summary>
+	/// mc16, multi-colony: this player chose their own colony's mayor. The host runs it as a between-ticks ChooseMayor
+	/// command for this player (a client sends it to the host first), so it applies to this player's colony state on
+	/// every PC.
+	/// </summary>
+	private static void ColonyChoice(object inst, object mayor)
+	{
+		Session instance = Session.Instance;
+		if (inst != _latest || _chosenFor == inst)
+		{
+			return;
+		}
+		_chosenFor = inst;
+		string text = Id(_male.GetValue(inst));
+		string text2 = Id(_female.GetValue(inst));
+		string text3 = Id(mayor);
+		_names[text3] = MayorName(mayor);
+		Log.Info($"Mayor: this player ({instance.Me}) chooses {text3} for their colony");
+		// mc17: an ordinary lockstep command from this player (the game isn't paused), applied at the same tick everywhere
+		instance.QueueCommand(CmdKind.ChooseMayor, Encode((mayor == _male.GetValue(inst)) ? 0 : 1, text, text2, text3));
+		instance.ShowNotice("You chose " + NameOf(text3) + " - taking office...", 3000);
+	}
+
+	/// <summary>
+	/// mc16, multi-colony: another player's ChooseMayor, applied straight to their colony state (this PC's own mayor
+	/// window, if one is open, is for this PC's colony and stays as it is): the mayor's own apply (its mayor record,
+	/// bonus technologies and buildings, extra resources), the window flag cleared, and the other candidate's portrait
+	/// marked used - what the window's button does.
+	/// </summary>
+	private static void ApplyToColony(byte[] data, int player)
+	{
+		BinaryReader binaryReader = new BinaryReader(new MemoryStream(data));
+		binaryReader.ReadByte();
+		string id = binaryReader.ReadString();
+		string id2 = binaryReader.ReadString();
+		string text = binaryReader.ReadString();
+		object obj = ById(text);
+		object obj2 = ById((text == id) ? id2 : id);
+		object obj3 = Colonies.StateOf(player);
+		if (obj == null || obj3 == null)
+		{
+			Log.Error($"ChooseMayor for player {player}: mayor {text} or the colony state not found");
+			return;
+		}
+		G.M("ZX.ZXMayor::method_1").Invoke(obj, new object[1] { obj3 });
+		G.M("ZX.ZXLevelState::method_4").Invoke(obj3, new object[1] { false });
+		try
+		{
+			object obj4 = obj2?.GetType().GetProperty("Image")?.GetValue(obj2);
+			object value = obj4?.GetType().GetProperty("ID")?.GetValue(obj4);
+			if (value != null && obj3.GetType().GetProperty("IDImagesUsedByMayors")?.GetValue(obj3) is IList list)
+			{
+				list.Add(value);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("ChooseMayor: other candidate's portrait: " + ex.Message);
+		}
+		Log.Info($"ChooseMayor: player {player}'s colony takes mayor {text}");
+		Session.Instance?.ShowNotice("The other player chose a mayor: " + (MayorName(obj) ?? text), 5000);
 	}
 
 	/// <summary>A mayor's id ("" if none).</summary>
@@ -464,8 +715,13 @@ public static class Mayors
 	/// Runs a ChooseMayor command: applies the chosen mayor to the open window and logs the bonus entities the colony
 	/// now gets. A client whose window isn't open yet keeps the result until it opens (<see cref="Frame"/>).
 	/// </summary>
-	public static void Apply(byte[] data, bool own)
+	public static void Apply(byte[] data, bool own, int player = -1)
 	{
+		if (Colonies.On && !own && player >= 0 && data.Length > 1)
+		{
+			ApplyToColony(data, player);
+			return;
+		}
 		object latest = _latest;
 		if (latest == null)
 		{
@@ -529,7 +785,14 @@ public static class Mayors
 		Replay.Active = true;
 		try
 		{
-			AnnounceResult(Id(obj));
+			if (Colonies.On)
+			{
+				Session.Instance?.ShowNotice("New mayor: " + NameOf(Id(obj)), 6000);
+			}
+			else
+			{
+				AnnounceResult(Id(obj));
+			}
 		}
 		catch (Exception ex)
 		{

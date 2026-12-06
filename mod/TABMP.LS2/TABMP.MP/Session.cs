@@ -199,7 +199,10 @@ public sealed partial class Session
 	/// <summary>Key states in the previous frame (Ctrl+Shift+R and the test keys D, G, O), to react to presses only.</summary>
 	private bool _resyncKey;
 
-	private bool _testKeyD, _testKeyG, _testKeyO;
+	private bool _testKeyD, _testKeyG, _testKeyO, _testKeyH;
+
+	/// <summary>0.20.0: the game is closing (<see cref="Shutdown"/>).</summary>
+	private bool _closing;
 
 	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
@@ -568,6 +571,71 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// 0.19.9: true while a co-op game is between lockstep sessions - its start state saved or being loaded, or a resync
+	/// under way - with the other player still connected. The player's orders are held then: run by the game as in single
+	/// player, they changed this PC's game only (units moving, gold spent) and the next ticks desynced. Seen online, where
+	/// the start and every resync take long enough for the players to start giving orders.
+	/// </summary>
+	public static bool OrdersOnHold
+	{
+		get
+		{
+			Session s = Instance;
+			if (s == null || !s.Coop || s.Replaying || Replay.Active || SimContext.InSim)
+			{
+				return false;
+			}
+			if (s.State == SessionState.Running && s.Lock != null)
+			{
+				return false;
+			}
+			if (s.State == SessionState.Saving || s.State == SessionState.Loading)
+			{
+				return true;
+			}
+			return s.PartnerConnected && InLevel();
+		}
+	}
+
+	/// <summary>0.19.9: the other player (or any player of a party) is connected.</summary>
+	private bool PartnerConnected
+	{
+		get
+		{
+			if (_peer != null && _peer.Connected)
+			{
+				return true;
+			}
+			foreach (PartyPeer item in _pp)
+			{
+				if (item?.P != null && item.P.Connected)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	private static DateTime _holdNoticeAt;
+
+	/// <summary>0.19.9: called when an order is held (see <see cref="OrdersOnHold"/>): logs it and tells the player, at most every 3 s.</summary>
+	public static void OrderHeld(string what)
+	{
+		HeldOrders++;
+		if (DateTime.UtcNow < _holdNoticeAt)
+		{
+			return;
+		}
+		_holdNoticeAt = DateTime.UtcNow.AddSeconds(3.0);
+		Log.Info("Order held (" + what + "): the co-op game isn't running yet - orders work once both games are in step");
+		Instance?.ShowNotice("Please wait - orders work once both games are in step", 3000);
+	}
+
+	/// <summary>0.19.9: orders held so far this run (for the log).</summary>
+	public static int HeldOrders;
+
 	/// <summary>True when this game's state is the authority (host, record or replay): everything but a client.</summary>
 	public bool IsHost => Cfg.Mode != Mode.Join;
 
@@ -788,6 +856,7 @@ public sealed partial class Session
 		_beginPending = false;
 		_earlyPeer = null;
 		EndGame.Reset();
+		Fallen.Reset();
 		Mayors.Reset();
 		if (IsClient)
 		{
@@ -837,6 +906,38 @@ public sealed partial class Session
 		CoopInit();
 	}
 
+	/// <summary>0.20.0: sends a game-log message to the other players (<see cref="GameLogs"/>); false if no one got it.</summary>
+	private bool GameLogSend(byte[] payload)
+	{
+		if (Party && HostMode)
+		{
+			bool result = false;
+			foreach (PartyPeer item in _pp)
+			{
+				if (item.Welcomed && item.P.Connected)
+				{
+					item.P.Send(MsgType.GameLog, payload);
+					result |= item.P.Connected;
+				}
+			}
+			return result;
+		}
+		Peer peer = _peer;
+		if (peer == null || !peer.Connected || !_helloDone)
+		{
+			return false;
+		}
+		peer.Send(MsgType.GameLog, payload);
+		return peer.Connected;
+	}
+
+	/// <summary>0.20.0, host: a player joined or rejoined - every player sends all its game logs again.</summary>
+	private void GameLogsResend()
+	{
+		GameLogs.ResendAll();
+		GameLogSend(GameLogs.ResendMessage());
+	}
+
 	/// <summary>
 	/// Every frame in co-op: handshake and messages, connection loss (the host keeps the game and resyncs when the
 	/// player is back), the planned resync, the resync and test keys, the automatic resume after a resync, the start
@@ -844,6 +945,7 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopPump()
 	{
+		GameLogs.Frame(HostMode, GameLogSend);
 		if (HostMode && Now - _statusAt > 1000.0)
 		{
 			_statusAt = Now;
@@ -1000,6 +1102,15 @@ public sealed partial class Session
 					if (kd && !_testKeyD) { _testNudge = 1; ShowNotice("TEST: a zombie moves on this PC only at the next tick (forced desync)", 5000); }
 					if (kg && !_testKeyG) { _testNudge = 2; ShowNotice("TEST: +10 wood on this PC only at the next tick (forced desync)", 5000); }
 					_testKeyD = kd; _testKeyG = kg;
+					// 0.20.0 (issue #3) test: Ctrl+Shift+H removes the horde generators from the host's game, to make a save that
+					// lost them (save, quit to the menu, load it: the host should put them back).
+					bool kh = ctrlShift && Replay.IsRealKeyDown(DXKeys.H);
+					if (kh && !_testKeyH && !IsClient)
+					{
+						int removed = SavedUnits.RemoveGeneratorsForTest();
+						ShowNotice($"TEST: {removed} horde spawn points removed from the host's game - save now, quit to the menu and load the save", 8000);
+					}
+					_testKeyH = kh;
 				}
 			}
 			// 0.11.2: after a resync the game resumes by itself
@@ -1199,6 +1310,7 @@ public sealed partial class Session
 			_helloDone = true;
 			NotePeerEngine(text7, "the client");
 			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ")");
+			GameLogsResend();
 			if (_coopWait == 0)
 			{
 				ShowNotice("The other player is connected. Start or load a game: it joins at the start.", 10000);
@@ -1539,6 +1651,9 @@ public sealed partial class Session
 		}
 		case MsgType.Chat:
 			ShowNotice("Other player: " + Secure.Str(r));
+			break;
+		case MsgType.GameLog:
+			GameLogs.OnMessage(r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position)), Me);
 			break;
 		case (MsgType)5:
 		case (MsgType)6:
@@ -2018,6 +2133,19 @@ public sealed partial class Session
 				try
 				{
 					File.WriteAllLines(Path.Combine(_runDir, "coop.txt"), _coopLog);
+				}
+				catch
+				{
+				}
+			}
+			// 0.20.0: the game is closing - the run's text files (coop.txt just written) go to the other players before the
+			// goodbye (the host drops the connection when it gets it)
+			if (_closing)
+			{
+				try
+				{
+					GameLogs.OnSessionEnd(IsClient ? _recDir : _runDir);
+					GameLogs.FinalFlush(HostMode, GameLogSend);
 				}
 				catch
 				{
@@ -2504,6 +2632,9 @@ public sealed partial class Session
 	/// </summary>
 	private void HostNewSurvival()
 	{
+		Ownership.Reset();
+		Colonies.Reset();
+		ColonySaves.Clear();
 		try
 		{
 			int durIdx = SeedBook.DurationIndex(Cfg.NewDuration);
@@ -2580,7 +2711,7 @@ public sealed partial class Session
 				SetProp(account, "LastRandomLevelParams", p);
 				G.M("Class39::method_16").Invoke(game, new object[2] { true, true });
 				// 0.19.1: zombies on larger maps: the theme's extras scaled for the making, the zombie layer after it.
-				Action undoExtras = ZombieScale.BeforeGenerate(p, Cfg);
+				Action undoExtras = (MultiColony.On(Cfg) ? MultiColony.BeforeGenerate(p, Cfg) : ZombieScale.BeforeGenerate(p, Cfg));
 				object obj4;
 				try
 				{
@@ -2590,7 +2721,14 @@ public sealed partial class Session
 				{
 					undoExtras?.Invoke();
 				}
-				ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				if (MultiColony.On(Cfg))
+				{
+					MultiColony.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
+				else
+				{
+					ZombieScale.AfterGenerate(obj4, p, usedSeed, Cfg);
+				}
 				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
 				MapReport.Write(obj4, p, usedSeed);
 				if (Cfg.QuitAfterMap)
@@ -3003,6 +3141,7 @@ public sealed partial class Session
 			NotePeerEngine(text2, pp.Label);
 			_names[slot] = PlayerName(text3);
 			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
+			GameLogsResend();
 			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);
 			// A player joining a running game gets in through a resync.
 			if (State == SessionState.Running && InLevel() && !EndGame.Active)
@@ -3131,6 +3270,17 @@ public sealed partial class Session
 		case MsgType.Chat:
 			ShowNotice(pp.Label + ": " + Secure.Str(r));
 			break;
+		case MsgType.GameLog:
+		{
+			// a player's logs: kept here and passed on to the other players
+			byte[] gl = r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position));
+			GameLogs.OnMessage(gl, 0);
+			PartyBroadcast(MsgType.GameLog, delegate(BinaryWriter w)
+			{
+				w.Write(gl);
+			}, pp, welcomedToo: true);
+			break;
+		}
 		}
 	}
 
@@ -3492,6 +3642,11 @@ public sealed partial class Session
 		{
 			NoFog.FullMapFrame();
 		}
+		if (InLevel())
+		{
+			MultiColony.InGameFrame(Cfg);
+			Telescope.Frame();
+		}
 		if (_levelShownPending)
 		{
 			CheckLevelReady();
@@ -3514,6 +3669,8 @@ public sealed partial class Session
 			return;
 		}
 		EndGame.Frame();
+		Mayors.ForceKeyFrame();
+		Fallen.KeyFrame();
 		Pings.Frame();
 		OrderMarkers.Frame();
 		if (Coop && !Replaying)
@@ -3706,6 +3863,17 @@ public sealed partial class Session
 		{
 			Log.Info(steamPhysics);
 		}
+		// 0.20.0 (issue #3): saved units the game left out are logged. Lost horde generators are put back only by the host
+		// (or a recording) on a level of its own, before it saves the start state for the other player - never on the
+		// session's own load, which both PCs make from the same save.
+		try
+		{
+			SavedUnits.CheckReady(!_expectingLoad && Recording && !Replaying && !IsClient && Cfg.RestoreGenerators);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: checking the saved units failed: " + ex.Message);
+		}
 		if (_expectingLoad)
 		{
 			_expectingLoad = false;
@@ -3770,6 +3938,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		string text = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 		_runDir = Path.Combine(RunsDir(), "rec-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 		Directory.CreateDirectory(_runDir);
@@ -3787,6 +3956,19 @@ public sealed partial class Session
 			if (Cfg.EndTest && !_resync)
 			{
 				GenTestBefore();
+			}
+			// 0.20.0: a new game (a new map or a loaded save; not a resync) gets a log folder of its own
+			if (!_resync)
+			{
+				GameLogs.NewGame(CurrentMap()?.ThemeName);
+			}
+			// mc14: the owners by type and position (entity ids change with the save and load)
+			Ownership.SnapshotForSave();
+			Colonies.SnapshotForSave();
+			// mc42: a loaded save's colonies and owners (its .tabmp) on the session's first start
+			if (!_resync)
+			{
+				ColonySaves.TakePending();
 			}
 			G.M("Class39::method_25").Invoke(DXGame.Current, new object[4] { RecSave, null, false, true });
 			string path = SaveDir();
@@ -3999,6 +4181,8 @@ public sealed partial class Session
 				}
 				binaryWriter.Write(array.Length);
 				binaryWriter.Write(array);
+				Ownership.Write(binaryWriter);
+				Colonies.Write(binaryWriter);
 			}
 			num = list.Count;
 			num2 = array.Length / 1024;
@@ -4092,6 +4276,7 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("verbose", Cfg.Verbose ? "1" : "0"),
 			new KeyValuePair<string, string>("tickstats", Cfg.TickStats ? "1" : "0"),
 			new KeyValuePair<string, string>("quickstart", Cheat.Active ? "1" : "0"),
+			new KeyValuePair<string, string>("quicktechs", Cfg.QuickTechs ? "1" : "0"),
 			new KeyValuePair<string, string>("enginefixes", EngineHooks.Active ? "hooks" : "harmony"),
 			new KeyValuePair<string, string>("pools", Cfg.ClearPools ? "cleared" : "kept"),
 			new KeyValuePair<string, string>("lean", Cfg.Lean ? "1" : "0"),
@@ -4124,6 +4309,9 @@ public sealed partial class Session
 				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
 			}
 			Cheat.Active = _ref.TryGetValue("quickstart", out var value2) && value2 == "1";
+			// mc21: whether the quick start researched every technology is the host's choice (it was taken from this PC's
+			// own settings, so a client granted every technology the host had left to research)
+			Cfg.QuickTechs = !_ref.TryGetValue("quicktechs", out var valueQt) || valueQt != "0";
 			if (Cheat.Active)
 			{
 				Log.Info("Quick-start recording: storage held at " + 999 + " as in the recording");
@@ -4283,6 +4471,7 @@ public sealed partial class Session
 			Boot.ApplyAffinity(Cfg.Affinity);
 		}
 		Cheat.WaveName = Get("quickwave");
+		Cfg.QuickTechs = Get("quicktechs") != "0";
 		AdoptSimulationMode();
 		if (Cheat.Active && Get("resync") != "1")
 		{
@@ -4331,6 +4520,8 @@ public sealed partial class Session
 					});
 				}
 				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
+				Ownership.Read(binaryReader);
+				Colonies.Read(binaryReader);
 				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
 				long tWalls = sw.ElapsedMilliseconds;
@@ -4501,6 +4692,7 @@ public sealed partial class Session
 		Paths.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		if (InLevel() && IntroRunning())
 		{
 			Log.Info("Waiting for the level intro to finish before loading");
@@ -4775,6 +4967,7 @@ public sealed partial class Session
 		Checksum.Clear();
 		Mayors.Reset();
 		EndGame.Reset();
+		Fallen.Reset();
 		Cheat.ResetSession();
 		if (Cfg.ClearPools)
 		{
@@ -4804,6 +4997,8 @@ public sealed partial class Session
 		{
 			RecordSeed();
 		}
+		Ownership.Begin(DXGame.Current);
+		Colonies.Begin(DXGame.Current);
 		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
@@ -4850,7 +5045,7 @@ public sealed partial class Session
 	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
 	/// other player(s), who apply it at the same point.
 	/// </summary>
-	public void RecordBetweenTicks(CmdKind kind, byte[] data)
+	public void RecordBetweenTicks(CmdKind kind, byte[] data, int player = 0)
 	{
 		if (Lock != null)
 		{
@@ -4858,7 +5053,7 @@ public sealed partial class Session
 			byte b = (byte)((Driver.DeferredRanFor != nextTick) ? 1 : 2);
 			NetCommand netCommand = new NetCommand
 			{
-				Player = 0,
+				Player = (byte)player,
 				Kind = (ushort)kind,
 				Data = data,
 				IssueTime = (long)Now,
@@ -5420,6 +5615,10 @@ public sealed partial class Session
 		_w = null;
 		Lock = null;
 		SimContext.Active = false;
+		// 0.20.0: the run's text files and the game's own log go into the game's log folder (and to the other players)
+		GameLogs.OnSessionEnd(IsClient ? _recDir : _runDir);
+		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
+		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
 	}
 
@@ -5453,6 +5652,18 @@ public sealed partial class Session
 	/// <summary>The game is closing: finishes a running replay (writing its report) or ends the game.</summary>
 	public void Shutdown(string reason)
 	{
+		// 0.20.0: the last of this PC's game logs go to the other players before the goodbye
+		_closing = true;
+		if (Coop && !Replaying)
+		{
+			try
+			{
+				GameLogs.FinalFlush(HostMode, GameLogSend);
+			}
+			catch
+			{
+			}
+		}
 		if (State == SessionState.Running && Replaying)
 		{
 			FinishReplayNoExit(reason);

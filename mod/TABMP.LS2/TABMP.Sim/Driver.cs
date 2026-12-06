@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading;
 using System.Threading.Tasks;
 using DXVision;
 using HarmonyLib;
@@ -153,6 +154,8 @@ public static class Driver
 
 	private static readonly Action<DXEntity> _tileUpdate = delegate(DXEntity e)
 	{
+		// mc14: while an entity updates, its owner acts (what it makes is theirs)
+		int saved = (Ownership.On ? Ownership.EnterEntity(e) : 0);
 		try
 		{
 			Engine.EntityUpdate(e);
@@ -162,6 +165,13 @@ public static class Driver
 			if (TicksRun % 300 == 0L)
 			{
 				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+		finally
+		{
+			if (Ownership.On)
+			{
+				Ownership.Restore(saved);
 			}
 		}
 	};
@@ -687,6 +697,8 @@ public static class Driver
 	/// <summary>One entity's update; an exception is logged (now and then) and doesn't stop the tick.</summary>
 	private static void Update(DXEntity e, bool shared = false)
 	{
+		bool own = Ownership.On;
+		int saved = (own ? Ownership.EnterEntity(e) : 0);
 		try
 		{
 			if (Profiler.Sample)
@@ -703,6 +715,13 @@ public static class Driver
 			if (TicksRun % 300 == 0L)
 			{
 				Log.Error("Entity update " + e.GetType().Name, e2);
+			}
+		}
+		finally
+		{
+			if (own)
+			{
+				Ownership.Restore(saved);
 			}
 		}
 	}
@@ -1073,10 +1092,18 @@ public static class Driver
 		g.GameTime = tickTime;
 		DXGame.LastGameTimeIAUpdate = tickTime;
 		bool async = false;
+		if (_physicsBeforeStage != 0)
+		{
+			RecoverAbandonedPhysicsBefore(i);
+		}
 		lock (DXGame.SyncLogic)
 		{
+			_physicsBeforeStage = 1;
+			try
+			{
 			using (SimContext.Enter())
 			{
+				_physicsBeforeStage = 2;
 				SimContext.Tick = i;
 				Engine.SetUpdatingGameLogic(v: true);
 				try
@@ -1116,6 +1143,11 @@ public static class Driver
 					Engine.SetUpdatingGameLogic(v: false);
 				}
 			}
+			}
+			finally
+			{
+				_physicsBeforeStage = 0;
+			}
 		}
 		if (on)
 		{
@@ -1133,6 +1165,57 @@ public static class Driver
 			DXGame.LastGameTimeIAUpdate = iaTimeBefore;
 		}
 		return async;
+	}
+
+	/// <summary>
+	/// 0.19.8: how far the last <see cref="PhysicsBefore"/> got: 0 = it finished (or never started), 1 = it held
+	/// DXGame.SyncLogic, 2 = it was also in the simulation scope. Still non-zero on the next call only if a native fault
+	/// .NET couldn't catch (seen under Wine/Proton) abandoned it without running its finally blocks.
+	/// </summary>
+	private static int _physicsBeforeStage;
+
+	/// <summary>
+	/// 0.19.8: the last <see cref="PhysicsBefore"/> was abandoned half way (no exception, no finally blocks: a native
+	/// fault under Wine/Proton). Undoes what it left behind - one level of each lock it held, the simulation scope, the
+	/// "updating game logic" flag - logs where it stopped, and turns the physics rebuild off so the game can go on
+	/// (before 0.19.8 it retried every frame and the game never left tick 0).
+	/// </summary>
+	private static void RecoverAbandonedPhysicsBefore(long i)
+	{
+		int stage = _physicsBeforeStage;
+		_physicsBeforeStage = 0;
+		string doing = PhysicsRebuild.Doing;
+		Log.Warn($"Physics before tick {i}: the last attempt stopped without an error (a native fault .NET couldn't catch; stage {stage}, rebuild {doing ?? "not running"}" + ((doing == "listing bodies") ? (", reading " + PhysicsRebuild.ReadingText()) : "") + "). Undoing what it left behind; the physics rebuild is off from now on.");
+		try
+		{
+			if (PhysicsRebuild.HoldsSync)
+			{
+				PhysicsRebuild.HoldsSync = false;
+				if (Monitor.IsEntered(DXPhysicWorld.Sync))
+				{
+					Monitor.Exit(DXPhysicWorld.Sync);
+				}
+			}
+			if (stage >= 2)
+			{
+				SimContext.LeaveAbandoned();
+				Engine.SetUpdatingGameLogic(v: false);
+			}
+			if (stage >= 1 && Monitor.IsEntered(DXGame.SyncLogic))
+			{
+				Monitor.Exit(DXGame.SyncLogic);
+			}
+		}
+		catch (Exception e)
+		{
+			Log.Error("Physics before: undoing the abandoned attempt", e);
+		}
+		PhysicsRebuild.Doing = null;
+		if (doing != null)
+		{
+			PhysicsRebuild.Faulted = true;
+			Session.Instance?.ShowNotice("Physics: a native fault stopped the physics rebuild at tick " + i + "; continuing without it (a desync may follow)");
+		}
 	}
 
 	/// <summary>Finishes the async physics step started for tick <paramref name="i"/> (joins it, then the new positions into the units).</summary>
@@ -1476,6 +1559,10 @@ public static class Driver
 				}
 			}
 			TicksRun++;
+			Ownership.AfterTick(n);
+			Telescope.AfterTick();
+			Colonies.AfterTick();
+			Mayors.ColonyTick(n);
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);

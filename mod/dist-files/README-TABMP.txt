@@ -9,6 +9,15 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.20.0: MULTI-COLONY. Each player can have a colony of their own: in the launcher, Game setup > Multi-colony
+(tick the box; 2 colonies). Every colony has its own command center, resources, research, buildings, power grid and
+mayors, its own safe zone like the game's, and a band of zombies between the colonies. A colony that falls leaves its
+player watching; the game goes on while one colony stands. Multi-colony saves keep the colonies.
+BUG REPORTS: every co-op game keeps its logs in a folder of its own (logs\<map>_<date>), with every player's logs in
+it - the players' games send their logs to each other while they play - so either player can send a complete report,
+and a game's logs survive the next games (the newest 10 are kept). In the launcher, Diagnostics > Bug report: pick the
+game, and the zip has its logs without the large recordings ("Include recordings" adds them, when asked for).
+
 TABMP 0.19.7: the launcher keeps its own log, logs\TABMP_launcher.log (or %TEMP%\TABMP_launcher.log if the mod
 folder can't be written): Windows and .NET versions, the folders and whether they can be written, the game's key
 files, every step of starting the game and any error on the way, which is also shown in a message instead of the

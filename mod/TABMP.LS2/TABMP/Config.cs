@@ -51,6 +51,9 @@ public sealed class Config
 	/// <summary>--quick-start (testing): 20000 gold, all technologies, 999 of everything else and an early first wave (<see cref="TABMP.Sim.Cheat"/>).</summary>
 	public bool QuickStart;
 
+	/// <summary>mc16: the quick start also researches every technology (--no-quick-techs: resources and speed only, to test research).</summary>
+	public bool QuickTechs = true;
+
 	/// <summary>Retired A/B: the engine fixes as Harmony patches instead of the engine's hooks.</summary>
 	public bool HarmonyEngine;
 
@@ -135,6 +138,26 @@ public sealed class Config
 
 	/// <summary>0.19.6: test - the level's "show the full map" flag, zombies included (--show-full-map; not for co-op).</summary>
 	public bool ShowFullMap;
+
+	/// <summary>Multi-colony (branch multicolony, stage 1): the number of colonies on a new map (--colonies; 1 = the game's
+	/// own). With 2: no zombies or extras, and two command centers with their starting units (MultiColony).</summary>
+	public int Colonies = 1;
+
+	/// <summary>Multi-colony (mc6): even starts - a clearing, forest, stone and iron guaranteed around every colony
+	/// (--even-starts).</summary>
+	public bool EvenStarts;
+
+	/// <summary>Multi-colony (mc12): the band of zombies between the colonies at this many times its normal density
+	/// (--band-density; 0 = none).</summary>
+	public double BandDensity = 1.0;
+
+	/// <summary>Multi-colony (mc44), test (A/B): the quiet zones shrink when the colonies are close, as before mc44
+	/// (--small-quiet-zones); by default every colony has the game's own.</summary>
+	public bool SmallQuietZones;
+
+	/// <summary>Multi-colony (mc13): doom villages, giants, mutants and ravens as the game makes them (scaled on larger
+	/// maps), moved away from the colonies; off (--no-colony-extras): none, as before mc13.</summary>
+	public bool ColonyExtras = true;
 
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
@@ -251,6 +274,12 @@ public sealed class Config
 
 	/// <summary>0.13.6: a repair also sends the moving units within 3 tiles of each unit that differs (--no-repair-neighbours).</summary>
 	public bool RepairNeighbours = true;
+
+	/// <summary>0.20.0 (issue #3): before the game sets a level up, this PC's id counter moves past the ids the level's saved units carry in this PC's band, so nothing made while loading takes one of them (--no-reserve-load-ids).</summary>
+	public bool ReserveLoadIds = true;
+
+	/// <summary>0.20.0 (issue #3): the host puts back a save's lost horde generators (N, S, E, W) when it loads it (--no-restore-generators).</summary>
+	public bool RestoreGenerators = true;
 
 	/// <summary>0.13.10, Steam build: the physics DLL's integrity check is shown the real TheyAreBillions.exe instead of the launcher (<see cref="SteamPhysicsPath"/>; --no-steam-physics-path).</summary>
 	public bool SteamPhysicsPath = true;
@@ -411,6 +440,8 @@ public sealed class Config
 		if (k == "bodyfix") { BodyFix = v != "0"; return; }
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
+		if (k == "reserveloadids") { ReserveLoadIds = v != "0"; return; }
+		if (k == "restoregenerators") { RestoreGenerators = v != "0"; return; }
 		if (k == "steamphysicspath") { SteamPhysicsPath = v != "0"; return; }
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
@@ -423,6 +454,12 @@ public sealed class Config
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
+		if (k == "quicktechs") { QuickTechs = v != "0"; return; }
+		if (k == "colonyextras") { ColonyExtras = v != "0"; return; }
+		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
+		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
+		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
+		if (k == "smallquietzones") { SmallQuietZones = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
@@ -1072,6 +1109,7 @@ public sealed class Config
 		A("detailto", DetailTo);
 		A("ticksperframe", TicksPerFrame);
 		A("quickstart", QuickStart ? 1 : 0);
+		A("quicktechs", QuickTechs ? 1 : 0);
 		A("harmonyengine", HarmonyEngine ? 1 : 0);
 		A("fieldsevery", FieldsEvery);
 		A("lean", Lean ? 1 : 0);
@@ -1098,6 +1136,8 @@ public sealed class Config
 		A("bodyfix", BodyFix ? 1 : 0);
 		A("skipintro", SkipIntro ? 1 : 0);
 		A("repairneighbours", RepairNeighbours ? 1 : 0);
+		A("reserveloadids", ReserveLoadIds ? 1 : 0);
+		A("restoregenerators", RestoreGenerators ? 1 : 0);
 		A("steamphysicspath", SteamPhysicsPath ? 1 : 0);
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);
@@ -1126,6 +1166,11 @@ public sealed class Config
 		A("quitaftermap", QuitAfterMap ? 1 : 0);
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
+		A("colonies", Colonies);
+		A("colonyextras", ColonyExtras ? 1 : 0);
+		A("banddensity", BandDensity.ToString(CultureInfo.InvariantCulture));
+		A("evenstarts", EvenStarts ? 1 : 0);
+		A("smallquietzones", SmallQuietZones ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
 		A("fastpaths", FastPaths ? 1 : 0);

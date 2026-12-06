@@ -121,6 +121,10 @@ public static class SimContext
 
 	private static long _loadId;
 
+	[ThreadStatic]
+	/// <summary>0.20.0 (issue #3): this thread is in DXGame.AddEntityToList during a deterministic load (see <see cref="BeginReid"/>).</summary>
+	private static int _reidScope;
+
 	/// <summary>Diagnostics: the first few thousand sim ids are logged with their call site.</summary>
 	public static long IdTraceUntil = -1L;
 
@@ -169,6 +173,15 @@ public static class SimContext
 		if (_visual > 0)
 		{
 			_visual--;
+		}
+	}
+
+	/// <summary>0.19.8: leaves one level of simulation scope whose <see cref="Scope"/> was never disposed (a frame abandoned by a native fault).</summary>
+	public static void LeaveAbandoned()
+	{
+		if (_depth > 0)
+		{
+			_depth--;
 		}
 	}
 
@@ -361,6 +374,11 @@ public static class SimContext
 				{
 					n = ++NextId;
 				}
+				// mc14: the acting player (the updating entity's owner, or the command's player) owns the new entity.
+				if (TABMP.MP.Ownership.On)
+				{
+					TABMP.MP.Ownership.Created(((ulong)result << 32) | (ulong)(n & 0x7FFFFFFF));
+				}
 				if (IdTraceLogged < 3000)
 				{
 					Config current = Config.Current;
@@ -371,7 +389,7 @@ public static class SimContext
 					}
 				}
 			}
-			else if (_deserializing > 0)
+			else if (_deserializing > 0 || _reidScope > 0)
 			{
 				result = 2147483643u;
 				n = ++_loadId;
@@ -434,6 +452,28 @@ public static class SimContext
 		}
 	}
 
+	/// <summary>
+	/// 0.20.0 (issue #3): around DXGame.AddEntityToList on this thread. The game gives an entity a new id there when its id
+	/// is taken (or 0). During a deterministic load that id now comes from the load band, whose counter is the same on both
+	/// PCs, so a save that holds two objects with one id loads the same way on both (before, each PC gave the unit an id
+	/// of its own band, and it existed "on one PC only").
+	/// </summary>
+	public static void BeginReid()
+	{
+		if (DeterministicLoad)
+		{
+			_reidScope++;
+		}
+	}
+
+	public static void EndReid()
+	{
+		if (_reidScope > 0)
+		{
+			_reidScope--;
+		}
+	}
+
 	/// <summary>A load of the start state begins: the load counter restarts at 0 (the same on every PC).</summary>
 	public static void StartLoad()
 	{
@@ -444,12 +484,96 @@ public static class SimContext
 		DeterministicLoad = true;
 	}
 
-	/// <summary>The start state is ready: local ids given so far belong to the shared level.</summary>
+	/// <summary>
+	/// The start state is ready: local ids given so far belong to the shared level.
+	/// 0.20.0 (issue #2): a save keeps its entities' ids, and a game's entities carry ids of the host's local band (the map
+	/// is made, and the game's own load gives ids, outside the simulation). After the host's game restarted, its local
+	/// counter began again from 1, so a loaded save's entities with higher counters counted as this PC's private objects
+	/// (scenery, effects): left out of the checksum, the census, the start state and the repairs, and updated as local -
+	/// while the other PC (another band) counted them as shared. The CC, the units and the zombies were "only on the
+	/// client" and every resync failed again. Now the local counter is moved past every loaded id in this band first.
+	/// </summary>
 	public static void MarkLoadReady()
 	{
+		long num = 0L;
+		int num2 = 0;
+		try
+		{
+			DXGame current = DXGame.Current;
+			if (current != null)
+			{
+				foreach (DXEntity item in TABMP.Game.Engine.Entities(current))
+				{
+					if (item != null && (uint)(item.ID >> 32) == LocalHi)
+					{
+						long num3 = (long)(item.ID & 0x7FFFFFFF);
+						if (num3 > num)
+						{
+							num = num3;
+						}
+						num2++;
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Load ready: scanning the loaded ids failed: " + ex.Message);
+		}
 		lock (_idLock)
 		{
+			if (num > _localId)
+			{
+				Log.Info($"Load ready: {num2} loaded entities carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - all shared; the local counter continues after them");
+				_localId = num;
+			}
 			_localAtReady = _localId;
+		}
+	}
+
+	/// <summary>
+	/// 0.20.0 (issue #3): called before the game sets a level up (Class54::method_5), with every id the save holds (see
+	/// TABMP.SavedUnits). A save keeps its units' ids, and many are in the host's local band. While the level is set up,
+	/// the game makes about 50k scenery objects with ids from this PC's local counter; a saved unit whose id one of them
+	/// took was left out (or, for a zombie, given a new id) - on this PC only. The other PC (another band) kept it, and
+	/// every resync failed with "units exist on one PC only" until this PC's counter happened to have passed the save's
+	/// ids; a save that had lost its horde generators this way had no hordes again. Now the counter moves past them first.
+	/// </summary>
+	public static void ReserveSavedIds(IEnumerable<ulong> saved, string what, bool move = true)
+	{
+		if (saved == null)
+		{
+			return;
+		}
+		long num = 0L;
+		int num2 = 0;
+		foreach (ulong item in saved)
+		{
+			if ((uint)(item >> 32) == LocalHi)
+			{
+				long num3 = (long)(item & 0x7FFFFFFF);
+				if (num3 > num)
+				{
+					num = num3;
+				}
+				num2++;
+			}
+		}
+		lock (_idLock)
+		{
+			if (num > _localId && !move)
+			{
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} (the local counter is {_localId}) - not reserved (--no-reserve-load-ids): what the level makes now can take their ids");
+			}
+			else if (num > _localId)
+			{
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} (the local counter was {_localId}) - the counter moves past them before the level is set up");
+				_localId = num;
+			}
+			else
+			{
+				Log.Info($"Level load ({what}): {num2} carry this PC's local-band ids, up to {num} - the local counter ({_localId}) is already past them");
+			}
 		}
 	}
 

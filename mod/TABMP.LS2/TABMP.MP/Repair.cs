@@ -566,6 +566,19 @@ public sealed partial class Session
 	/// <summary>The colony's numbers (every primitive field of the level state), its noise grid and the next id.</summary>
 	private static byte[] LevelBytes()
 	{
+		int savedActing = Ownership.Enter(0);
+		try
+		{
+			return LevelBytes0();
+		}
+		finally
+		{
+			Ownership.Restore(savedActing);
+		}
+	}
+
+	private static byte[] LevelBytes0()
+	{
 		object ls = Hud.LevelState();
 		using var ms = new MemoryStream();
 		using (var w = new BinaryWriter(ms))
@@ -591,6 +604,20 @@ public sealed partial class Session
 				w.Write(act.GetLength(0)); w.Write(act.GetLength(1));
 				foreach (int x in act) w.Write(x);
 			}
+			// mc15: the other players' colony numbers
+			int players = Colonies.On ? Colonies.Players : 1;
+			w.Write(players);
+			for (int p = 1; p < players; p++)
+			{
+				var vals = Colonies.PlayerValues(p).ToList();
+				w.Write(vals.Count);
+				foreach (var v in vals)
+				{
+					w.Write(v.name);
+					w.Write(Convert.ToString(v.value, System.Globalization.CultureInfo.InvariantCulture) ?? "");
+					w.Write(v.f.FieldType == typeof(float) ? BitConverter.ToInt32(BitConverter.GetBytes((float)v.value), 0) : 0L);
+				}
+			}
 		}
 		return ms.ToArray();
 	}
@@ -600,6 +627,19 @@ public sealed partial class Session
 	/// bits, the rest from text) and the noise grid. Returns what was corrected, or "the same".
 	/// </summary>
 	private static string ApplyLevel(byte[] b)
+	{
+		int savedActing = Ownership.Enter(0);
+		try
+		{
+			return ApplyLevel0(b);
+		}
+		finally
+		{
+			Ownership.Restore(savedActing);
+		}
+	}
+
+	private static string ApplyLevel0(byte[] b)
 	{
 		object ls = Hud.LevelState();
 		if (ls == null) return "no level state here";
@@ -643,6 +683,37 @@ public sealed partial class Session
 						if (same && act[i, j] != x) { act[i, j] = x; diff++; }
 					}
 				if (diff > 0) { names.Add($"noise grid cells x{diff}"); changed++; }
+			}
+			// mc15: the other players' colony numbers
+			if (r.BaseStream.Position < r.BaseStream.Length)
+			{
+				int players = r.ReadInt32();
+				for (int p = 1; p < players; p++)
+				{
+					var mine = Colonies.PlayerValues(p).ToDictionary(x => x.name);
+					object lsP = Colonies.StateOf(p);
+					int cnt = r.ReadInt32();
+					for (int i = 0; i < cnt; i++)
+					{
+						string name = r.ReadString(); string text = r.ReadString(); long bits = r.ReadInt64();
+						if (lsP == null || !mine.TryGetValue(name, out var cur)) continue;
+						FieldInfo f = cur.f;
+						object v;
+						try
+						{
+							if (f.FieldType == typeof(float)) v = BitConverter.ToSingle(BitConverter.GetBytes((int)bits), 0);
+							else if (f.FieldType == typeof(int)) v = int.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+							else continue;
+						}
+						catch { continue; }
+						if (!Equals(cur.value, v))
+						{
+							f.SetValue(lsP, v);
+							changed++;
+							if (names.Count < 12) names.Add($"player {p} " + G.ReadableFieldName("ZX.ZXLevelState", f.Name) + $" {cur.value}->{v}");
+						}
+					}
+				}
 			}
 		}
 		return changed == 0 ? "the same" : $"{changed} corrected ({string.Join(", ", names)})";

@@ -10,6 +10,10 @@ namespace TABMP.MP;
 /// the 90th percentile of the last 20 round trips so occasional spikes are covered. It goes up at once, and down one
 /// tick at a time only after the lower value has been enough for 8 s. If the other player reports having to wait for
 /// this PC's commands, a bonus tick is added (up to 4, each one decays after 15 s). The first 5 s are ignored.
+/// mc29: one hitch no longer sets the delay - the single highest of the recent round trips is never the one used
+/// (it takes two), a rise is at most 2 ticks per measurement, the first 10 s are ignored, and it comes down a tick
+/// every 4 s (was 8 s) once the lower value is enough. (A 3 -> 11 tick jump on a start-up hitch took over a minute
+/// to come back.)
 /// </summary>
 public sealed class AutoDelay
 {
@@ -43,7 +47,7 @@ public sealed class AutoDelay
 
 	private long _tickCount;
 
-	public const double WarmUpMs = 5000.0;
+	public const double WarmUpMs = 10000.0;
 
 	private readonly double _start;
 
@@ -78,7 +82,7 @@ public sealed class AutoDelay
 			return Current;
 		}
 		List<double> list = _rtt.OrderBy((double x) => x).ToList();
-		P90 = list[(int)Math.Ceiling(0.9 * (double)(list.Count - 1))];
+		P90 = list[Math.Min(list.Count - 2, (int)Math.Ceiling(0.9 * (double)(list.Count - 1)))];
 		int num = (int)Math.Ceiling((P90 / 2.0 + 33.333333333333336 + 10.0) / 33.333333333333336);
 		return Math.Max(2, Math.Min(12, num + _bonus));
 	}
@@ -86,7 +90,7 @@ public sealed class AutoDelay
 	/// <summary>Adds a round-trip measurement and returns the delay to use now.</summary>
 	public int OnRoundTrip(double ms, double now)
 	{
-		if (now - _start < 5000.0)
+		if (now - _start < 10000.0)
 		{
 			Ignored++;
 			return Current;
@@ -105,7 +109,7 @@ public sealed class AutoDelay
 		int current = Current;
 		if (num > Current)
 		{
-			Current = num;
+			Current = Math.Min(num, Current + 2);
 			_lowerSince = -1.0;
 		}
 		else if (num < Current)
@@ -114,7 +118,7 @@ public sealed class AutoDelay
 			{
 				_lowerSince = now;
 			}
-			else if (now - _lowerSince > 8000.0)
+			else if (now - _lowerSince > 4000.0)
 			{
 				Current--;
 				_lowerSince = now;
@@ -136,7 +140,7 @@ public sealed class AutoDelay
 	/// <summary>The other player had to wait for this PC's commands <paramref name="episodes"/> times since their last ping: one more bonus tick.</summary>
 	public void OnPartnerWaits(int episodes, double now)
 	{
-		if (episodes > 0 && !(now - _start < 5000.0))
+		if (episodes > 0 && !(now - _start < 10000.0))
 		{
 			if (_bonus < 4)
 			{

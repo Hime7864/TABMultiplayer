@@ -16,7 +16,8 @@ namespace TABMP.Sim;
 /// units that differ. For every shared unit (by id) it writes: every field of the entity and its components whose type
 /// is plain data (primitives, enums, structs of them), the physics body (position, velocities, force) and, through
 /// <see cref="DeepState"/>, the fields that hold objects (lists, orders, references to other units).
-/// <para>Format (gzip): count, then per unit: id, layout hash (the field list, to catch a different component set),
+/// <para>Format (gzip): count, then per unit: id, the layout (0.20.0: a marker and its segments - type key and field
+/// count per object; before: one hash of the field list),
 /// plain fields as (index, value), the body, the deep fields as (index, bytes).</para>
 /// </summary>
 public static class StateSync
@@ -256,6 +257,101 @@ public static class StateSync
 		return num;
 	}
 
+	/// <summary>0.20.0: marks the per-object layout (segments) in place of the old single layout hash.</summary>
+	private const int SegmentsMarker = -2147483647;
+
+	/// <summary>
+	/// 0.20.0 (issue #2): the field list as segments - one per object (the entity, then each component), with its type
+	/// key and field count. A unit whose component set differs between the two PCs (seen in cross-play games: 60-100
+	/// buildings late in a game) was skipped whole by the start state and every repair, so a value only computed at load
+	/// (a sawmill's wood from the trees around it) stayed different and every resync desynced again. The fields are now
+	/// matched object by object; only a component one side lacks is left out.
+	/// </summary>
+	private static List<(int key, int count)> Segments(List<(object owner, FieldInfo f, string name)> l)
+	{
+		List<(int, int)> list = new List<(int, int)>();
+		object obj = null;
+		for (int i = 0; i < l.Count; i++)
+		{
+			object item = l[i].owner;
+			if (i == 0 || item != obj)
+			{
+				list.Add((Checksum.StableHash(G.NeutralTypeName(item.GetType())), 0));
+				obj = item;
+			}
+			(int, int) tuple = list[list.Count - 1];
+			list[list.Count - 1] = (tuple.Item1, tuple.Item2 + 1);
+		}
+		return list;
+	}
+
+	/// <summary>Sender field index -> this PC's index (-1: no such field here); null when the layouts are the same.</summary>
+	private static int[] MapSegments(List<(int key, int count)> theirs, List<(int key, int count)> mine)
+	{
+		if (theirs.Count == mine.Count && theirs.SequenceEqual(mine))
+		{
+			return null;
+		}
+		Dictionary<(int, int), (int, int)> dictionary = new Dictionary<(int, int), (int, int)>();
+		Dictionary<int, int> dictionary2 = new Dictionary<int, int>();
+		int num = 0;
+		foreach (var (num2, num3) in mine)
+		{
+			dictionary2.TryGetValue(num2, out var value);
+			dictionary2[num2] = value + 1;
+			dictionary[(num2, value)] = (num, num3);
+			num += num3;
+		}
+		int[] array = new int[theirs.Sum(((int key, int count) x) => x.count)];
+		Dictionary<int, int> dictionary3 = new Dictionary<int, int>();
+		int num4 = 0;
+		foreach (var (num5, num6) in theirs)
+		{
+			dictionary3.TryGetValue(num5, out var value2);
+			dictionary3[num5] = value2 + 1;
+			bool flag = dictionary.TryGetValue((num5, value2), out var value3) && value3.Item2 == num6;
+			for (int i = 0; i < num6; i++)
+			{
+				array[num4 + i] = (flag ? (value3.Item1 + i) : (-1));
+			}
+			num4 += num6;
+		}
+		return array;
+	}
+
+	private static int _layoutLogged;
+
+	private static void LogLayout(DXEntity e, List<(int key, int count)> theirs, List<(object owner, FieldInfo f, string name)> mine)
+	{
+		if (_layoutLogged >= 12)
+		{
+			return;
+		}
+		_layoutLogged++;
+		try
+		{
+			List<string> list = new List<string>();
+			object obj = null;
+			foreach (var item in mine)
+			{
+				if (item.owner != obj)
+				{
+					obj = item.owner;
+					list.Add(G.ReadableTypeName(obj.GetType()) ?? obj.GetType().Name);
+				}
+			}
+			HashSet<int> theirKeys = new HashSet<int>(theirs.Select(((int key, int count) x) => x.key));
+			List<(int, int)> mineSeg = Segments(mine);
+			IEnumerable<string> onlyHere = list.Where((string n, int i) => i < mineSeg.Count && !theirKeys.Contains(mineSeg[i].Item1));
+			HashSet<int> myKeys = new HashSet<int>(mineSeg.Select(((int, int) x) => x.Item1));
+			int onlyThere = theirs.Count(((int key, int count) x) => !myKeys.Contains(x.key));
+			Log.Info($"State sync: {G.ReadableTypeName(e.GetType())} #{e.ID:X} has a different component set: {mineSeg.Count} objects here, {theirs.Count} there; only here: [{string.Join(", ", onlyHere)}], {onlyThere} only there; here: {string.Join(", ", list)} - the matching ones are copied");
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>The shared units (ZXEntity, not private), by id.</summary>
 	private static List<DXEntity> Shared()
 	{
@@ -437,7 +533,14 @@ public static class StateSync
 				using MemoryStream ms = new MemoryStream();
 				using BinaryWriter bw = new BinaryWriter(ms);
 				bw.Write(item.ID);
-				bw.Write(LayoutHash(list2));
+				bw.Write(SegmentsMarker);
+				List<(int key, int count)> seg = Segments(list2);
+				bw.Write(seg.Count);
+				foreach (var (key, count) in seg)
+				{
+					bw.Write(key);
+					bw.Write(count);
+				}
 				using MemoryStream memoryStream2 = new MemoryStream();
 				using BinaryWriter binaryWriter2 = new BinaryWriter(memoryStream2);
 				int num = 0;
@@ -457,7 +560,17 @@ public static class StateSync
 							continue;
 						}
 						binaryWriter2.Write(i);
-						Write(binaryWriter2, fieldInfo.FieldType, value);
+						// 0.20.0: each value with its length, so a field the other PC hasn't got can be skipped
+						using (MemoryStream valueStream = new MemoryStream())
+						{
+							using (BinaryWriter valueWriter = new BinaryWriter(valueStream))
+							{
+								Write(valueWriter, fieldInfo.FieldType, value);
+								valueWriter.Flush();
+								binaryWriter2.Write((int)valueStream.Length);
+								binaryWriter2.Write(valueStream.ToArray());
+							}
+						}
 						num++;
 					}
 				}
@@ -527,6 +640,17 @@ public static class StateSync
 			{
 				ulong num5 = binaryReader.ReadUInt64();
 				int num6 = binaryReader.ReadInt32();
+				List<(int key, int count)> theirSeg = null;
+				if (num6 == SegmentsMarker)
+				{
+					int segCount = binaryReader.ReadInt32();
+					theirSeg = new List<(int, int)>(segCount);
+					for (int s2 = 0; s2 < segCount; s2++)
+					{
+						int k2 = binaryReader.ReadInt32();
+						theirSeg.Add((k2, binaryReader.ReadInt32()));
+					}
+				}
 				int num7 = binaryReader.ReadInt32();
 				int count = binaryReader.ReadInt32();
 				hashSet.Add(num5);
@@ -547,15 +671,30 @@ public static class StateSync
 					dictionary["(physics body)"] = value + 1;
 				}
 				List<(object, FieldInfo, string)> list2 = Fields(entityByID);
-				if (LayoutHash(list2) != num6)
+				int[] map = null;
+				if (theirSeg == null)
 				{
-					num2++;
-					continue;
+					// a capture of an older version: the whole layout must match
+					if (LayoutHash(list2) != num6)
+					{
+						num2++;
+						continue;
+					}
+				}
+				else
+				{
+					map = MapSegments(theirSeg, Segments(list2));
+					if (map != null)
+					{
+						num2++;
+						LogLayout(entityByID, theirSeg, list2);
+					}
 				}
 				num++;
-				foreach (var (num8, array) in list)
+				foreach (var (num8a, array) in list)
 				{
-					if (num8 >= list2.Count)
+					int num8 = ((map == null) ? num8a : ((num8a >= 0 && num8a < map.Length) ? map[num8a] : (-1)));
+					if (num8 < 0 || num8 >= list2.Count)
 					{
 						continue;
 					}
@@ -591,12 +730,38 @@ public static class StateSync
 				BinaryReader binaryReader2 = new BinaryReader(new MemoryStream(buffer));
 				for (int j = 0; j < num7; j++)
 				{
-					int index = binaryReader2.ReadInt32();
+					int index0 = binaryReader2.ReadInt32();
+					byte[] valueBytes = null;
+					if (theirSeg != null)
+					{
+						valueBytes = binaryReader2.ReadBytes(binaryReader2.ReadInt32());
+					}
+					int index = ((map == null) ? index0 : ((index0 >= 0 && index0 < map.Length) ? map[index0] : (-1)));
+					if (index < 0 || index >= list2.Count)
+					{
+						if (theirSeg == null)
+						{
+							break;
+						}
+						continue;
+					}
 					(object, FieldInfo, string) tuple3 = list2[index];
 					object item = tuple3.Item1;
 					FieldInfo item2 = tuple3.Item2;
 					string item3 = tuple3.Item3;
-					object obj3 = Read(binaryReader2, item2.FieldType);
+					object obj3;
+					try
+					{
+						obj3 = ((valueBytes != null) ? Read(new BinaryReader(new MemoryStream(valueBytes)), item2.FieldType) : Read(binaryReader2, item2.FieldType));
+					}
+					catch
+					{
+						if (valueBytes == null)
+						{
+							break;
+						}
+						continue;
+					}
 					object value4;
 					try
 					{

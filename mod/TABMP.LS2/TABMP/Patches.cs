@@ -362,6 +362,28 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class54::method_5"), Pre("LevelSetup_Prefix"), Pre("LevelSetup_Postfix"));
 		});
+		// 0.20.0 (issue #3): a level's saved units keep their ids while the level is set up (see SimContext.ReserveSavedIds).
+		// (The check of the saved units after the load runs either way: with --no-reserve-load-ids it shows what goes wrong.)
+		P("Saved ids reserved", delegate
+		{
+			_h.Patch(G.M("Class54::method_5"), Pre("ReserveSavedIds_Prefix"), Pre("SavedUnits_Postfix"));
+		});
+		if (Config.Current != null && !Config.Current.ReserveLoadIds)
+		{
+			_reidInLoadBand = false;
+			SavedUnits.Reserve = false;
+			Log.Info("Saved ids: not reserved before a level is set up, and a unit whose id is taken gets one of this PC's band (--no-reserve-load-ids)");
+		}
+		// 0.20.0 (issue #3): the game gives an entity a new id when its id is already taken. During a deterministic load that id
+		// comes from the load band (the same on both PCs: SimContext.BeginReid); every case is counted and the first ones logged.
+		P("Save diagnostics", delegate
+		{
+			_h.Patch(G.M("ZX.ZXLevelState::vmethod_0"), null, Pre("SaveGather_Postfix"));
+		});
+		P("Id clash log", delegate
+		{
+			_h.Patch(AccessTools.Method(typeof(DXGame), "AddEntityToList"), Pre("AddEntity_Prefix"), Pre("AddEntity_Postfix"), null, Pre("AddEntity_Finalizer"));
+		});
 		P("ChangeScene", delegate
 		{
 			_h.Patch(G.M("Class39::method_33"), Pre("LevelSetup_Prefix"));
@@ -410,6 +432,9 @@ public static class Patches
 		P("Mayors", delegate
 		{
 			Mayors.Patch(_h);
+			Telescope.Patch(_h);
+			Fallen.Patch(_h);
+			ColonySaves.Patch(_h);
 		});
 		P("End of the game", delegate
 		{
@@ -1212,6 +1237,79 @@ public static class Patches
 		Session.LevelSetupDone = false;
 	}
 
+	private static void ReserveSavedIds_Prefix(DXLevel __0)
+	{
+		try
+		{
+			SavedUnits.BeforeSetup(__0);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: reserving the saved ids failed: " + ex.Message);
+		}
+	}
+
+	private static void SaveGather_Postfix(object __instance)
+	{
+		SavedUnits.AfterSaveGather(__instance);
+	}
+
+	private static void SavedUnits_Postfix(DXLevel __0)
+	{
+		try
+		{
+			// Checked when the level is ready (Session.OnLevelReady): the game adds the units over the next frames.
+			SavedUnits.AfterSetup(__0);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Level load: checking the saved units failed: " + ex.Message);
+		}
+	}
+
+	/// <summary>Entities the game gave a new id because theirs was taken (DXGame.AddEntityToList), since the start.</summary>
+	public static int IdClashes;
+
+	/// <summary>A new id the game gives during a deterministic load comes from the load band (off with --no-reserve-load-ids).</summary>
+	private static bool _reidInLoadBand = true;
+
+	private static void AddEntity_Prefix(DXEntity entity, out ulong __state)
+	{
+		__state = entity?.ID ?? 0uL;
+		if (_reidInLoadBand)
+		{
+			SimContext.BeginReid();
+		}
+	}
+
+	private static Exception AddEntity_Finalizer(Exception __exception)
+	{
+		SimContext.EndReid();
+		return __exception;
+	}
+
+	private static void AddEntity_Postfix(DXEntity entity, ulong __state)
+	{
+		if (entity == null || __state == 0L || entity.ID == __state)
+		{
+			return;
+		}
+		int num = Interlocked.Increment(ref IdClashes);
+		if (num > 20)
+		{
+			return;
+		}
+		try
+		{
+			DXEntity dXEntity = DXGame.Current?.GetEntityByID(__state);
+			bool flag = Hud.ZXEntityType.IsInstanceOfType(entity);
+			Log.Warn(string.Format("Id clash #{0}: {1} #{2:X} was already taken by {3} - the game gave it #{4:X}{5}", num, G.ReadableTypeName(entity.GetType()) ?? entity.GetType().Name, __state, (dXEntity == null) ? "?" : ((G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name) + (Hud.ZXEntityType.IsInstanceOfType(dXEntity) ? " (a unit)" : "")), entity.ID, (!flag) ? "" : (((uint)(entity.ID >> 32) == SimContext.LoadHi) ? " (a unit; the new id is from the load band, the same on both PCs)" : " (a unit: a desync if it was shared)")));
+		}
+		catch
+		{
+		}
+	}
+
 	private static void LevelSetup_Postfix()
 	{
 		Session.LevelSetupDone = true;
@@ -1250,6 +1348,11 @@ public static class Patches
 	/// <param name="__0">True on the first call (the game may still ask for confirmation).</param>
 	private static bool HudExecute_Prefix(object __instance, bool __0)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("command");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;
@@ -1299,6 +1402,10 @@ public static class Patches
 			}
 			Session.Instance.QueueCommand(CmdKind.HudExecute, array);
 			Log.Debug("Captured HudExecute " + hudSnapshot);
+			if (Colonies.On)
+			{
+				Colonies.LogBuild("captured", value, list);
+			}
 			if (Hud.SlotOf(value) >= 0)
 			{
 				Log.Info($"Captured {value.GetType().Name}{SlotText(value)} on {list[0].GetType().Name} -> {hudSnapshot.Target.Pos}");
@@ -1331,6 +1438,11 @@ public static class Patches
 	/// <summary>The HUD's "repair all" becomes a lockstep command.</summary>
 	private static bool RepairAll_Prefix()
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("repair all");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;
@@ -1422,6 +1534,11 @@ public static class Patches
 	/// <summary>A right click with units selected (move / attack) becomes a lockstep command.</summary>
 	private static bool HudRightClick_Prefix(object __instance)
 	{
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("right click");
+			return false;
+		}
 		if (!Session.LockstepRunning || Replay.Active)
 		{
 			return true;

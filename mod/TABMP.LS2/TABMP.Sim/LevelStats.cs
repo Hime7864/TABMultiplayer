@@ -115,20 +115,41 @@ public static class LevelStats
 		{
 			return;
 		}
-		object obj = Hud.LevelState();
-		if (obj == null)
+		// mc15: once per player, each with its own colony state and only its own entities counted
+		int players = (Colonies.On ? Colonies.Players : 1);
+		for (int p = 0; p < players; p++)
 		{
-			return;
-		}
-		try
-		{
-			_m53.Invoke(obj, null);
-			Recomputes++;
-			Cheat.AfterRecompute(obj);
-		}
-		catch (Exception ex)
-		{
-			Log.Warn("Level stats recompute: " + (ex.InnerException ?? ex).Message);
+			int saved = Ownership.Enter(Colonies.On ? p : (-1));
+			try
+			{
+				object obj = (Colonies.On ? Colonies.StateOf(p) : Hud.LevelState());
+				if (obj == null)
+				{
+					continue;
+				}
+				List<DXVision.DXEntity> hidden = (Colonies.On ? Colonies.HideOthers(p) : null);
+				try
+				{
+					_m53.Invoke(obj, null);
+				}
+				finally
+				{
+					if (hidden != null)
+					{
+						Colonies.ShowOthers(hidden);
+					}
+				}
+				Recomputes++;
+				Cheat.AfterRecompute(obj);
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Level stats recompute: " + (ex.InnerException ?? ex).Message);
+			}
+			finally
+			{
+				Ownership.Restore(saved);
+			}
 		}
 	}
 

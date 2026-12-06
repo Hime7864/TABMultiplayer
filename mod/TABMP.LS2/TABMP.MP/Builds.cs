@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Linq.Expressions;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
@@ -65,7 +68,114 @@ public static class Builds
 		h.Patch(original, null, null, null, new HarmonyMethod(typeof(Builds), "Method19_Finalizer"));
 		_targetArea = G.M("ZX.Commands.ZXCommandTarget::method_6");
 		_params = G.M("ZX.Entities.ZXEntity::method_22");
+		try
+		{
+			// mc34: Structure.vmethod_7 itself can't be patched (exception filters), so its call in the placement is
+			_siteCheck = G.M("ZX.Entities.ZXEntity::vmethod_7");
+			ParameterExpression o = Expression.Parameter(typeof(object), "o");
+			ParameterExpression x = Expression.Parameter(typeof(int), "x");
+			ParameterExpression y = Expression.Parameter(typeof(int), "y");
+			_siteCall = Expression.Lambda<Func<object, int, int, bool>>(Expression.Call(Expression.Convert(o, _siteCheck.DeclaringType), _siteCheck, x, y), o, x, y).Compile();
+			h.Patch(original, null, null, new HarmonyMethod(typeof(Builds), "Place_Transpiler"));
+			Log.Info($"Builds: the placement's site check also sees buildings placed by orders a moment ago ({_siteSites} call)");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Builds: patching the site check failed", e);
+		}
 	}
+
+	private static MethodInfo _siteCheck;
+
+	private static Func<object, int, int, bool> _siteCall;
+
+	private static int _siteSites;
+
+	private static IEnumerable<CodeInstruction> Place_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo operand = AccessTools.Method(typeof(Builds), "SiteCheck");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.operand is MethodInfo methodInfo && methodInfo.Name == _siteCheck.Name && methodInfo.GetParameters().Length == 2 && methodInfo.DeclaringType.IsAssignableFrom(_siteCheck.DeclaringType))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = operand;
+				_siteSites++;
+			}
+			yield return instruction;
+		}
+	}
+
+	private static readonly AccessTools.FieldRef<DXGame, Dictionary<Type, HashSet<DXEntity>>> _perType = AccessTools.FieldRefAccess<DXGame, Dictionary<Type, HashSet<DXEntity>>>("_EntitiesPerType");
+
+	/// <summary>
+	/// mc35: the placement's site check. A building placed by an order goes into the game's entity lists only at the
+	/// start of the next frame (InvokeOnStartFrame -> AddToScene), so a second order in the same tick - a drag - was
+	/// checked without it (hunter cottages side by side: the margins and resource-area overlap rules look only at listed
+	/// buildings). While a replayed placement is checked, the buildings placed by recent orders and not listed yet are
+	/// put in the game's per-type lists for the check and taken out again.
+	/// </summary>
+	public static bool SiteCheck(object e, int x, int y)
+	{
+		if (_inPlace == 0 || !_replay)
+		{
+			return _siteCall(e, x, y);
+		}
+		DXGame current = DXGame.Current;
+		List<DXEntity> list = null;
+		lock (_recent)
+		{
+			_recent.RemoveAll(((long tick, DXEntity e) r) => r.e == null || r.e.Disposed || SimContext.Tick - r.tick > 3 || current.GetEntityByID(r.e.ID) != null);
+			if (_recent.Count > 0)
+			{
+				list = _recent.Select(((long tick, DXEntity e) r) => r.e).Where((DXEntity d) => d != e).ToList();
+			}
+		}
+		if (list == null || list.Count == 0 || current == null)
+		{
+			return _siteCall(e, x, y);
+		}
+		if (!_siteCall(e, x, y))
+		{
+			return false;
+		}
+		Dictionary<Type, HashSet<DXEntity>> dictionary = _perType(current);
+		List<(HashSet<DXEntity>, DXEntity)> list2 = new List<(HashSet<DXEntity>, DXEntity)>();
+		bool flag;
+		try
+		{
+			foreach (DXEntity item in list)
+			{
+				Type type = item.GetType();
+				while (type != null && type != typeof(DXEntity))
+				{
+					if (dictionary.TryGetValue(type, out var value) && value.Add(item))
+					{
+						list2.Add((value, item));
+					}
+					type = type.BaseType;
+				}
+			}
+			flag = _siteCall(e, x, y);
+		}
+		finally
+		{
+			foreach (var (hashSet, item2) in list2)
+			{
+				hashSet.Remove(item2);
+			}
+		}
+		if (!flag && _marginDrops++ < 30)
+		{
+			Log.Info($"Build placement: cell ({x}, {y}) refused - too close to a building placed by an order a moment ago, not listed by the game yet");
+		}
+		return flag;
+	}
+
+	/// <summary>Buildings placed by replayed orders in the last few ticks (the game may not list them yet).</summary>
+	private static readonly List<(long tick, DXEntity e)> _recent = new List<(long, DXEntity)>();
+
+	private static int _marginDrops;
 
 	/// <summary>Logs an exception thrown by a replayed command and lets it propagate unchanged.</summary>
 	private static Exception Method19_Finalizer(Exception __exception)
@@ -211,6 +321,10 @@ public static class Builds
 				_placedThisTick.Clear();
 			}
 			_placedThisTick.Add(dXEntity.CellArea);
+			lock (_recent)
+			{
+				_recent.Add((SimContext.Tick, dXEntity));
+			}
 		}
 		if (_replay && (_failed || flag) && __result == null && !__3)
 		{

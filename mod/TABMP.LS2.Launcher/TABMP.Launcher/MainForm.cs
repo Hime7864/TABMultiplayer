@@ -72,6 +72,23 @@ internal sealed class MainForm : Form
 
 	private ComboBox _gZExtras;
 
+	// multi-colony (mc38): colonies on a new map and their options
+	private ComboBox _gColonies;
+
+	private Panel _gcSize;
+
+	private Panel _gcColony;
+
+	private DarkCheck _gMulti;
+
+	private ComboBox _gBand;
+
+	private DarkCheck _gEven;
+
+	private DarkCheck _gColExtras;
+
+	private static readonly double[] BandValues = new double[6] { 0.0, 0.5, 1.0, 1.5, 2.0, 3.0 };
+
 	private Label _gSavesNote;
 
 	/// <summary>What the game reported last time it ran (save folder, map themes and which are locked), see <see cref="LoadGameInfo"/>.</summary>
@@ -237,11 +254,22 @@ internal sealed class MainForm : Form
 
 	private DarkCheck _dCoopQuick;
 
+	private DarkCheck _dCoopQuickNoResearch;
+
 	private DarkCheck _dDump;
 
 	private DarkCheck _dAuto;
 
 	private DarkCheck _dPrivacy;
+
+	/// <summary>0.20.0: which logs the bug report takes: a game's log folder (every player's logs) or the latest logs.</summary>
+	private ComboBox _dLogSet;
+
+	/// <summary>0.20.0: the bug report also takes the recordings (large; off by default, and off again after each report).</summary>
+	private DarkCheck _dWithRuns;
+
+	/// <summary>The player chose an entry in <see cref="_dLogSet"/> (until then the newest game is taken).</summary>
+	private bool _logSetPicked;
 
 	private NumericUpDown _dKeep;
 
@@ -297,7 +325,7 @@ internal sealed class MainForm : Form
 	{
 		_info = LoadGameInfo();
 		Panel panel = Page("Game setup", null);
-		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 376);   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
+		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 300);   // mc39: the map size, zombie and colony options have their own cards   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
 		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
@@ -324,7 +352,7 @@ internal sealed class MainForm : Form
 		_gpNew = new Panel
 		{
 			Location = new Point(16, 88),
-			Size = new Size(680, 276),
+			Size = new Size(680, 196),
 			BackColor = Theme.Card
 		};
 		_gpNew.Controls.Add(Theme.L("Game name (the save's name)", 0, 0, Theme.Small, Theme.Sub));
@@ -386,11 +414,12 @@ internal sealed class MainForm : Form
 		};
 		_gSeed.Enabled = !_s.SeedRandom;
 		Theme.Tip.SetToolTip(_gSeed, "A whole number (it can be negative). The same seed, map, duration and infected population make the same map.");
-		// 0.16.0: the map size, x1 to x2 the vanilla map's area in quarters.
-		_gpNew.Controls.Add(Theme.L("Map size (area)", 0, 116, Theme.Small, Theme.Sub));
+		// mc39: the map size and the zombie options in their own card (mostly for multi-colony, but any new map can use them)
+		_gcSize = Theme.CardPanel("Map size and zombies", 28, 404, 712, 172);
+		_gcSize.Controls.Add(Theme.L("Map size (area)", 16, 46, Theme.Small, Theme.Sub));
 		_gSize = new TrackBar
 		{
-			Location = new Point(0, 134),
+			Location = new Point(16, 64),
 			Size = new Size(366, 30),
 			Minimum = 4,
 			Maximum = (int)(SeedBook.MaxMapScale * 4.0),
@@ -401,7 +430,7 @@ internal sealed class MainForm : Form
 			BackColor = Theme.Card,
 			Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)))
 		};
-		_gSizeText = Theme.L("", 380, 138, Theme.Body, Theme.Text, 300);
+		_gSizeText = Theme.L("", 396, 68, Theme.Body, Theme.Text, 300);
 		_gSize.ValueChanged += delegate
 		{
 			_s.MapScale = _gSize.Value / 4.0;
@@ -410,12 +439,12 @@ internal sealed class MainForm : Form
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nHow many zombies a larger map gets, and of which types, is set below.");
-		_gpNew.Controls.Add(_gSize);
-		_gpNew.Controls.Add(_gSizeText);
+		_gcSize.Controls.Add(_gSize);
+		_gcSize.Controls.Add(_gSizeText);
 		MapSizeNote();
 		// 0.19.1: zombies on maps larger than x1 (ZombieScale in the game).
-		_gpNew.Controls.Add(Theme.L("Zombies on larger maps", 0, 176, Theme.Small, Theme.Sub));
-		_gZSpread = Theme.Combo(0, 194, 232);
+		_gcSize.Controls.Add(Theme.L("Zombies on larger maps", 16, 106, Theme.Small, Theme.Sub));
+		_gZSpread = Theme.Combo(16, 124, 232);
 		_gZSpread.Items.AddRange(new object[3] { "Normal near colony, fewer far", "Normal total, spread evenly", "Normal density everywhere" });
 		_gZSpread.SelectedIndex = Math.Max(0, Math.Min(2, _s.ZombieSpread));
 		_gZSpread.SelectedIndexChanged += delegate
@@ -424,8 +453,8 @@ internal sealed class MainForm : Form
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gZSpread, "How many zombies a map larger than x1 starts with (x1 is always the game's own).\nNormal near colony, fewer far: the normal density within a normal map's reach of the colony, thinning further out (x2: about 1.4x a normal map's zombies).\nNormal total, spread evenly: as many zombies as a normal map, spread thinner over the whole map.\nNormal density everywhere: the game's own behaviour (x2: about twice the zombies).");
-		_gpNew.Controls.Add(Theme.L("Zombie types", 248, 176, Theme.Small, Theme.Sub));
-		_gZTypes = Theme.Combo(248, 194, 200);
+		_gcSize.Controls.Add(Theme.L("Zombie types", 264, 106, Theme.Small, Theme.Sub));
+		_gZTypes = Theme.Combo(264, 124, 200);
 		_gZTypes.Items.AddRange(new object[2] { "Stretched with map size", "Normal distances" });
 		_gZTypes.SelectedIndex = Math.Max(0, Math.Min(1, _s.ZombieTypes));
 		_gZTypes.SelectedIndexChanged += delegate
@@ -434,8 +463,8 @@ internal sealed class MainForm : Form
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gZTypes, "Where the stronger zombies start. The game puts medium, strong and powerful zombies beyond set distances from the colony.\nStretched with map size: those distances grow with the map, so the mix of zombie types is the same as on a normal map (with \"fewer far\" they grow with the number of zombies instead, as most of them stay near the colony).\nNormal distances: the game's own distances - most of a large map is then strong and powerful zombies.");
-		_gpNew.Controls.Add(Theme.L("Villages, giants, mutants", 464, 176, Theme.Small, Theme.Sub));
-		_gZExtras = Theme.Combo(464, 194, 216);
+		_gcSize.Controls.Add(Theme.L("Villages, giants, mutants", 480, 106, Theme.Small, Theme.Sub));
+		_gZExtras = Theme.Combo(480, 124, 216);
 		_gZExtras.Items.AddRange(new object[2] { "More on larger maps", "Normal numbers" });
 		_gZExtras.SelectedIndex = Math.Max(0, Math.Min(1, _s.ZombieExtras));
 		_gZExtras.SelectedIndexChanged += delegate
@@ -444,11 +473,59 @@ internal sealed class MainForm : Form
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gZExtras, "Doom villages, giants, mutants and ravens.\nMore on larger maps: their numbers grow with the map's area (x2: about twice as many).\nNormal numbers: the game's own numbers, spread over the larger map.");
-		_gpNew.Controls.Add(_gZSpread);
-		_gpNew.Controls.Add(_gZTypes);
-		_gpNew.Controls.Add(_gZExtras);
+		_gcSize.Controls.Add(_gZSpread);
+		_gcSize.Controls.Add(_gZTypes);
+		_gcSize.Controls.Add(_gZExtras);
 		ZombieOptionsEnabled();
-		_gThemeNote = Theme.L("", 0, 236, Theme.Small, Theme.Sub, 680);
+		panel.Controls.Add(_gcSize);
+		// mc39: multi-colony in its own card - off: the game's own single colony
+		_gcColony = Theme.CardPanel("Multi-colony", 28, 588, 712, 178);
+		_gMulti = Theme.Check("Multi-colony: each player has their own colony", _s.MultiColony, 16, 48, 680);
+		_gMulti.CheckedChanged += delegate
+		{
+			_s.MultiColony = _gMulti.Checked;
+			ColonyOptionsEnabled();
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gMulti, "On: each player has their own command center, starting units, resources, research and mayors, on opposite sides of the map.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.\nOff: the game's own - one colony that every player builds and commands together.");
+		_gcColony.Controls.Add(Theme.L("Colonies", 16, 86, Theme.Small, Theme.Sub));
+		_gColonies = Theme.Combo(16, 104, 120);
+		_gColonies.Items.AddRange(new object[1] { "2" });
+		_gColonies.SelectedIndex = 0;
+		Theme.Tip.SetToolTip(_gColonies, "How many colonies the map has (2 for now).");
+		_gcColony.Controls.Add(Theme.L("Zombies between the colonies", 152, 86, Theme.Small, Theme.Sub));
+		_gBand = Theme.Combo(152, 104, 200);
+		_gBand.Items.AddRange(new object[6] { "None", "Half", "Normal", "1.5x", "Double", "Triple" });
+		int num2 = Array.IndexOf(BandValues, _s.BandDensity);
+		_gBand.SelectedIndex = ((num2 >= 0) ? num2 : 2);
+		_gBand.SelectedIndexChanged += delegate
+		{
+			_s.BandDensity = BandValues[Math.Max(0, _gBand.SelectedIndex)];
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gBand, "The band of zombies on the line half-way between the colonies, at this many times its normal density.\nNone: no band - the colonies are only kept apart by the map's own zombies.");
+		_gEven = Theme.Check("Even starts", _s.EvenStarts, 380, 106, 300);
+		_gEven.CheckedChanged += delegate
+		{
+			_s.EvenStarts = _gEven.Checked;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gEven, "Every colony starts the same: a clearing around its command center, and forest, stone and iron nearby\ntopped up to the game's own guarantees.");
+		_gColExtras = Theme.Check("Villages, giants and mutants", _s.ColonyExtras, 380, 134, 300);
+		_gColExtras.CheckedChanged += delegate
+		{
+			_s.ColonyExtras = _gColExtras.Checked;
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gColExtras, "On: doom villages, giants, mutants and ravens as the game makes them (scaled on larger maps), kept away from the colonies.\nOff: none.");
+		_gcColony.Controls.Add(_gMulti);
+		_gcColony.Controls.Add(_gColonies);
+		_gcColony.Controls.Add(_gBand);
+		_gcColony.Controls.Add(_gEven);
+		_gcColony.Controls.Add(_gColExtras);
+		ColonyOptionsEnabled();
+		panel.Controls.Add(_gcColony);
+		_gThemeNote = Theme.L("", 0, 116, Theme.Small, Theme.Sub, 680);
 		Control[] array2 = new Control[7] { _gName, _gTheme, _gDur, _gPop, _gSeed, _gRandom, _gThemeNote };
 		foreach (Control value2 in array2)
 		{
@@ -487,7 +564,7 @@ internal sealed class MainForm : Form
 		_gpHand.Controls.Add(Theme.L("When the game has started, start a new game or load a save in its menu, as usual. The other players join it at the start.", 0, 0, Theme.Body, Theme.Sub, 680));
 		panel2.Controls.Add(_gpHand);
 		panel.Controls.Add(panel2);
-		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 480, 712, 244);
+		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 778, 712, 244);
 		_gSeeds = new Panel
 		{
 			Location = new Point(16, 46),
@@ -587,6 +664,9 @@ internal sealed class MainForm : Form
 		{
 			RefreshSaves();
 		}
+		// mc39: the map size, zombie and colony cards only apply to a new map
+		ZombieOptionsEnabled();
+		ColonyOptionsEnabled();
 		UpdateHostGameSummary();
 	}
 
@@ -615,7 +695,11 @@ internal sealed class MainForm : Form
 	/// <summary>0.19.1: the zombie options only matter above x1.</summary>
 	private void ZombieOptionsEnabled()
 	{
-		bool flag = _s.MapScale > 1.0;
+		if (_gSize != null)
+		{
+			_gSize.Enabled = _s.HostGame == "new";
+		}
+		bool flag = _s.MapScale > 1.0 && _s.HostGame == "new";
 		ComboBox[] array = new ComboBox[3] { _gZSpread, _gZTypes, _gZExtras };
 		foreach (ComboBox comboBox in array)
 		{
@@ -623,6 +707,32 @@ internal sealed class MainForm : Form
 			{
 				comboBox.Enabled = flag;
 			}
+		}
+	}
+
+	/// <summary>mc38: the colony options only matter with 2 colonies.</summary>
+	private void ColonyOptionsEnabled()
+	{
+		bool enabled = _s.MultiColony && _s.HostGame == "new";
+		if (_gMulti != null)
+		{
+			_gMulti.Enabled = _s.HostGame == "new";
+		}
+		if (_gColonies != null)
+		{
+			_gColonies.Enabled = enabled;
+		}
+		if (_gBand != null)
+		{
+			_gBand.Enabled = enabled;
+		}
+		if (_gEven != null)
+		{
+			_gEven.Enabled = enabled;
+		}
+		if (_gColExtras != null)
+		{
+			_gColExtras.Enabled = enabled;
 		}
 	}
 
@@ -668,12 +778,18 @@ internal sealed class MainForm : Form
 		return text;
 	}
 
+	private string _gBandText()
+	{
+		int num = Array.IndexOf(BandValues, _s.BandDensity);
+		return (num >= 0) ? new string[6] { "none", "half", "normal", "1.5x", "double", "triple" }[num] : ("x" + _s.BandDensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+	}
+
 	/// <summary>The line on the Play page saying what the host will start.</summary>
 	private void UpdateHostGameSummary()
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", 2 colonies (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -2022,6 +2138,7 @@ internal sealed class MainForm : Form
 		_s.JoinPort = (int)_joinPort.Value;
 		_s.Delay = ((_delay.SelectedIndex == 3) ? 9 : ((_delay.SelectedIndex == 2) ? 6 : ((_delay.SelectedIndex == 1) ? 3 : 0)));
 		_s.QuickStart = _dCoopQuick.Checked;
+		_s.QuickNoResearch = _dCoopQuickNoResearch.Checked;
 		_s.AutoResync = true;   // 0.14.8: always on (the checkbox is gone)
 		_s.JoinAddress = _joinAddr.Text.Trim();
 		_s.Window = (new string[4] { "", "1280x720", "1600x900", "1920x1080" })[Math.Max(0, _window.SelectedIndex)];
@@ -2184,7 +2301,8 @@ internal sealed class MainForm : Form
 		c.Players = _s.Players;
 		c.InputDelay = ((_s.Delay > 0) ? _s.Delay : 3);
 		c.AutoDelay = _s.Delay <= 0;
-		c.QuickStart = _s.Hosting && _s.QuickStart;
+		c.QuickStart = _s.Hosting && (_s.QuickStart || _s.QuickNoResearch);
+		c.QuickTechs = !_s.QuickNoResearch;
 		c.MultiCore = _s.Hosting;
 		// 0.14.8: c.AutoResync is left as it is - on, unless --no-auto-resync (testing) turned it off; the checkbox is gone.
 		c.JoinAddress = _s.JoinAddress;
@@ -2201,6 +2319,11 @@ internal sealed class MainForm : Form
 		c.ZombieSpread = _s.ZombieSpread;
 		c.ZombieTypes = _s.ZombieTypes;
 		c.ZombieExtras = _s.ZombieExtras;
+		// mc38: multi-colony (only a new map the host makes; the joining player gets the host's map)
+		c.Colonies = ((_s.Hosting && _s.HostGame == "new" && _s.MultiColony) ? 2 : 1);
+		c.EvenStarts = _s.EvenStarts;
+		c.BandDensity = _s.BandDensity;
+		c.ColonyExtras = _s.ColonyExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;
 		c.Verbose = false;
@@ -2331,25 +2454,57 @@ internal sealed class MainForm : Form
 		panel.Controls.Add(panel2);
 		Panel panel3 = Theme.CardPanel("Co-op diagnostics", 28, 294, 712, 136);
 		_dCoop = Theme.Check("Full diagnostic logging in co-op games (slower - turn on to reproduce a bug)", _s.CoopDiagnostics, 16, 46);
-		_dCoopQuick = Theme.Check("Quick start", _s.QuickStart, 16, 74);
+		_dCoopQuick = Theme.Check("Quick start", _s.QuickStart && !_s.QuickNoResearch, 16, 74);
+		_dCoopQuickNoResearch = Theme.Check("Quick start without research", _s.QuickNoResearch, 200, 74);
+		// one or the other
+		_dCoopQuick.CheckedChanged += delegate
+		{
+			if (_dCoopQuick.Checked)
+			{
+				_dCoopQuickNoResearch.Checked = false;
+			}
+		};
+		_dCoopQuickNoResearch.CheckedChanged += delegate
+		{
+			if (_dCoopQuickNoResearch.Checked)
+			{
+				_dCoopQuick.Checked = false;
+			}
+		};
+		tip.SetToolTip(_dCoopQuickNoResearch, "For testing research: like the quick start (20000 gold, 999 of everything else, building and research 5x faster,\nearly waves), but no technologies are researched.");
 		_dEnd = Theme.Check("Test keys: Ctrl+Shift+F11 win, F12 lose, D / G / O force a desync", _s.EndTestKeys, 16, 102);
 		tip.SetToolTip(_dCoop, "Writes detailed logs in co-op games (what each player ran, every tick). Makes bug reports far more useful.");
 		tip.SetToolTip(_dCoopQuick, "For testing: co-op games you host and solo recordings start with 20000 gold,\nall technologies, 999 of everything else and early waves.");
 		tip.SetToolTip(_dEnd, "For testing, during a co-op game:\nCtrl+Shift+F11 / F12 end the game at once (the win and loss screens).\nCtrl+Shift+D moves a zombie, Ctrl+Shift+G adds 10 wood, Ctrl+Shift+O gives one of your units\na move order - each on this PC only:\nthe two games go out of step, to test the desync report and the resync.\nWorks on the host's and the joining player's PC.\nAlso runs the map test at every new game you host or record (map-test.txt in its recording folder).");
 		panel3.Controls.Add(_dCoop);
 		panel3.Controls.Add(_dCoopQuick);
+		panel3.Controls.Add(_dCoopQuickNoResearch);
 		panel3.Controls.Add(_dEnd);
 		panel.Controls.Add(panel3);
 		// 0.14.8: the card is laid out in three rows with dividers - the report, where to send it, the recordings -
 		// and its text is all in the body font (only the GitHub link stands out).
-		Panel panel4 = Theme.CardPanel("Bug report", 28, 442, 712, 300);
-		Button button5 = Theme.Btn("Create bug report", 16, 46, 170, 32);
-		tip.SetToolTip(button5, "Zips the logs and the latest 3 games' recordings into one file on your desktop.");
+		Panel panel4 = Theme.CardPanel("Bug report", 28, 442, 712, 340);
+		// 0.20.0: the logs of one game (every player's: each game sends its logs to the others), or the latest logs
+		panel4.Controls.Add(Theme.L("Logs to send", 16, 50, Theme.Body, Theme.Sub));
+		_dLogSet = Theme.Combo(130, 46, 566);
+		tip.SetToolTip(_dLogSet, "Each co-op game keeps its logs in a folder of its own (logs\\<map>_<date>), with every player's logs\nin it: the players' games send their logs to each other while they play. Pick the game the bug happened in.\nThe newest 10 games are kept. \"The latest logs\" is the logs folder itself (this PC's latest logs only).");
+		_dLogSet.DropDown += delegate
+		{
+			RefreshLogSets();
+		};
+		_dLogSet.SelectionChangeCommitted += delegate
+		{
+			_logSetPicked = true;
+		};
+		panel4.Controls.Add(_dLogSet);
+		RefreshLogSets();
+		Button button5 = Theme.Btn("Create bug report", 16, 86, 170, 32);
+		tip.SetToolTip(button5, "Zips the chosen logs (and the recordings' text files) into one file on your desktop.");
 		button5.Click += delegate
 		{
 			BugReport();
 		};
-		Button button8 = Theme.Btn("Open logs folder", 196, 46, 150, 32);
+		Button button8 = Theme.Btn("Open logs folder", 196, 86, 150, 32);
 		tip.SetToolTip(button8, "Opens the logs folder: every log and report the launcher and the game write.");
 		button8.Click += delegate
 		{
@@ -2361,18 +2516,21 @@ internal sealed class MainForm : Form
 			{
 			}
 		};
-		_dPrivacy = Theme.Check("Anonymize logs", _s.BugPrivacy, 366, 52, 300);
-		tip.SetToolTip(_dPrivacy, "On: in the logs and text files copied into the zip, your Windows user name, your PC's name and your\nuser folder's path (C:\\Users\\...) become <user> / <pc>, and internet (public) IP addresses become x.x.x.x.\nLAN addresses (192.168..., 10...) and your player name are kept - they help find connection problems.\nRecordings and saves are copied unchanged. The files on your PC aren't changed.\nOff: the report has the logs exactly as written.");
+		_dPrivacy = Theme.Check("Anonymize logs", _s.BugPrivacy, 366, 92, 150);
+		tip.SetToolTip(_dPrivacy, "On: in the logs and text files copied into the zip, your Windows user name, your PC's name and your\nuser folder's path (C:\\Users\\...) become <user> / <pc>, and internet (public) IP addresses become x.x.x.x.\nLAN addresses (192.168..., 10...) and your player name are kept - they help find connection problems.\nRecordings and saves are copied unchanged. The files on your PC aren't changed.\nThe other players' logs were anonymized by their games before they were sent.\nOff: the report has the logs exactly as written.");
+		_dWithRuns = Theme.Check("Include recordings (large)", v: false, 516, 92, 190);
+		tip.SetToolTip(_dWithRuns, "Only when asked: adds the game's recordings (replays, saves) to the zip. They are usually too large for GitHub,\nso upload the zip where you were told to. Turns itself off again after the report is made.");
 		panel4.Controls.Add(button5);
 		panel4.Controls.Add(button8);
 		panel4.Controls.Add(_dPrivacy);
-		panel4.Controls.Add(Theme.L("The bug report is a zip on your desktop with the logs and the latest games' recordings.", 16, 88, Theme.Body, Theme.Sub, 680));
-		panel4.Controls.Add(Divider(118));
-		panel4.Controls.Add(Theme.L("To report a bug, open an issue on GitHub (Issues > New issue), say what happened and what you were doing, and attach the zip:", 16, 128, Theme.Body, Theme.Sub, 680));
+		panel4.Controls.Add(_dWithRuns);
+		panel4.Controls.Add(Theme.L("The bug report is a zip on your desktop with the chosen game's logs - yours and the other players'.", 16, 128, Theme.Body, Theme.Sub, 680));
+		panel4.Controls.Add(Divider(158));
+		panel4.Controls.Add(Theme.L("To report a bug, open an issue on GitHub (Issues > New issue), say what happened and what you were doing, and attach the zip:", 16, 168, Theme.Body, Theme.Sub, 680));
 		LinkLabel linkLabel = new LinkLabel
 		{
 			Text = "https://github.com/Tanaille/TABMultiplayer",
-			Location = new Point(16, 170),
+			Location = new Point(16, 210),
 			AutoSize = true,
 			Font = Theme.Bold,
 			BackColor = Color.Transparent,
@@ -2393,13 +2551,13 @@ internal sealed class MainForm : Form
 		};
 		tip.SetToolTip(linkLabel, "Opens the project's GitHub issues page in your browser.");
 		panel4.Controls.Add(linkLabel);
-		panel4.Controls.Add(Divider(202));
-		_dRuns = Theme.L("Runs folder: ...", 16, 218, Theme.Body, Theme.Sub, 270);
+		panel4.Controls.Add(Divider(242));
+		_dRuns = Theme.L("Runs folder: ...", 16, 258, Theme.Body, Theme.Sub, 270);
 		panel4.Controls.Add(_dRuns);
-		panel4.Controls.Add(Theme.L("Keep the newest", 296, 218, Theme.Body, Theme.Sub));
-		_dKeep = Theme.Num(_s.KeepRuns, 1, 500, 404, 215, 60);
+		panel4.Controls.Add(Theme.L("Keep the newest", 296, 258, Theme.Body, Theme.Sub));
+		_dKeep = Theme.Num(_s.KeepRuns, 1, 500, 404, 255, 60);
 		tip.SetToolTip(_dKeep, "How many recordings \"Delete older\" and the automatic clean-up keep.");
-		Button button6 = Theme.Btn("Delete older", 474, 212, 106, 30);
+		Button button6 = Theme.Btn("Delete older", 474, 252, 106, 30);
 		tip.SetToolTip(button6, "Deletes every recording in the runs folder except the newest ones.");
 		button6.Click += delegate
 		{
@@ -2410,7 +2568,7 @@ internal sealed class MainForm : Form
 				RefreshRuns();
 			}
 		};
-		Button button7 = Theme.Btn("Open folder", 590, 212, 106, 30);
+		Button button7 = Theme.Btn("Open folder", 590, 252, 106, 30);
 		tip.SetToolTip(button7, "Opens the mod's folder (settings, the logs folder and the runs folder) in Explorer.");
 		button7.Click += delegate
 		{
@@ -2428,14 +2586,14 @@ internal sealed class MainForm : Form
 			panel4.Controls.Add(value);
 		}
 		panel.Controls.Add(panel4);
-		_dAuto = Theme.Check("Delete older recordings automatically when the launcher starts", _s.AutoClean, 16, 258);
+		_dAuto = Theme.Check("Delete older recordings automatically when the launcher starts", _s.AutoClean, 16, 298);
 		tip.SetToolTip(_dAuto, "Keeps the runs folder small: on every launcher start, only the newest recordings are kept.\nRecordings of games that had a desync are always kept (the newest 10 of them): they're what's needed to find the desync's cause.");
 		panel4.Controls.Add(_dAuto);
-		_dOut = Theme.L("", 30, 756, Theme.Body, Theme.Sub, 712);
+		_dOut = Theme.L("", 30, 796, Theme.Body, Theme.Sub, 712);
 		panel.Controls.Add(_dOut);
 		panel.Controls.Add(new Panel
 		{
-			Location = new Point(28, 798),
+			Location = new Point(28, 838),
 			Size = new Size(1, 1),
 			BackColor = Theme.Bg
 		});
@@ -2528,7 +2686,8 @@ internal sealed class MainForm : Form
 		Config cfg = _cfg;
 		ApplyOptions(cfg);
 		cfg.Mode = Mode.Record;
-		cfg.QuickStart = _dCoopQuick.Checked;
+		cfg.QuickStart = _dCoopQuick.Checked || _dCoopQuickNoResearch.Checked;
+		cfg.QuickTechs = !_dCoopQuickNoResearch.Checked;
 		cfg.MultiCore = true;
 		cfg.FieldsPlayer = _dDump.Checked;
 		cfg.Verbose = _dDump.Checked;
@@ -2626,13 +2785,126 @@ internal sealed class MainForm : Form
 		return false;
 	}
 
+	/// <summary>A choice in the bug report's list: a game's log folder, or (Dir null) the latest logs.</summary>
+	private sealed class LogSet
+	{
+		public string Dir;
+
+		public string Map;
+
+		public string Text;
+
+		public override string ToString()
+		{
+			return Text;
+		}
+	}
+
 	/// <summary>
-	/// Makes a bug report zip on the desktop: the logs, the settings, the 3 newest runs and an about.txt (versions, install
-	/// state, folders), anonymized if chosen. The files on the PC are not changed.
+	/// 0.20.0: fills the bug report's list: the game log folders (logs\&lt;map&gt;_&lt;date&gt;, newest first, with the
+	/// players whose logs are in them; "you" is the folder this PC wrote) and "The latest logs". Keeps the choice.
+	/// </summary>
+	private void RefreshLogSets()
+	{
+		if (_dLogSet == null)
+		{
+			return;
+		}
+		// until the player picks one, the newest game is chosen (games end while the launcher is open)
+		string text = (_logSetPicked ? (_dLogSet.SelectedItem as LogSet)?.Dir : null);
+		List<LogSet> list = new List<LogSet>();
+		try
+		{
+			foreach (DirectoryInfo item in from d in new DirectoryInfo(LogDir.Of(_modDir)).GetDirectories()
+				where File.Exists(Path.Combine(d.FullName, "game.txt"))
+				orderby d.CreationTimeUtc descending
+				select d)
+			{
+				Dictionary<string, string> dictionary = ReadKeys(Path.Combine(item.FullName, "game.txt"));
+				dictionary.TryGetValue("map", out var value);
+				dictionary.TryGetValue("started", out var value2);
+				List<string> list2 = new List<string>();
+				foreach (DirectoryInfo item2 in from d in item.GetDirectories()
+					orderby (d.Name == "host") ? "0" : d.Name
+					select d)
+				{
+					if (item2.Name == "host" || item2.Name.StartsWith("client"))
+					{
+						Dictionary<string, string> dictionary2 = ReadKeys(Path.Combine(item2.FullName, "owner.txt"));
+						bool flag = dictionary2.TryGetValue("machine", out var value3) && string.Equals(value3, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+						list2.Add(item2.Name + (flag ? " (you)" : ""));
+					}
+				}
+				DateTime result;
+				string text2 = (DateTime.TryParse(value2, out result) ? result.ToString("d MMM HH:mm") : item.CreationTime.ToString("d MMM HH:mm"));
+				list.Add(new LogSet
+				{
+					Dir = item.FullName,
+					Map = (string.IsNullOrEmpty(value) ? item.Name : value),
+					Text = $"{(string.IsNullOrEmpty(value) ? item.Name : value)} - {text2} - logs of {((list2.Count > 0) ? string.Join(", ", list2) : "no one yet")}"
+				});
+			}
+		}
+		catch
+		{
+		}
+		list.Add(new LogSet
+		{
+			Text = "The latest logs"
+		});
+		_dLogSet.BeginUpdate();
+		_dLogSet.Items.Clear();
+		foreach (LogSet item3 in list)
+		{
+			_dLogSet.Items.Add(item3);
+		}
+		int num = list.FindIndex((LogSet x) => x.Dir == text);
+		_dLogSet.SelectedIndex = ((num >= 0 && text != null) ? num : 0);
+		_dLogSet.EndUpdate();
+	}
+
+	/// <summary>The key=value lines of a small text file (an empty table if it can't be read).</summary>
+	private static Dictionary<string, string> ReadKeys(string path)
+	{
+		Dictionary<string, string> dictionary = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		try
+		{
+			if (File.Exists(path))
+			{
+				foreach (string item in File.ReadLines(path))
+				{
+					int num = item.IndexOf('=');
+					if (num > 0)
+					{
+						dictionary[item.Substring(0, num).Trim()] = item.Substring(num + 1).Trim();
+					}
+				}
+			}
+		}
+		catch
+		{
+		}
+		return dictionary;
+	}
+
+	/// <summary>
+	/// Makes a bug report zip on the desktop, anonymized if chosen (the files on the PC are not changed):
+	/// <list type="bullet">
+	/// <item>a game's log folder (0.20.0, the default): every player's logs, ZXLogs and recordings' text files in it;</item>
+	/// <item>or the latest logs: this PC's logs folder and the text files of the 3 newest recordings;</item>
+	/// </list>
+	/// plus the settings and an about.txt (versions, install state, folders). With "Include recordings" the recordings
+	/// themselves (the game's, or the 3 newest) go in too, and the box turns itself off again.
 	/// </summary>
 	private void BugReport()
 	{
 		SaveSettings();
+		RefreshLogSets();
+		LogSet set = (_dLogSet?.SelectedItem as LogSet) ?? new LogSet
+		{
+			Text = "latest"
+		};
+		bool withRuns = _dWithRuns != null && _dWithRuns.Checked;
 		_dOut.ForeColor = Theme.Warn;
 		_dOut.Text = "Creating the bug report...";
 		Task.Run(delegate
@@ -2642,24 +2914,85 @@ internal sealed class MainForm : Form
 				string folderPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 				string text = LastRole();
 				_scrub = _s.BugPrivacy;
-				string text2 = Path.Combine(folderPath, $"TABMP bug report {text} {DateTime.Now:yyyy-MM-dd HHmm}.zip");
+				string text4 = ((set.Dir == null) ? text : Regex.Replace(set.Map ?? "game", "[^A-Za-z0-9 _()+-]", ""));
+				string text2 = Path.Combine(folderPath, $"TABMP bug report {text4} {DateTime.Now:yyyy-MM-dd HHmm}.zip");
 				if (File.Exists(text2))
 				{
 					File.Delete(text2);
 				}
+				int num = 0;
 				using (ZipArchive zipArchive = ZipFile.Open(text2, ZipArchiveMode.Create))
 				{
-					string[] array = new string[3] { "TABMP_*.log", "TABMP_*.txt", "ZXLog_*.txt" };
-					foreach (string searchPattern in array)
+					DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(_modDir, "runs"));
+					List<DirectoryInfo> list = new List<DirectoryInfo>();
+					if (set.Dir != null)
 					{
-						string[] files = Directory.GetFiles(LogDir.Of(_modDir), searchPattern);
-						foreach (string path in files)
+						// the game's folder: every player's logs and the recordings' text files
+						string fileName = Path.GetFileName(set.Dir);
+						foreach (string item in Directory.GetFiles(set.Dir, "*", SearchOption.AllDirectories))
 						{
-							Add(zipArchive, path, "logs/" + Path.GetFileName(path));
+							Add(zipArchive, item, "logs/" + fileName + "/" + item.Substring(set.Dir.Length + 1).Replace('\\', '/'));
+						}
+						string path3 = LogDir.File(_modDir, "TABMP_launcher.log");
+						if (File.Exists(path3))
+						{
+							Add(zipArchive, path3, "logs/TABMP_launcher.log");
+						}
+						// this PC's recordings of the game (named in the role folders' runs\)
+						if (directoryInfo.Exists)
+						{
+							HashSet<string> hashSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+							foreach (string item2 in Directory.GetDirectories(set.Dir))
+							{
+								string path4 = Path.Combine(item2, "runs");
+								if (Directory.Exists(path4))
+								{
+									foreach (string item3 in Directory.GetDirectories(path4))
+									{
+										hashSet.Add(Path.GetFileName(item3));
+									}
+								}
+							}
+							list = (from d in directoryInfo.GetDirectories()
+								where hashSet.Contains(d.Name)
+								select d).ToList();
 						}
 					}
-					array = new string[2] { "TABMP*.ini", "TABMP_gamedir.txt" };
-					foreach (string searchPattern2 in array)
+					else
+					{
+						string[] array = new string[3] { "TABMP_*.log", "TABMP_*.txt", "ZXLog_*.txt" };
+						foreach (string searchPattern in array)
+						{
+							string[] files = Directory.GetFiles(LogDir.Of(_modDir), searchPattern);
+							foreach (string path in files)
+							{
+								Add(zipArchive, path, "logs/" + Path.GetFileName(path));
+							}
+						}
+						if (directoryInfo.Exists)
+						{
+							list = (from d in directoryInfo.GetDirectories()
+								where d.Name.StartsWith("rec-") || d.Name.StartsWith("coop-rec-")
+								orderby d.LastWriteTimeUtc descending
+								select d).Take(3).ToList();
+						}
+					}
+					// the recordings: their text files always (desync reports, coop.txt...); the rest only when asked
+					foreach (DirectoryInfo item4 in list)
+					{
+						FileInfo[] files2 = item4.GetFiles("*", SearchOption.AllDirectories);
+						foreach (FileInfo fileInfo in files2)
+						{
+							// a game's folder already has its recordings' text files (every player's)
+							if (withRuns || (set.Dir == null && TextTypes.Contains(fileInfo.Extension.ToLowerInvariant())))
+							{
+								Add(zipArchive, fileInfo.FullName, "runs/" + fileInfo.FullName.Substring(directoryInfo.FullName.Length + 1).Replace('\\', '/'));
+								num++;
+							}
+						}
+					}
+					string[] array2 = new string[2] { "TABMP*.ini", "TABMP_gamedir.txt" };
+					foreach (string searchPattern2 in array2)
 					{
 						string[] files = Directory.GetFiles(_modDir, searchPattern2);
 						foreach (string path2 in files)
@@ -2667,31 +3000,21 @@ internal sealed class MainForm : Form
 							Add(zipArchive, path2, Path.GetFileName(path2));
 						}
 					}
-					DirectoryInfo directoryInfo = new DirectoryInfo(Path.Combine(_modDir, "runs"));
-					if (directoryInfo.Exists)
-					{
-						foreach (DirectoryInfo item in (from d in directoryInfo.GetDirectories()
-							where d.Name.StartsWith("rec-") || d.Name.StartsWith("coop-rec-")
-							orderby d.LastWriteTimeUtc descending
-							select d).Take(3))
-						{
-							FileInfo[] files2 = item.GetFiles("*", SearchOption.AllDirectories);
-							foreach (FileInfo fileInfo in files2)
-							{
-								Add(zipArchive, fileInfo.FullName, "runs/" + fileInfo.FullName.Substring(directoryInfo.FullName.Length + 1).Replace('\\', '/'));
-							}
-						}
-					}
 					using StreamWriter streamWriter = new StreamWriter(zipArchive.CreateEntry("about.txt").Open());
 					bool ok;
-					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", (TABMP.ModInfo.Version), 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now);
+					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : ((set.Dir == null) ? $"{list.Count}, text files only" : "text files only (in the players' runs folders)"));
 					streamWriter.Write(_scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
 				}
 				long kb = new FileInfo(text2).Length / 1024;
 				BeginInvoke((Action)delegate
 				{
-					_dOut.Text = $"Bug report saved on your desktop ({(double)kb / 1024.0:0.0} MB).";
+					_dOut.Text = $"Bug report saved on your desktop ({(double)kb / 1024.0:0.0} MB)." + (withRuns ? " It has the recordings: upload it where you were asked to (it's usually too large for GitHub)." : "");
 					_dOut.ForeColor = Theme.Good;
+					// the recordings are only for when asked: the box turns itself off again
+					if (_dWithRuns != null)
+					{
+						_dWithRuns.Checked = false;
+					}
 				});
 				try
 				{
@@ -2703,8 +3026,7 @@ internal sealed class MainForm : Form
 			}
 			catch (Exception ex)
 			{
-				Exception ex2 = ex;
-				Exception e = ex2;
+				Exception e = ex;
 				BeginInvoke((Action)delegate
 				{
 					_dOut.Text = "The bug report failed: " + e.Message;
@@ -2763,34 +3085,7 @@ internal sealed class MainForm : Form
 	/// </summary>
 	private static string Scrub(string t)
 	{
-		string userName = Environment.UserName;
-		string machineName = Environment.MachineName;
-		string folderPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-		if (!string.IsNullOrEmpty(folderPath))
-		{
-			t = Regex.Replace(t, Regex.Escape(folderPath), "C:\\Users\\<user>", RegexOptions.IgnoreCase);
-		}
-		t = Regex.Replace(t, "(?i)\\b[A-Z]:\\\\Users\\\\[^\\\\/\\r\\n\"]+", "C:\\Users\\<user>");
-		t = Regex.Replace(t, "OneDrive - [^\\\\/\\r\\n\"]+", "OneDrive - <organisation>");
-		if (!string.IsNullOrEmpty(userName) && userName.Length >= 3)
-		{
-			t = Regex.Replace(t, "\\b" + Regex.Escape(userName) + "\\b", "<user>", RegexOptions.IgnoreCase);
-		}
-		if (!string.IsNullOrEmpty(machineName) && machineName.Length >= 3)
-		{
-			t = Regex.Replace(t, "\\b" + Regex.Escape(machineName) + "\\b", "<pc>", RegexOptions.IgnoreCase);
-		}
-		t = Regex.Replace(t, "\\b(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\b", delegate(Match m)
-		{
-			int num = int.Parse(m.Groups[1].Value);
-			int num2 = int.Parse(m.Groups[2].Value);
-			if (num > 255 || num2 > 255 || int.Parse(m.Groups[3].Value) > 255 || int.Parse(m.Groups[4].Value) > 255)
-			{
-				return m.Value;
-			}
-			return (num != 10 && num != 127 && num != 0 && (num != 192 || num2 != 168) && (num != 172 || num2 < 16 || num2 > 31) && (num != 169 || num2 != 254) && (num != 100 || num2 < 64 || num2 > 127)) ? "x.x.x.x" : m.Value;
-		});
-		return t;
+		return TABMP.Privacy.Scrub(t);
 	}
 
 	/// <summary>Adds a file to the report (text files anonymized when <see cref="_scrub"/> is on); files in use are read shared.</summary>
@@ -2798,7 +3093,8 @@ internal sealed class MainForm : Form
 	{
 		try
 		{
-			if (_scrub && TextTypes.Contains(Path.GetExtension(path).ToLowerInvariant()))
+			bool flag = Path.GetExtension(path).Equals(".ini", StringComparison.OrdinalIgnoreCase);
+			if ((_scrub && TextTypes.Contains(Path.GetExtension(path).ToLowerInvariant())) || flag)
 			{
 				string t;
 				using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -2807,7 +3103,12 @@ internal sealed class MainForm : Form
 					t = streamReader.ReadToEnd();
 				}
 				using StreamWriter streamWriter = new StreamWriter(z.CreateEntry(name, CompressionLevel.Optimal).Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-				streamWriter.Write(Scrub(t));
+				// the settings' passwords never go into a report
+				if (flag)
+				{
+					t = TABMP.Privacy.HidePasswords(t);
+				}
+				streamWriter.Write(_scrub ? Scrub(t) : t);
 				return;
 			}
 			using FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

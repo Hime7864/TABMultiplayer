@@ -520,6 +520,31 @@ public static class Diag
 		}
 	}
 
+	/// <summary>0.20.0: copies the game's own log (DXLog's file) to <paramref name="path"/> (a game's log folder); false if it couldn't.</summary>
+	public static bool CopyGameLogTo(string path)
+	{
+		try
+		{
+			if (!BindEngine() || _fLogFile == null)
+			{
+				return false;
+			}
+			string text = _fLogFile.GetValue(null) as string;
+			if (string.IsNullOrEmpty(text) || !File.Exists(text))
+			{
+				return false;
+			}
+			using FileStream fileStream = new FileStream(text, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			using FileStream destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+			fileStream.CopyTo(destination);
+			return true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
 	/// <summary>At exit: final engine check, game log copy and the exception summary (most frequent kinds first). Runs once.</summary>
 	public static void Shutdown(string why)
 	{
@@ -532,6 +557,7 @@ public static class Diag
 		{
 			CheckEngineCopies();
 			CopyGameLog();
+			TABMP.MP.GameLogs.OnShutdown();
 			Log.Info($"Shutdown ({why}) after {_clock.Elapsed.TotalMinutes:F1} min. First-chance exceptions: {Interlocked.Read(ref _exTotal)} in total, {_ex.Count} kinds:");
 			foreach (KeyValuePair<string, ExInfo> item in _ex.OrderByDescending((KeyValuePair<string, ExInfo> k) => k.Value.Count).Take(60))
 			{

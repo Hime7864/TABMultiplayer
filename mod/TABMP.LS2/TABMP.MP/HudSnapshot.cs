@@ -38,6 +38,7 @@ public sealed class HudSnapshot
 		return new HudSnapshot
 		{
 			Selection = (from e in Hud.SelectedEntities()
+				where !Ownership.On || Ownership.Of(e) < 0 || Ownership.Of(e) == (Session.Instance?.Me ?? 0)
 				select e.ID).ToArray(),
 			MouseEntity = ((Hud.F_MouseEntity.GetValue(hud) as DXEntity)?.ID ?? 0),
 			MousePoint = (PointF)Hud.F_MousePoint.GetValue(hud),
