@@ -4190,6 +4190,9 @@ public sealed partial class Session
 			File.WriteAllBytes(Path.Combine(_runDir, "grid.bin"), GridSync.Capture());
 			// From here the grid's resource cells must change only inside the simulation.
 			GridSync.FreezeResources("captured for the recording");
+			// 0.20.1: the host's crops are made again from the map it sends, like the other players' (a load leaves crops
+			// under buildings for a few ticks, which the others' rebuilt fields don't have)
+			TABMP.Sim.Crops.Rebuild("the host's map, as sent");
 			// 0.11.2: where the start state's capture spends its time (a resync waits for it)
 			Log.Info($"Start state captured in {sw.ElapsedMilliseconds} ms: physics queue {tQueue}, static walls {tWalls - tQueue}, entity state {tState - tWalls}, start.bin {tWrite - tState}, grid {sw.ElapsedMilliseconds - tWrite}" + ResyncT);
 		}
