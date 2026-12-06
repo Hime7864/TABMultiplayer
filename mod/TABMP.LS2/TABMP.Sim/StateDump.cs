@@ -36,7 +36,8 @@ public static class StateDump
 				list.AddRange(type.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
 				type = type.BaseType;
 			}
-			value = list.Where((FieldInfo x) => !typeof(Delegate).IsAssignableFrom(x.FieldType) && !typeof(DXObject).IsAssignableFrom(x.FieldType)).ToArray();
+			// 0.20.1: a farm's crop list holds this PC's own objects (see Crops) - not compared or copied
+			value = list.Where((FieldInfo x) => !typeof(Delegate).IsAssignableFrom(x.FieldType) && !typeof(DXObject).IsAssignableFrom(x.FieldType) && !Crops.IsCropList(x)).ToArray();
 			return _fields.GetOrAdd(t, value);
 		}
 	}

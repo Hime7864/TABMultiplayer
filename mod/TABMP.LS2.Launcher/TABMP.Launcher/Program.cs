@@ -409,6 +409,9 @@ internal static class Program
 			case "--no-restore-generators":
 				config.RestoreGenerators = false;
 				break;
+			case "--no-crop-fix":
+				config.CropFix = false;
+				break;
 			case "--no-steam-physics-path":
 				config.SteamPhysicsPath = false;
 				break;

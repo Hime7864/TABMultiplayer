@@ -195,6 +195,10 @@ RECORDING NAMES
                               can take a saved unit's id: the game then leaves the unit out (a zombie gets a new id of
                               this PC's own band, not of the load band both PCs share). The unit then exists on one PC
                               only (a desync at tick 0 after a reload), and lost horde generators mean no hordes.
+  --no-crop-fix               Test (A/B): a farm's crops (the field cells its farmers walk to) leave the world grid
+                              only when their fade-out ends, and are compared and copied between PCs (before 0.20.1).
+                              A building placed on a farm's field could then send its farmers to different cells on
+                              the two PCs (a desync, and a resync loop after reloading).
   --no-restore-generators     Test (A/B): the host doesn't put back a save's lost horde generators (N, S, E, W) when it
                               loads it (before 0.20.0). A save that lost them has no hordes ("Scanning Events
                               Generator: Generator not found").
