@@ -66,7 +66,10 @@ public sealed class Config
 	/// <summary>A lighter field dump: with --fields-active, entities other than the player's own are dumped one level deep only (set by --fields-every).</summary>
 	public bool Lean;
 
-	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to 8 = the 3+ player mode, <see cref="TABMP.MP.LockstepN"/>).</summary>
+	/// <summary>The most players a game can have (and so the most colonies, one each, <see cref="SeedBook.MaxColonies"/>).</summary>
+	public const int MaxPlayers = 4;
+
+	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to <see cref="MaxPlayers"/> = the 3+ player mode, <see cref="TABMP.MP.LockstepN"/>).</summary>
 	public int Players = 2;
 
 	/// <summary>Full diagnostic logging (the launcher's Play turns it off; command-line runs keep it on).</summary>
@@ -92,9 +95,6 @@ public sealed class Config
 	/// <summary>Show the co-op team panel (each player's colonists, army, losses and score); Ctrl+Shift+S toggles it in the game.</summary>
 	public bool ShowTeamHud = true;
 
-	/// <summary>The diagnostic info on the game screen (tick, link, sync and delay lines; diagnostic notices); Ctrl+Shift+I toggles it in the game.</summary>
-	public bool ShowDiag;
-
 	/// <summary>Reload the start save or a resync straight from the level instead of through the main menu (<see cref="TABMP.SeamlessReload"/>).</summary>
 	public bool SeamlessReload = true;
 
@@ -107,8 +107,11 @@ public sealed class Config
 	/// <summary>Host: ask the router to forward the port while hosting.</summary>
 	public bool Upnp;
 
-	/// <summary>Host: what to start by itself once the game is up: "" (the player chooses in the game's menu), a new survival game or a save.</summary>
-	public string HostGame = "";
+	/// <summary>Host: what it starts by itself once the game is up: "new" (a new survival game with the New* settings) or "load" (the save HostSave).</summary>
+	public string HostGame = "new";
+
+	/// <summary>A game started from the launcher: once a co-op game has ended and the main menu is back, the game closes and the launcher opens again.</summary>
+	public bool LauncherAfterGame;
 
 	/// <summary>A new game made by the host: its save name, seed ("" = random), theme, duration and zombie population.</summary>
 	public string NewGameName = "";
@@ -139,6 +142,10 @@ public sealed class Config
 
 	/// <summary>0.19.2: test - close the game as soon as the new map is made and its map report written (--quit-after-map; tools\zombie-test.ps1).</summary>
 	public bool QuitAfterMap;
+
+	/// <summary>The launcher's map preview: make the new map from the host settings, write its picture to this PNG and
+	/// close (--map-preview; no network, see <see cref="TABMP.MP.MapPreview"/>). "" = off.</summary>
+	public string MapPreview = "";
 
 	/// <summary>0.19.5: test - no fog of war, the whole map shown (--no-fog; for looking at a map alone, not for co-op).</summary>
 	public bool NoFog;
@@ -246,13 +253,6 @@ public sealed class Config
 
 	/// <summary>Automatic input delay from the measured round trip (<see cref="TABMP.MP.AutoDelay"/>).</summary>
 	public bool AutoDelay = true;
-
-	/// <summary>The in-game Multiplayer menu's choice to act on (host / join), and whether it hosts or joins in the running game (MenuLive) or restarts it.</summary>
-	public string MenuHost = "";
-
-	public string MenuJoin = "";
-
-	public bool MenuLive = true;
 
 	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
 	public bool ClearPools = true;
@@ -470,6 +470,7 @@ public sealed class Config
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
 		if (k == "zombieextras") { int.TryParse(v, out ZombieExtras); return; }
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
+		if (k == "mappreview") { MapPreview = v; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
 		if (k == "quicktechs") { QuickTechs = v != "0"; return; }
@@ -481,8 +482,8 @@ public sealed class Config
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
-		if (k == "showdiag") { ShowDiag = v == "1"; return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
+		if (k == "launcheraftergame") { LauncherAfterGame = v == "1"; return; }
 		if (k == null)
 		{
 			return;
@@ -538,7 +539,11 @@ public sealed class Config
 			case 'm':
 				if (k == "mode")
 				{
-					Mode = (Mode)Enum.Parse(typeof(Mode), v, ignoreCase: true);
+					// An unknown mode (the menu mode of older versions) keeps the default.
+					if (Enum.TryParse(v, ignoreCase: true, out Mode mode))
+					{
+						Mode = mode;
+					}
 				}
 				break;
 			case 'f':
@@ -714,18 +719,11 @@ public sealed class Config
 				}
 				else
 				{
-					HostGame = v;
+					HostGame = v == "load" ? "load" : "new";
 				}
 				break;
 			case 'v':
-				if (!(k == "hostsave"))
-				{
-					if (k == "menulive")
-					{
-						MenuLive = v != "0";
-					}
-				}
-				else
+				if (k == "hostsave")
 				{
 					HostSave = v;
 				}
@@ -746,18 +744,6 @@ public sealed class Config
 				if (k == "parallel")
 				{
 					int.TryParse(v, out Parallel);
-				}
-				break;
-			case 's':
-				if (k == "menuhost")
-				{
-					MenuHost = v;
-				}
-				break;
-			case 'i':
-				if (k == "menujoin")
-				{
-					MenuJoin = v;
 				}
 				break;
 			case 'd':
@@ -809,6 +795,7 @@ public sealed class Config
 				if (k == "players")
 				{
 					int.TryParse(v, out Players);
+					Players = Math.Max(2, Math.Min(MaxPlayers, Players));
 				}
 				break;
 			case 'w':
@@ -1169,12 +1156,12 @@ public sealed class Config
 		A("showpings", ShowPings ? 1 : 0);
 		A("showcursors", ShowCursors ? 1 : 0);
 		A("showteamhud", ShowTeamHud ? 1 : 0);
-		A("showdiag", ShowDiag ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);
 		A("savefilter", SaveFilter ? 1 : 0);
 		A("password", Password);
 		A("upnp", Upnp ? 1 : 0);
 		A("hostgame", HostGame);
+		A("launcheraftergame", LauncherAfterGame ? 1 : 0);
 		A("newgamename", NewGameName);
 		A("newseed", NewSeed);
 		A("hostsave", HostSave);
@@ -1186,6 +1173,7 @@ public sealed class Config
 		A("zombietypes", ZombieTypes);
 		A("zombieextras", ZombieExtras);
 		A("quitaftermap", QuitAfterMap ? 1 : 0);
+		A("mappreview", MapPreview);
 		A("nofog", NoFog ? 1 : 0);
 		A("showfullmap", ShowFullMap ? 1 : 0);
 		A("colonies", Colonies);
@@ -1212,9 +1200,6 @@ public sealed class Config
 		A("evenphysics", EvenPhysics ? 1 : 0);
 		A("instantfeedback", InstantFeedback ? 1 : 0);
 		A("autodelay", AutoDelay ? 1 : 0);
-		A("menuhost", MenuHost);
-		A("menujoin", MenuJoin);
-		A("menulive", MenuLive ? 1 : 0);
 		A("tilecells", TileCells);
 		A("tilecolours", TileColours);
 		A("clearpools", ClearPools ? 1 : 0);

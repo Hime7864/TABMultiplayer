@@ -94,24 +94,6 @@ public static class Mayors
 		}
 	}
 
-	/// <summary>A HUD status line during a co-op vote ("you voted X, other player choosing"), or null.</summary>
-	public static string Status
-	{
-		get
-		{
-			Session s = Session.Instance;
-			if (s == null || !s.Coop || !_roundOpen || Colonies.On)
-			{
-				return null;
-			}
-			_votes.TryGetValue(_round, out var value);
-			string value2;
-			string text = ((value != null && value.TryGetValue(s.Me, out value2)) ? NameOf(value2) : "not yet");
-			int num = value?.Keys.Count((int k) => k != s.Me) ?? 0;
-			return "MAYOR VOTE: you " + text + ", other player " + ((num > 0) ? "voted" : "choosing");
-		}
-	}
-
 	/// <summary>A mayor's display name, or the id if unknown.</summary>
 	private static string NameOf(string id)
 	{

@@ -24,7 +24,7 @@
 								<ColumnDefinition Width="Auto"/>
 							</Grid.ColumnDefinitions>
 							<Grid Width="34" Height="34" Margin="0,0,14,0" VerticalAlignment="Top">
-								<Ellipse x:Name="LaunchDotBg" Fill="#26F0A63C"/>
+								<Ellipse x:Name="LaunchDotBg" Fill="#26E8C060"/>
 								<TextBlock x:Name="LaunchIcon" Style="{StaticResource Icon}" Text="&#xE946;" Foreground="{StaticResource AccentBrush}"/>
 								<Control x:Name="LaunchSpinner" Style="{StaticResource Spinner}" Width="34" Height="34" Visibility="Collapsed"/>
 							</Grid>

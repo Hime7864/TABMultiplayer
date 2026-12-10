@@ -271,6 +271,12 @@ public sealed partial class Session
 
 	private int _autoSettle;
 
+	/// <summary>A co-op game started from the launcher has ended (not for a resync): the launcher opens again once the
+	/// main menu has settled (<see cref="BackToLauncherPump"/>), with the frames it has been steady so far.</summary>
+	private bool _launcherDue;
+
+	private int _launcherSettle;
+
 	/// <summary>The map the host is about to start, cached for the status server's answer.</summary>
 	private SeedEntry _lobbyMap;
 
@@ -302,7 +308,7 @@ public sealed partial class Session
 	/// <summary>The game exe's MD5, computed once for the recording header.</summary>
 	private static string _gameMd5;
 
-	/// <summary>The current session (null when the mod runs in the menu mode without one).</summary>
+	/// <summary>The current session (null when the mod runs without one: the plain game).</summary>
 	public static Session Instance;
 
 	/// <summary>Set by the game patches: the level has finished setting up, and the main menu has been shown.</summary>
@@ -713,19 +719,6 @@ public sealed partial class Session
 	/// <summary>Milliseconds since the session started (monotonic).</summary>
 	public double Now => _clock.Elapsed.TotalMilliseconds;
 
-	/// <summary>The replay's comparison status for the overlay.</summary>
-	public string ReplayStatus
-	{
-		get
-		{
-			if (_firstDiff >= 0)
-			{
-				return $"DIVERGED at tick {_firstDiff}";
-			}
-			return $"matching ({_compared} of {_lastTick + 1} ticks)";
-		}
-	}
-
 	/// <summary>Replay: the camera follows the recorded camera (unless random camera moves are on).</summary>
 	private bool CameraFollow
 	{
@@ -755,6 +748,13 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopInit()
 	{
+		// the launcher's map preview makes the map and closes: no network
+		if (!string.IsNullOrEmpty(Cfg.MapPreview))
+		{
+			Status = "Making a map preview";
+			Log.Info("Map preview: no network (the map is made, pictured and the game closes)");
+			return;
+		}
 		Secure.Password = Cfg.Password ?? "";
 		if (HostMode && Cfg.Upnp && !_upnpStarted)
 		{
@@ -779,7 +779,7 @@ public sealed partial class Session
 			if (HostMode)
 			{
 				_peer = Peer.Listen(Cfg.Port);
-				Status = $"Co-op host on port {Cfg.Port}: start a new game (or load one) - the other player joins when it's ready";
+				Status = $"Co-op host on port {Cfg.Port}: starting the game";
 			}
 			else
 			{
@@ -865,7 +865,7 @@ public sealed partial class Session
 		}
 		if (_peer != null && _peer.Connected)
 		{
-			Status = (IsClient ? "Connected to the host: waiting for the host to start the next game" : "Co-op host: start a new game (or load one) - the other player joins it");
+			Status = (IsClient ? "Connected to the host: waiting for the host to start the next game" : "Co-op host: the game is over");
 		}
 	}
 
@@ -1131,7 +1131,11 @@ public sealed partial class Session
 					{
 						Log.Info("Co-op: resuming after the resync");
 						ShowNotice("Back in sync", 3000, "sync");
-						DXGame.Current.Paused = false;   // the pause patch sends it to the other player
+						// the pause patch sends it to the other player
+						PauseGate.AsPlayer(delegate
+						{
+							DXGame.Current.Paused = false;
+						});
 					}
 				}
 				else if (left != _autoResumeShown)
@@ -2208,72 +2212,85 @@ public sealed partial class Session
 	}
 
 	/// <summary>
-	/// The player-facing status line at the top of the screen ("" while nothing holds the game up): before the game the
-	/// setup status; in a co-op game resyncing, out of sync, reconnecting, waiting for a player, or the mayor vote.
+	/// A co-op player before their first game start (the loading screen): what is happening, how far along (0 to 1),
+	/// and whether starting failed (refused, wrong password, the network, saving or loading failed).
 	/// </summary>
-	public string PlayerStatus()
+	public string LoadStage(out float progress, out bool failed)
 	{
-		if (State != SessionState.Running)
+		failed = false;
+		string status = Status ?? "";
+		if (status.StartsWith("The host refused", StringComparison.Ordinal) || status.StartsWith("Can't join", StringComparison.Ordinal) || status.StartsWith("Co-op: network start failed", StringComparison.Ordinal) || status.StartsWith("Loading failed", StringComparison.Ordinal) || status.StartsWith("Loading the start state failed", StringComparison.Ordinal) || status.StartsWith("Recording failed", StringComparison.Ordinal) || status.StartsWith("Couldn't start", StringComparison.Ordinal))
 		{
-			return Status ?? "";
+			failed = true;
+			progress = 0f;
+			return status;
 		}
-		if (!Coop)
+		if (State == SessionState.Running)
 		{
-			return "";
+			progress = 1f;
+			return "In the game";
 		}
-		if (_repairR >= 0 || _resyncAt > 0.0)
+		if (HostMode)
 		{
-			return "Resyncing...";
+			return HostStage(out progress);
 		}
-		if (CoopFirstDesync >= 0)
+		string host = PlayerNameOf(0) ?? "the host";
+		if (_peer == null || !_peer.Connected)
 		{
-			return HostMode ? "Out of sync - press Ctrl+Shift+R to resync" : "Out of sync - waiting for the host to resync (Ctrl+Shift+R asks)";
+			progress = 0.05f;
+			return _helloDone ? ("Reconnecting to " + host + "...") : "Connecting to the host...";
 		}
-		if (!Party && _peer != null && !_peer.Connected)
+		if (!_helloDone)
 		{
-			return IsClient ? "Reconnecting to the host..." : "Waiting for the other player to reconnect...";
+			progress = 0.1f;
+			return "Connected - checking that you run the same game and TABMP version...";
 		}
-		if (Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick))
+		if (_coopWait == 2 || _beginPending)
 		{
-			if (Lock is LockstepN lockstepN)
-			{
-				int[] waiting = lockstepN.WaitingFor(lockstepN.NextTick);
-				if (waiting.Length != 0)
-				{
-					return "Waiting for " + string.Join(", ", waiting.Select((int p) => PlayerNameOf(p) ?? ("Player " + (p + 1)))) + "...";
-				}
-			}
-			return "Waiting for " + (PlayerNameOf(1 - Me) ?? "the other player") + "...";
+			progress = 0.9f;
+			return "Loaded - waiting for the other players to finish loading...";
 		}
-		return Mayors.Status ?? "";
+		if (_coopFilesReady || _replayLoadStarted || State == SessionState.Loading)
+		{
+			progress = 0.65f;
+			return "Loading " + host + "'s game...";
+		}
+		if (_recDir != null)
+		{
+			progress = 0.35f;
+			return "Receiving " + host + "'s game...";
+		}
+		progress = 0.2f;
+		return "Waiting for " + host + " to start the game...";
 	}
 
-	/// <summary>The co-op line on the overlay: link, sync state, waits, input delay, mayor vote.</summary>
-	public string CoopStatus()
+	/// <summary>The host's side of <see cref="LoadStage"/>: making or loading the game, then the others connecting and loading it.</summary>
+	private string HostStage(out float progress)
 	{
-		if (Party && HostMode)
+		if (_coopWait == 2)
 		{
-			return PartyStatus();
+			progress = 0.85f;
+			return "Waiting for the other players to load the game...";
 		}
-		if (_peer == null)
+		if (_coopWait == 1)
 		{
-			return "no network";
+			progress = 0.7f;
+			string status = Status ?? "";
+			// the party's own line counts who is connected ("Waiting for players: 1 of 3 connected ...")
+			return status.StartsWith("Waiting", StringComparison.Ordinal) ? status : "Waiting for the other players to connect...";
 		}
-		string text = ((!_peer.Connected) ? "NOT CONNECTED" : ((_rttMs >= 0.0) ? $"link {_rttMs:0} ms" : "linked"));
-		string text2 = ((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : $"in sync ({CoopCompared} ticks)");
-		string text3 = ((State != SessionState.Running || !Driver.Stalled || Lock == null || !Lock.WaitingForPartner(Lock.NextTick)) ? "" : ((Lock is LockstepN lockstepN) ? (" | waiting for " + string.Join(", ", from p in lockstepN.WaitingFor(lockstepN.NextTick)
-			select "P" + (p + 1))) : " | waiting for the other player"));
-		if (Party)
+		if (State == SessionState.Saving || State == SessionState.Loading)
 		{
-			text = $"{Pings.NameOf(Me)}, {PlayerCount} players | " + text;
+			progress = 0.5f;
+			return "Preparing the game for the other players...";
 		}
-		string status = Mayors.Status;
-		if (!Party && Lock is Lockstep lockstep && State == SessionState.Running)
+		if (InLevel())
 		{
-			text += string.Format(" | input delay {0:0} ms{1}", (double)lockstep.Delay * 33.333333333333336, (_auto != null) ? " (auto)" : "");
+			progress = 0.35f;
+			return "Setting up the map...";
 		}
-		string fallen = Fallen.StatusText();
-		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "") + ((fallen != null) ? (" | " + fallen) : "");
+		progress = 0.15f;
+		return "Starting the game...";
 	}
 
 	/// <summary>Forgets the desync report's state.</summary>
@@ -2663,7 +2680,7 @@ public sealed partial class Session
 				Log.Warn("Writing the game info for the launcher failed: " + (ex.InnerException ?? ex).Message);
 			}
 		}
-		if (_autoDone || Cfg.Mode != Mode.Host || string.IsNullOrEmpty(Cfg.HostGame) || State != 0)
+		if (_autoDone || Cfg.Mode != Mode.Host || State != 0)
 		{
 			return;
 		}
@@ -2687,10 +2704,54 @@ public sealed partial class Session
 			{
 				HostLoadSave();
 			}
-			else if (Cfg.HostGame == "new")
+			else
 			{
 				HostNewSurvival();
+				// the launcher's map preview waits for this process: a map that can't be made ends it (exit code 3, the
+				// reason in the log) instead of leaving a hidden game at the main menu
+				if (!string.IsNullOrEmpty(Cfg.MapPreview) && (Status ?? "").StartsWith("Couldn't start", StringComparison.Ordinal))
+				{
+					Log.Warn("Map preview: no map made (" + Status + ")");
+					Environment.Exit(3);
+				}
 			}
+		}
+	}
+
+	/// <summary>
+	/// Every frame: after a co-op game started from the launcher has ended (<see cref="_launcherDue"/>), the game closes
+	/// and the launcher opens again once the main menu has been steady for 60 frames - unless the host's next game is
+	/// already coming (a joining player) or a load is on its way.
+	/// </summary>
+	private void BackToLauncherPump()
+	{
+		if (!_launcherDue)
+		{
+			return;
+		}
+		if (IsClient && (_coopFilesReady || _replayLoadStarted))
+		{
+			_launcherDue = false;
+			return;
+		}
+		if (State != SessionState.Idle || !MenuShown || InLevel() || _pendingLoad != null || _incomingResync)
+		{
+			_launcherSettle = 0;
+			return;
+		}
+		if (_changingScene == null)
+		{
+			_changingScene = G.F("Class39::bool_7");
+		}
+		if ((bool)_changingScene.GetValue(DXGame.Current))
+		{
+			_launcherSettle = 0;
+		}
+		else if (++_launcherSettle >= 60)
+		{
+			_launcherDue = false;
+			Log.Info("Co-op: the game is over and the main menu is back - opening the launcher");
+			MainMenu.Restart("launcher");
 		}
 	}
 
@@ -2707,7 +2768,8 @@ public sealed partial class Session
 		catch (Exception ex)
 		{
 			Log.Error("Game setup: loading the save failed", ex.InnerException ?? ex);
-			ShowNotice("Loading " + hostSave + " failed - start or load a game by hand", 15000);
+			Status = "Couldn't start: loading " + hostSave + " failed - choose another game in the launcher";
+			ShowNotice(Status);
 		}
 	}
 
@@ -2739,7 +2801,8 @@ public sealed partial class Session
 			if (theme == null)
 			{
 				Log.Warn($"Game setup: map theme {Cfg.NewTheme} isn't in this game");
-				ShowNotice("That map isn't available: start a game by hand", 15000);
+				Status = "Couldn't start: that map isn't available - choose another in the launcher";
+				ShowNotice(Status);
 				return;
 			}
 			object obj = Prop(theme, "Locked");
@@ -2757,7 +2820,8 @@ public sealed partial class Session
 			if (((uint)num & (flag ? 1u : 0u)) != 0)
 			{
 				Log.Warn("Game setup: map theme " + Prop(theme, "Name")?.ToString() + " is locked for this account");
-				ShowNotice(string.Format("The map \"{0}\" is still locked on this account: start a game by hand", Prop(theme, "Name")), 15000);
+				Status = string.Format("Couldn't start: the map \"{0}\" is still locked on this account - choose another in the launcher", Prop(theme, "Name"));
+				ShowNotice(Status);
 				return;
 			}
 			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? "TABMP co-op" : Cfg.NewGameName.Trim());
@@ -2818,6 +2882,9 @@ public sealed partial class Session
 				}
 				// 0.19.0: the zombie population report (map-report-*.txt beside the log; read-only).
 				MapReport.Write(obj4, p, usedSeed);
+				// the map's picture for the launcher (its recent maps, its preview); the preview run asks for one and closes
+				string preview = SeedBook.PreviewPath(Cfg.ModDir, Cfg.NewTheme, usedSeed, Cfg.NewDuration, Cfg.NewPopulation, SeedBook.CellsFor(Cfg.MapScale, MultiColony.Count(Cfg)));
+				MapPreview.Write(obj4, Cfg.NewTheme, string.IsNullOrEmpty(Cfg.MapPreview) ? preview : Cfg.MapPreview, overwrite: !string.IsNullOrEmpty(Cfg.MapPreview));
 				if (Cfg.QuitAfterMap)
 				{
 					Log.Info("Quitting: the map is made and reported (--quit-after-map)");
@@ -2837,7 +2904,8 @@ public sealed partial class Session
 		catch (Exception ex)
 		{
 			Log.Error("Game setup: starting the new game failed", ex.InnerException ?? ex);
-			ShowNotice("Starting the game from the launcher failed: start a game by hand", 15000);
+			Status = "Couldn't start the game - try again from the launcher";
+			ShowNotice(Status);
 		}
 	}
 
@@ -2985,6 +3053,7 @@ public sealed partial class Session
 	/// <summary>Host of a 3+ player game: starts the listener that accepts the players.</summary>
 	private void PartyInit()
 	{
+		Cfg.Players = Math.Min(Config.MaxPlayers, Cfg.Players);   // never more players than the mod supports
 		if (Cfg.InputDelay < 3)
 		{
 			Cfg.InputDelay = 3;
@@ -2992,7 +3061,7 @@ public sealed partial class Session
 		try
 		{
 			_pl = PeerListener.Start(Cfg.Port);
-			Status = $"Co-op host for {Cfg.Players} players on port {Cfg.Port}: start a new game (or load one) - the others join it";
+			Status = $"Co-op host for {Cfg.Players} players on port {Cfg.Port}: starting the game";
 			Log.Info("Co-op HOST (party, " + Cfg.Players + " players): " + Status);
 		}
 		catch (Exception ex)
@@ -3195,7 +3264,7 @@ public sealed partial class Session
 			if (reason == null)
 			{
 				int s;
-				for (s = 1; s < 8; s++)
+				for (s = 1; s < Config.MaxPlayers; s++)
 				{
 					if (!_pp.Any((PartyPeer o) => o != pp && o.Slot == s && o.P.Connected))
 					{
@@ -3205,7 +3274,7 @@ public sealed partial class Session
 				}
 				if (slot < 0)
 				{
-					reason = "the game is full (8 players)";
+					reason = $"the game is full ({Config.MaxPlayers} players at most)";
 				}
 				else
 				{
@@ -3605,33 +3674,6 @@ public sealed partial class Session
 		Log.Info($"Desync report: compared with {_reportWho}; positions of tick {tick} kept; field dump at the end of tick {_dumpTick}");
 	}
 
-	/// <summary>The co-op line on the overlay in a 3+ player game: each player's link and sync state.</summary>
-	private string PartyStatus()
-	{
-		List<string> list = new List<string>();
-		foreach (PartyPeer item in from p in _pp
-			where p.Welcomed && p.P.Connected
-			orderby p.Slot
-			select p)
-		{
-			list.Add(string.Format("P{0} {1}{2}", item.Slot + 1, (item.Rtt >= 0.0) ? (item.Rtt.ToString("0") + " ms") : (item.InGame ? "in" : "connected"), (item.FirstDesync >= 0) ? " DESYNC" : ""));
-		}
-		string text = ((list.Count == 0) ? "no players connected" : string.Join(", ", list));
-		string text2 = ((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : $"in sync ({CoopCompared} ticks)");
-		string text3 = "";
-		if (State == SessionState.Running && Driver.Stalled && Lock is LockstepN lockstepN)
-		{
-			int[] array = lockstepN.WaitingFor(lockstepN.NextTick);
-			if (array.Length != 0)
-			{
-				text3 = " | waiting for " + string.Join(", ", array.Select((int p) => "P" + (p + 1)));
-			}
-		}
-		string status = Mayors.Status;
-		string fallen = Fallen.StatusText();
-		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "") + ((fallen != null) ? (" | " + fallen) : "");
-	}
-
 	/// <summary>The player list panel's text: each player with role and link, and the sync state.</summary>
 	public string PlayerListText()
 	{
@@ -3642,10 +3684,6 @@ public sealed partial class Session
 		int[] array = ((Lock is LockstepN lockstepN) ? lockstepN.Players.ToArray() : (Party ? _roster : new int[2] { 0, 1 }));
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
-		if (State == SessionState.Running && Lock != null && Overlay.Shown)
-		{
-			stringBuilder.Append("  ·  tick ").Append(Lock.NextTick);
-		}
 		stringBuilder.Append('\n');
 		foreach (int item in array.OrderBy((int x) => x))
 		{
@@ -3670,8 +3708,7 @@ public sealed partial class Session
 			}
 			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
 		}
-		bool diag = Overlay.Shown;
-		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? (diag ? $"DESYNC at tick {CoopFirstDesync}" : "out of sync") : ((State == SessionState.Running) ? (diag ? $"in sync ({CoopCompared} ticks checked)" : "in sync") : "not started yet"));
+		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? "out of sync" : ((State == SessionState.Running) ? "in sync" : "not started yet"));
 		return stringBuilder.ToString();
 	}
 
@@ -3773,23 +3810,16 @@ public sealed partial class Session
 		return null;
 	}
 
-	/// <summary>
-	/// Shows a short player-facing notice on the overlay for about <paramref name="ms"/> milliseconds (and logs it). A
-	/// notice with the same <paramref name="key"/> (default: the text) replaces the older one, e.g. the steps of a resync.
-	/// </summary>
+	/// <summary>A player-facing event: logged only - the game screen shows no log text. (<paramref name="ms"/> and
+	/// <paramref name="key"/> were the on-screen notice's time and replace key; callers still pass them.)</summary>
 	public void ShowNotice(string text, int ms = 6000, string key = null)
 	{
-		Overlay.Notify(text, ms, key);
 		Log.Info("NOTICE: " + text);
 	}
 
-	/// <summary>A diagnostic notice: always logged, shown only while the diagnostic info is on (<see cref="Overlay.Shown"/>).</summary>
+	/// <summary>A diagnostic event: logged only.</summary>
 	public void DiagNotice(string text, int ms = 6000)
 	{
-		if (Overlay.Shown)
-		{
-			Overlay.Notify(text, ms, null);
-		}
 		Log.Info("NOTICE (diagnostic): " + text);
 	}
 
@@ -3808,6 +3838,7 @@ public sealed partial class Session
 		PumpPendingLoad();
 		LoadWatchdog();
 		HostSetupPump();
+		BackToLauncherPump();
 		if (Cfg.NoFog && InLevel())
 		{
 			NoFog.Frame();
@@ -3852,7 +3883,7 @@ public sealed partial class Session
 		{
 			Ghosts.Frame(this);
 			Cursors.Frame(this);
-			TeamHud.Frame(this);
+			CoopHud.Frame(this);
 			Bot.Frame(this);
 		}
 		if (Replaying)
@@ -3897,6 +3928,8 @@ public sealed partial class Session
 		{
 			End("another level was shown");
 		}
+		// A level after the game that ended (e.g. the host loaded a save in the game): that one is played, not the launcher.
+		_launcherDue = false;
 		_loadRequestedAt = -1.0;
 		SaveFilter.Enforce = false;
 		_levelShownPending = true;
@@ -5225,6 +5258,10 @@ public sealed partial class Session
 		_snapReports = 0;
 		SetLocalPaused(paused);
 		Log.Info(string.Format("Lockstep begin ({0}): seed {1:X} nextId {2} delay {3}", replay ? "replay" : "record", seed, nextId, delay));
+		if (Coop && !replay)
+		{
+			LoadScreen.Done();
+		}
 	}
 
 	/// <summary>Queues a command from this player for the lockstep (ignored in a replay, which runs the recorded ones).</summary>
@@ -5745,6 +5782,7 @@ public sealed partial class Session
 		}
 		Ghosts.Reset();
 		Cursors.Reset();
+		CoopHud.Reset();
 		TeamHud.End(why);
 		Supplies.Reset();
 		if (Coop)
@@ -5837,6 +5875,12 @@ public sealed partial class Session
 		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
 		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
+		// The co-op game is over (not for a resync, not because the game is closing): back to the launcher from the main menu.
+		if (Coop && Cfg.LauncherAfterGame && !_closing && !why.StartsWith("resync"))
+		{
+			_launcherDue = true;
+			_launcherSettle = 0;
+		}
 	}
 
 	/// <summary>This player paused or unpaused: sent to the other player(s); a pending automatic resume is cancelled.</summary>

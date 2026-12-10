@@ -31,7 +31,7 @@
 			</ItemsControl.ItemsPanel>
 			<ItemsControl.ItemTemplate>
 				<DataTemplate DataType="{x:Type ui:FriendVm}">
-					<Border x:Name="row" CornerRadius="10" Padding="10,8" Margin="0,0,0,4" Background="Transparent">
+					<Border x:Name="row" CornerRadius="4" Padding="10,8" Margin="0,0,0,4" Background="Transparent">
 						<Grid>
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="Auto"/>
@@ -39,14 +39,14 @@
 								<ColumnDefinition Width="Auto"/>
 							</Grid.ColumnDefinitions>
 							<Grid Width="40" Height="40">
-								<Ellipse Fill="#FF2A2C33"/>
+								<Ellipse Fill="#FF2A2A1C"/>
 								<TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
 								<Ellipse>
 									<Ellipse.Fill>
 										<ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill"/>
 									</Ellipse.Fill>
 								</Ellipse>
-								<Ellipse Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{Binding StatusBrush}" Stroke="#FF15161A" StrokeThickness="2.5"/>
+								<Ellipse Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{Binding StatusBrush}" Stroke="#FF14170D" StrokeThickness="2.5"/>
 							</Grid>
 							<StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
 								<TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -62,7 +62,7 @@
 					</Border>
 					<DataTemplate.Triggers>
 						<Trigger SourceName="row" Property="IsMouseOver" Value="True">
-							<Setter TargetName="row" Property="Background" Value="#FF1E2025"/>
+							<Setter TargetName="row" Property="Background" Value="#FF252A19"/>
 						</Trigger>
 					</DataTemplate.Triggers>
 				</DataTemplate>

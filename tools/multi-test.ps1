@@ -1,7 +1,7 @@
 # Multi-player stability test: starts one host and several joining games on this PC, all played by the test bot
 # (--bot), lets them run for a few minutes, then collects a summary from their logs.
 #
-#   .\multi-test.ps1 [-Clients 4] [-Minutes 5] [-ModDir "<TABMP folder>"] [-GameDir "<game folder>"]
+#   .\multi-test.ps1 [-Clients 3] [-Minutes 5] [-ModDir "<TABMP folder>"] [-GameDir "<game folder>"]
 #                    [-Interval 3] [-Map 1] [-Days 100] [-Infected 2] [-Seed 0] [-Port 27077]
 #                    [-Window 640x360] [-NoQuickStart] [-MapScale 1] [-Extra "--some-switch ..."]
 #
@@ -11,11 +11,11 @@
 # logs\multi-test-<time>.txt. Every game closes itself after -Minutes (the host 15 s after the others); the script
 # waits up to 5 minutes more, then closes any that are left.
 #
-# Several copies of the game on one PC are heavy: 1 host + 4 joining games need a fast CPU and about 8 GB of free
+# Several copies of the game on one PC are heavy: 1 host + 3 joining games need a fast CPU and about 8 GB of free
 # memory. Fewer clients, a smaller -Window or a longer -Interval make it lighter.
 
 param(
-    [int]$Clients = 4,
+    [int]$Clients = 3,
     [double]$Minutes = 5,
     [string]$ModDir = (Get-Location).Path,
     [string]$GameDir = "",
@@ -34,7 +34,7 @@ param(
 $ErrorActionPreference = "Stop"
 $exe = Join-Path $ModDir "They Are Billions Unofficial Multiplayer Mod.exe"
 if (-not (Test-Path $exe)) { throw "The launcher isn't in $ModDir (use -ModDir)." }
-if ($Clients -lt 1 -or $Clients -gt 7) { throw "-Clients must be 1 to 7 (8 players at most)." }
+if ($Clients -lt 1 -or $Clients -gt 3) { throw "-Clients must be 1 to 3 (4 players at most)." }
 $players = $Clients + 1
 $logs = Join-Path $ModDir "logs"
 $started = Get-Date

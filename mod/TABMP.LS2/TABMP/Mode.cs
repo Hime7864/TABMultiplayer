@@ -12,7 +12,5 @@ public enum Mode
 	/// <summary>Co-op host: makes or loads the game and sends it to the other player(s).</summary>
 	Host,
 	/// <summary>Co-op client: connects to a host and plays the host's game.</summary>
-	Join,
-	/// <summary>The game's own main menu with a multiplayer entry; the harness is installed when a game is hosted or joined.</summary>
-	Menu
+	Join
 }

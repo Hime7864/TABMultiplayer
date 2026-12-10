@@ -154,6 +154,16 @@ public static class SeedBook
 		return PopulationNames[PopulationIndex(f)];
 	}
 
+	/// <summary>
+	/// Where a map's preview picture is kept (mod folder\previews\): the game writes it when it makes a new map (and
+	/// for the launcher's "Preview map"). The same map is the same file: theme, seed, duration, population and width,
+	/// as for <see cref="SeedEntry.SameMap"/>. The file may not exist.
+	/// </summary>
+	public static string PreviewPath(string modDir, int theme, int seed, float duration, float population, int cells)
+	{
+		return Path.Combine(modDir, "previews", string.Format(CultureInfo.InvariantCulture, "map-{0}-{1}-d{2}-p{3}-{4}.png", theme, seed, DurationIndex(duration), PopulationIndex(population), cells));
+	}
+
 	private static string Path_(string modDir)
 	{
 		return Path.Combine(modDir, "TABMP_seeds.txt");

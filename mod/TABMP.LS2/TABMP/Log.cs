@@ -151,7 +151,18 @@ public static class Log
 				_tail.RemoveFirst();
 			}
 		}
+		try
+		{
+			Listener?.Invoke(level, msg);
+		}
+		catch
+		{
+		}
 	}
+
+	/// <summary>Called with each line's level ("INF", "WRN", "ERR") and message, on the writing thread (e.g. the join
+	/// screen's step list); null: nobody listens.</summary>
+	public static Action<string, string> Listener;
 
 	public static void Info(string msg)
 	{

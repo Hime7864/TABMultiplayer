@@ -9,6 +9,38 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.23.0 (community build). Every player needs 0.23.0.
+- Co-op panel: the team table and a new Trade page share one panel in the game's own HUD art, on the bottom bar's
+  right end, with a Team and a Trade button (new icons in the style of the HUD's buttons). Click a page's button to
+  open it, again to fold the panel. Ctrl+Shift+S and Ctrl+Shift+T still open the pages.
+- Sending supplies with the mouse (multi-colony): on the Trade page click the teammate, the resource and - / + for
+  the amount, see what arrives after the 10% tax, and press Send. The keys still work when the page is opened with
+  Ctrl+Shift+T. A click on the panel never reaches the map.
+- Command centers on the minimap are the game's own colony medallion in their player's colour.
+- Other players' cursors are the game's own arrow cursor in their colour.
+- The launcher sets up and starts every game: the game goes straight from its start into making or loading the map
+  (the "Choose in game" choice, the in-game Multiplayer menu and the launcher's "Start game (in-game menu)" button
+  are gone). A loading screen covers the game for every player - the host making the game and waiting for the
+  others, a joining player connecting and loading the host's game - with a progress bar and the steps, until
+  everyone is loaded and in sync. After the game the launcher opens again. Esc twice on the loading screen goes back
+  to the launcher.
+- No log text on the game screen: notices, the status line and the diagnostic info (Ctrl+Shift+I, Game options >
+  "Show diagnostic info") are gone; it all goes to the log. Holding ~ still shows the player list.
+- Pausing: in co-op only a player pauses the game (Space or the HUD's pause button). The game's own windows (the
+  game menu, options, research, mayors...) no longer pause it for everyone.
+- Steam invites: an invite shows as a card in the launcher, and as a card in the game while you play, with a Join
+  button - no Steam overlay needed. Joining from the game closes it and opens the launcher in the party.
+- A game has 2 to 4 players: the launcher's Players box (Direct connect), the Steam party size and --players go up
+  to 4, and a host turns away a fifth player. Multi-colony always gives every player a colony of their own (the
+  Colonies choice in Game setup is gone; with 3 or 4 players the map grows by players / 2).
+- The launcher is dressed in the game's own art and colours (read from your install).
+- Map pictures and map preview: Game setup shows each map as a picture made from the game's own ground and trees.
+  "Preview map" makes the chosen map exactly as the host will (the game's own generator, run invisible and silent,
+  about 20 seconds) and draws it from above in the game's art: ground, mountains, water, trees, gold, iron, stone,
+  oil, the infected, doom villages and the colonies. Zoom with the mouse wheel, drag to look around, or enlarge it to
+  the whole window. With "Random seed" on it fixes a seed first, so you play the map you saw. Every map you host is
+  pictured too, and the recent maps list shows each map's picture. Locked maps can't be previewed.
+
 TABMP 0.22.2 (community build). Every player needs 0.22.2.
 - The team panel's frame and icons show the right art (they showed pieces of other images).
 

@@ -44,7 +44,6 @@ internal partial class OptionsPage : UserControl, IPage
 			Tuple.Create("Space", "Pause or unpause the game for everyone."),
 			Tuple.Create("Ctrl + Shift + R", "Resync: the host's game is sent to everyone again."),
 			Tuple.Create("Ctrl + Shift + Enter", "Host, 3+ players: start with the players connected so far."),
-			Tuple.Create("Ctrl + Shift + I", "Show or hide the TABMP info text (top left)."),
 			Tuple.Create("Mayor window", "Every player votes; the most votes wins, and a tie is a coin flip.")
 		};
 		_loading = false;
@@ -61,7 +60,6 @@ internal partial class OptionsPage : UserControl, IPage
 			OGhosts.IsChecked = S.ShowGhosts;
 			OCursors.IsChecked = S.ShowCursors;
 			OTeamHud.IsChecked = S.ShowTeamHud;
-			OInfo.IsChecked = S.ShowDiag;
 			OPings.IsChecked = S.ShowPings;
 			OSound.IsChecked = S.PingSound;
 			OSecs.Value = Math.Max(1, Math.Min(30, S.PingSeconds));
@@ -98,7 +96,6 @@ internal partial class OptionsPage : UserControl, IPage
 		S.ShowGhosts = OGhosts.IsChecked == true;
 		S.ShowCursors = OCursors.IsChecked == true;
 		S.ShowTeamHud = OTeamHud.IsChecked == true;
-		S.ShowDiag = OInfo.IsChecked == true;
 		S.ShowPings = OPings.IsChecked == true;
 		S.PingSound = OSound.IsChecked == true;
 		S.PingSeconds = (int)OSecs.Value;

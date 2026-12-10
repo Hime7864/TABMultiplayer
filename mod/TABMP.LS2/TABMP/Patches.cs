@@ -362,10 +362,20 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class54::OnKeyDown"), Pre("HudKeyDown_Prefix"));
 		});
+		// Co-op: only a player pauses (the pause key, the pause button); the game's windows don't pause everyone.
+		P("Co-op: only a player's own pause", delegate
+		{
+			PauseGate.Patch(_h);
+		});
 		// Only survival and custom maps are supported.
 		P("Main menu: no campaign / challenge", delegate
 		{
 			_h.Patch(G.M("Class49::OnLoad"), null, Pre("MenuLoad_Postfix"));
+		});
+		// A co-op player's main menu is covered by the loading screen: it gets no keys either.
+		P("Main menu: no keys under the loading screen", delegate
+		{
+			_h.Patch(G.M("Class49::OnKeyUp"), Pre("MenuKeyUp_Prefix"));
 		});
 		// LevelSetupDone tells the session when the game has finished setting a level up (it waits for it before loading).
 		P("LevelSetup", delegate
@@ -857,6 +867,8 @@ public static class Patches
 		{
 			Driver.OnFrame(__instance);
 			Overlay.Update(__instance);
+			LoadScreen.Frame(__instance);
+			InviteCard.Frame(__instance);
 		}
 		catch (Exception e)
 		{
@@ -1263,10 +1275,22 @@ public static class Patches
 		return true;
 	}
 
-	/// <summary>Ctrl+Shift+key is the mod's: the HUD doesn't get it; nor any key while the supplies panel is open.</summary>
+	/// <summary>Ctrl+Shift+key is the mod's: the HUD doesn't get it; nor any key while the supplies keys are on or the
+	/// loading screen covers the game.</summary>
 	private static bool HudKeyDown_Prefix(ref bool __result)
 	{
-		if (Supplies.Open || (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey)))
+		if (Supplies.Open || LoadScreen.Active || (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey)))
+		{
+			__result = true;
+			return false;
+		}
+		return true;
+	}
+
+	/// <summary>The main menu gets no keys while the loading screen covers it.</summary>
+	private static bool MenuKeyUp_Prefix(ref bool __result)
+	{
+		if (LoadScreen.Active)
 		{
 			__result = true;
 			return false;

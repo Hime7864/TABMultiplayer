@@ -29,20 +29,16 @@ namespace TABMP.Launcher;
 /// </summary>
 internal sealed class MainForm : Form
 {
-	// ---- Game setup page: what the host starts (new map / save / by hand), the saves, and the map list.
+	// ---- Game setup page: what the host starts (a new map or a save), the saves, and the map list.
 	private Label _hostGameSummary;
 
 	private Button _gNew;
 
 	private Button _gLoad;
 
-	private Button _gHand;
-
 	private Panel _gpNew;
 
 	private Panel _gpLoad;
-
-	private Panel _gpHand;
 
 	private Panel _gSaves;
 
@@ -71,9 +67,6 @@ internal sealed class MainForm : Form
 	private ComboBox _gZTypes;
 
 	private ComboBox _gZExtras;
-
-	// multi-colony (mc38): colonies on a new map and their options
-	private ComboBox _gColonies;
 
 	private Panel _gcSize;
 
@@ -238,8 +231,6 @@ internal sealed class MainForm : Form
 
 	private DarkCheck _oSound;
 
-	private DarkCheck _oInfo;
-
 	private NumericUpDown _oSecs;
 
 	private ComboBox _oThreads;
@@ -328,10 +319,8 @@ internal sealed class MainForm : Form
 		Panel panel2 = Theme.CardPanel("Map settings", 28, 92, 712, 300);   // mc39: the map size, zombie and colony options have their own cards   // 0.16.0: taller for the map size row; 0.19.1: and the zombie row
 		_gNew = Theme.Btn("New survival game", 16, 46, 200);
 		_gLoad = Theme.Btn("Load a save", 224, 46, 200);
-		_gHand = Theme.Btn("Choose in game", 432, 46, 200);
 		Theme.Tip.SetToolTip(_gNew, "The game creates a new survival map with these settings by itself, as soon as it has started.");
 		Theme.Tip.SetToolTip(_gLoad, "The game loads this save by itself, as soon as it has started.");
-		Theme.Tip.SetToolTip(_gHand, "Start the game yourself in the game's menu: New Game > Multiplayer (choose the map, or host a saved game).");
 		_gNew.Click += delegate
 		{
 			SetHostGame("new");
@@ -340,11 +329,7 @@ internal sealed class MainForm : Form
 		{
 			SetHostGame("load");
 		};
-		_gHand.Click += delegate
-		{
-			SetHostGame("");
-		};
-		Button[] array = new Button[3] { _gNew, _gLoad, _gHand };
+		Button[] array = new Button[2] { _gNew, _gLoad };
 		foreach (Button value in array)
 		{
 			panel2.Controls.Add(value);
@@ -438,7 +423,7 @@ internal sealed class MainForm : Form
 			ZombieOptionsEnabled();
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nHow many zombies a larger map gets, and of which types, is set below.");
+		Theme.Tip.SetToolTip(_gSize, "How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25.\nWith multi-colony and 3 or 4 players the map grows by players / 2 (x1 with 4 players is x2).\nHow many zombies a larger map gets, and of which types, is set below.");
 		_gcSize.Controls.Add(_gSize);
 		_gcSize.Controls.Add(_gSizeText);
 		MapSizeNote();
@@ -488,20 +473,9 @@ internal sealed class MainForm : Form
 			MapSizeNote();
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gMulti, "On: each player has their own command center, starting units, resources, research and mayors, on opposite sides of the map.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.\nOff: the game's own - one colony that every player builds and commands together.");
-		_gcColony.Controls.Add(Theme.L("Colonies", 16, 86, Theme.Small, Theme.Sub));
-		_gColonies = Theme.Combo(16, 104, 120);
-		_gColonies.Items.AddRange(new object[4] { "One per player", "2", "3", "4" });
-		_gColonies.SelectedIndex = ((_s.Colonies >= 2) ? Math.Min(3, _s.Colonies - 1) : 0);
-		_gColonies.SelectedIndexChanged += delegate
-		{
-			_s.Colonies = ((_gColonies.SelectedIndex <= 0) ? 0 : (_gColonies.SelectedIndex + 1));
-			MapSizeNote();
-			UpdateHostGameSummary();
-		};
-		Theme.Tip.SetToolTip(_gColonies, "How many colonies the map has: one per player (2 to 4), or a set number (a colony nobody has is left to the zombies).\nWith 3 or 4 the map grows (x colonies / 2: x1 with 4 colonies is x2), so every colony has as much land as in a 2-colony game.");
-		_gcColony.Controls.Add(Theme.L("Zombies between the colonies", 152, 86, Theme.Small, Theme.Sub));
-		_gBand = Theme.Combo(152, 104, 200);
+		Theme.Tip.SetToolTip(_gMulti, "On: each player has their own command center, starting units, resources, research and mayors, spread round the map - one colony per player (2 to 4 players).\nWith 3 or 4 players the map grows (x players / 2: x1 with 4 players is x2), so every colony has as much land as in a 2-player game.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.\nOff: the game's own - one colony that every player builds and commands together.");
+		_gcColony.Controls.Add(Theme.L("Zombies between the colonies", 16, 86, Theme.Small, Theme.Sub));
+		_gBand = Theme.Combo(16, 104, 200);
 		_gBand.Items.AddRange(new object[6] { "None", "Half", "Normal", "1.5x", "Double", "Triple" });
 		int num2 = Array.IndexOf(BandValues, _s.BandDensity);
 		_gBand.SelectedIndex = ((num2 >= 0) ? num2 : 2);
@@ -526,7 +500,6 @@ internal sealed class MainForm : Form
 		};
 		Theme.Tip.SetToolTip(_gColExtras, "On: doom villages, giants, mutants and ravens as the game makes them (scaled on larger maps), kept away from the colonies.\nOff: none.");
 		_gcColony.Controls.Add(_gMulti);
-		_gcColony.Controls.Add(_gColonies);
 		_gcColony.Controls.Add(_gBand);
 		_gcColony.Controls.Add(_gEven);
 		_gcColony.Controls.Add(_gColExtras);
@@ -562,14 +535,6 @@ internal sealed class MainForm : Form
 		_gpLoad.Controls.Add(_gSavesNote);
 		_gpLoad.Controls.Add(button);
 		panel2.Controls.Add(_gpLoad);
-		_gpHand = new Panel
-		{
-			Location = new Point(16, 88),
-			Size = new Size(680, 196),
-			BackColor = Theme.Card
-		};
-		_gpHand.Controls.Add(Theme.L("When the game has started, start a new game or load a save in its menu, as usual. The other players join it at the start.", 0, 0, Theme.Body, Theme.Sub, 680));
-		panel2.Controls.Add(_gpHand);
 		panel.Controls.Add(panel2);
 		Panel panel3 = Theme.CardPanel("Recent and favourite maps", 28, 778, 712, 244);
 		_gSeeds = new Panel
@@ -645,18 +610,16 @@ internal sealed class MainForm : Form
 		return panel;
 	}
 
-	/// <summary>Chooses what the host starts ("new", "load" or "" by hand) and shows its panel.</summary>
+	/// <summary>Chooses what the host starts ("new" or "load") and shows its panel.</summary>
 	private void SetHostGame(string what)
 	{
 		_s.HostGame = what;
 		_gpNew.Visible = what == "new";
 		_gpLoad.Visible = what == "load";
-		_gpHand.Visible = what == "";
-		(Button, bool)[] array = new(Button, bool)[3]
+		(Button, bool)[] array = new(Button, bool)[2]
 		{
 			(_gNew, what == "new"),
-			(_gLoad, what == "load"),
-			(_gHand, what == "")
+			(_gLoad, what == "load")
 		};
 		for (int i = 0; i < array.Length; i++)
 		{
@@ -717,17 +680,13 @@ internal sealed class MainForm : Form
 		}
 	}
 
-	/// <summary>mc38: the colony options only matter with 2 colonies.</summary>
+	/// <summary>mc38: the colony options only matter with multi-colony on a new map.</summary>
 	private void ColonyOptionsEnabled()
 	{
 		bool enabled = _s.MultiColony && _s.HostGame == "new";
 		if (_gMulti != null)
 		{
 			_gMulti.Enabled = _s.HostGame == "new";
-		}
-		if (_gColonies != null)
-		{
-			_gColonies.Enabled = enabled;
 		}
 		if (_gBand != null)
 		{
@@ -797,7 +756,7 @@ internal sealed class MainForm : Form
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", " + _s.ColoniesText(_s.Players) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", " + _s.ColoniesText(_s.Players) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\"")));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -911,7 +870,7 @@ internal sealed class MainForm : Form
 		_s.NewTheme = seedSel.Theme;
 		_s.NewDur = SeedBook.DurationIndex(seedSel.Duration);
 		_s.NewPop = SeedBook.PopulationIndex(seedSel.Population);
-		// 0.22.0: the chosen scale that makes this map's size with the colonies set now (x colonies / 2 with 3 or 4)
+		// 0.22.0: the chosen scale that makes this map's size with the players now (x players / 2 with 3 or 4 multi-colony players)
 		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells, (_s.MultiColony && _s.HostGame == "new") ? _s.ColonyCount(_s.Players) : 1);
 		if (_gSize != null)
 		{
@@ -1565,12 +1524,12 @@ internal sealed class MainForm : Form
 		hp.Controls.Add(Theme.L("Players", 16, 46, Theme.Small, Theme.Sub));
 		_players = Theme.Combo(16, 64, 180);
 		_players.Items.Add("2 players (recommended)");
-		for (int i = 3; i <= 8; i++)
+		for (int i = 3; i <= Config.MaxPlayers; i++)
 		{
 			_players.Items.Add($"{i} players (3+ player mode)");
 		}
-		_players.SelectedIndex = Math.Max(0, Math.Min(6, _s.Players - 2));
-		Theme.Tip.SetToolTip(_players, "2 players: the proven 2-player mode. 3-8 players: orders go through the host, and the game runs at the slowest PC's pace.");
+		_players.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers - 2, _s.Players - 2));
+		Theme.Tip.SetToolTip(_players, "2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace.");
 		hp.Controls.Add(_players);
 		hp.Controls.Add(Theme.L("Port", 212, 46, Theme.Small, Theme.Sub));
 		_port = Theme.Num(_s.Port, 1025, 65000, 212, 64);
@@ -1611,7 +1570,7 @@ internal sealed class MainForm : Form
 		{
 			Show("game");
 		};
-		Theme.Tip.SetToolTip(button, "Choose the map and settings, a save, or to start the game by hand (Game setup).");
+		Theme.Tip.SetToolTip(button, "Choose the map and settings, or a save (Game setup).");
 		hp.Controls.Add(_hostGameSummary);
 		hp.Controls.Add(button);
 		hp.Controls.Add(new Panel
@@ -1811,13 +1770,6 @@ internal sealed class MainForm : Form
 			Launch();
 		};
 		panel.Controls.Add(_launch);
-		Button button4 = Theme.Btn("Start game (in-game menu)", 500, 594, 240, 36);
-		Theme.Tip.SetToolTip(button4, "Starts They Are Billions with the mod's Multiplayer menu (New Game > Multiplayer):\nhost a new or saved game, or join one, from inside the game. Single-player games stay the normal game.");
-		button4.Click += delegate
-		{
-			LaunchMenu();
-		};
-		panel.Controls.Add(button4);
 		_installLine = Theme.L(InstallSummary(out var ok), 30, 642, Theme.Small, ok ? Theme.Sub : Theme.Bad, 712);
 		panel.Controls.Add(_installLine);
 		return panel;
@@ -2162,7 +2114,6 @@ internal sealed class MainForm : Form
 		_s.ShowGhosts = _oGhosts.Checked;
 		_s.ShowPings = _oPings.Checked;
 		_s.PingSound = _oSound.Checked;
-		_s.ShowDiag = _oInfo.Checked;
 		_s.PingSeconds = (int)_oSecs.Value;
 		_s.Threads = ThreadChoices[Math.Max(0, _oThreads.SelectedIndex)];
 		_s.CoopDiagnostics = _dCoop.Checked;
@@ -2209,7 +2160,6 @@ internal sealed class MainForm : Form
 		c.ShowTeamHud = _s.ShowTeamHud;
 		c.PingSound = _s.PingSound;
 		c.PingSeconds = _s.PingSeconds;
-		c.ShowDiag = _s.ShowDiag;
 		c.OrderMarkers = true;
 		c.Window = _s.Window;
 		c.Monitor = _s.Monitor;
@@ -2238,13 +2188,6 @@ internal sealed class MainForm : Form
 		}
 		Config cfg = _cfg;
 		ApplyPlay(cfg, _s);
-		string colonyProblem = (_s.Hosting ? _s.ColonyProblem(_s.Players) : null);
-		if (colonyProblem != null)
-		{
-			Show("game");
-			MessageBox.Show(this, colonyProblem, "TABMP - multi-colony");
-			return;
-		}
 		if (_s.Hosting && _s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave))
 		{
 			Show("game");
@@ -2272,61 +2215,6 @@ internal sealed class MainForm : Form
 		Close();
 	}
 
-	/// <summary>Starts the game in the menu mode (host or join from the game's own menu).</summary>
-	private void LaunchMenu()
-	{
-		SaveSettings();
-		if (string.IsNullOrWhiteSpace(_s.Name))
-		{
-			_name.Focus();
-			_name.BackColor = Color.FromArgb(80, 40, 40);
-			return;
-		}
-		if (!GameFolder.IsSupported(_gameDir))
-		{
-			MessageBox.Show(this, GameFolder.Describe(_gameDir, out var _) + "\n\nPick the game folder on the About / install page.", "TABMP - game folder", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-			Show("about");
-			return;
-		}
-		Config cfg = _cfg;
-		ApplyMenu(cfg, _s);
-		Result = cfg;
-		base.DialogResult = DialogResult.OK;
-		Close();
-	}
-
-	/// <summary>
-	/// The menu mode's config: both the host and the join config are prepared (base64 in MenuHost / MenuJoin), so the
-	/// in-game menu can start either without the launcher.
-	/// </summary>
-	internal static void ApplyMenu(Config c, LauncherSettings s)
-	{
-		bool hosting = s.Hosting;
-		try
-		{
-			c.MenuHost = Role(host: true);
-			c.MenuJoin = Role(host: false);
-		}
-		finally
-		{
-			s.Hosting = hosting;
-		}
-		ApplyOptions(c, s);
-		c.Mode = Mode.Menu;
-		string Role(bool host)
-		{
-			Config config = Config.Deserialize(c.Serialize());
-			s.Hosting = host;
-			ApplyPlay(config, s);
-			if (host)
-			{
-				config.HostGame = "";
-				config.HostSave = "";
-			}
-			return Convert.ToBase64String(Encoding.UTF8.GetBytes(config.Serialize()));
-		}
-	}
-
 	/// <summary>The host or join config from the settings (the host runs the multi-core simulation; the client follows the host's).</summary>
 	internal static void ApplyPlay(Config c, LauncherSettings _s)
 	{
@@ -2341,7 +2229,9 @@ internal sealed class MainForm : Form
 		c.MultiCore = _s.Hosting;
 		// 0.14.8: c.AutoResync is left as it is - on, unless --no-auto-resync (testing) turned it off; the checkbox is gone.
 		c.JoinAddress = _s.JoinAddress;
-		c.HostGame = (_s.Hosting ? _s.HostGame : "");
+		c.HostGame = _s.HostGame;
+		// Started from the launcher: after a co-op game the launcher opens again instead of leaving the player in the game's menu.
+		c.LauncherAfterGame = true;
 		c.Password = (_s.Hosting ? _s.HostPassword : _s.JoinPassword);
 		c.Upnp = _s.Hosting && _s.Upnp;
 		c.NewGameName = _s.NewName;
@@ -2390,9 +2280,7 @@ internal sealed class MainForm : Form
 		DarkCheck oSound = _oSound;
 		bool enabled = (_oSecs.Enabled = _oPings.Checked);
 		oSound.Enabled = enabled;
-		_oInfo = Theme.Check("Show diagnostic info (tick, connection and sync details)", _s.ShowDiag, 16, 252);
-		Theme.Tip.SetToolTip(_oInfo, "For troubleshooting: tick, connection, sync and delay details in the top left corner of the game, and technical notices. Ctrl + Shift + I shows or hides it during the game. The details are always written to the log.");
-		Control[] array = new Control[7] { _oMove, _oBuild, _oGhosts, _oPings, _oSound, _oSecs, _oInfo };
+		Control[] array = new Control[6] { _oMove, _oBuild, _oGhosts, _oPings, _oSound, _oSecs };
 		foreach (Control value in array)
 		{
 			panel2.Controls.Add(value);

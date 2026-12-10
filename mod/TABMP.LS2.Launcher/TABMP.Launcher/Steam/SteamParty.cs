@@ -105,7 +105,7 @@ public static class SteamParty
 		{
 			return;
 		}
-		SteamPartyNative.Create(Math.Max(2, Math.Min(8, maxMembers)));
+		SteamPartyNative.Create(Math.Max(2, Math.Min(Config.MaxPlayers, maxMembers)));
 	}
 
 	public static void Join(ulong lobbyId)
@@ -145,7 +145,7 @@ public static class SteamParty
 	{
 		if (IsHost)
 		{
-			SteamPartyNative.SetMaxMembers(Math.Max(2, Math.Min(8, n)));
+			SteamPartyNative.SetMaxMembers(Math.Max(2, Math.Min(Config.MaxPlayers, n)));
 		}
 	}
 
@@ -169,7 +169,7 @@ public static class SteamParty
 		{
 			HostId = SteamService.MyId,
 			Password = Random(12),
-			Players = Math.Max(2, players),
+			Players = Math.Max(2, Math.Min(Config.MaxPlayers, players)),
 			Session = Random(8)
 		};
 		SteamPartyNative.SetLobbyData("pw", l.Password);
@@ -437,7 +437,7 @@ internal static class SteamPartyNative
 		SteamParty.HostInfo = SteamMatchmaking.GetLobbyData(lobby, "info") ?? "";
 		if (int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "max"), out var max) && max >= 2)
 		{
-			SteamParty.MaxMembers = max;
+			SteamParty.MaxMembers = Math.Min(Config.MaxPlayers, max);
 		}
 		if (hostChanged && owner == SteamService.MyId)
 		{
@@ -458,7 +458,7 @@ internal static class SteamPartyNative
 				{
 					HostId = owner,
 					Password = SteamMatchmaking.GetLobbyData(lobby, "pw") ?? "",
-					Players = Math.Max(2, players),
+					Players = Math.Max(2, Math.Min(Config.MaxPlayers, players)),
 					Session = session
 				};
 			}

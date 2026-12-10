@@ -92,6 +92,20 @@ public static class SteamService
 		JoinLobbyRequested?.Invoke(lobby);
 	}
 
+	/// <summary>A friend invited this player to their party: (who, lobby).</summary>
+	public static event Action<ulong, ulong> InviteReceived;
+
+	internal static void RaiseInviteReceived(ulong from, ulong lobby)
+	{
+		InviteReceived?.Invoke(from, lobby);
+	}
+
+	/// <summary>The game's AppDomain once it runs (invites go to the mod there, see TABMP.MP.InviteCard).</summary>
+	public static AppDomain GameDomain;
+
+	/// <summary>The launcher window pumps Steam (false once the game does).</summary>
+	internal static bool Pumping => _pumping;
+
 	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
 	private static extern IntPtr LoadLibrary(string path);
 
@@ -329,6 +343,35 @@ internal static class SteamNative
 					SteamService.RaiseJoinLobbyRequested(lobby);
 				});
 			}
+		}));
+		// a friend invited this player to their lobby (the Steam chat shows it too; the launcher shows a card to join)
+		_keep.Add(Callback<LobbyInvite_t>.Create(delegate(LobbyInvite_t p)
+		{
+			ulong from = p.m_ulSteamIDUser;
+			ulong lobby = p.m_ulSteamIDLobby;
+			if (p.m_ulGameID != 0 && new CGameID(p.m_ulGameID).AppID().m_AppId != SteamService.AppId)
+			{
+				return;
+			}
+			LauncherLog.Info($"Steam: invite from {from} to lobby {lobby}");
+			// while the game runs (it pumps the callbacks) the mod shows the invite in the game
+			AppDomain game = SteamService.GameDomain;
+			if (!SteamService.Pumping && game != null)
+			{
+				try
+				{
+					game.SetData("TABMP.SteamInvite", lobby + "|" + (SteamFriends.GetFriendPersonaName(new CSteamID(from)) ?? ""));
+				}
+				catch (Exception ex)
+				{
+					LauncherLog.Warn("Steam: the invite couldn't be passed to the game: " + ex.Message);
+				}
+				return;
+			}
+			SteamService.Post(delegate
+			{
+				SteamService.RaiseInviteReceived(from, lobby);
+			});
 		}));
 		SteamPartyNative.Install(_keep);
 		SteamTunnelNative.Install(_keep);

@@ -146,11 +146,7 @@ internal sealed class UiContext
 			return "New survival: " + ThemeLabel(s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[s.NewDur]) + ", " + SeedBook.PopulationNames[s.NewPop]
 				+ size + colonies + ", " + (s.SeedRandom || s.NewSeed == "" ? "random seed" : "seed " + s.NewSeed);
 		}
-		if (s.HostGame == "load")
-		{
-			return string.IsNullOrEmpty(s.HostSave) ? "Load a save - none picked yet" : "Load the save \"" + s.HostSave + "\"";
-		}
-		return "Start or load a game yourself in the game";
+		return string.IsNullOrEmpty(s.HostSave) ? "Load a save - none picked yet" : "Load the save \"" + s.HostSave + "\"";
 	}
 
 	/// <summary>0.22.0: the players the host's game is for - the Steam party's members while in one, else Players.</summary>
@@ -163,6 +159,59 @@ internal sealed class UiContext
 	public int PlannedColonies()
 	{
 		return S.MultiColony && S.HostGame == "new" ? S.ColonyCount(PlannedPlayers()) : 1;
+	}
+
+	/// <summary>
+	/// The command line of a hidden run of this exe that makes the host's new map exactly as hosting would now (the
+	/// config <see cref="MainForm.ApplyPlay"/> makes for the host, with the planned players) and writes its picture to
+	/// <paramref name="png"/> (--map-preview: no network, the game closes once the map is made).
+	/// </summary>
+	public string MapPreviewArgs(string png)
+	{
+		LauncherSettings s = S;
+		Config c = new Config();
+		(bool hosting, int players, string game) saved = (s.Hosting, s.Players, s.HostGame);
+		try
+		{
+			s.Hosting = true;
+			s.Players = Math.Max(2, Math.Min(Config.MaxPlayers, PlannedPlayers()));
+			s.HostGame = "new";
+			MainForm.ApplyPlay(c, s);
+		}
+		finally
+		{
+			(s.Hosting, s.Players, s.HostGame) = saved;
+		}
+		CultureInfo inv = CultureInfo.InvariantCulture;
+		List<string> a = new List<string>
+		{
+			"--auto", "--engine", c.Engine, "--game-dir", (GameDir ?? "").TrimEnd('\\', '/'),
+			"--host", c.Port.ToString(inv), "--players", c.Players.ToString(inv), "--new-game",
+			"--map", c.NewTheme.ToString(inv), "--days", ((int)Math.Round(c.NewDuration * 100f)).ToString(inv),
+			"--infected", SeedBook.PopulationIndex(c.NewPopulation).ToString(inv), "--game-name", c.NewGameName ?? "",
+			"--map-scale", c.MapScale.ToString(inv),
+			"--zombie-spread", c.ZombieSpread == 1 ? "even" : c.ZombieSpread == 2 ? "vanilla" : "near",
+			"--zombie-types", c.ZombieTypes == 1 ? "vanilla" : "stretched",
+			"--zombie-extras", c.ZombieExtras == 1 ? "vanilla" : "more",
+			"--colonies", c.Colonies.ToString(inv), "--band-density", c.BandDensity.ToString(inv),
+			"--window", "320x180", "--window-pos", "-4000,-4000", "--map-preview", png,
+			// its own logs (logs\TABMP_preview_*), apart from a game being hosted or joined
+			"--instance", "preview"
+		};
+		if (!string.IsNullOrEmpty(c.NewSeed))
+		{
+			a.Add("--seed");
+			a.Add(c.NewSeed);
+		}
+		if (c.EvenStarts)
+		{
+			a.Add("--even-starts");
+		}
+		if (!c.ColonyExtras)
+		{
+			a.Add("--no-colony-extras");
+		}
+		return string.Join(" ", a.Select(x => x.Length > 0 && x.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? x : "\"" + x.Replace("\"", "\\\"") + "\""));
 	}
 
 	/// <summary>True if the host's choice can't start yet (a save to load isn't picked).</summary>
@@ -266,13 +315,6 @@ internal sealed class UiContext
 		return Cfg;
 	}
 
-	/// <summary>The in-game menu config (host or join from the game's own menu).</summary>
-	public Config MenuConfig()
-	{
-		MainForm.ApplyMenu(Cfg, S);
-		return Cfg;
-	}
-
 	/// <summary>
 	/// The Steam party host's config: hosting on the usual port without UPnP (the party connects through Steam), with
 	/// the party's password and size. The Steam-only values are put back afterwards, so they aren't saved.
@@ -282,7 +324,7 @@ internal sealed class UiContext
 		return WithSteamValues(delegate
 		{
 			S.Hosting = true;
-			S.Players = Math.Max(2, Math.Min(8, players));
+			S.Players = Math.Max(2, Math.Min(Config.MaxPlayers, players));
 			S.HostPassword = launch.Password ?? "";
 			S.Upnp = false;
 		});

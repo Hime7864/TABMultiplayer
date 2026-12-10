@@ -3,6 +3,22 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.23.0: co-op panel, trading, launcher-only setup, map previews
+
+| Feature | What it does |
+|---|---|
+| Co-op panel | The team table and the new Trade page share one panel on the bottom bar's right end. Its frame is made at run time from the game's own HUD art (read from your install). A Team and a Trade button use new icons drawn in the style of the HUD's buttons. Clicking a page's button opens it; clicking again folds the panel. Ctrl+Shift+S and Ctrl+Shift+T still work. |
+| Trading with the mouse | On the Trade page (multi-colony), click the teammate, the resource (the game's own icons, with what you have) and − / + for the amount, see what arrives after the 10% tax, and press Send. Clicks on the panel never reach the map. |
+| Minimap command centers | Drawn as the game's own colony medallion, recoloured in the owner's colour. |
+| Player cursors | The other players' cursors are the game's own arrow cursor in their colour. |
+| Launcher-only setup, loading screen | The launcher sets up and starts every game; the game's main menu no longer hosts, joins or chooses maps (the "Choose in game" option, the in-game Multiplayer menu and "Start game (in-game menu)" are gone). Every player sees a loading screen instead of the main menu - the host making the game and waiting for the others, a joining player connecting and loading the host's game - with a progress bar and the steps, until everyone is in sync. After the game the launcher opens again. Esc twice goes back to the launcher. |
+| No log text in the game | Notices, the status line and the diagnostic readout (Ctrl+Shift+I, "Show diagnostic info") are gone from the game screen; everything goes to the log. Holding ~ still shows the player list. |
+| Pausing | In co-op, only a player pauses: Space or the HUD's pause button. The game's own windows (game menu, options, research, mayors…) no longer pause everyone. |
+| Steam invites | An invite shows as a card with Join / Not now: in the launcher, and in the game while you play (joining closes the game and opens the launcher in the party). No Steam overlay needed. |
+| 4 players at most | The launcher's Players box, the Steam party size and `--players` go up to 4; a host turns away a fifth player. Multi-colony always gives one colony per player: the Colonies choice is gone. |
+| Launcher in the game's style | The launcher is dressed in the game's own art and colours (read from your install): brass frame, the game's logo, HUD-green highlights. |
+| Map pictures and preview | Game setup shows each map theme as a picture made from the game's own ground and trees. "Preview map" makes the chosen map exactly as the host will (the game's own generator, run invisible and silent, about 20 seconds) and draws it from above in the game's view and art: the theme's ground, mountains with light and shadow, water, the theme's trees, gold, iron, stone, oil, the infected by strength, doom villages and the colonies as medallions. Zoom with the mouse wheel and drag to look around, or enlarge it to the whole window. With "Random seed" on, the preview fixes a seed so you play the map you saw. Every map you host is pictured the same way, and the recent maps list shows each map's picture. Locked maps can't be previewed. |
+
 ## 0.22.2
 
 - **Team panel art:** its frame and icons are drawn from the right part of the game's packed images (they showed

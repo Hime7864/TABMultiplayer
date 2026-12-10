@@ -17,7 +17,7 @@ internal sealed class LauncherSettings
 	/// <summary>The last choice on the Play page: host (true) or join.</summary>
 	public bool Hosting = true;
 
-	/// <summary>Players in a hosted game (2-8; 3+ is a party game).</summary>
+	/// <summary>Players in a hosted game (2 to Config.MaxPlayers; 3+ is a party game).</summary>
 	public int Players = 2;
 
 	/// <summary>The port to host on, and the port to join when the address doesn't give one.</summary>
@@ -57,8 +57,6 @@ internal sealed class LauncherSettings
 
 	public bool PingSound = true;
 
-	public bool ShowDiag;
-
 	public bool ShowGhosts = true;
 
 	public bool ShowCursors = true;
@@ -84,8 +82,8 @@ internal sealed class LauncherSettings
 	/// <summary>The engine to run: "woven" (the game's DXVision with the hooks woven in) is the only one offered.</summary>
 	public string Engine = "woven";
 
-	/// <summary>What the host starts: "new" survival map, "load" a save, or "" (the player starts one in the game).</summary>
-	public string HostGame = "";
+	/// <summary>What the host starts: "new" survival map or "load" a save (an older file's "" - the game chosen by hand in the game's menu - reads as "new").</summary>
+	public string HostGame = "new";
 
 	/// <summary>A new map's name, seed (if not random), theme, and duration and population as indexes into <see cref="SeedBook"/>'s steps.</summary>
 	public string NewName = "TABMP co-op";
@@ -111,18 +109,15 @@ internal sealed class LauncherSettings
 
 	public int ZombieExtras;
 
-	/// <summary>Multi-colony: colonies on a new map - 0 = one per player (0.22.0), 2 to 4 = that many - and their options
-	/// (see Config.Colonies, EvenStarts, BandDensity, ColonyExtras).</summary>
-	public int Colonies;
-
-	/// <summary>mc39: the Multi-colony tick box (off: the game's own single colony; on: <see cref="ColonyCount"/> colonies).</summary>
+	/// <summary>mc39: the Multi-colony tick box (off: the game's own single colony; on: one colony per player,
+	/// <see cref="ColonyCount"/>) and its options (see Config.Colonies, EvenStarts, BandDensity, ColonyExtras).</summary>
 	public bool MultiColony;
 
-	/// <summary>0.22.0: the colonies a new multi-colony map gets for this many players: the chosen number, or one per
-	/// player (2 to SeedBook.MaxColonies).</summary>
+	/// <summary>0.22.0: the colonies a new multi-colony map gets for this many players: one per player (2 to
+	/// SeedBook.MaxColonies).</summary>
 	public int ColonyCount(int players)
 	{
-		return Colonies >= 2 ? Math.Min(SeedBook.MaxColonies, Colonies) : Math.Max(2, Math.Min(SeedBook.MaxColonies, players));
+		return Math.Max(2, Math.Min(SeedBook.MaxColonies, players));
 	}
 
 	/// <summary>0.22.0: "4 colonies, map x2" - the colonies a new multi-colony map gets for this many players, with the
@@ -131,25 +126,6 @@ internal sealed class LauncherSettings
 	{
 		int n = ColonyCount(players);
 		return n + " colonies" + (n > 2 ? ", map x" + SeedBook.ColonyMapScale(MapScale, n).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "");
-	}
-
-	/// <summary>0.22.0: why a new multi-colony game can't be hosted for this many players (one has no colony), or null.</summary>
-	public string ColonyProblem(int players)
-	{
-		if (HostGame != "new" || !MultiColony)
-		{
-			return null;
-		}
-		int colonies = ColonyCount(players);
-		if (players <= colonies)
-		{
-			return null;
-		}
-		if (players > SeedBook.MaxColonies)
-		{
-			return $"Multi-colony has room for {SeedBook.MaxColonies} players at most (a colony each), and this game has {players}. Play with fewer players, or turn Multi-colony off in Game setup.";
-		}
-		return $"The map would have {colonies} colonies for {players} players. In Game setup, set Colonies to One per player (or {players}).";
 	}
 
 	public bool EvenStarts = true;
@@ -219,7 +195,7 @@ internal sealed class LauncherSettings
 					launcherSettings.Hosting = B();
 					break;
 				case "players":
-					launcherSettings.Players = Math.Max(2, Math.Min(8, I(2)));
+					launcherSettings.Players = Math.Max(2, Math.Min(Config.MaxPlayers, I(2)));
 					break;
 				case "port":
 					launcherSettings.Port = I(27077);
@@ -278,9 +254,6 @@ internal sealed class LauncherSettings
 				case "showteamhud":
 					launcherSettings.ShowTeamHud = B();
 					break;
-				case "showdiag":
-					launcherSettings.ShowDiag = B();
-					break;
 				case "pingsound":
 					launcherSettings.PingSound = B();
 					break;
@@ -303,7 +276,7 @@ internal sealed class LauncherSettings
 					launcherSettings.BugPrivacy = B();
 					break;
 				case "hostgame":
-					launcherSettings.HostGame = ((v == "new" || v == "load") ? v : "");
+					launcherSettings.HostGame = v == "load" ? "load" : "new";
 					break;
 				case "newname":
 					launcherSettings.NewName = v;
@@ -341,12 +314,7 @@ internal sealed class LauncherSettings
 				case "zombieextras":
 					launcherSettings.ZombieExtras = Math.Max(0, Math.Min(1, I(0)));
 					break;
-				case "colonies":
-				{
-					int colonies = I(0);
-					launcherSettings.Colonies = colonies < 2 ? 0 : Math.Min(SeedBook.MaxColonies, colonies);
-					break;
-				}
+				// an older "colonies" key (a set number of colonies) is ignored: multi-colony is always one colony per player
 				case "multicolony":
 					launcherSettings.MultiColony = B();
 					break;
@@ -424,7 +392,6 @@ internal sealed class LauncherSettings
 			"showpings=" + b(ShowPings),
 			"showcursors=" + b(ShowCursors),
 			"showteamhud=" + b(ShowTeamHud),
-			"showdiag=" + b(ShowDiag),
 			"pingsound=" + b(PingSound),
 			"pingseconds=" + PingSeconds,
 			"coopdiagnostics=" + b(CoopDiagnostics),
@@ -445,7 +412,6 @@ internal sealed class LauncherSettings
 			"zombiespread=" + ZombieSpread,
 			"zombietypes=" + ZombieTypes,
 			"zombieextras=" + ZombieExtras,
-			"colonies=" + Colonies,
 			"multicolony=" + b(MultiColony),
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),

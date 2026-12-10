@@ -328,28 +328,6 @@ public static class Fallen
 		}
 	}
 
-	/// <summary>The fallen colonies for the info line, e.g. "Johnny (orange): colony fallen" (null: none).</summary>
-	public static string StatusText()
-	{
-		if (!Colonies.On)
-		{
-			return null;
-		}
-		List<string> list = null;
-		for (int i = 0; i < Colonies.Players; i++)
-		{
-			if (Colonies.IsOut(i))
-			{
-				(list ?? (list = new List<string>())).Add(Pings.NameOf(i) + ": colony fallen");
-			}
-		}
-		if (list != null)
-		{
-			return string.Join(", ", list);
-		}
-		return null;
-	}
-
 	/// <summary>The test key, every frame.</summary>
 	public static void KeyFrame()
 	{

@@ -18,12 +18,13 @@ namespace TABMP.MP;
 /// <list type="bullet">
 /// <item>Each PC sends where its mouse points on the map (a scene point, or "hidden" when the mouse is off the map or
 /// the game window is in the background) over the co-op channel, outside the lockstep: when it moves, at most ~13
-/// times a second, and once a second while it stays put. The other players see an arrow in that player's colour
-/// (<see cref="Pings.ColorOf"/>) with their name, smoothed between updates, and a dot on the minimap. A cursor not
-/// refreshed for 3 s is hidden. Shown with the ShowCursors option.</item>
-/// <item>Multi-colony: each command center is labelled with its player's name in their colour (on the map and as a
-/// coloured square on the minimap), hovering another player's unit or building shows whose it is, and every
-/// player's buildings are drawn on the minimap in their owner's colour (<see cref="MiniMapEntities_Prefix"/>).</item>
+/// times a second, and once a second while it stays put. The other players see the game's own arrow cursor in that
+/// player's colour (<see cref="Pings.ColorOf"/>, <see cref="HudArt.PlayerCursor"/>) with their name, smoothed between
+/// updates, and a dot on the minimap. A cursor not refreshed for 3 s is hidden. Shown with the ShowCursors option.</item>
+/// <item>Multi-colony: each command center is labelled with its player's name in their colour (on the map, and on the
+/// minimap as the game's colony medallion in their colour, <see cref="HudArt.ColonyMarker"/>), hovering another
+/// player's unit or building shows whose it is, and every player's buildings are drawn on the minimap in their
+/// owner's colour (<see cref="MiniMapEntities_Prefix"/>).</item>
 /// </list>
 /// Everything is drawn as the engine's own screen objects; no game entity, random stream or id is touched.
 /// </summary>
@@ -92,7 +93,7 @@ public static class Cursors
 
 	private static double _lastDraw;
 
-	/// <summary>Arrow and minimap dot images by player slot (made once; the bitmaps are kept alive with them).</summary>
+	/// <summary>Cursor and minimap images by player slot (made once; the bitmaps are kept alive with them).</summary>
 	private static readonly Bitmap[] _arrowBmp = new Bitmap[8];
 
 	private static readonly DXImage[] _arrowImg = new DXImage[8];
@@ -101,9 +102,14 @@ public static class Cursors
 
 	private static readonly DXImage[] _dotImg = new DXImage[8];
 
-	private static readonly Bitmap[] _boxBmp = new Bitmap[8];
+	private static readonly PointF[] _arrowTip = new PointF[8];
 
-	private static readonly DXImage[] _boxImg = new DXImage[8];
+	/// <summary>Another player's cursor is this many pixels high at 1080p (the game's 64-pixel arrow image, scaled).</summary>
+	private const float CursorPx = 40f;
+
+	private static readonly Bitmap[] _markerBmp = new Bitmap[8];
+
+	private static readonly DXImage[] _markerImg = new DXImage[8];
 
 	private static float _scale;
 
@@ -316,14 +322,15 @@ public static class Cursors
 				PointF pointF = iso.IsometricBottom.ObjectPointToPixelPoint(DXWorldGrid.WorldPointFromScenePoint(value.Pos));
 				if (pointF.X >= -40f && pointF.Y >= -40f && pointF.X <= (float)screenArea.Width && pointF.Y <= (float)screenArea.Height)
 				{
-					// The arrow's tip is 1 pixel in from its image's corner.
-					value.Arrow.X = pointF.X - 1f;
-					value.Arrow.Y = pointF.Y - 1f;
+					// the image's arrow tip on the point; the name under the arrow
+					PointF tip = _arrowTip[Slot(item.Key)];
+					value.Arrow.X = pointF.X - tip.X;
+					value.Arrow.Y = pointF.Y - tip.Y;
 					Attach(scene, value.Arrow);
 					value.Arrow.Visible = true;
 					SetLabel(value.Name, item.Key, 0);
-					value.Name.T.X = pointF.X + 13f * _scale;
-					value.Name.T.Y = pointF.Y + 17f * _scale;
+					value.Name.T.X = pointF.X + 6f * _scale;
+					value.Name.T.Y = value.Arrow.Y + value.Arrow.Height - 2f * _scale;
 					Attach(scene, value.Name.T);
 					value.Name.T.Visible = true;
 				}
@@ -431,7 +438,7 @@ public static class Cursors
 				{
 					_ccBox[i] = new DXObject("_TABMPColony" + i)
 					{
-						Image = BoxImage(i),
+						Image = MarkerImage(i),
 						InheritImageAttributes = false,
 						PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible,
 						MouseClickInteractionEnabled = false,
@@ -444,7 +451,7 @@ public static class Cursors
 					dXObject.RemoveFromParent();
 					miniMap.AddObject(dXObject);
 				}
-				float num4 = Math.Max(3f, miniMap.InnerArea.Width * 0.05f);
+				float num4 = Math.Max(6f, miniMap.InnerArea.Width * 0.09f);
 				dXObject.Size = new SizeF(num4, num4);
 				dXObject.Center = DXHelper_Point.ChangeCoordinates(DXWorldGrid.ScenePointFromWorldPoint(position), level.PlayableArea, miniMap.InnerArea);
 				dXObject.Visible = true;
@@ -579,41 +586,15 @@ public static class Cursors
 		l.T.Create((float)Math.Ceiling(l.T.ComputeWidth()) + 6f * _scale);
 	}
 
-	/// <summary>A mouse arrow in the player's colour with a black outline; its tip is at (1, 1).</summary>
+	/// <summary>The game's own arrow cursor in the player's colour, sized for the screen, and where its tip is in it.</summary>
 	private static (DXImage, Size) ArrowImage(int player)
 	{
 		int num = Slot(player);
 		if (_arrowImg[num] == null)
 		{
-			float num2 = 1.35f * _scale;
-			Bitmap bitmap = new Bitmap((int)Math.Ceiling(13f * num2) + 3, (int)Math.Ceiling(21f * num2) + 3, PixelFormat.Format32bppArgb);
-			PointF[] array = new PointF[7]
-			{
-				new PointF(0f, 0f),
-				new PointF(0f, 17f),
-				new PointF(4f, 13.5f),
-				new PointF(7f, 20f),
-				new PointF(10f, 18.8f),
-				new PointF(7.2f, 12.4f),
-				new PointF(12.4f, 12.4f)
-			};
-			for (int i = 0; i < array.Length; i++)
-			{
-				array[i] = new PointF(1f + array[i].X * num2, 1f + array[i].Y * num2);
-			}
-			using (Graphics graphics = Graphics.FromImage(bitmap))
-			{
-				graphics.SmoothingMode = SmoothingMode.AntiAlias;
-				graphics.Clear(Color.Transparent);
-				using (SolidBrush brush = new SolidBrush(Pings.ColorOf(player)))
-				{
-					graphics.FillPolygon(brush, array);
-				}
-				using Pen pen = new Pen(Color.Black, Math.Max(1.2f, 1.3f * _scale));
-				pen.LineJoin = LineJoin.Round;
-				graphics.DrawPolygon(pen, array);
-			}
+			Bitmap bitmap = HudArt.PlayerCursor(Pings.ColorOf(player), (int)Math.Round(CursorPx * _scale), out var tip);
 			_arrowBmp[num] = bitmap;
+			_arrowTip[num] = tip;
 			_arrowImg[num] = DXImageBitmap.From(bitmap, "TABMPCursor" + num);
 		}
 		return (_arrowImg[num], _arrowBmp[num].Size);
@@ -643,27 +624,16 @@ public static class Cursors
 		return _dotImg[num];
 	}
 
-	/// <summary>A hollow square in the player's colour with black edges (a command center on the minimap).</summary>
-	private static DXImage BoxImage(int player)
+	/// <summary>The game's minimap colony medallion in the player's colour (a command center on the minimap).</summary>
+	private static DXImage MarkerImage(int player)
 	{
 		int num = Slot(player);
-		if (_boxImg[num] == null)
+		if (_markerImg[num] == null)
 		{
-			Bitmap bitmap = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
-			using (Graphics graphics = Graphics.FromImage(bitmap))
-			{
-				graphics.Clear(Color.Transparent);
-				using (Pen pen = new Pen(Color.Black, 10f))
-				{
-					graphics.DrawRectangle(pen, 5, 5, 22, 22);
-				}
-				using Pen pen2 = new Pen(MiniMapColor(player), 6f);
-				graphics.DrawRectangle(pen2, 5, 5, 22, 22);
-			}
-			_boxBmp[num] = bitmap;
-			_boxImg[num] = DXImageBitmap.From(bitmap, "TABMPColony" + num);
+			_markerBmp[num] = HudArt.ColonyMarker(Pings.ColorOf(player), 48);
+			_markerImg[num] = DXImageBitmap.From(_markerBmp[num], "TABMPColony" + num);
 		}
-		return _boxImg[num];
+		return _markerImg[num];
 	}
 
 	/// <summary>Player 1's light blue is too close to the minimap's own colours, so it is darker there (as for pings).</summary>

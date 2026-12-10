@@ -17,7 +17,7 @@ namespace TABMP.Launcher;
 /// <summary>
 /// The entry point of the launcher exe ("They Are Billions Unofficial Multiplayer Mod.exe"). Normally it shows the launcher window
 /// (<see cref="Ui.LauncherWindow"/>, WPF; the classic <see cref="MainForm"/> opens from it) and then starts the game with the mod; it also runs straight from the command line
-/// (--auto and the many test options), restarts the game from the in-game menu (--from-menu), and runs the
+/// (--auto and the many test options), opens again when the game asks for it (--from-menu launcher), and runs the
 /// determinism test tools (--compare, --compare-all, --compare-coop, --hunt, --order-test, --autotest).
 /// </summary>
 internal static class Program
@@ -219,11 +219,8 @@ internal static class Program
 		bool flag2 = false;
 		string text12 = null;
 		string text13 = null;
-		string text14 = null;
-		Dictionary<string, string> dictionary = new Dictionary<string, string>();
 		int i;
-		// The command line: flag2 = run without the launcher window; text12 = a compare tool to run; text13 = its
-		// recording; text14 = the --from-menu action, with its options in dictionary.
+		// The command line: flag2 = run without the launcher window; text12 = a compare tool to run; text13 = its recording.
 		for (i = 0; i < args.Length; i++)
 		{
 			string text15 = args[i].ToLowerInvariant();
@@ -247,22 +244,9 @@ internal static class Program
 			case "--auto":
 				flag2 = true;
 				break;
+			// The game closed and opened the launcher again (MainMenu.Restart: --from-menu launcher): the window opens as usual.
 			case "--from-menu":
-				text14 = next().ToLowerInvariant();
-				break;
-			case "--duration":
-			case "--theme":
-			case "--target":
-			case "--save":
-			case "--menu-name":
-			case "--population":
-				dictionary[text15] = next();
-				break;
-			case "--menu":
-				config.Mode = Mode.Menu;
-				break;
-			case "--menu-restart":
-				config.MenuLive = false;
+				next();
 				break;
 			case "--game-dir":
 				next();
@@ -470,6 +454,10 @@ internal static class Program
 			case "--no-fog":
 				config.NoFog = true;
 				break;
+			case "--map-preview":
+				config.MapPreview = next();
+				config.QuitAfterMap = true;
+				break;
 			case "--quit-after-map":
 				config.QuitAfterMap = true;
 				break;
@@ -579,13 +567,10 @@ internal static class Program
 				break;
 			case "--players":
 				int.TryParse(next(), out config.Players);
-				config.Players = Math.Max(2, Math.Min(8, config.Players));
+				config.Players = Math.Max(2, Math.Min(Config.MaxPlayers, config.Players));
 				break;
 			case "--no-fast-paths":
 				config.FastPaths = false;
-				break;
-			case "--menu-reload":
-				config.SeamlessReload = false;
 				break;
 			case "--new-game":
 				config.HostGame = "new";
@@ -729,23 +714,6 @@ internal static class Program
 		default:
 			return Compare(text, text12, text13);
 		case null:
-			// Restarted from the in-game Multiplayer menu: host / join / load as chosen there, without the launcher window.
-			if (text14 != null && text14 != "launcher" && !flag2)
-			{
-				int num3 = FromMenu(text2, text, text11, config, text14, dictionary);
-				if (num3 >= 0)
-				{
-					return num3;
-				}
-			}
-			// Only --menu options: start the game in the menu mode (the in-game Multiplayer menu) without the launcher.
-			if (config.Mode == Mode.Menu && !flag2 && text14 == null && args.All((string x) => x.StartsWith("--menu", StringComparison.OrdinalIgnoreCase)))
-			{
-				LauncherSettings s2 = LauncherSettings.Load(Path.Combine(text, "TABMP_launcher.ini"));
-				MainForm.ApplyMenu(config, s2);
-				config.ModDir = text;
-				return RunGame(text2, text, config);
-			}
 			if (!flag2)
 			{
 				// An invite link on the command line (e.g. opened from a tabmp:// link) is filled into the direct join settings.
@@ -1448,145 +1416,6 @@ internal static class Program
 	}
 
 	/// <summary>
-	/// --from-menu &lt;action&gt;: the in-game Multiplayer menu restarted the game. Puts the choice (host-new with the map
-	/// options, host-load with a save, join with an address or invite, or menu) into the launcher settings and starts
-	/// the game with them. Returns -1 if the options are incomplete, so the launcher window opens instead.
-	/// </summary>
-	private static int FromMenu(string gameDir, string modDir, string iniPath, Config cfg, string action, Dictionary<string, string> o)
-	{
-		string path = Path.Combine(modDir, "TABMP_launcher.ini");
-		LauncherSettings launcherSettings = LauncherSettings.Load(path);
-		if (string.IsNullOrWhiteSpace(launcherSettings.Name) || gameDir == null || !GameFolder.IsSupported(gameDir))
-		{
-			return -1;
-		}
-		switch (action)
-		{
-		case "host-new":
-		{
-			launcherSettings.Hosting = true;
-			launcherSettings.HostGame = "new";
-			launcherSettings.SeedRandom = true;
-			if (int.TryParse(Opt("--theme"), out var result2))
-			{
-				launcherSettings.NewTheme = result2;
-			}
-			int num2 = Nearest(SeedBook.Durations, Opt("--duration"));
-			if (num2 >= 0)
-			{
-				launcherSettings.NewDur = num2;
-			}
-			int num3 = Nearest(SeedBook.Populations, Opt("--population"));
-			if (num3 >= 0)
-			{
-				launcherSettings.NewPop = num3;
-			}
-			if (Opt("--menu-name") != "")
-			{
-				launcherSettings.NewName = Opt("--menu-name");
-			}
-			break;
-		}
-		case "host-load":
-			if (Opt("--save") == "")
-			{
-				return -1;
-			}
-			launcherSettings.Hosting = true;
-			launcherSettings.HostGame = "load";
-			launcherSettings.HostSave = Opt("--save");
-			break;
-		case "join":
-		{
-			string text = Opt("--target").Trim();
-			Invite invite = Invite.Find(text);
-			if (invite != null)
-			{
-				launcherSettings.JoinPort = invite.Port;
-				launcherSettings.JoinPassword = invite.Password;
-				string joinAddress = invite.Addresses[0];
-				if (invite.Addresses.Count > 1)
-				{
-					foreach (string item in invite.Addresses.OrderBy((string x) => (!x.StartsWith("192.168.") && !x.StartsWith("10.") && !x.StartsWith("172.")) ? 1 : 0))
-					{
-						if (StatusServer.Query(item, invite.Port, 1500, out var _) != null)
-						{
-							joinAddress = item;
-							break;
-						}
-					}
-				}
-				launcherSettings.JoinAddress = joinAddress;
-			}
-			else
-			{
-				if (text.StartsWith("tabmp://", StringComparison.OrdinalIgnoreCase) || text == "")
-				{
-					return -1;
-				}
-				int num = text.LastIndexOf(':');
-				if (num > 0 && text.IndexOf(':') == num && int.TryParse(text.Substring(num + 1), out var result) && result > 0 && result < 65536)
-				{
-					launcherSettings.JoinPort = result;
-					text = text.Substring(0, num);
-				}
-				launcherSettings.JoinAddress = text;
-			}
-			launcherSettings.Hosting = false;
-			launcherSettings.AddRecent(launcherSettings.JoinAddress);
-			break;
-		}
-		case "menu":
-			MainForm.ApplyMenu(cfg, launcherSettings);
-			cfg.ModDir = modDir;
-			return RunGame(gameDir, modDir, cfg);
-		default:
-			return -1;
-		}
-		try
-		{
-			launcherSettings.Save(path);
-		}
-		catch
-		{
-		}
-		MainForm.ApplyPlay(cfg, launcherSettings);
-		cfg.ModDir = modDir;
-		try
-		{
-			cfg.Save(iniPath);
-		}
-		catch
-		{
-		}
-		return RunGame(gameDir, modDir, cfg);
-		static int Nearest(float[] list, string v)
-		{
-			if (!float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var result3))
-			{
-				return -1;
-			}
-			int num4 = 0;
-			for (int i = 1; i < list.Length; i++)
-			{
-				if (Math.Abs(list[i] - result3) < Math.Abs(list[num4] - result3))
-				{
-					num4 = i;
-				}
-			}
-			return num4;
-		}
-		string Opt(string k)
-		{
-			if (!o.TryGetValue(k, out var value))
-			{
-				return "";
-			}
-			return value;
-		}
-	}
-
-	/// <summary>
 	/// Starts the game with the mod: a new AppDomain based in the game folder (so the game finds its files and its
 	/// .config) runs <see cref="Boot.Run"/>, which loads the game and the mod's patches. A start failure is written to
 	/// TABMP_crash.txt and shown.
@@ -1608,6 +1437,7 @@ internal static class Program
 				ApplicationName = "TheyAreBillions"
 			};
 			AppDomain appDomain = AppDomain.CreateDomain("TheyAreBillions", null, info);
+			Steam.SteamService.GameDomain = appDomain;
 			step = "loading the mod into it (" + typeof(Boot).Assembly.Location + ")";
 			LauncherLog.Info("Step: " + step);
 			Boot boot = (Boot)appDomain.CreateInstanceFromAndUnwrap(typeof(Boot).Assembly.Location, typeof(Boot).FullName);

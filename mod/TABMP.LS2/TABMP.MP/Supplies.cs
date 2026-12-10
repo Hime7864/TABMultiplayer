@@ -22,9 +22,10 @@ namespace TABMP.MP;
 /// cut to what the sender has, and to what fits the receiver's storage (wood/stone/iron/oil up to the storage
 /// capacity int_8, gold up to 40 x it): only what fits is sent (and taxed), nothing is lost to a full storage.
 ///
-/// Keys (the real keyboard, never part of the game state): Ctrl+Shift+T opens/closes the panel; while it is open,
-/// 1-5 pick the resource, + / - the amount (50, 100, 250, 500, 1000, all), Tab the teammate (3+ players), Enter sends,
-/// Esc closes. While it is open the game's own hotkeys (control groups, pause...) don't get the keys.
+/// The choices (teammate, resource, amount: 50, 100, 250, 500, 1000, all) are made on the Trade page of the co-op
+/// panel (<see cref="TradeHud"/>) with the mouse, or with the keys (the real keyboard, never part of the game state):
+/// Ctrl+Shift+T opens/closes the page; while it is open that way, 1-5 pick the resource, + / - the amount, Tab the
+/// teammate, Enter sends and Esc closes, and the game's own hotkeys (control groups, pause...) don't get the keys.
 /// </summary>
 public static class Supplies
 {
@@ -51,9 +52,7 @@ public static class Supplies
 
 	private static bool _broken;
 
-	// ---- the panel (local only) ----
-
-	private static bool _open;
+	// ---- the trade page's state (local only) ----
 
 	private static int _lastFrame;
 
@@ -75,18 +74,9 @@ public static class Supplies
 		DXKeys.Tab, DXKeys.Enter, DXKeys.Escape
 	};
 
-	private static DXTextObject _text;
-
-	private static string _lastText;
-
-	private static float _scale = 1f;
-
-	private static float _width;
-
-	private static int _frame;
-
-	/// <summary>The panel is open (the HUD's key handler leaves the keys to it). False once the frames stop coming (the game ended).</summary>
-	public static bool Open => _open && unchecked(Environment.TickCount - _lastFrame) < 1000;
+	/// <summary>The trade page is open with the keys (the HUD's key handler leaves the keys to it). False once the
+	/// frames stop coming (the game ended).</summary>
+	public static bool Open => CoopHud.Current == CoopHud.Page.Trade && CoopHud.TradeKeys && unchecked(Environment.TickCount - _lastFrame) < 1000;
 
 	private static bool Resolve()
 	{
@@ -145,7 +135,7 @@ public static class Supplies
 		return (int)(((long)arrive * 10L + 8L) / 9L);
 	}
 
-	private static string Amount(int n)
+	private static string AmountText(int n)
 	{
 		if (n != All)
 		{
@@ -215,7 +205,7 @@ public static class Supplies
 			}
 			if (arrive <= 0)
 			{
-				Log.Info($"Supplies: player {sender} -> {to}: nothing to send ({name}: has {have}, asked {Amount(requested)}, room {room}) at tick {SimContext.Tick}");
+				Log.Info($"Supplies: player {sender} -> {to}: nothing to send ({name}: has {have}, asked {AmountText(requested)}, room {room}) at tick {SimContext.Tick}");
 				if (own)
 				{
 					Session.Instance?.ShowNotice((room <= 0) ? ("Supplies not sent: " + Pings.NameOf(to) + "'s " + name + " storage is full") : ((have <= 0) ? ("Supplies not sent: you have no " + name) : ("Supplies not sent: too little " + name + " (nothing would arrive after the 10% tax)")), 5000);
@@ -240,7 +230,7 @@ public static class Supplies
 			{
 				Ownership.Restore(saved);
 			}
-			Log.Info($"Supplies: player {sender} -> {to}: {sent} {name} sent, {arrive} arrived (asked {Amount(requested)}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
+			Log.Info($"Supplies: player {sender} -> {to}: {sent} {name} sent, {arrive} arrived (asked {AmountText(requested)}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
 			if (own)
 			{
 				string text = $"You sent {sent} {name} to {Pings.NameOf(to)} ({arrive} arrived, 10% tax)";
@@ -261,14 +251,51 @@ public static class Supplies
 		}
 	}
 
-	// ---- the panel ----
+	// ---- the trade page's choices (local only; TradeHud shows them, the keys below change them too) ----
+
+	/// <summary>The number of resources that can be sent.</summary>
+	internal const int ResourceCount = 5;
+
+	/// <summary>A resource's name ("gold", "wood"...).</summary>
+	internal static string ResourceName(int res)
+	{
+		return Names[res];
+	}
+
+	/// <summary>The chosen resource (0 gold, 1 wood, 2 stone, 3 iron, 4 oil).</summary>
+	internal static int Resource
+	{
+		get
+		{
+			return _res;
+		}
+		set
+		{
+			_res = Math.Max(0, Math.Min(ResourceCount - 1, value));
+		}
+	}
+
+	/// <summary>The chosen amount; <see cref="All"/> sends everything.</summary>
+	internal static int Amount => Steps[_step];
+
+	internal static bool AmountIsAll => Steps[_step] == All;
+
+	internal static bool CanStepUp => _step < Steps.Length - 1;
+
+	internal static bool CanStepDown => _step > 0;
+
+	/// <summary>The next larger (+1) or smaller (-1) amount.</summary>
+	internal static void StepBy(int d)
+	{
+		_step = Math.Max(0, Math.Min(Steps.Length - 1, _step + d));
+	}
 
 	/// <summary>Why this player can't send supplies now (null: they can).</summary>
-	private static string Unavailable(Session s)
+	internal static string Unavailable(Session s)
 	{
 		if (!Colonies.On || Colonies.Players < 2)
 		{
-			return "Sending supplies (Ctrl+Shift+T) needs a multi-colony game - each player with their own colony";
+			return "Sending supplies needs a multi-colony game - each player with their own colony";
 		}
 		if (!Resolve())
 		{
@@ -285,8 +312,27 @@ public static class Supplies
 		return null;
 	}
 
+	/// <summary>The chosen teammate, or the next one whose colony stands if the choice isn't valid any more (-1: none).</summary>
+	internal static int Recipient(Session s)
+	{
+		if (_to < 0 || _to == s.Me || _to >= Colonies.Players || Colonies.IsOut(_to))
+		{
+			_to = NextRecipient(s.Me, -1);
+		}
+		return _to;
+	}
+
+	/// <summary>Chooses a teammate (one whose colony stands).</summary>
+	internal static void SetRecipient(Session s, int p)
+	{
+		if (p >= 0 && p != s.Me && p < Colonies.Players && !Colonies.IsOut(p))
+		{
+			_to = p;
+		}
+	}
+
 	/// <summary>The next teammate after <paramref name="after"/> whose colony stands (-1: none).</summary>
-	private static int NextRecipient(int me, int after)
+	internal static int NextRecipient(int me, int after)
 	{
 		int players = Colonies.Players;
 		for (int i = 1; i <= players; i++)
@@ -299,6 +345,33 @@ public static class Supplies
 		}
 		return -1;
 	}
+
+	/// <summary>How much of a resource a player's colony has now (0 if unknown).</summary>
+	internal static int Have(int player, int res)
+	{
+		object state = Resolve() ? Colonies.StateOf(player) : null;
+		return (state == null) ? 0 : Math.Max(0, Get(state, res));
+	}
+
+	/// <summary>How much of a resource a player's colony can still take (0 if unknown).</summary>
+	internal static int RoomOf(int player, int res)
+	{
+		object state = Resolve() ? Colonies.StateOf(player) : null;
+		return (state == null) ? 0 : Room(state, res);
+	}
+
+	/// <summary>What would arrive now of the chosen amount of the chosen resource (after the tax, limited by their storage).</summary>
+	internal static int Arriving(Session s, out bool storageFull)
+	{
+		int to = Recipient(s);
+		int sent = Math.Min(Amount, Have(s.Me, _res));
+		int arrive = AfterTax(sent);
+		int room = (to >= 0) ? RoomOf(to, _res) : 0;
+		storageFull = arrive > room;
+		return Math.Min(arrive, room);
+	}
+
+	// ---- the keys ----
 
 	private static bool Pressed(DXKeys k)
 	{
@@ -315,7 +388,8 @@ public static class Supplies
 		return Pressed(b) || num;
 	}
 
-	private static void Prime()
+	/// <summary>Takes the keys' current state, so a key already held doesn't count as a press.</summary>
+	internal static void Prime()
 	{
 		foreach (DXKeys k in Tracked)
 		{
@@ -323,7 +397,10 @@ public static class Supplies
 		}
 	}
 
-	/// <summary>Every frame while a game runs (from the session's pump): the keys and the panel.</summary>
+	/// <summary>
+	/// Every frame while a game runs (from the session's pump): Ctrl+Shift+T opens or closes the trade page of the
+	/// co-op panel with the keys; while it is open that way, 1-5, +/-, Tab, Enter and Esc work it.
+	/// </summary>
 	public static void Frame()
 	{
 		_lastFrame = Environment.TickCount;
@@ -332,7 +409,6 @@ public static class Supplies
 		{
 			if (s == null || !Session.LockstepRunning || s.Replaying)
 			{
-				Close();
 				_toggleDown = false;
 				return;
 			}
@@ -341,9 +417,9 @@ public static class Supplies
 			_toggleDown = toggle;
 			if (toggled)
 			{
-				if (_open)
+				if (CoopHud.Current == CoopHud.Page.Trade && CoopHud.TradeKeys)
 				{
-					Close();
+					CoopHud.Show(CoopHud.Page.None);
 					return;
 				}
 				string why = Unavailable(s);
@@ -352,80 +428,61 @@ public static class Supplies
 					s.ShowNotice(why, 5000);
 					return;
 				}
-				_open = true;
-				_to = NextRecipient(s.Me, -1);
-				Prime();
-				_frame = 9;
-				Log.Info("Supplies: panel opened (Ctrl+Shift+T)");
+				CoopHud.Show(CoopHud.Page.Trade, keys: true);
+				Log.Info("Supplies: trade page opened with the keys (Ctrl+Shift+T)");
 			}
-			if (!_open)
+			if (!Open)
 			{
 				return;
 			}
-			string reason = Unavailable(s);
-			if (reason != null)
-			{
-				s.ShowNotice(reason, 5000);
-				Close();
-				return;
-			}
-			if (_to < 0 || _to == s.Me || _to >= Colonies.Players || Colonies.IsOut(_to))
-			{
-				_to = NextRecipient(s.Me, -1);
-			}
-			bool changed = false;
-			for (int i = 0; i < Names.Length; i++)
+			for (int i = 0; i < ResourceCount; i++)
 			{
 				if (Pressed(DXKeys.D1 + i, DXKeys.NumPad1 + i))
 				{
 					_res = i;
-					changed = true;
 				}
 			}
 			if (Pressed(DXKeys.Oemplus, DXKeys.Add))
 			{
-				_step = Math.Min(Steps.Length - 1, _step + 1);
-				changed = true;
+				StepBy(1);
 			}
 			if (Pressed(DXKeys.OemMinus, DXKeys.Subtract))
 			{
-				_step = Math.Max(0, _step - 1);
-				changed = true;
+				StepBy(-1);
 			}
 			if (Pressed(DXKeys.Tab))
 			{
-				_to = NextRecipient(s.Me, _to);
-				changed = true;
+				_to = NextRecipient(s.Me, Recipient(s));
 			}
 			bool send = Pressed(DXKeys.Enter);
-			bool close = Pressed(DXKeys.Escape);
-			if (close)
+			if (Pressed(DXKeys.Escape))
 			{
-				Close();
+				CoopHud.Show(CoopHud.Page.None);
 				return;
 			}
 			if (send)
 			{
 				Send(s);
-				changed = true;
-			}
-			if (changed || ++_frame % 10 == 0)
-			{
-				Draw(PanelText(s));
 			}
 		}
 		catch (Exception ex)
 		{
-			Log.Warn("Supplies panel: " + ex.Message);
-			Close();
+			Log.Warn("Supplies keys: " + ex.Message);
+			CoopHud.Show(CoopHud.Page.None);
 		}
 	}
 
-	/// <summary>Enter: queues the transfer (checked again, and cut to what's there, when it runs).</summary>
-	private static void Send(Session s)
+	/// <summary>Queues the chosen transfer (checked again, and cut to what's there, when it runs on every PC).</summary>
+	internal static void Send(Session s)
 	{
-		object mine = Colonies.StateOf(s.Me);
-		int have = Math.Max(0, Get(mine, _res));
+		string why = Unavailable(s);
+		if (why != null)
+		{
+			s.ShowNotice(why, 4000);
+			return;
+		}
+		int to = Recipient(s);
+		int have = Have(s.Me, _res);
 		int amount = Steps[_step];
 		int sent = Math.Min(amount, have);
 		if (AfterTax(sent) <= 0)
@@ -435,117 +492,17 @@ public static class Supplies
 		}
 		byte[] data = new byte[7];
 		data[0] = Version;
-		data[1] = (byte)_to;
+		data[1] = (byte)to;
 		data[2] = (byte)_res;
 		BitConverter.GetBytes(amount).CopyTo(data, 3);
 		s.QueueCommand(CmdKind.SendSupplies, data);
-		Log.Info($"Supplies: queued {Amount(amount)} {Names[_res]} to player {_to}");
+		Log.Info($"Supplies: queued {AmountText(amount)} {Names[_res]} to player {to}");
 	}
 
-	private static string PanelText(Session s)
-	{
-		object mine = Colonies.StateOf(s.Me);
-		object theirs = Colonies.StateOf(_to);
-		StringBuilder sb = new StringBuilder();
-		sb.Append("SEND SUPPLIES to ").Append(Pings.NameOf(_to));
-		if (NextRecipient(s.Me, _to) != _to)
-		{
-			sb.Append("   [Tab] next teammate");
-		}
-		sb.Append('\n');
-		for (int i = 0; i < Names.Length; i++)
-		{
-			string item = $"[{i + 1}] {Names[i]} {Get(mine, i)}";
-			sb.Append(i == _res ? ("> " + item + " <") : item).Append("   ");
-		}
-		sb.Append('\n');
-		int have = Math.Max(0, Get(mine, _res));
-		int amount = Steps[_step];
-		int sent = Math.Min(amount, have);
-		int arrive = AfterTax(sent);
-		int room = Room(theirs, _res);
-		sb.Append("[+/-] amount: ").Append(amount == All ? $"all ({have})" : amount.ToString());
-		sb.Append("   they get ").Append(Math.Min(arrive, room)).Append(" (10% tax, rounded down)");
-		if (arrive > room)
-		{
-			sb.Append(" - their storage has room for ").Append(room);
-		}
-		sb.Append('\n');
-		sb.Append("[Enter] send   [Esc] or Ctrl+Shift+T close");
-		return sb.ToString();
-	}
-
-	/// <summary>The session ended (game over, player left, resync): the panel closes and stops blocking the game's keys.</summary>
+	/// <summary>The session ended (game over, player left, resync): the keys go back to the game.</summary>
 	public static void Reset()
 	{
-		Close();
-	}
-
-	private static void Close()
-	{
-		if (_open)
-		{
-			Log.Info("Supplies: panel closed");
-		}
-		_open = false;
-		if (_text != null && _lastText != null)
-		{
-			try
-			{
-				_text.RemoveFromParent();
-			}
-			catch
-			{
-			}
-			_lastText = null;
-		}
-	}
-
-	private static void Draw(string text)
-	{
-		DXGame g = DXGame.Current;
-		if (g?.Scene == null)
-		{
-			return;
-		}
-		if (_text == null)
-		{
-			_scale = Math.Max(1f, (float)DXScene.ScreenArea.Height / 1080f);
-			_width = 760f * _scale;
-			_text = new DXTextObject();
-			try
-			{
-				_text.TextRenderer.Font = new Font("Arial", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
-			}
-			catch
-			{
-				_text.TextRenderer.Font = DXTextRenderer.DefaultFont;
-			}
-			_text.TextRenderer.BorderWidth = 2f * _scale;
-			_text.TextRenderer.ColorBorder = Color.Black;
-			_text.TextRenderer.ColorText = Color.FromArgb(255, 226, 140);
-			_text.TextRenderer.TextAlign = ContentAlignment.TopCenter;
-			_text.TextRenderer.Renderer = TextRenderingHint.AntiAliasGridFit;
-			_text.ImageFilter = DXObject.TImageFilter.Point;
-			_text.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
-			_text.PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible;
-			_text.Width = _width;
-			_text.Opacity = 1f;
-			_text.Z = int.MaxValue;
-		}
-		if (text != _lastText)
-		{
-			_lastText = text;
-			_text.Text = text;
-			_text.Image = null;
-			_text.Create(_width);
-		}
-		_text.X = ((float)DXScene.ScreenArea.Width - _width) / 2f;
-		_text.Y = (float)DXScene.ScreenArea.Height * 0.2f;
-		if (_text.Scene != g.Scene)
-		{
-			_text.RemoveFromParent();
-			g.Scene.AddObjectSafe(_text);
-		}
+		_toggleDown = false;
+		_to = -1;
 	}
 }

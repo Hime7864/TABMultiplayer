@@ -66,10 +66,13 @@ public static class Replay
 		}
 	}
 
-	/// <summary>The real keyboard (for the mod's own keys: overlay, pings, test keys) - never part of the game state.</summary>
+	/// <summary>The real keyboard (for the mod's own keys: pings, panels, test keys) - never part of the game state. It
+	/// is read for the whole PC, so a key only counts while this game's window has the focus (typing in another
+	/// window must not work the game).</summary>
 	public static bool IsRealKeyDown(DXKeys k)
 	{
-		return RealKey(k);
+		DXGame g = DXGame.Current;
+		return g != null && g.Focused && RealKey(k);
 	}
 
 	/// <summary>The real modifier keys now, as bits (stored with a command).</summary>

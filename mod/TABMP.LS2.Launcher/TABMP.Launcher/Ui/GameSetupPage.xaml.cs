@@ -1,18 +1,23 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using SD = System.Drawing;
 
 namespace TABMP.Launcher.Ui;
 
 /// <summary>
 /// The Game setup page (<see cref="MainForm"/>'s BuildGameSetup, ported): what the host starts - a new survival map
-/// (theme, duration, population, seed, size, zombies, multi-colony), a save, or a game chosen in the game's menu - and
-/// the list of maps played (<see cref="SeedBook"/>).
+/// (theme, duration, population, name, seed, size, zombies, multi-colony) or a save - and the list of maps played
+/// (<see cref="SeedBook"/>). The game starts it by itself: there is no choosing in the game's menu.
 /// </summary>
 internal partial class GameSetupPage : UserControl, IPage
 {
@@ -40,6 +45,17 @@ internal partial class GameSetupPage : UserControl, IPage
 		[6] = (0xFF8DB52E, 0xFF22320A, "\uE9CA")
 	};
 
+	/// <summary>The map theme pictures (<see cref="TABMP.MP.HudArt.ThemeImage"/>) by theme and size; null when the game's art can't be read.</summary>
+	private readonly Dictionary<(int theme, int w, int h), BitmapSource> _themeArt = new Dictionary<(int, int, int), BitmapSource>();
+
+	/// <summary>The preview picture shown (its file and time), so a settings change that keeps the map doesn't read it again.</summary>
+	private (string path, DateTime time, BitmapSource img) _shown;
+
+	/// <summary>The running "Preview map" run (one at a time), and whether it was cancelled.</summary>
+	private Process _preview;
+
+	private bool _previewCancelled;
+
 	public GameSetupPage(LauncherWindow w)
 	{
 		_w = w;
@@ -59,10 +75,6 @@ internal partial class GameSetupPage : UserControl, IPage
 		GZTypes.Items.Add("Normal distances");
 		GZExtras.Items.Add("More on larger maps");
 		GZExtras.Items.Add("Normal numbers");
-		GColonies.Items.Add("One per player");
-		GColonies.Items.Add("2");
-		GColonies.Items.Add("3");
-		GColonies.Items.Add("4");
 		foreach (string n in UiContext.BandNames)
 		{
 			GBand.Items.Add(n);
@@ -70,6 +82,22 @@ internal partial class GameSetupPage : UserControl, IPage
 		GSize.Minimum = SeedBook.MinMapScale * 4.0;
 		GSize.Maximum = SeedBook.MaxMapScale * 4.0;
 		Bind();
+		Ctx.SetupChanged += RefreshPreview;
+		// a click on the fitted map opens it large
+		PreviewZoom.Clicked += OpenBigView;
+		// another game folder: other art
+		GameSkin.Changed += delegate
+		{
+			_themeArt.Clear();
+			RefreshThemes();
+			RefreshPreview();
+			DrawSeeds();
+		};
+		// the preview run doesn't outlive the window
+		_w.Closed += delegate
+		{
+			CancelPreview();
+		};
 	}
 
 	public void Bind()
@@ -88,12 +116,11 @@ internal partial class GameSetupPage : UserControl, IPage
 			GZTypes.SelectedIndex = Math.Max(0, Math.Min(1, S.ZombieTypes));
 			GZExtras.SelectedIndex = Math.Max(0, Math.Min(1, S.ZombieExtras));
 			GMulti.IsChecked = S.MultiColony;
-			GColonies.SelectedIndex = S.Colonies >= 2 ? Math.Min(3, S.Colonies - 1) : 0;
 			int band = Array.IndexOf(UiContext.BandValues, S.BandDensity);
 			GBand.SelectedIndex = band >= 0 ? band : 2;
 			GEven.IsChecked = S.EvenStarts;
 			GColExtras.IsChecked = S.ColonyExtras;
-			(S.HostGame == "new" ? GNew : S.HostGame == "load" ? GLoad : GHand).IsChecked = true;
+			(S.HostGame == "load" ? GLoad : GNew).IsChecked = true;
 		}
 		finally
 		{
@@ -117,6 +144,7 @@ internal partial class GameSetupPage : UserControl, IPage
 		LoadSeeds();
 		// the players (Play page) or the party may have changed: the colonies and so the map's size with them
 		MapSizeNote();
+		RefreshPreview();
 	}
 
 	private void Changed()
@@ -135,7 +163,7 @@ internal partial class GameSetupPage : UserControl, IPage
 		{
 			return;
 		}
-		S.HostGame = GNew.IsChecked == true ? "new" : GLoad.IsChecked == true ? "load" : "";
+		S.HostGame = GLoad.IsChecked == true ? "load" : "new";
 		ShowHostGame(animate: true);
 		Changed();
 	}
@@ -145,10 +173,10 @@ internal partial class GameSetupPage : UserControl, IPage
 		string what = S.HostGame;
 		NewPanel.Visibility = what == "new" ? Visibility.Visible : Visibility.Collapsed;
 		LoadPanel.Visibility = what == "load" ? Visibility.Visible : Visibility.Collapsed;
-		HandPanel.Visibility = what == "" ? Visibility.Visible : Visibility.Collapsed;
+		PreviewCard.Visibility = NewPanel.Visibility;
 		if (animate)
 		{
-			Fx.Enter(what == "new" ? NewPanel : what == "load" ? LoadPanel : (UIElement)HandPanel, 0, 10, 240);
+			Fx.Enter(what == "load" ? LoadPanel : NewPanel, 0, 10, 240);
 		}
 		if (what == "load")
 		{
@@ -157,6 +185,7 @@ internal partial class GameSetupPage : UserControl, IPage
 		ZombieOptionsEnabled();
 		ColonyOptionsEnabled();
 		MapSizeNote();
+		RefreshPreview();
 	}
 
 	/// <summary>The theme tiles, from the game info (locked maps marked).</summary>
@@ -170,30 +199,52 @@ internal partial class GameSetupPage : UserControl, IPage
 		}
 		foreach (var t in themes)
 		{
-			(uint a, uint b, string glyph) look = ThemeLook.TryGetValue(t.type, out var l) ? l : (0xFF4A4D55u, 0xFF1A1B20u, "\uE909");
-			LinearGradientBrush bg = new LinearGradientBrush(Fx.Brush(look.a).Color, Fx.Brush(look.b).Color, 55);
-			bg.Freeze();
-			StackPanel content = new StackPanel();
-			StackPanel top = new StackPanel { Orientation = Orientation.Horizontal };
-			top.Children.Add(new TextBlock { Text = t.locked ? "\uE72E" : look.glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14, Foreground = Brushes.White, Opacity = 0.85 });
-			if (t.locked)
-			{
-				top.Children.Add(new TextBlock { Text = "Locked", Margin = new Thickness(6, 0, 0, 0), FontSize = 11.5, Foreground = Brushes.White, Opacity = 0.85 });
-			}
-			content.Children.Add(top);
-			content.Children.Add(new TextBlock { Text = t.name, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 26, 0, 0) });
 			RadioButton tile = new RadioButton
 			{
-				Style = (Style)FindResource("Tile"),
+				Style = (Style)FindResource("MapTile"),
 				GroupName = "theme",
-				Width = 162,
-				Height = 104,
-				Background = bg,
-				Content = content,
+				Height = 112,
 				Tag = t.type,
 				IsChecked = t.type == S.NewTheme,
 				ToolTip = string.IsNullOrEmpty(t.description) ? t.name : t.description
 			};
+			AutomationProperties.SetName(tile, t.name);
+			BitmapSource art = ThemeArt(t.type, 480, 224);
+			if (art != null)
+			{
+				ImageBrush bg = new ImageBrush(art) { Stretch = Stretch.UniformToFill };
+				RenderOptions.SetBitmapScalingMode(bg, BitmapScalingMode.HighQuality);
+				bg.Freeze();
+				tile.Background = bg;
+				Grid content = new Grid();
+				if (t.locked)
+				{
+					content.Children.Add(LockBadge());
+				}
+				content.Children.Add(new TextBlock
+				{
+					Text = t.name,
+					FontWeight = FontWeights.SemiBold,
+					FontSize = 14,
+					Foreground = Brushes.White,
+					TextTrimming = TextTrimming.CharacterEllipsis,
+					VerticalAlignment = VerticalAlignment.Bottom,
+					Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 1, BlurRadius = 4, Opacity = 0.9 }
+				});
+				tile.Content = content;
+			}
+			else
+			{
+				// no game art: the theme's colours
+				(uint a, uint b, string glyph) look = ThemeLook.TryGetValue(t.type, out var l) ? l : (0xFF4A4D55u, 0xFF1A1B20u, "\uE909");
+				LinearGradientBrush bg = new LinearGradientBrush(Fx.Brush(look.a).Color, Fx.Brush(look.b).Color, 55);
+				bg.Freeze();
+				tile.Background = bg;
+				StackPanel content = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+				content.Children.Add(t.locked ? LockBadge() : new TextBlock { Text = look.glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14, Foreground = Brushes.White, Opacity = 0.85 });
+				content.Children.Add(new TextBlock { Text = t.name, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 26, 0, 0) });
+				tile.Content = content;
+			}
 			if (t.locked)
 			{
 				tile.Opacity = 0.6;
@@ -210,6 +261,275 @@ internal partial class GameSetupPage : UserControl, IPage
 			ThemeTiles.Children.Add(tile);
 		}
 		UpdateThemeNote();
+	}
+
+	/// <summary>The lock glyph and "Locked" at a locked theme's top left.</summary>
+	private StackPanel LockBadge()
+	{
+		StackPanel top = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
+		top.Children.Add(new TextBlock { Text = "\uE72E", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
+		top.Children.Add(new TextBlock { Text = "Locked", Margin = new Thickness(6, 0, 0, 0), FontSize = 11.5, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
+		return top;
+	}
+
+	/// <summary>A map theme's picture at <paramref name="w"/> x <paramref name="h"/> pixels (made once), or null without the game's art.</summary>
+	private BitmapSource ThemeArt(int theme, int w, int h)
+	{
+		if (_themeArt.TryGetValue((theme, w, h), out BitmapSource s))
+		{
+			return s;
+		}
+		// the art is read from GameArt.GameDir, which GameSkin sets to the game folder (nothing to do if it already has)
+		if (!string.IsNullOrEmpty(Ctx.GameDir) && Directory.Exists(Ctx.GameDir))
+		{
+			GameSkin.Apply(Ctx.GameDir);
+		}
+		try
+		{
+			using SD.Bitmap b = TABMP.MP.HudArt.ThemeImage(theme, w, h);
+			s = b != null ? GameSkin.Source(b) : null;
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("The map theme's picture couldn't be made: " + ex.Message);
+			s = null;
+		}
+		_themeArt[(theme, w, h)] = s;
+		return s;
+	}
+
+	/// <summary>A preview picture from its file (decoded <paramref name="width"/> pixels wide; 0 = as it is), or null if it can't be read.</summary>
+	private static BitmapSource LoadPicture(string path, int width)
+	{
+		try
+		{
+			using FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			BitmapImage b = new BitmapImage();
+			b.BeginInit();
+			b.CacheOption = BitmapCacheOption.OnLoad;
+			if (width > 0)
+			{
+				b.DecodePixelWidth = width;
+			}
+			b.StreamSource = fs;
+			b.EndInit();
+			b.Freeze();
+			return b;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	// ---------------------------------------------------------------- the map preview
+
+	/// <summary>True if the next game's seed isn't chosen yet (random, or none typed): the game picks one when it starts.</summary>
+	private bool SeedUnchosen => S.SeedRandom || string.IsNullOrWhiteSpace(S.NewSeed);
+
+	/// <summary>The width (cells) the host's new map gets with the players planned now.</summary>
+	private int PlannedCells => SeedBook.CellsFor(S.MapScale, Ctx.PlannedColonies());
+
+	/// <summary>Where the preview of the host's next new map is kept, or null when its seed isn't a chosen number.</summary>
+	private string PreviewFile()
+	{
+		if (SeedUnchosen || !int.TryParse(S.NewSeed.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int seed))
+		{
+			return null;
+		}
+		return SeedBook.PreviewPath(Ctx.ModDir, S.NewTheme, seed, SeedBook.Durations[S.NewDur], SeedBook.Populations[S.NewPop], PlannedCells);
+	}
+
+	/// <summary>Shows the preview of the map the settings make, if it has been made; else the theme's picture dimmed and the button.</summary>
+	private void RefreshPreview()
+	{
+		if (PreviewZoom == null || S.HostGame != "new")
+		{
+			return;
+		}
+		int cells = PlannedCells;
+		string png = PreviewFile();
+		PreviewTitle.Text = Ctx.ThemeLabel(S.NewTheme);
+		PreviewInfo.Text = SeedBook.DurationText(SeedBook.Durations[S.NewDur]) + "  ·  " + SeedBook.PopulationNames[S.NewPop] + "  ·  " + cells + " x " + cells + " cells  ·  "
+			+ (SeedUnchosen ? "random seed" : "seed " + S.NewSeed.Trim());
+		BitmapSource img = null;
+		if (png != null)
+		{
+			FileInfo f = new FileInfo(png);
+			if (f.Exists)
+			{
+				if (!string.Equals(_shown.path, png, StringComparison.OrdinalIgnoreCase) || _shown.time != f.LastWriteTimeUtc || _shown.img == null)
+				{
+					_shown = (png, f.LastWriteTimeUtc, LoadPicture(png, 0));
+				}
+				img = _shown.img;
+			}
+		}
+		bool busy = _preview != null;
+		PreviewZoom.Source = img;
+		PreviewMap.Visibility = img != null ? Visibility.Visible : Visibility.Collapsed;
+		PreviewArt.Source = img == null ? ThemeArt(S.NewTheme, 860, 600) : null;
+		if (BigView.Visibility == Visibility.Visible)
+		{
+			if (img == null)
+			{
+				CloseBigView();
+			}
+			else
+			{
+				ShowBigView();
+			}
+		}
+		PreviewEmpty.Visibility = img == null && !busy ? Visibility.Visible : Visibility.Collapsed;
+		PreviewBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+		bool badSeed = !SeedUnchosen && png == null;
+		PreviewButton.IsEnabled = !badSeed && !ThemeLocked;
+		PreviewEmptyText.Text = ThemeLocked ? "This map is still locked on your account: the game can't make it, so it can't be previewed."
+			: badSeed ? "The seed isn't a whole number: type one, or tick Random seed."
+			: SeedUnchosen ? "Random seed: previewing picks the seed now, so the map you see is the map you'll play."
+			: "No preview of this map yet.";
+	}
+
+	/// <summary>The chosen theme is locked on the player's account (known once the game has run): the game won't make it.</summary>
+	private bool ThemeLocked => Ctx.ThemesFromGame && Ctx.Info.Themes.FirstOrDefault(x => x.type == S.NewTheme).locked;
+
+	/// <summary>
+	/// Makes the preview of the host's next map: a hidden run of this exe makes it as hosting would and writes its
+	/// picture (UiContext.MapPreviewArgs). An unchosen seed is picked first, so the map previewed is the map played.
+	/// </summary>
+	private async void Preview_Click(object sender, RoutedEventArgs e)
+	{
+		if (_preview != null)
+		{
+			return;
+		}
+		if (ThemeLocked)
+		{
+			_w.Toast("This map is still locked on your account - the game won't make it.", ToastKind.Warn);
+			return;
+		}
+		if (SeedUnchosen)
+		{
+			int seed = new Random().Next(int.MinValue, int.MaxValue);
+			GSeed.Text = seed.ToString(CultureInfo.InvariantCulture);
+			GRandom.IsChecked = false;
+			Ctx.SaveSettings();
+			PreviewNote.Text = "Random seed is off now: seed " + seed + " is the map you preview and the map you'll play. Tick Random seed again for a map you haven't seen.";
+			PreviewNote.Visibility = Visibility.Visible;
+		}
+		string png = PreviewFile();
+		if (png == null)
+		{
+			_w.Toast("Type a whole number as the seed first.", ToastKind.Warn);
+			return;
+		}
+		string args = Ctx.MapPreviewArgs(png);
+		Process p;
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(png));
+			LauncherLog.Info("Map preview: " + Ctx.Exe + " " + args);
+			p = Process.Start(new ProcessStartInfo(Ctx.Exe, args) { UseShellExecute = false, WorkingDirectory = Ctx.ModDir });
+		}
+		catch (Exception ex)
+		{
+			_w.Toast("The map preview couldn't start: " + ex.Message, ToastKind.Error);
+			return;
+		}
+		_preview = p;
+		_previewCancelled = false;
+		RefreshPreview();
+		int code;
+		try
+		{
+			await Task.Run(() => p.WaitForExit());
+			code = p.ExitCode;
+		}
+		catch
+		{
+			code = -1;
+		}
+		finally
+		{
+			p.Dispose();
+			_preview = null;
+		}
+		bool made = code == 0 && File.Exists(png);
+		LauncherLog.Info("Map preview " + (made ? "made: " + png : "failed (exit code " + code + ")" + (_previewCancelled ? ", cancelled" : "")));
+		if (!_previewCancelled)
+		{
+			if (made)
+			{
+				_w.Toast("The map preview is ready.", ToastKind.Good);
+			}
+			else
+			{
+				_w.Toast(code == 3 ? "This map can't be made: it's locked on your account." : "The map preview failed (exit code " + code + ") - the game's log is in the logs folder.", ToastKind.Error);
+			}
+		}
+		RefreshPreview();
+		DrawSeeds();
+	}
+
+	private void Enlarge_Click(object sender, RoutedEventArgs e) => OpenBigView();
+
+	private void BigClose_Click(object sender, RoutedEventArgs e) => CloseBigView();
+
+	/// <summary>Shows the map preview large over the page (the same picture, zoomed and panned on its own).</summary>
+	private void OpenBigView()
+	{
+		if (PreviewZoom.Source == null)
+		{
+			return;
+		}
+		ShowBigView();
+		BigZoom.Fit();
+		BigView.Visibility = Visibility.Visible;
+		Fx.Enter(BigView, 0, 10, 200);
+		BigView.Focus();
+	}
+
+	/// <summary>The large view's picture, title and info line from the card's.</summary>
+	private void ShowBigView()
+	{
+		BigZoom.Source = PreviewZoom.Source;
+		BigTitle.Text = PreviewTitle.Text;
+		BigInfo.Text = PreviewInfo.Text;
+	}
+
+	private void CloseBigView()
+	{
+		BigView.Visibility = Visibility.Collapsed;
+		BigZoom.Source = null;
+	}
+
+	private void Page_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+	{
+		if (e.Key == System.Windows.Input.Key.Escape && BigView.Visibility == Visibility.Visible)
+		{
+			CloseBigView();
+			e.Handled = true;
+		}
+	}
+
+	private void PreviewCancel_Click(object sender, RoutedEventArgs e) => CancelPreview();
+
+	/// <summary>Stops the preview run, if one is running.</summary>
+	private void CancelPreview()
+	{
+		Process p = _preview;
+		if (p == null)
+		{
+			return;
+		}
+		_previewCancelled = true;
+		try
+		{
+			p.Kill();
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>The note under the themes: the map's description, or that it is locked.</summary>
@@ -319,7 +639,7 @@ internal partial class GameSetupPage : UserControl, IPage
 	{
 		bool on = S.MultiColony && S.HostGame == "new";
 		GMulti.IsEnabled = S.HostGame == "new";
-		GColonies.IsEnabled = GBand.IsEnabled = GEven.IsEnabled = GColExtras.IsEnabled = on;
+		GBand.IsEnabled = GEven.IsEnabled = GColExtras.IsEnabled = on;
 	}
 
 	private void Zombie_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -342,16 +662,6 @@ internal partial class GameSetupPage : UserControl, IPage
 			Changed();
 		}
 		ColonyOptionsEnabled();
-		MapSizeNote();
-	}
-
-	private void GColonies_SelectionChanged(object sender, SelectionChangedEventArgs e)
-	{
-		if (!_loading && GColonies.SelectedIndex >= 0)
-		{
-			S.Colonies = GColonies.SelectedIndex == 0 ? 0 : GColonies.SelectedIndex + 1;
-			Changed();
-		}
 		MapSizeNote();
 	}
 
@@ -474,6 +784,7 @@ internal partial class GameSetupPage : UserControl, IPage
 				SeedEntry s = entry;
 				Grid row = new Grid();
 				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 				row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 				Button star = new Button
@@ -495,6 +806,22 @@ internal partial class GameSetupPage : UserControl, IPage
 					_seedSel = s;
 					SaveSeeds();
 				};
+				// the map's picture if it has been made (played or previewed), else its theme's
+				string png = SeedBook.PreviewPath(Ctx.ModDir, s.Theme, s.Seed, s.Duration, s.Population, s.Cells);
+				BitmapSource pic = File.Exists(png) ? LoadPicture(png, 128) : null;
+				Border thumb = new Border
+				{
+					Width = 64,
+					Height = 64,
+					Margin = new Thickness(0, 0, 12, 0),
+					BorderThickness = new Thickness(1),
+					BorderBrush = (Brush)FindResource("BrassDarkBrush"),
+					Background = Brushes.Black,
+					// the map whole (it's landscape, transparent around the land), the theme's picture filling the square
+					Child = new Image { Source = pic ?? ThemeArt(s.Theme, 128, 128), Stretch = pic != null ? Stretch.Uniform : Stretch.UniformToFill, Opacity = pic != null ? 1.0 : 0.7 },
+					ToolTip = pic != null ? "This map" : "No picture of this map yet (it's made when the map is played or previewed)"
+				};
+				RenderOptions.SetBitmapScalingMode(thumb, BitmapScalingMode.HighQuality);
 				string theme = string.IsNullOrEmpty(s.ThemeName) ? Ctx.ThemeLabel(s.Theme) : s.ThemeName;
 				StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 				text.Children.Add(new TextBlock { Text = s.Title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
@@ -508,9 +835,11 @@ internal partial class GameSetupPage : UserControl, IPage
 					Margin = new Thickness(0, 2, 0, 0)
 				});
 				TextBlock when = new TextBlock { Text = s.When.ToString("yyyy-MM-dd HH:mm"), Foreground = Fx.Sub, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-				Grid.SetColumn(text, 1);
-				Grid.SetColumn(when, 2);
+				Grid.SetColumn(thumb, 1);
+				Grid.SetColumn(text, 2);
+				Grid.SetColumn(when, 3);
 				row.Children.Add(star);
+				row.Children.Add(thumb);
 				row.Children.Add(text);
 				row.Children.Add(when);
 				ListBoxItem item = new ListBoxItem { Content = row, Tag = s, Padding = new Thickness(10, 6, 12, 6) };
@@ -556,7 +885,7 @@ internal partial class GameSetupPage : UserControl, IPage
 		S.NewTheme = s.Theme;
 		S.NewDur = SeedBook.DurationIndex(s.Duration);
 		S.NewPop = SeedBook.PopulationIndex(s.Population);
-		// 0.22.0: the chosen scale that makes this map's size with the colonies set now (x colonies / 2 with 3 or 4)
+		// 0.22.0: the chosen scale that makes this map's size with the players now (x players / 2 with 3 or 4 multi-colony players)
 		S.MapScale = SeedBook.ScaleForCells(s.Cells, S.MultiColony ? S.ColonyCount(Ctx.PlannedPlayers()) : 1);
 		S.NewSeed = s.Seed.ToString(CultureInfo.InvariantCulture);
 		S.SeedRandom = false;

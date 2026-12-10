@@ -33,6 +33,21 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
   original window is still there as the Classic launcher, for diagnostics, bug reports and replays.
 - **Steam names:** with Steam, your in-game name is your Steam name.
 
+### Co-op panel, trading, launcher-only setup and map previews (0.23)
+- **Co-op panel** in the game's own HUD art, with Team and Trade buttons: send supplies to a teammate with the
+  mouse.
+- **Game-style markers:** command centers on the minimap and the other players' cursors use the game's own art in
+  each player's colour.
+- **The launcher starts everything:** the game's main menu is gone for co-op. Every player sees a loading screen with
+  the progress until everyone is in sync, and the launcher opens again after the game.
+- **No log text in the game:** notices and diagnostics go to the log only.
+- **Only players pause:** the game's own windows no longer pause the game for everyone.
+- **Steam invites** pop up as a card (in the launcher and in the game) with a Join button.
+- **2 to 4 players**, one colony per player in multi-colony.
+- **The launcher in the game's style**, with a picture for each map and a **map preview**: see the map from above
+  in the game's art (forest, mountains, resources, the infected, the colonies), zoom in and look around before you
+  host it. Recent maps show their pictures.
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.
@@ -58,8 +73,8 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 
 ## What the original mod does
 
-- **Co-op for 2+ players.** Players either share one colony or each have their own (multi-colony). 3 to 8 players
-  is an experimental mode.
+- **Co-op for 2+ players.** Players either share one colony or each have their own (multi-colony). The original
+  allows 3 to 8 players as an experimental mode; this fork supports 2 to 4.
 - **Hosting and joining:** invite links, automatic UPnP port forwarding, a firewall check, and hosting or joining
   from the launcher or the game's own main menu.
 - **Staying in sync:** if the games ever drift apart, the host repairs the difference in place within a few seconds.

@@ -1,0 +1,567 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using TABMP.Game;
+
+namespace TABMP.MP;
+
+/// <summary>
+/// The mod's HUD art, made at run time from the game's own art (<see cref="GameArt"/>, read from the player's install)
+/// so it matches the game: the co-op panel's frame (the bottom bar's resource panel frame and its brass ornaments,
+/// composed into one image of the panel's size), the minimap's command center marker and the other players' cursors
+/// (the game's own art recoloured in the player's colour), and the mod's button icons (drawn here, in the style of
+/// the HUD's white button icons: there is no trade or team icon in the game). Only System.Drawing: no engine types,
+/// so the art can also be rendered outside the game (tools). Every method returns a new bitmap the caller owns.
+/// </summary>
+public static class HudArt
+{
+	/// <summary>The bottom bar art (GUIBackgroundControls, 3840 x 593) and the parts of it the panel is made of.</summary>
+	private const string BarFolder = "Interface";
+
+	private const string BarName = "GUIBackgroundControls";
+
+	/// <summary>The resource panel's frame: left, inner left, inner right, right; its bottom band (the top is the same
+	/// band flipped) and a middle band of plain frame and screen lines.</summary>
+	private static readonly float[] SliceX = new float[4] { 3179f, 3239f, 3780f, 3840f };
+
+	private const float BandTop = 548f;
+
+	private const float BandBottom = 593f;
+
+	private const float MidTop = 320f;
+
+	private const float MidBottom = 470f;
+
+	/// <summary>The frame's corner and band sizes in art pixels.</summary>
+	public const float CornerW = 60f;
+
+	public const float BandH = 45f;
+
+	/// <summary>The bar's pressure gauge with its pipe housing, and the copper pipe coupling (art pixels).</summary>
+	private static readonly RectangleF Gauge = new RectangleF(2703f, 98f, 160f, 90f);
+
+	private static readonly RectangleF Coupling = new RectangleF(3628f, 189f, 190f, 40f);
+
+	/// <summary>How far the ornaments stand above the panel's frame (art pixels): the image is this much taller.</summary>
+	public const float OrnamentRise = 62f;
+
+	public enum Glyph
+	{
+		Trade,
+		Team,
+		Plus,
+		Minus
+	}
+
+	// ------------------------------------------------------------------ the panel frame
+
+	/// <summary>
+	/// The co-op panel's frame for a <paramref name="w"/> x <paramref name="h"/> pixel panel at the HUD's scale
+	/// <paramref name="k"/> (screen pixels per art pixel): the resource panel's frame in nine pieces (fixed corners,
+	/// stretched edges, the screen lines inside), the gauge on its top left and the pipe coupling on its top right. The
+	/// image is <see cref="OrnamentRise"/> x k taller than the panel (the panel starts that far down). Without the
+	/// game's art: a plain dark panel with a brass edge.
+	/// </summary>
+	public static Bitmap PanelFrame(int w, int h, float k)
+	{
+		int rise = (int)Math.Ceiling(OrnamentRise * k);
+		Bitmap bitmap = new Bitmap(Math.Max(1, w), Math.Max(1, h + rise), PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+		g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+		g.SmoothingMode = SmoothingMode.AntiAlias;
+		Bitmap bar = GameArt.Sprite(BarFolder, BarName);
+		if (bar == null)
+		{
+			using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, 22, 26, 16)))
+			{
+				g.FillRectangle(fill, 0, rise, w, h);
+			}
+			using Pen pen = new Pen(Color.FromArgb(200, 165, 120), Math.Max(2f, 6f * k));
+			g.DrawRectangle(pen, pen.Width / 2f, rise + pen.Width / 2f, w - pen.Width, h - pen.Width);
+			return bitmap;
+		}
+		using ImageAttributes clamp = new ImageAttributes();
+		clamp.SetWrapMode(WrapMode.TileFlipXY);
+		float cw = Math.Min(CornerW * k, w / 2f);
+		float bh = Math.Min(BandH * k, h / 2f);
+		for (int i = 0; i < 3; i++)
+		{
+			float sy = (i == 1) ? MidTop : BandTop;
+			float sh = ((i == 1) ? MidBottom : BandBottom) - sy;
+			float dy = rise + ((i == 0) ? 0f : ((i == 1) ? bh : (h - bh)));
+			float dh = (i == 1) ? (h - 2f * bh) : bh;
+			for (int j = 0; j < 3; j++)
+			{
+				float dx = (j == 0) ? 0f : ((j == 1) ? cw : (w - cw));
+				float dw = (j == 1) ? (w - 2f * cw) : cw;
+				if (dw <= 0f || dh <= 0f)
+				{
+					continue;
+				}
+				Rectangle src = Rectangle.Round(new RectangleF(SliceX[j], sy, SliceX[j + 1] - SliceX[j], sh));
+				// the top band is the bottom one upside down
+				PointF[] dest = (i == 0)
+					? new PointF[3] { new PointF(dx, dy + dh), new PointF(dx + dw, dy + dh), new PointF(dx, dy) }
+					: new PointF[3] { new PointF(dx, dy), new PointF(dx + dw, dy), new PointF(dx, dy + dh) };
+				g.DrawImage(bar, dest, src, GraphicsUnit.Pixel, clamp);
+			}
+		}
+		// the coupling sits on the top edge at the right, the gauge on the top left corner
+		float cpW = Coupling.Width * k;
+		float cpH = Coupling.Height * k;
+		if (w > cw * 2f + cpW + Gauge.Width * k)
+		{
+			g.DrawImage(bar, new RectangleF(w - cw - cpW, rise - cpH * 0.45f, cpW, cpH), Coupling, GraphicsUnit.Pixel);
+		}
+		float gW = Gauge.Width * k;
+		float gH = Gauge.Height * k;
+		g.DrawImage(bar, new RectangleF(cw * 0.35f, rise + 22f * k - gH, gW, gH), Gauge, GraphicsUnit.Pixel);
+		return bitmap;
+	}
+
+	// ------------------------------------------------------------------ recoloured game art
+
+	/// <summary>
+	/// The minimap's command center marker: the game's own minimap colony icon (a gold medallion with a black castle)
+	/// with its gold turned into the player's colour, <paramref name="size"/> pixels square. Without the game's art, a
+	/// drawn medallion of the same kind.
+	/// </summary>
+	public static Bitmap ColonyMarker(Color color, int size)
+	{
+		Bitmap src = GameArt.Sprite("Icons", "IconMinimapColony");
+		Bitmap bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+		using (Graphics g = Graphics.FromImage(bitmap))
+		{
+			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			g.SmoothingMode = SmoothingMode.AntiAlias;
+			if (src != null)
+			{
+				g.DrawImage(src, new Rectangle(0, 0, size, size));
+			}
+			else
+			{
+				DrawMedallion(g, size);
+			}
+		}
+		Recolour(bitmap, color, 0.62f);
+		return bitmap;
+	}
+
+	/// <summary>A gold medallion with a dark rim and a black castle (the minimap colony icon's look).</summary>
+	private static void DrawMedallion(Graphics g, int size)
+	{
+		float s = size;
+		using (SolidBrush rim = new SolidBrush(Color.FromArgb(255, 20, 16, 8)))
+		{
+			g.FillEllipse(rim, s * 0.03f, s * 0.03f, s * 0.94f, s * 0.94f);
+		}
+		using (LinearGradientBrush gold = new LinearGradientBrush(new PointF(0f, s * 0.1f), new PointF(0f, s * 0.9f), Color.FromArgb(255, 250, 220, 90), Color.FromArgb(255, 200, 140, 20)))
+		{
+			g.FillEllipse(gold, s * 0.09f, s * 0.09f, s * 0.82f, s * 0.82f);
+		}
+		using SolidBrush black = new SolidBrush(Color.FromArgb(255, 10, 8, 4));
+		// a keep with two towers and battlements
+		g.FillRectangle(black, s * 0.30f, s * 0.42f, s * 0.40f, s * 0.36f);
+		g.FillRectangle(black, s * 0.22f, s * 0.34f, s * 0.12f, s * 0.44f);
+		g.FillRectangle(black, s * 0.66f, s * 0.34f, s * 0.12f, s * 0.44f);
+		g.FillPolygon(black, new PointF[3] { new PointF(s * 0.40f, s * 0.42f), new PointF(s * 0.50f, s * 0.20f), new PointF(s * 0.60f, s * 0.42f) });
+		g.FillPolygon(black, new PointF[3] { new PointF(s * 0.20f, s * 0.34f), new PointF(s * 0.28f, s * 0.22f), new PointF(s * 0.36f, s * 0.34f) });
+		g.FillPolygon(black, new PointF[3] { new PointF(s * 0.64f, s * 0.34f), new PointF(s * 0.72f, s * 0.22f), new PointF(s * 0.80f, s * 0.34f) });
+	}
+
+	/// <summary>
+	/// Another player's cursor: the game's own arrow cursor in their colour, <paramref name="height"/> pixels high, and
+	/// its hot spot in that image. Without the game's cursor, a drawn arrow of the same shape and colours.
+	/// </summary>
+	public static Bitmap PlayerCursor(Color color, int height, out PointF hotSpot)
+	{
+		Bitmap src = GameArt.Cursor("CursorArrow", out var hot);
+		if (src == null)
+		{
+			return DrawnCursor(color, height, out hotSpot);
+		}
+		float f = (float)height / src.Height;
+		int w = Math.Max(1, (int)Math.Round(src.Width * f));
+		Bitmap bitmap = new Bitmap(w, height, PixelFormat.Format32bppArgb);
+		using (Graphics g = Graphics.FromImage(bitmap))
+		{
+			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			g.DrawImage(src, new Rectangle(0, 0, w, height));
+		}
+		Recolour(bitmap, color, 0.55f);
+		// the .cur's hot spot, unless it falls outside the arrow in the image (then the arrow's tip: its topmost pixel)
+		if (hot.X >= src.Width || hot.Y >= src.Height || src.GetPixel(hot.X, hot.Y).A < 64)
+		{
+			hot = Tip(src);
+		}
+		hotSpot = new PointF(hot.X * f, hot.Y * f);
+		return bitmap;
+	}
+
+	/// <summary>The topmost (then leftmost) clearly opaque pixel: an arrow cursor's tip.</summary>
+	private static Point Tip(Bitmap b)
+	{
+		for (int y = 0; y < b.Height; y++)
+		{
+			for (int x = 0; x < b.Width; x++)
+			{
+				if (b.GetPixel(x, y).A >= 128)
+				{
+					return new Point(x, y);
+				}
+			}
+		}
+		return Point.Empty;
+	}
+
+	/// <summary>A gold-and-colour arrow with a black outline, tip at the top left (when the game's cursor is missing).</summary>
+	private static Bitmap DrawnCursor(Color color, int height, out PointF hotSpot)
+	{
+		float s = height / 21f;
+		Bitmap bitmap = new Bitmap((int)Math.Ceiling(14f * s) + 2, height + 2, PixelFormat.Format32bppArgb);
+		PointF[] arrow = new PointF[7]
+		{
+			new PointF(0f, 0f), new PointF(0f, 17f), new PointF(4f, 13.5f), new PointF(7f, 20f),
+			new PointF(10f, 18.8f), new PointF(7.2f, 12.4f), new PointF(12.4f, 12.4f)
+		};
+		for (int i = 0; i < arrow.Length; i++)
+		{
+			arrow[i] = new PointF(1f + arrow[i].X * s, 1f + arrow[i].Y * s);
+		}
+		using (Graphics g = Graphics.FromImage(bitmap))
+		{
+			g.SmoothingMode = SmoothingMode.AntiAlias;
+			using (SolidBrush brush = new SolidBrush(color))
+			{
+				g.FillPolygon(brush, arrow);
+			}
+			using Pen pen = new Pen(Color.Black, Math.Max(1.2f, 1.3f * s / 1.35f)) { LineJoin = LineJoin.Round };
+			g.DrawPolygon(pen, arrow);
+		}
+		hotSpot = new PointF(1f, 1f);
+		return bitmap;
+	}
+
+	/// <summary>
+	/// Turns the coloured (gold, brass) pixels of a bitmap into <paramref name="color"/>, keeping their light and shade:
+	/// a pixel as bright as <paramref name="mid"/> gets the colour itself, darker ones a darker colour, brighter ones
+	/// go towards white. Black, grey and white pixels (outlines, the castle) are kept.
+	/// </summary>
+	private static void Recolour(Bitmap bitmap, Color color, float mid)
+	{
+		Rectangle rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+		BitmapData data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+		int[] px = new int[bitmap.Width * bitmap.Height];
+		try
+		{
+			for (int y = 0; y < bitmap.Height; y++)
+			{
+				Marshal.Copy(data.Scan0 + y * data.Stride, px, y * bitmap.Width, bitmap.Width);
+			}
+			for (int i = 0; i < px.Length; i++)
+			{
+				int p = px[i];
+				int a = (p >> 24) & 0xFF;
+				int r = (p >> 16) & 0xFF;
+				int gr = (p >> 8) & 0xFF;
+				int b = p & 0xFF;
+				int max = Math.Max(r, Math.Max(gr, b));
+				int min = Math.Min(r, Math.Min(gr, b));
+				if (a == 0 || max < 24)
+				{
+					continue;
+				}
+				float sat = (float)(max - min) / max;
+				// how much of the pixel is "metal colour": none below 15% saturation, all above 35%
+				float amount = Math.Max(0f, Math.Min(1f, (sat - 0.15f) / 0.2f));
+				if (amount <= 0f)
+				{
+					continue;
+				}
+				float t = (0.30f * r + 0.59f * gr + 0.11f * b) / 255f / mid;
+				float nr = Shade(color.R, t);
+				float ng = Shade(color.G, t);
+				float nb = Shade(color.B, t);
+				int or = (int)(r + (nr - r) * amount);
+				int og = (int)(gr + (ng - gr) * amount);
+				int ob = (int)(b + (nb - b) * amount);
+				px[i] = (a << 24) | (Clamp(or) << 16) | (Clamp(og) << 8) | Clamp(ob);
+			}
+			for (int y = 0; y < bitmap.Height; y++)
+			{
+				Marshal.Copy(px, y * bitmap.Width, data.Scan0 + y * data.Stride, bitmap.Width);
+			}
+		}
+		finally
+		{
+			bitmap.UnlockBits(data);
+		}
+	}
+
+	private static float Shade(int c, float t)
+	{
+		if (t <= 1f)
+		{
+			return c * t;
+		}
+		return c + (255 - c) * Math.Min(1f, (t - 1f) / 0.6f);
+	}
+
+	private static int Clamp(int v)
+	{
+		return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+	}
+
+	// ------------------------------------------------------------------ map theme pictures
+
+	/// <summary>Per map theme (the game's theme numbers, 1 = BR ... 6 = VO): its ground textures and its trees.</summary>
+	private static readonly (string[] ground, string[] trees)[] Themes = new (string[], string[])[7]
+	{
+		(new string[0], new string[0]),
+		// 1 BR, the dark moorland
+		(new string[2] { "TerrainEarth_B", "TerrainEarth_A" }, new string[5] { "Pine_A", "DeadTree_A", "Tree_C", "Tree_E", "BushB" }),
+		// 2 TM, the peaceful lowlands (temperate)
+		(new string[2] { "GrassA", "Grass 1" }, new string[6] { "Tree_A", "Tree_B", "Tree_D", "Tree_F", "Tree_G", "Bush1" }),
+		// 3 AL, the frozen highlands (alpine)
+		(new string[2] { "TerrainSnowA", "TerrainEarth_AL" }, new string[6] { "TreeSnowA", "TreeSnowB", "TreeSnowC", "TreeSnowD", "TreeSnowE", "BushSnowA" }),
+		// 4 DS, the desolated wasteland
+		(new string[1] { "TerrainSandA" }, new string[6] { "TreeDesert_A", "TreeDesert_B", "TreeDesert_C", "TreeDesert_E", "TreeDesert_G", "BushDryA" }),
+		// 5 FA, the deep forest
+		(new string[1] { "Texture_FallenLeaves_SoftBase" }, new string[6] { "TreeFall_A", "TreeFall_B", "TreeFall_C", "TreeFall_D", "TreeAutumnA", "GrassHerbFall1" }),
+		// 6 VO, the caustic lands
+		(new string[2] { "VOEarthTerrain", "VOGrassTerrain" }, new string[6] { "VODeadTreeA", "VODeadTreeB", "VODeadTreeC", "VODeadTreeE", "VODeadTreeG", "VODeadTreeI" })
+	};
+
+	/// <summary>The vegetation sprites (atlas Vegetation) of a map theme; empty for an unknown theme.</summary>
+	internal static string[] ThemeTrees(int theme)
+	{
+		return (theme >= 1 && theme < Themes.Length) ? Themes[theme].trees : new string[0];
+	}
+
+	/// <summary>
+	/// A picture of a map theme, <paramref name="width"/> x <paramref name="height"/>: the theme's own ground texture with
+	/// a stand of its own trees (the game's art, the same scatter every time), darker at the edges and at the bottom so
+	/// text over it reads. Null for an unknown theme or when the game's art can't be read.
+	/// </summary>
+	public static Bitmap ThemeImage(int theme, int width, int height)
+	{
+		if (theme < 1 || theme >= Themes.Length || width < 8 || height < 8)
+		{
+			return null;
+		}
+		Bitmap ground = null;
+		foreach (string name in Themes[theme].ground)
+		{
+			ground = GameArt.Texture("Terrains", name);
+			if (ground != null)
+			{
+				break;
+			}
+		}
+		if (ground == null)
+		{
+			return null;
+		}
+		Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+		g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+		g.SmoothingMode = SmoothingMode.AntiAlias;
+		// the ground, tiled
+		float tile = Math.Max(16f, height * 0.6f);
+		float tw = tile * ground.Width / Math.Max(1, ground.Height);
+		for (float y = 0f; y < height; y += tile)
+		{
+			for (float x = 0f; x < width; x += tw)
+			{
+				g.DrawImage(ground, x, y, tw + 1f, tile + 1f);
+			}
+		}
+		// a stand of trees, back to front, the same every time
+		Random rnd = new Random(theme * 7919);
+		string[] trees = Themes[theme].trees;
+		var placed = new System.Collections.Generic.List<(float x, float y, Bitmap b, float h)>();
+		int count = 10 + width / 40;
+		for (int i = 0; i < count; i++)
+		{
+			Bitmap tree = GameArt.Sprite("Vegetation", trees[rnd.Next(trees.Length)]);
+			if (tree == null)
+			{
+				continue;
+			}
+			// two stands at the sides and a few at the back; a clearing in the middle (where a colony would stand)
+			float u = (float)rnd.NextDouble();
+			float x = (u < 0.5f) ? (u * 0.76f - 0.05f) : (0.29f + u * 0.76f);
+			// the tree's foot, from the back (upper) third down to the bottom edge
+			float foot = 0.42f + (float)rnd.NextDouble() * 0.62f;
+			float size = height * (0.34f + (float)rnd.NextDouble() * 0.22f) * (0.75f + 0.45f * foot);
+			placed.Add((x * width, foot * height, tree, size));
+		}
+		placed.Sort((a, b) => a.y.CompareTo(b.y));
+		foreach (var t in placed)
+		{
+			float h = t.h;
+			float w = h * t.b.Width / Math.Max(1, t.b.Height);
+			g.DrawImage(t.b, t.x - w / 2f, t.y - h, w, h);
+		}
+		// vignette and a darker bottom for the caption
+		using (GraphicsPath edge = new GraphicsPath())
+		{
+			edge.AddEllipse(-width * 0.25f, -height * 0.35f, width * 1.5f, height * 1.7f);
+			using PathGradientBrush vignette = new PathGradientBrush(edge)
+			{
+				CenterColor = Color.FromArgb(0, 0, 0, 0),
+				SurroundColors = new Color[1] { Color.FromArgb(170, 0, 0, 0) }
+			};
+			g.FillRectangle(vignette, 0, 0, width, height);
+		}
+		using (LinearGradientBrush bottom = new LinearGradientBrush(new PointF(0f, height * 0.55f), new PointF(0f, height + 1f), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(200, 0, 0, 0)))
+		{
+			g.FillRectangle(bottom, 0f, height * 0.55f, width, height * 0.45f + 1f);
+		}
+		return bitmap;
+	}
+
+	// ------------------------------------------------------------------ the mod's own icons
+
+	/// <summary>
+	/// One of the mod's button icons, <paramref name="size"/> pixels square: a white silhouette with a soft dark shadow,
+	/// like the HUD's own button icons (the command center, repair, mayor buttons).
+	/// </summary>
+	public static Bitmap Icon(Glyph glyph, int size)
+	{
+		Bitmap mask = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+		using (Graphics g = Graphics.FromImage(mask))
+		{
+			g.SmoothingMode = SmoothingMode.AntiAlias;
+			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			DrawGlyph(g, glyph, size);
+		}
+		Bitmap bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+		using (Graphics g2 = Graphics.FromImage(bitmap))
+		{
+			g2.SmoothingMode = SmoothingMode.AntiAlias;
+			// the shadow: the silhouette in black, spread a little and offset down
+			using (ImageAttributes shadow = new ImageAttributes())
+			{
+				shadow.SetColorMatrix(new ColorMatrix(new float[5][]
+				{
+					new float[5] { 0f, 0f, 0f, 0f, 0f },
+					new float[5] { 0f, 0f, 0f, 0f, 0f },
+					new float[5] { 0f, 0f, 0f, 0f, 0f },
+					new float[5] { 0f, 0f, 0f, 0.16f, 0f },
+					new float[5] { 0f, 0f, 0f, 0f, 1f }
+				}));
+				float d = Math.Max(1f, size / 40f);
+				for (int dx = -2; dx <= 2; dx++)
+				{
+					for (int dy = -1; dy <= 3; dy++)
+					{
+						g2.DrawImage(mask, new Rectangle((int)Math.Round(dx * d), (int)Math.Round(dy * d), size, size), 0, 0, size, size, GraphicsUnit.Pixel, shadow);
+					}
+				}
+			}
+			g2.DrawImage(mask, 0, 0, size, size);
+		}
+		mask.Dispose();
+		return bitmap;
+	}
+
+	/// <summary>The glyph in white (the back figures of the team in light grey), inside a 12% margin.</summary>
+	private static void DrawGlyph(Graphics g, Glyph glyph, int size)
+	{
+		float s = size;
+		using SolidBrush white = new SolidBrush(Color.White);
+		switch (glyph)
+		{
+		case Glyph.Trade:
+		{
+			// two arrows passing each other: supplies going one way, supplies coming the other
+			using GraphicsPath right = Arrow(s * 0.12f, s * 0.86f, s * 0.33f, s * 0.15f, s * 0.36f, s * 0.22f);
+			using GraphicsPath left = Arrow(s * 0.88f, s * 0.14f, s * 0.67f, s * 0.15f, s * 0.36f, s * 0.22f);
+			g.FillPath(white, right);
+			g.FillPath(white, left);
+			break;
+		}
+		case Glyph.Team:
+		{
+			using (SolidBrush grey = new SolidBrush(Color.FromArgb(255, 205, 205, 200)))
+			{
+				Bust(g, grey, s * 0.27f, s * 0.20f, s * 0.36f);
+				Bust(g, grey, s * 0.73f, s * 0.20f, s * 0.36f);
+			}
+			// the front figure, cut out of the two behind it so it stands apart
+			CompositingMode mode = g.CompositingMode;
+			g.CompositingMode = CompositingMode.SourceCopy;
+			using (SolidBrush clear = new SolidBrush(Color.Transparent))
+			{
+				Bust(g, clear, s * 0.50f, s * 0.215f, s * 0.50f, s * 0.055f);
+			}
+			g.CompositingMode = mode;
+			Bust(g, white, s * 0.50f, s * 0.215f, s * 0.50f);
+			break;
+		}
+		case Glyph.Plus:
+			g.FillRectangle(white, s * 0.42f, s * 0.18f, s * 0.16f, s * 0.64f);
+			g.FillRectangle(white, s * 0.18f, s * 0.42f, s * 0.64f, s * 0.16f);
+			break;
+		case Glyph.Minus:
+			g.FillRectangle(white, s * 0.18f, s * 0.42f, s * 0.64f, s * 0.16f);
+			break;
+		}
+	}
+
+	/// <summary>
+	/// A horizontal arrow from <paramref name="x0"/> (the tail) towards <paramref name="tip"/> (left or right) at
+	/// height <paramref name="cy"/>: a shaft <paramref name="shaft"/> thick, a head <paramref name="head"/> tall and
+	/// <paramref name="headLen"/> long.
+	/// </summary>
+	private static GraphicsPath Arrow(float x0, float tip, float cy, float shaft, float head, float headLen)
+	{
+		float dir = (tip > x0) ? 1f : -1f;
+		float neck = tip - dir * headLen;
+		GraphicsPath path = new GraphicsPath();
+		path.AddPolygon(new PointF[7]
+		{
+			new PointF(x0, cy - shaft / 2f),
+			new PointF(neck, cy - shaft / 2f),
+			new PointF(neck, cy - head / 2f),
+			new PointF(tip, cy),
+			new PointF(neck, cy + head / 2f),
+			new PointF(neck, cy + shaft / 2f),
+			new PointF(x0, cy + shaft / 2f)
+		});
+		return path;
+	}
+
+	private static GraphicsPath RoundRect(float x, float y, float w, float h, float r)
+	{
+		GraphicsPath path = new GraphicsPath();
+		float d = r * 2f;
+		path.AddArc(x, y, d, d, 180f, 90f);
+		path.AddArc(x + w - d, y, d, d, 270f, 90f);
+		path.AddArc(x + w - d, y + h - d, d, d, 0f, 90f);
+		path.AddArc(x, y + h - d, d, d, 90f, 90f);
+		path.CloseFigure();
+		return path;
+	}
+
+	/// <summary>A head and shoulders centred at <paramref name="cx"/>, the head's top at <paramref name="top"/>,
+	/// <paramref name="width"/> across the shoulders; <paramref name="grow"/> widens it (for cutting a gap).</summary>
+	private static void Bust(Graphics g, Brush brush, float cx, float top, float width, float grow = 0f)
+	{
+		float head = width * 0.48f;
+		g.FillEllipse(brush, cx - head / 2f - grow, top - grow, head + 2f * grow, head + 2f * grow);
+		float shoulderTop = top + head * 1.08f;
+		float sh = width * 0.62f;
+		using GraphicsPath body = new GraphicsPath();
+		body.AddArc(cx - width / 2f - grow, shoulderTop - grow, width + 2f * grow, sh * 2f + 2f * grow, 180f, 180f);
+		body.CloseFigure();
+		g.FillPath(brush, body);
+	}
+}

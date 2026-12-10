@@ -16,6 +16,8 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <!-- Harmony (runtime patching) and Mono.Cecil (weaving the engine) come from NuGet; both are MIT-licensed. -->
     <PackageReference Include="Lib.Harmony" Version="2.3.3" />
     <PackageReference Include="Mono.Cecil" Version="0.11.5" />

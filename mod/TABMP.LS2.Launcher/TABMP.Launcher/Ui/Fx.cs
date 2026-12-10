@@ -85,14 +85,14 @@ internal static class Fx
 		return b;
 	}
 
-	public static readonly SolidColorBrush Text = Brush(0xFFEDEDF0);
-	public static readonly SolidColorBrush Sub = Brush(0xFF9CA1AB);
-	public static readonly SolidColorBrush Accent = Brush(0xFFF0A63C);
-	public static readonly SolidColorBrush Good = Brush(0xFF4CC38A);
-	public static readonly SolidColorBrush Bad = Brush(0xFFE5534B);
-	public static readonly SolidColorBrush Warn = Brush(0xFFE8B54A);
+	public static readonly SolidColorBrush Text = Brush(0xFFF2EBD3);
+	public static readonly SolidColorBrush Sub = Brush(0xFFBDB491);
+	public static readonly SolidColorBrush Accent = Brush(0xFFE8C060);
+	public static readonly SolidColorBrush Good = Brush(0xFFA6D35E);
+	public static readonly SolidColorBrush Bad = Brush(0xFFEC6450);
+	public static readonly SolidColorBrush Warn = Brush(0xFFF0A040);
 	public static readonly SolidColorBrush Online = Brush(0xFF5AA9FF);
-	public static readonly SolidColorBrush Offline = Brush(0xFF5D626B);
+	public static readonly SolidColorBrush Offline = Brush(0xFF6E6A58);
 }
 
 /// <summary>true: Collapsed, false: Visible.</summary>

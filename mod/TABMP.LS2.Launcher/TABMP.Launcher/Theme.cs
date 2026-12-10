@@ -27,38 +27,38 @@ internal static class Theme
 		}
 	}
 
-	/// <summary>Window background.</summary>
-	public static readonly Color Bg = Color.FromArgb(23, 24, 28);
+	/// <summary>Window background (the game HUD's dark olive).</summary>
+	public static readonly Color Bg = Color.FromArgb(20, 23, 14);
 
-	/// <summary>Navigation bar background.</summary>
-	public static readonly Color Nav = Color.FromArgb(18, 19, 22);
+	/// <summary>Navigation bar background (dark copper).</summary>
+	public static readonly Color Nav = Color.FromArgb(30, 22, 15);
 
 	/// <summary>Card background.</summary>
-	public static readonly Color Card = Color.FromArgb(34, 36, 42);
+	public static readonly Color Card = Color.FromArgb(31, 36, 22);
 
 	/// <summary>Input field and normal button background.</summary>
-	public static readonly Color Field = Color.FromArgb(44, 47, 54);
+	public static readonly Color Field = Color.FromArgb(40, 45, 29);
 
-	/// <summary>Borders and separators.</summary>
-	public static readonly Color Border = Color.FromArgb(58, 61, 70);
+	/// <summary>Borders and separators (dark brass).</summary>
+	public static readonly Color Border = Color.FromArgb(94, 74, 42);
 
-	/// <summary>Main text.</summary>
-	public static readonly Color Text = Color.FromArgb(232, 232, 236);
+	/// <summary>Main text (cream).</summary>
+	public static readonly Color Text = Color.FromArgb(242, 235, 211);
 
 	/// <summary>Secondary text (hints, disabled).</summary>
-	public static readonly Color Sub = Color.FromArgb(150, 156, 166);
+	public static readonly Color Sub = Color.FromArgb(189, 180, 145);
 
-	/// <summary>The accent (orange): primary buttons, checked boxes, focus.</summary>
-	public static readonly Color Accent = Color.FromArgb(232, 163, 60);
+	/// <summary>The accent (brass gold): primary buttons, checked boxes, focus.</summary>
+	public static readonly Color Accent = Color.FromArgb(232, 192, 96);
 
-	public static readonly Color AccentDark = Color.FromArgb(180, 120, 35);
+	public static readonly Color AccentDark = Color.FromArgb(184, 134, 46);
 
 	/// <summary>Status colours: OK, error, warning.</summary>
-	public static readonly Color Good = Color.FromArgb(76, 195, 138);
+	public static readonly Color Good = Color.FromArgb(166, 211, 94);
 
-	public static readonly Color Bad = Color.FromArgb(229, 83, 75);
+	public static readonly Color Bad = Color.FromArgb(236, 100, 80);
 
-	public static readonly Color Warn = Color.FromArgb(227, 179, 65);
+	public static readonly Color Warn = Color.FromArgb(240, 160, 64);
 
 	/// <summary>The launcher's fonts (Segoe UI).</summary>
 	public static readonly Font Body = new Font("Segoe UI", 9.75f);
@@ -116,8 +116,8 @@ internal static class Theme
 		button.UseVisualStyleBackColor = false;
 		button.TabStop = true;
 		button.FlatAppearance.BorderColor = (primary ? Accent : Border);
-		button.FlatAppearance.MouseOverBackColor = (primary ? Color.FromArgb(245, 180, 80) : Color.FromArgb(56, 60, 68));
-		button.FlatAppearance.MouseDownBackColor = (primary ? AccentDark : Color.FromArgb(66, 70, 80));
+		button.FlatAppearance.MouseOverBackColor = (primary ? Color.FromArgb(246, 220, 140) : Color.FromArgb(52, 58, 38));
+		button.FlatAppearance.MouseDownBackColor = (primary ? AccentDark : Color.FromArgb(62, 68, 44));
 		return button;
 	}
 

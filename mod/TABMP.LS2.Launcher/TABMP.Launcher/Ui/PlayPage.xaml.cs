@@ -51,10 +51,10 @@ public sealed class MemberVm : Notifier
 
 	public Brush RingBrush { get; private set; }
 
-	private static readonly Brush PillGood = Fx.Brush(0x264CC38A);
-	private static readonly Brush PillHost = Fx.Brush(0x26F0A63C);
-	private static readonly Brush PillIdle = Fx.Brush(0xFF2A2C33);
-	private static readonly Brush RingIdle = Fx.Brush(0xFF34373F);
+	private static readonly Brush PillGood = Fx.Brush(0x26A6D35E);
+	private static readonly Brush PillHost = Fx.Brush(0x26E8C060);
+	private static readonly Brush PillIdle = Fx.Brush(0xFF252A19);
+	private static readonly Brush RingIdle = Fx.Brush(0xFF3A3424);
 
 	public static MemberVm Empty(bool canInvite) => new MemberVm { IsEmpty = true, CanInvite = canInvite };
 
@@ -143,13 +143,13 @@ internal partial class PlayPage : UserControl, IPage
 		_w = w;
 		InitializeComponent();
 		MembersList.ItemsSource = _members;
-		for (int i = 2; i <= 8; i++)
+		for (int i = 2; i <= Config.MaxPlayers; i++)
 		{
 			NewSize.Items.Add(i + " players");
 			HostSize.Items.Add(i + " players");
 		}
 		PlayersBox.Items.Add("2 players (recommended)");
-		for (int i = 3; i <= 8; i++)
+		for (int i = 3; i <= Config.MaxPlayers; i++)
 		{
 			PlayersBox.Items.Add(i + " players (3+ player mode)");
 		}
@@ -195,9 +195,9 @@ internal partial class PlayPage : UserControl, IPage
 		try
 		{
 			NameBox.Text = S.Name;
-			int size = Math.Max(2, Math.Min(8, S.Players));
+			int size = Math.Max(2, Math.Min(Config.MaxPlayers, S.Players));
 			NewSize.SelectedIndex = size - 2;
-			PlayersBox.SelectedIndex = Math.Max(0, Math.Min(6, S.Players - 2));
+			PlayersBox.SelectedIndex = size - 2;
 			HostPort.Text = S.Port.ToString(CultureInfo.InvariantCulture);
 			HostPw.Text = S.HostPassword;
 			UpnpBox.IsChecked = S.Upnp;
@@ -432,7 +432,7 @@ internal partial class PlayPage : UserControl, IPage
 		int max = Math.Max(members.Count, SteamParty.MaxMembers);
 		PartyCount.Text = members.Count + " / " + max;
 		_binding = true;
-		HostSize.SelectedIndex = Math.Max(0, Math.Min(6, SteamParty.MaxMembers - 2));
+		HostSize.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers - 2, SteamParty.MaxMembers - 2));
 		_binding = false;
 		// The game: the host's own summary, or what the host said it will start.
 		HostInfoTitle.Text = isHost ? "Your game (the party sees this)" : "The host's game";
@@ -550,7 +550,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 	}
 
-	private int PartySize(ComboBox box) => Math.Max(2, box.SelectedIndex + 2);
+	private int PartySize(ComboBox box) => Math.Max(2, Math.Min(Config.MaxPlayers, box.SelectedIndex + 2));
 
 	private void CreateParty_Click(object sender, RoutedEventArgs e)
 	{
@@ -723,11 +723,9 @@ internal partial class PlayPage : UserControl, IPage
 			return;
 		}
 		int players = Math.Max(2, SteamParty.Members.Count);
-		string colonyProblem = S.ColonyProblem(players);
-		if (colonyProblem != null)
+		if (players > Config.MaxPlayers)
 		{
-			_w.Navigate("game");
-			_w.Toast(colonyProblem, ToastKind.Warn);
+			_w.Toast($"The party has {players} players - a game has room for {Config.MaxPlayers} at most.", ToastKind.Warn);
 			return;
 		}
 		PartyLaunch launch = SteamParty.Start(players);
@@ -1231,13 +1229,6 @@ internal partial class PlayPage : UserControl, IPage
 			_w.Toast("Pick the save to load first.", ToastKind.Warn);
 			return;
 		}
-		string colonyProblem = S.Hosting ? S.ColonyProblem(S.Players) : null;
-		if (colonyProblem != null)
-		{
-			_w.Navigate("game");
-			_w.Toast(colonyProblem, ToastKind.Warn);
-			return;
-		}
 		if (!S.Hosting)
 		{
 			S.JoinAddress = JoinAddr.Text.Trim();
@@ -1251,14 +1242,5 @@ internal partial class PlayPage : UserControl, IPage
 			Ctx.SaveSettings();
 		}
 		_w.Finish(Ctx.DirectConfig(), steamParty: false);
-	}
-
-	/// <summary>Starts the game in the menu mode (host or join from the game's own menu).</summary>
-	private void LaunchMenu_Click(object sender, RoutedEventArgs e)
-	{
-		if (_w.CanStart())
-		{
-			_w.Finish(Ctx.MenuConfig(), steamParty: false);
-		}
 	}
 }

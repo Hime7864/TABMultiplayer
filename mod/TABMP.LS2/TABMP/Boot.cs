@@ -4,7 +4,6 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Windows.Forms;
 using TABMP.Game;
 using TABMP.MP;
@@ -22,14 +21,6 @@ public sealed class Boot : MarshalByRefObject
 	/// <summary>True once the lockstep harness (patches + <see cref="Session"/>) is installed.</summary>
 	private static bool _harness;
 
-	/// <summary>The game assembly, kept in the menu mode so the harness can be installed later (<see cref="InstallHarnessLate"/>).</summary>
-	private static Assembly _game;
-
-	/// <summary>Held for the whole run so a second game started in the menu mode writes to its own log file.</summary>
-	private static Mutex _logMutex;
-
-	public static bool HarnessInstalled => _harness;
-
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 	// Native DLLs (Steam API, physics) are looked up in the game folder, not the launcher's.
 	private static extern bool SetDllDirectory(string path);
@@ -46,6 +37,11 @@ public sealed class Boot : MarshalByRefObject
 		Directory.SetCurrentDirectory(gameDir);
 		SetDllDirectory(gameDir);
 		config.ModDir = modDir;
+		// the launcher's map preview: no window, no sound
+		if (!string.IsNullOrEmpty(config.MapPreview))
+		{
+			TABMP.MP.MapPreview.Headless();
+		}
 		// The rebuilt engine is private and isn't in tester builds: fall back to the woven one.
 		bool flag = config.Engine == "rebuilt" && !File.Exists(Path.Combine(modDir, "DXVision.Rebuilt.dll"));
 		if (flag)
@@ -54,21 +50,6 @@ public sealed class Boot : MarshalByRefObject
 		}
 		// The log name tells the role apart: e.g. "host_woven", "join_woven_live".
 		string text = ((config.Mode == Mode.Off) ? "" : (config.Mode.ToString().ToLowerInvariant() + "_")) + config.Engine + (string.IsNullOrEmpty(config.Instance) ? "" : ("_" + config.Instance));
-		if (config.Mode == Mode.Menu)
-		{
-			try
-			{
-				// Two menu-mode games on one PC (testing) would share the log: the second one gets "menu2_".
-				_logMutex = new Mutex(initiallyOwned: true, "TABMP_log_" + text, out var createdNew);
-				if (!createdNew)
-				{
-					text = text.Replace("menu_", "menu2_");
-				}
-			}
-			catch
-			{
-			}
-		}
 		Log.Init(LogDir.File(modDir, "TABMP_" + text + ".log"));
 		Log.Info(("TABMP " + TABMP.ModInfo.Version + ": ") + config.Describe() + ((config.Mode == Mode.Replay) ? (" of " + config.Recording) : ""));
 		if (flag)
@@ -118,11 +99,7 @@ public sealed class Boot : MarshalByRefObject
 			{
 				ApplyAffinity(config.Affinity);
 			}
-			if (config.Mode == Mode.Menu)
-			{
-				InstallMenu(game);
-			}
-			else if (config.Mode != 0)
+			if (config.Mode != 0)
 			{
 				InstallHarness(game, config);
 			}
@@ -211,54 +188,6 @@ public sealed class Boot : MarshalByRefObject
 		catch (Exception ex)
 		{
 			Log.Warn("CPU affinity: " + ex.Message);
-		}
-	}
-
-	[MethodImpl(MethodImplOptions.NoInlining)]
-	/// <summary>The menu mode: only the multiplayer main menu is added; the harness is installed when a game is hosted or joined from it.</summary>
-	private static void InstallMenu(Assembly game)
-	{
-		_game = game;
-		G.Init(game);
-		TABMP.MP.Colonies.InstallEarly(new HarmonyLib.Harmony("tabmp.colonies"));
-		TABMP.MP.MainMenu.Install();
-	}
-
-	[MethodImpl(MethodImplOptions.NoInlining)]
-	/// <summary>
-	/// Installs the lockstep harness in a game that was started in the menu mode (the player chose host or join in the
-	/// game's own main menu). Returns false, with the reason, if it is already installed or can't be.
-	/// </summary>
-	public static bool InstallHarnessLate(Config cfg, out string why)
-	{
-		why = null;
-		if (_harness)
-		{
-			why = "already installed";
-			return false;
-		}
-		if (_game == null)
-		{
-			why = "not in the menu mode";
-			return false;
-		}
-		try
-		{
-			Config.Current = cfg;
-			Log.Info("Main menu: installing the multiplayer harness in the running game - " + cfg.Describe());
-			Hud.Init();
-			Patches.Install();
-			new Session(cfg);
-			Session.MenuShown = true;
-			_harness = true;
-			TABMP.Sim.BehaviourTable.Prepare("at the main menu (harness installed late)");
-			return true;
-		}
-		catch (Exception ex)
-		{
-			Log.Error("Main menu: installing the harness failed", ex);
-			why = ex.Message;
-			return false;
 		}
 	}
 

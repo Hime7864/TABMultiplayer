@@ -12,9 +12,9 @@
 				<Setter.Value>
 					<ControlTemplate TargetType="Button">
 						<Grid x:Name="root" Background="Transparent" RenderTransformOrigin="0.5,0.5">
-							<Rectangle x:Name="dash" RadiusX="14" RadiusY="14" Stroke="#FF3A3D46" StrokeThickness="1.5" StrokeDashArray="5 4" Fill="#0AFFFFFF"/>
+							<Rectangle x:Name="dash" RadiusX="6" RadiusY="6" Stroke="#FF5E4A2A" StrokeThickness="1.5" StrokeDashArray="5 4" Fill="#590F1209"/>
 							<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-								<Border x:Name="plus" Width="52" Height="52" CornerRadius="26" Background="#FF1F2126" BorderBrush="#FF34373F" BorderThickness="1">
+								<Border x:Name="plus" Width="52" Height="52" CornerRadius="26" Background="{DynamicResource RoundButtonFill}" BorderBrush="#FF5E4A2A" BorderThickness="1">
 									<TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
 											Foreground="{TemplateBinding Foreground}"/>
 								</Border>
@@ -56,19 +56,19 @@
 					</EventTrigger>
 				</Grid.Triggers>
 				<!-- A member -->
-				<Border CornerRadius="14" BorderBrush="{Binding RingBrush}" BorderThickness="1" Padding="10"
+				<Border CornerRadius="6" BorderBrush="{Binding RingBrush}" BorderThickness="1" Padding="10"
 						Visibility="{Binding IsEmpty, Converter={StaticResource InvBoolVis}}">
 					<Border.Background>
 						<LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-							<GradientStop Color="#FF23252B" Offset="0"/>
-							<GradientStop Color="#FF1A1B20" Offset="1"/>
+							<GradientStop Color="#F01F2416" Offset="0"/>
+							<GradientStop Color="#F0141709" Offset="1"/>
 						</LinearGradientBrush>
 					</Border.Background>
 					<Grid>
 						<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
 							<Grid Width="66" Height="66">
 								<Ellipse Margin="-5" Stroke="{Binding RingBrush}" StrokeThickness="2.5"/>
-								<Ellipse Fill="#FF2A2C33"/>
+								<Ellipse Fill="#FF2A2A1C"/>
 								<TextBlock Text="{Binding Initial}" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"
 										HorizontalAlignment="Center" VerticalAlignment="Center"/>
 								<Ellipse>
@@ -89,13 +89,13 @@
 						</StackPanel>
 						<!-- Host crown -->
 						<Border Visibility="{Binding IsHost, Converter={StaticResource BoolVis}}" HorizontalAlignment="Right" VerticalAlignment="Top"
-								Width="28" Height="28" CornerRadius="14" Background="#33F0A63C" ToolTip="Party host">
+								Width="28" Height="28" CornerRadius="14" Background="#33E8C060" ToolTip="Party host">
 							<Path Data="M 2,12 L 1,4 L 5.5,7.5 L 8,2 L 10.5,7.5 L 15,4 L 14,12 Z M 2,13.5 H 14 V 15 H 2 Z" Fill="{StaticResource AccentGradient}"
 									Stretch="Uniform" Width="15" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 						</Border>
 						<!-- Version mismatch -->
 						<Border Visibility="{Binding VersionBad, Converter={StaticResource BoolVis}}" HorizontalAlignment="Left" VerticalAlignment="Top"
-								Width="28" Height="28" CornerRadius="14" Background="#33E5534B" ToolTip="{Binding VersionText}">
+								Width="28" Height="28" CornerRadius="14" Background="#33EC6450" ToolTip="{Binding VersionText}">
 							<TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{StaticResource BadBrush}"
 									HorizontalAlignment="Center" VerticalAlignment="Center"/>
 						</Border>
@@ -149,12 +149,12 @@
 						<Ellipse Margin="-4" StrokeThickness="2">
 							<Ellipse.Stroke>
 								<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-									<GradientStop Color="#FFFFC56A" Offset="0"/>
-									<GradientStop Color="#FFD07A1C" Offset="1"/>
+									<GradientStop Color="#FFF6DC8C" Offset="0"/>
+									<GradientStop Color="#FFB8862E" Offset="1"/>
 								</LinearGradientBrush>
 							</Ellipse.Stroke>
 						</Ellipse>
-						<Ellipse Fill="#FF2A2C33"/>
+						<Ellipse Fill="#FF2A2A1C"/>
 						<TextBlock x:Name="MeInitial" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 						<Ellipse>
 							<Ellipse.Fill>
@@ -181,7 +181,7 @@
 						<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
 							<TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
 							<TextBlock Text="Steam party" Style="{StaticResource H2}" VerticalAlignment="Center"/>
-							<Border x:Name="PartyCountChip" Margin="12,0,0,0" CornerRadius="10" Padding="9,2" Background="#FF26282E" VerticalAlignment="Center" Visibility="Collapsed">
+							<Border x:Name="PartyCountChip" Margin="12,0,0,0" CornerRadius="4" Padding="9,2" Background="#FF252A19" VerticalAlignment="Center" Visibility="Collapsed">
 								<TextBlock x:Name="PartyCount" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
 							</Border>
 						</StackPanel>
@@ -208,7 +208,7 @@
 							<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Everyone connects through Steam. Friends can also join you from their Steam friends list."/>
 						</StackPanel>
 						<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
-							<ComboBox x:Name="NewSize" Width="130" Margin="0,0,10,0" ToolTip="How many players the party has room for (you included)."/>
+							<ComboBox x:Name="NewSize" Width="130" Margin="0,0,10,0" ToolTip="How many players the party has room for (you included; 4 at most)."/>
 							<Button Content="Invite friends" Margin="0,0,10,0" Click="InviteFriends_Click"/>
 							<Button x:Name="CreateBtn" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Click="CreateParty_Click">
 								<StackPanel Orientation="Horizontal">
@@ -323,7 +323,7 @@
 								<StackPanel>
 									<TextBlock Text="Players" Style="{StaticResource Caption}"/>
 									<ComboBox x:Name="PlayersBox" SelectionChanged="PlayersBox_SelectionChanged"
-											ToolTip="2 players: the proven 2-player mode. 3-8 players: orders go through the host, and the game runs at the slowest PC's pace."/>
+											ToolTip="2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace."/>
 								</StackPanel>
 								<StackPanel Grid.Column="2">
 									<TextBlock Text="Port" Style="{StaticResource Caption}"/>
@@ -347,7 +347,7 @@
 										<TextBlock x:Name="HostSummary" TextWrapping="Wrap" Margin="0,2,0,0"/>
 									</StackPanel>
 									<Button Grid.Column="1" Content="Change..." Margin="12,0,0,0" VerticalAlignment="Center" Click="ChangeGame_Click"
-											ToolTip="Choose the map and settings, a save, or to start the game by hand (Game setup)."/>
+											ToolTip="Choose the map and settings, or a save (Game setup)."/>
 								</Grid>
 							</Border>
 							<Grid Margin="0,16,0,0">
@@ -475,13 +475,6 @@
 								<ColumnDefinition Width="*"/>
 								<ColumnDefinition Width="Auto"/>
 							</Grid.ColumnDefinitions>
-							<Button HorizontalAlignment="Left" Click="LaunchMenu_Click"
-									ToolTip="Starts They Are Billions with the mod's Multiplayer menu (New Game > Multiplayer): host a new or saved game, or join one, from inside the game. Single-player games stay the normal game.">
-								<StackPanel Orientation="Horizontal">
-									<TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-									<TextBlock Text="Start with the in-game menu" VerticalAlignment="Center"/>
-								</StackPanel>
-							</Button>
 							<Button x:Name="LaunchBtn" Grid.Column="1" Style="{StaticResource PrimaryButton}" MinHeight="46" MinWidth="210" Padding="26,0" FontSize="14" Click="Launch_Click">
 								<StackPanel Orientation="Horizontal">
 									<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,10,0"/>

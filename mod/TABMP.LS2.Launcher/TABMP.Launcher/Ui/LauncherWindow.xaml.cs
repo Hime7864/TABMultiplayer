@@ -11,6 +11,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using TABMP.Launcher.Steam;
 
@@ -85,6 +87,7 @@ internal partial class LauncherWindow : Window
 	public LauncherWindow(UiContext ctx)
 	{
 		Ctx = ctx;
+		GameSkin.Apply(Ctx.GameDir);
 		InitializeComponent();
 		Title = ModInfo.ProductName + " " + ModInfo.Version;
 		TitleText.Text = ModInfo.ProductName;
@@ -236,6 +239,7 @@ internal partial class LauncherWindow : Window
 		SteamService.AvatarLoaded += Steam_AvatarLoaded;
 		SteamService.PersonaChanged += Steam_PersonaChanged;
 		SteamService.JoinLobbyRequested += Steam_JoinLobbyRequested;
+		SteamService.InviteReceived += Steam_InviteReceived;
 		SteamParty.Changed += Party_Changed;
 		SteamParty.Error += Party_Error;
 		SteamParty.LaunchRequested += Party_LaunchRequested;
@@ -251,6 +255,7 @@ internal partial class LauncherWindow : Window
 		SteamService.AvatarLoaded -= Steam_AvatarLoaded;
 		SteamService.PersonaChanged -= Steam_PersonaChanged;
 		SteamService.JoinLobbyRequested -= Steam_JoinLobbyRequested;
+		SteamService.InviteReceived -= Steam_InviteReceived;
 		SteamParty.Changed -= Party_Changed;
 		SteamParty.Error -= Party_Error;
 		SteamParty.LaunchRequested -= Party_LaunchRequested;
@@ -277,6 +282,7 @@ internal partial class LauncherWindow : Window
 		Avatars.Invalidate(id);
 		Play.AvatarArrived(id);
 		Friends.AvatarArrived(id);
+		InviteAvatarArrived(id);
 		if (id == SteamService.MyId)
 		{
 			UpdateRail();
@@ -420,6 +426,7 @@ internal partial class LauncherWindow : Window
 			Toast("The classic launcher hit an error: " + ex.Message, ToastKind.Error);
 		}
 		Ctx.GameDir = gameDir;
+		GameSkin.Apply(Ctx.GameDir);
 		if (result != null)
 		{
 			Result = result;
@@ -450,6 +457,7 @@ internal partial class LauncherWindow : Window
 		Tools.Bind();
 		About.Bind();
 		Play.UpdateInstallLine();
+		GameSkin.Apply(Ctx.GameDir);
 	}
 
 	// ---------------------------------------------------------------- navigation
@@ -611,8 +619,8 @@ internal partial class LauncherWindow : Window
 		content.Children.Add(close);
 		Border card = new Border
 		{
-			Background = Fx.Brush(0xF51C1D22),
-			BorderBrush = Fx.Brush(0xFF33363E),
+			Background = Fx.Brush(0xF51B1F13),
+			BorderBrush = Fx.Brush(0xFF6E5530),
 			BorderThickness = new Thickness(1),
 			CornerRadius = new CornerRadius(12),
 			Padding = new Thickness(16, 12, 14, 12),
@@ -653,6 +661,167 @@ internal partial class LauncherWindow : Window
 		}
 	}
 
+	// ---------------------------------------------------------------- Steam invites
+
+	/// <summary>The invite cards shown, by lobby, with the inviter (their avatar is filled in when Steam has it).</summary>
+	private readonly Dictionary<ulong, (Border card, ulong from, ImageBrush avatar)> _invites = new Dictionary<ulong, (Border, ulong, ImageBrush)>();
+
+	/// <summary>A friend invited this player to their party: a card at the top right to join it (or not), so the Steam
+	/// overlay or chat isn't needed. It stays a minute; a second invite to the same party replaces it.</summary>
+	private void Steam_InviteReceived(ulong from, ulong lobby)
+	{
+		if (lobby == 0 || (SteamParty.InParty && SteamParty.LobbyId == lobby))
+		{
+			return;
+		}
+		CloseInvite(lobby, animate: false);
+		string name = SteamService.NameOf(from);
+		if (string.IsNullOrWhiteSpace(name))
+		{
+			name = "A friend";
+		}
+		Grid avatar = new Grid { Width = 46, Height = 46, VerticalAlignment = VerticalAlignment.Top };
+		avatar.Children.Add(new Ellipse { Fill = Fx.Brush(0xFF252A19) });
+		avatar.Children.Add(new TextBlock { Text = Avatars.Initial(name), FontWeight = FontWeights.SemiBold, FontSize = 18, Foreground = Fx.Text, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+		ImageBrush picture = new ImageBrush { ImageSource = Avatars.Get(from), Stretch = Stretch.UniformToFill };
+		avatar.Children.Add(new Ellipse { Fill = picture });
+		avatar.Children.Add(new Ellipse { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Fill = Fx.Good, Stroke = Fx.Brush(0xFF1B1F13), StrokeThickness = 2.5 });
+		StackPanel text = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+		text.Children.Add(new TextBlock { Text = "PARTY INVITE", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Fx.Accent });
+		text.Children.Add(new TextBlock { Text = name, FontSize = 15.5, FontWeight = FontWeights.SemiBold, Foreground = Fx.Text, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
+		string what = "invited you to play They Are Billions together.";
+		if (SteamParty.InParty)
+		{
+			what += " Joining leaves your current party.";
+		}
+		text.Children.Add(new TextBlock { Text = what, FontSize = 12.5, Foreground = Fx.Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+		Button join = new Button { Content = "Join party", Style = (Style)FindResource("PrimaryButton"), MinHeight = 32, Padding = new Thickness(16, 0, 16, 0) };
+		Button decline = new Button { Content = "Not now", Style = (Style)FindResource("GhostButton"), MinHeight = 32, Margin = new Thickness(8, 0, 0, 0) };
+		StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+		buttons.Children.Add(join);
+		buttons.Children.Add(decline);
+		text.Children.Add(buttons);
+		Grid content = new Grid();
+		content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		Grid.SetColumn(text, 1);
+		content.Children.Add(avatar);
+		content.Children.Add(text);
+		Border card = new Border
+		{
+			Background = Fx.Brush(0xF71B1F13),
+			BorderBrush = Fx.Brush(0xFFC8A050),
+			BorderThickness = new Thickness(1),
+			CornerRadius = new CornerRadius(14),
+			Padding = new Thickness(16, 14, 16, 14),
+			Margin = new Thickness(0, 8, 0, 0),
+			Child = content,
+			Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 22, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black }
+		};
+		WindowChrome.SetIsHitTestVisibleInChrome(card, true);
+		_invites[lobby] = (card, from, picture);
+		InviteHost.Children.Add(card);
+		Fx.Enter(card, 0, -24, 320);
+		DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+		t.Tick += delegate
+		{
+			t.Stop();
+			CloseInvite(lobby, animate: true);
+		};
+		t.Start();
+		join.Click += delegate
+		{
+			t.Stop();
+			CloseInvite(lobby, animate: true);
+			LauncherLog.Info($"Steam: invite from {from} accepted in the launcher");
+			if (WindowState == WindowState.Minimized)
+			{
+				WindowState = WindowState.Normal;
+			}
+			Play.JoinLobby(lobby);
+		};
+		decline.Click += delegate
+		{
+			t.Stop();
+			CloseInvite(lobby, animate: true);
+		};
+		// get the player's attention without taking the focus from another window
+		if (!IsActive)
+		{
+			FlashTaskbar();
+		}
+	}
+
+	private void CloseInvite(ulong lobby, bool animate)
+	{
+		if (!_invites.TryGetValue(lobby, out var invite))
+		{
+			return;
+		}
+		_invites.Remove(lobby);
+		Border card = invite.card;
+		if (!animate)
+		{
+			InviteHost.Children.Remove(card);
+			return;
+		}
+		DoubleAnimation fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200));
+		fade.Completed += delegate
+		{
+			InviteHost.Children.Remove(card);
+		};
+		card.BeginAnimation(OpacityProperty, fade);
+	}
+
+	/// <summary>An inviter's avatar arrived from Steam: shown on their card.</summary>
+	private void InviteAvatarArrived(ulong id)
+	{
+		foreach (var invite in _invites.Values)
+		{
+			if (invite.from == id)
+			{
+				invite.avatar.ImageSource = Avatars.Get(id);
+			}
+		}
+	}
+
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+	private struct FLASHWINFO
+	{
+		public uint cbSize;
+
+		public IntPtr hwnd;
+
+		public uint dwFlags;
+
+		public uint uCount;
+
+		public uint dwTimeout;
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+	/// <summary>Flashes the taskbar button until the window comes to the front (FLASHW_TRAY | FLASHW_TIMERNOFG).</summary>
+	private void FlashTaskbar()
+	{
+		try
+		{
+			FLASHWINFO f = new FLASHWINFO
+			{
+				cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(FLASHWINFO)),
+				hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle,
+				dwFlags = 2u | 12u,
+				uCount = 0u,
+				dwTimeout = 0u
+			};
+			FlashWindowEx(ref f);
+		}
+		catch
+		{
+		}
+	}
+
 	// ---------------------------------------------------------------- dialogs (in the window, not Win32 message boxes)
 
 	/// <summary>Asks a question; true if the first (primary) button was chosen.</summary>
@@ -690,9 +859,9 @@ internal partial class LauncherWindow : Window
 		DialogText.Text = text;
 		(Brush color, string glyph, uint bg) = kind switch
 		{
-			ToastKind.Warn => ((Brush)Fx.Warn, "\uE7BA", 0x26E8B54Au),
-			ToastKind.Error => (Fx.Bad, "\uEA39", 0x26E5534Bu),
-			ToastKind.Good => (Fx.Good, "\uE73E", 0x264CC38Au),
+			ToastKind.Warn => ((Brush)Fx.Warn, "\uE7BA", 0x26F0A040u),
+			ToastKind.Error => (Fx.Bad, "\uEA39", 0x26EC6450u),
+			ToastKind.Good => (Fx.Good, "\uE73E", 0x26A6D35Eu),
 			_ => (Fx.Accent, "\uE946", 0x26F0A63Cu)
 		};
 		DialogIcon.Text = glyph;

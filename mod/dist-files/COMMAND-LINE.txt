@@ -18,7 +18,7 @@ HOW TO RUN
   - Options are not case-sensitive.
   - With --auto, a run does exactly what its options say: everything about the run itself (mode, quick start,
     field dumps, profile, players, end-test keys, ...) starts from the defaults, whatever the launcher used last.
-    Only your own settings come from TABMP.ini: player name, game options (markers, pings, diagnostic info), window
+    Only your own settings come from TABMP.ini: player name, game options (markers, pings), window
     size and monitor, port, input delay and engine. Give an option to override any of them.
   - Command-line runs always have the full diagnostic logging on (the launcher's Play turns it off).
 
@@ -42,7 +42,9 @@ RECORDING NAMES
   --smoke                    The same, explicitly.
   --record                   Play a solo game and record it (start a new game or load a save).
   --replay [recording]       Replay a recording (default: latest) and check every tick against it.
-  --host [port]              Host a co-op game (default port 27077 - the only port; the lobby asks on it too).
+  --host [port]              Host a co-op game (default port 27077 - the only port; the lobby asks on it too). The
+                             game creates a new survival game by itself (the --new-game options below), or loads
+                             --load-save NAME; there is no choosing in the game's menu.
   --join address[:port]      Join a co-op game, e.g. --join 192.168.1.20 or --join 192.168.1.20:27077
   --port N                   The co-op port (host: listen on it; join: connect to it).
   --continue <run folder>    Internal: the second process of a two-process recording (see --two-process).
@@ -64,14 +66,11 @@ RECORDING NAMES
 
 3. CO-OP
 --------------------------------------------------------------------------------------------------------------
-  --players N                Host: 2 = the 2-player mode (default), 3 to 8 = the 3+ player mode.
+  --players N                Host: 2 = the 2-player mode (default), 3 or 4 = the 3+ player mode (4 at most).
   --delay N                  A fixed input delay in ticks (3 = LAN, 6 = internet, 9 = long distance; 30 ticks = 1 s).
                              Without it (and in the launcher's "Automatic"), the host's co-op games adjust it.
-  --menu                     Start the game with the in-game Multiplayer menu (New Game > Multiplayer), no launcher.
-  --menu-restart             With --menu: every Multiplayer choice restarts the game in the role (the 0.10.23 way)
-                             instead of hosting / joining in the running game.
-  --from-menu ACTION ...     Used by that menu (host-new / host-load / join / launcher): starts the game again in
-                             the chosen role with the launcher's settings.
+  --from-menu launcher       Internal: the game closes and opens the launcher window again with this (the game's
+                             TABMP launcher entry, after a co-op game started from the launcher, a Steam invite).
   --auto-delay               Automatic input delay (the default since 0.10.21; after --delay N it starts at N ticks):
                              each PC sets its own from the measured round trip, in 1-tick (33 ms) steps, 2..12 ticks.
   --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else, building, training
@@ -89,8 +88,8 @@ RECORDING NAMES
                              window now (the next mayor, up to the 4th), to try the mayors' bonuses.
                              Ctrl+Shift+K overruns the selected command center as zombies would (only that
                              player is out while another colony stands).
-  --new-game                 Host: create a new survival game by itself once the game has started (otherwise
-                             the host starts or loads one in the game's menu). With:
+  --new-game                 Host: create a new survival game by itself once the game has started (the default;
+                             --load-save loads a save instead). With:
       --map N                  the map theme: 1 = BR, 2 = TM, 3 = AL, 4 = DS, 5 = FA, 6 = VO (the game's theme
                                codes; their names are in TABMP_gameinfo.txt once the game has run)
       --days 150|120|100|80    the duration
@@ -236,8 +235,6 @@ RECORDING NAMES
   --serialize-ticks / --overlap  The drawing waits for each tick / not (A/B; default: overlap).
   --two-process / --same-process A recording reloads its start state in a new process / in the same one (A/B).
   --harmony-engine           The old Harmony engine patches instead of the engine hooks (retired A/B).
-  --menu-reload              A recording / co-op host reloads its start save through the main menu, as before
-                             0.9.6, instead of straight from the level (A/B).
 
 6. COMPARE, HUNT, AUTOTEST (no game window; results in logs\)
 --------------------------------------------------------------------------------------------------------------

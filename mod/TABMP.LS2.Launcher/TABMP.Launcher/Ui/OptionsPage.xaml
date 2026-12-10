@@ -19,8 +19,6 @@
 							ToolTip="Each other player's mouse pointer on the map is shown as an arrow in their colour with their name, and as a dot on the minimap."/>
 					<CheckBox x:Name="OTeamHud" Content="Show the team panel (each player's colonists, army and score)" Checked="Changed" Unchecked="Changed"
 							ToolTip="A small panel in the game's own style above the bottom right resource panel, with one line per player in their colour: colonists, army units, buildings and units lost, and a score (buildings and army by their cost, colonists, minus what was lost). Ctrl + Shift + S shows or hides it during the game. The final scores are written to the log."/>
-					<CheckBox x:Name="OInfo" Content="Show diagnostic info (tick, connection and sync details)" Checked="Changed" Unchecked="Changed"
-							ToolTip="For troubleshooting: tick, connection, sync and delay details in the top left corner of the game, and technical notices. Ctrl + Shift + I shows or hides it during the game. The details are always written to the log."/>
 					<Border Height="1" Background="{StaticResource LineBrush}" Margin="0,12"/>
 					<CheckBox x:Name="OPings" Content="Show pings (yours and the other players')" Checked="Changed" Unchecked="Changed"/>
 					<StackPanel x:Name="PingOptions" Margin="54,4,0,0">
@@ -33,7 +31,7 @@
 							</Grid.ColumnDefinitions>
 							<TextBlock Text="Ping duration" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
 							<Slider x:Name="OSecs" Grid.Column="1" Minimum="1" Maximum="30" SmallChange="1" LargeChange="5" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="OSecs_ValueChanged"/>
-							<Border Grid.Column="2" Margin="14,0,0,0" CornerRadius="8" Background="#26F0A63C" Padding="10,4" MinWidth="80">
+							<Border Grid.Column="2" Margin="14,0,0,0" CornerRadius="4" Background="#26E8C060" Padding="10,4" MinWidth="80">
 								<TextBlock x:Name="OSecsText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
 							</Border>
 						</Grid>
@@ -80,7 +78,7 @@
 										<ColumnDefinition Width="240"/>
 										<ColumnDefinition Width="*"/>
 									</Grid.ColumnDefinitions>
-									<Border CornerRadius="6" Background="#FF23252B" BorderBrush="#FF34373F" BorderThickness="1,1,1,2" Padding="10,4" HorizontalAlignment="Left">
+									<Border CornerRadius="3" Background="#FF1E2214" BorderBrush="#FF5E4A2A" BorderThickness="1,1,1,2" Padding="10,4" HorizontalAlignment="Left">
 										<TextBlock Text="{Binding Item1}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" FontSize="12.5"/>
 									</Border>
 									<TextBlock Grid.Column="1" Text="{Binding Item2}" VerticalAlignment="Center" TextWrapping="Wrap"/>
