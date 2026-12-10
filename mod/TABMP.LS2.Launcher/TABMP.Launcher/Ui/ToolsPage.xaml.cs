@@ -206,6 +206,29 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private void Logs_Click(object sender, RoutedEventArgs e) => OpenFolder(LogDir.Of(Ctx.ModDir));
 
+	/// <summary>Zips the last game's logs (<see cref="LogPack.LastGame"/>, anonymized as the bug report setting says) and
+	/// puts the zip on the clipboard as a file, ready to paste into a chat or an email.</summary>
+	private async void CopyLogs_Click(object sender, RoutedEventArgs e)
+	{
+		string modDir = Ctx.ModDir;
+		bool scrub = Ctx.S.BugPrivacy;
+		try
+		{
+			string zip = await System.Threading.Tasks.Task.Run(() => LogPack.LastGame(modDir, scrub));
+			if (zip == null)
+			{
+				_w.Toast("There are no game logs yet - play a game first.", ToastKind.Warn);
+				return;
+			}
+			Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { zip });
+			_w.Toast($"The last game's logs are copied ({new FileInfo(zip).Length / 1024 + 1} KB zip) - paste them into your message.", ToastKind.Good);
+		}
+		catch (Exception ex)
+		{
+			_w.Toast("Couldn't copy the logs: " + ex.Message, ToastKind.Error);
+		}
+	}
+
 	private void ModDir_Click(object sender, RoutedEventArgs e) => OpenFolder(Ctx.ModDir);
 
 	private void OpenFolder(string dir)

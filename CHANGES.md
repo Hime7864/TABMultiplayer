@@ -3,6 +3,12 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.23.4: copy the last game's logs
+
+- **Copy the last game's logs** (Steam & tools): zips the last game's logs - every player's logs of that game,
+  this PC's game and launcher logs, and the network dumps - and puts the zip in the clipboard, ready to paste into
+  Discord, an email or a GitHub issue. Anonymized like the bug report (the classic launcher's "Anonymize logs").
+
 ## 0.23.3: host and join flows, sync hint, own unit counts
 
 - **Host or join:** the launcher works out whether you host or join (Steam party owner or member, or the direct

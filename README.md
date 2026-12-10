@@ -72,6 +72,10 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Sync hint:** a small "Waiting for <name>" / "Out of sync" / "Resyncing" plate shows only while it happens.
 - **Unit counters and "Repair all"** count only your own colony.
 
+### Copy the last game's logs (0.23.4)
+- **Steam & tools > Copy the last game's logs** puts a zip of the last game's logs (every player's) in the clipboard:
+  paste it into your bug report.
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.

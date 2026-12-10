@@ -280,12 +280,6 @@ internal sealed class MainForm : Form
 
 	private const string GitHubUrl = "https://github.com/Tanaille/TABMultiplayer";
 
-	/// <summary>The bug report being made anonymizes its text files (<see cref="Scrub"/>).</summary>
-	private static bool _scrub;
-
-	/// <summary>File types the bug report treats as text (and so anonymizes).</summary>
-	private static readonly string[] TextTypes = new string[5] { ".log", ".txt", ".ini", ".csv", ".json" };
-
 	/// <summary>The game folder chosen (it can be changed on the About page).</summary>
 	public string GameDir => _gameDir;
 
@@ -2838,7 +2832,7 @@ internal sealed class MainForm : Form
 			{
 				string folderPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 				string text = LastRole();
-				_scrub = _s.BugPrivacy;
+				bool scrub = _s.BugPrivacy;
 				string text4 = ((set.Dir == null) ? text : Regex.Replace(set.Map ?? "game", "[^A-Za-z0-9 _()+-]", ""));
 				string text2 = Path.Combine(folderPath, $"TABMP bug report {text4} {DateTime.Now:yyyy-MM-dd HHmm}.zip");
 				if (File.Exists(text2))
@@ -2856,12 +2850,12 @@ internal sealed class MainForm : Form
 						string fileName = Path.GetFileName(set.Dir);
 						foreach (string item in Directory.GetFiles(set.Dir, "*", SearchOption.AllDirectories))
 						{
-							Add(zipArchive, item, "logs/" + fileName + "/" + item.Substring(set.Dir.Length + 1).Replace('\\', '/'));
+							LogPack.Add(zipArchive, item, "logs/" + fileName + "/" + item.Substring(set.Dir.Length + 1).Replace('\\', '/'), scrub);
 						}
 						string path3 = LogDir.File(_modDir, "TABMP_launcher.log");
 						if (File.Exists(path3))
 						{
-							Add(zipArchive, path3, "logs/TABMP_launcher.log");
+							LogPack.Add(zipArchive, path3, "logs/TABMP_launcher.log", scrub);
 						}
 						// this PC's recordings of the game (named in the role folders' runs\)
 						if (directoryInfo.Exists)
@@ -2891,7 +2885,7 @@ internal sealed class MainForm : Form
 							string[] files = Directory.GetFiles(LogDir.Of(_modDir), searchPattern);
 							foreach (string path in files)
 							{
-								Add(zipArchive, path, "logs/" + Path.GetFileName(path));
+								LogPack.Add(zipArchive, path, "logs/" + Path.GetFileName(path), scrub);
 							}
 						}
 						if (directoryInfo.Exists)
@@ -2909,9 +2903,9 @@ internal sealed class MainForm : Form
 						foreach (FileInfo fileInfo in files2)
 						{
 							// a game's folder already has its recordings' text files (every player's)
-							if (withRuns || (set.Dir == null && TextTypes.Contains(fileInfo.Extension.ToLowerInvariant())))
+							if (withRuns || (set.Dir == null && LogPack.TextTypes.Contains(fileInfo.Extension.ToLowerInvariant())))
 							{
-								Add(zipArchive, fileInfo.FullName, "runs/" + fileInfo.FullName.Substring(directoryInfo.FullName.Length + 1).Replace('\\', '/'));
+								LogPack.Add(zipArchive, fileInfo.FullName, "runs/" + fileInfo.FullName.Substring(directoryInfo.FullName.Length + 1).Replace('\\', '/'), scrub);
 								num++;
 							}
 						}
@@ -2922,13 +2916,13 @@ internal sealed class MainForm : Form
 						string[] files = Directory.GetFiles(_modDir, searchPattern2);
 						foreach (string path2 in files)
 						{
-							Add(zipArchive, path2, Path.GetFileName(path2));
+							LogPack.Add(zipArchive, path2, Path.GetFileName(path2), scrub);
 						}
 					}
 					using StreamWriter streamWriter = new StreamWriter(zipArchive.CreateEntry("about.txt").Open());
 					bool ok;
 					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : ((set.Dir == null) ? $"{list.Count}, text files only" : "text files only (in the players' runs folders)"));
-					streamWriter.Write(_scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
+					streamWriter.Write(scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
 				}
 				long kb = new FileInfo(text2).Length / 1024;
 				BeginInvoke((Action)delegate
@@ -3011,38 +3005,6 @@ internal sealed class MainForm : Form
 	private static string Scrub(string t)
 	{
 		return TABMP.Privacy.Scrub(t);
-	}
-
-	/// <summary>Adds a file to the report (text files anonymized when <see cref="_scrub"/> is on); files in use are read shared.</summary>
-	private static void Add(ZipArchive z, string path, string name)
-	{
-		try
-		{
-			bool flag = Path.GetExtension(path).Equals(".ini", StringComparison.OrdinalIgnoreCase);
-			if ((_scrub && TextTypes.Contains(Path.GetExtension(path).ToLowerInvariant())) || flag)
-			{
-				string t;
-				using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-				{
-					using StreamReader streamReader = new StreamReader(stream);
-					t = streamReader.ReadToEnd();
-				}
-				using StreamWriter streamWriter = new StreamWriter(z.CreateEntry(name, CompressionLevel.Optimal).Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-				// the settings' passwords never go into a report
-				if (flag)
-				{
-					t = TABMP.Privacy.HidePasswords(t);
-				}
-				streamWriter.Write(_scrub ? Scrub(t) : t);
-				return;
-			}
-			using FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-			using Stream destination = z.CreateEntry(name, CompressionLevel.Optimal).Open();
-			fileStream.CopyTo(destination);
-		}
-		catch
-		{
-		}
 	}
 
 	/// <summary>A line on the install: missing mod files, an unsupported game build, or OK with the versions.</summary>

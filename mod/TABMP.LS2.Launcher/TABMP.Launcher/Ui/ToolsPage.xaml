@@ -117,9 +117,16 @@
 						<TextBlock Style="{StaticResource Icon}" Text="&#xE9D9;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
 						<TextBlock Text="Diagnostics" Style="{StaticResource H2}"/>
 					</StackPanel>
-					<TextBlock Style="{StaticResource Hint}" Text="The classic launcher has the advanced tools: recordings and replays, the compare tools, the bug report, the UPnP test, the firewall details and the test options."/>
+					<TextBlock Style="{StaticResource Hint}" Text="Found a bug? Copy the last game's logs and paste them in your message (Discord, email, GitHub). The classic launcher has the advanced tools: recordings and replays, the compare tools, the full bug report, the UPnP test, the firewall details and the test options."/>
 					<WrapPanel Margin="0,14,0,0">
-						<Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,8" Click="Classic_Click">
+						<Button Style="{StaticResource PrimaryButton}" Margin="0,0,10,8" Click="CopyLogs_Click"
+								ToolTip="Zips the last game's logs (every player's, the network dumps and the launcher's) and copies the zip - paste it into a chat or an email.">
+							<StackPanel Orientation="Horizontal">
+								<TextBlock Text="&#xE8C8;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,9,0"/>
+								<TextBlock Text="Copy the last game's logs" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Button>
+						<Button Margin="0,0,10,8" Click="Classic_Click">
 							<StackPanel Orientation="Horizontal">
 								<TextBlock Text="&#xE7C4;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,9,0"/>
 								<TextBlock Text="Classic launcher (diagnostics, bug report, replays)" VerticalAlignment="Center"/>

@@ -65,7 +65,7 @@
 						you need your own copy of the game (GOG or Steam).
 						<LineBreak/><LineBreak/>
 						Built with Harmony (Andreas Pardeike) and Mono.Cecil (Jb Evain), and Steamworks.NET for the Steam party.
-						Bug reports and ideas are welcome on the project page - the classic launcher's bug report packs the logs for you.
+						Bug reports and ideas are welcome on the project page - Steam &amp; tools > "Copy the last game's logs" puts your logs in the clipboard.
 					</TextBlock>
 				</StackPanel>
 			</Border>
