@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace TABMP.Launcher.Ui;
 
@@ -20,15 +22,31 @@ internal partial class GameBox : UserControl
 		InitializeComponent();
 	}
 
-	/// <summary>Shows the game; <paramref name="canChange"/> offers New game / Load save (the host).</summary>
-	public void Show(string caption, string text, bool warn, bool canChange)
+	/// <summary>
+	/// Shows the game; <paramref name="canChange"/> offers New game / Load save (the host). <paramref name="shot"/>: a
+	/// picture of the player's own base in the save (null: the icon), <paramref name="shotCaption"/> what it shows.
+	/// </summary>
+	public void Show(string caption, string text, bool warn, bool canChange, ImageSource shot = null, string shotCaption = null)
 	{
 		CaptionText.Text = caption;
 		Summary.Text = text;
 		Summary.ToolTip = text;
 		Summary.Foreground = warn ? Fx.Warn : Fx.Text;
 		Actions.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
+		if (shot != _shot || shotCaption != _shotCaption)
+		{
+			_shot = shot;
+			_shotCaption = shotCaption;
+			ShotHost.Content = shot == null ? null : SaveFiles.Thumb(shot, 112, shotCaption);
+			AutomationProperties.SetName(ShotHost, shotCaption ?? "");
+		}
+		ShotHost.Visibility = shot != null ? Visibility.Visible : Visibility.Collapsed;
+		GameIcon.Visibility = shot != null ? Visibility.Collapsed : Visibility.Visible;
 	}
+
+	private ImageSource _shot;
+
+	private string _shotCaption;
 
 	private void New_Click(object sender, RoutedEventArgs e) => NewGame?.Invoke(this, e);
 

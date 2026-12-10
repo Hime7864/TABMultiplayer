@@ -77,6 +77,16 @@ public sealed class LockstepN : ILockstep
 		}
 	}
 
+	/// <summary>Teams: the player's commands run at this tick (in the game and not dropped before it) - the same on every
+	/// PC for a tick being simulated, since no PC runs a tick past a player's last one before it knows of the drop.</summary>
+	public bool InAt(int p, long tick)
+	{
+		lock (_lock)
+		{
+			return p >= 0 && p < 8 && _in[p] && tick <= _until[p];
+		}
+	}
+
 	public long Committed(int p)
 	{
 		lock (_lock)

@@ -18,37 +18,28 @@ namespace TABMP.MP;
 /// owners, the other colonies' states, and who played each seat - in start.bin's format. Loading a save
 /// (Class39.method_30, the launcher's "Load a save" or the game's own load) marks its .tabmp; the next session the host
 /// starts (not a resync) takes it as the carry, so start.bin passes it to the other players.
-/// <para>Seats are given by role and join order (the host is player 0), so the players of a loaded save may sit in other
-/// seats than when it was saved. At the lockstep's start the host gives every saved colony back to the player who had it
-/// (by player name: the Steam name, or the launcher's name without Steam), a player who isn't in the save a colony
-/// nobody here had, and sends that with Begin so every PC moves the carry the same way (<see cref="BeginSeats"/>).</para>
+/// <para>The .tabmp also keeps the level's teams (<see cref="ColonyMap.Table"/>: each colony's colour and who played it),
+/// so a reload keeps them: colony ids never move; at the lockstep's start the host gives every player the colony saved
+/// under their name (the Steam name, or the launcher's name without Steam), and the others the colony of their colour or
+/// one nobody here plays (<see cref="ColonyMap"/>). A .tabmp saved before teams is read as one colony per seat.</para>
 /// </summary>
 public static class ColonySaves
 {
 	private const int Magic = 0x53504D54;
 
-	/// <summary>The seats' tag: after the team panel's section in a .tabmp, and at the end of the Begin message.</summary>
+	/// <summary>The old seats' tag (seat n = player n's colony, before teams): read only.</summary>
 	private const int SeatsMagic = 0x54414553;
+
+	/// <summary>The teams' tag: after the team panel's section in a .tabmp.</summary>
+	private const int TeamsMagic = 0x534D4554;
 
 	/// <summary>The loaded save's .tabmp (taken by the next session start), and the save's file name (for the log).</summary>
 	private static string _pending;
 
 	private static string _loaded;
 
-	/// <summary>Host: who had each seat in the loaded save (its .tabmp), until the session's start; null: not known.</summary>
-	private static string[] _savedSeats;
-
-	/// <summary>Who plays (or played) each seat's colony in this game - the host's table, sent with Begin, so the same on
-	/// every PC. Every save's .tabmp keeps it.</summary>
-	private static string[] _seatNames;
-
-	/// <summary>Host: the seats decided at the last Begin ([the save's seat] = the seat now; null: the same), sent with it.</summary>
-	private static int[] _map;
-
-	/// <summary>Client: the seats and the seat names received with Begin.</summary>
-	private static int[] _rxMap;
-
-	private static string[] _rxNames;
+	/// <summary>Host: a loaded save's .tabmp waits for the session's start (its teams aren't known before).</summary>
+	public static bool LoadPending => _pending != null;
 
 	public static void Patch(Harmony h)
 	{
@@ -68,7 +59,7 @@ public static class ColonySaves
 	/// The .tabmp beside a save, named as the game names the .zxsav (Class39.method_25 and method_30): the name's
 	/// extension changed, in the save folder - "Co-op 1.5" is saved as "Co-op 1.zxsav", so its colonies go to "Co-op 1.tabmp".
 	/// </summary>
-	private static string SidecarFor(string name)
+	internal static string SidecarFor(string name)
 	{
 		if (string.IsNullOrEmpty(name))
 		{
@@ -119,6 +110,7 @@ public static class ColonySaves
 			// stale .tabmp beside a single-colony save is ignored at the load: its owners match nothing there)
 			if (!Ownership.On)
 			{
+				SaveShots.Request(text, path, null);
 				return;
 			}
 			Ownership.SnapshotForSave();
@@ -128,9 +120,11 @@ public static class ColonySaves
 			if (Ownership.CarryCount == 0)
 			{
 				Log.Info("Colony saves: \"" + text + "\" - no owners to keep (not a multi-colony game any more); its .tabmp is left as it is");
+				SaveShots.Request(text, path, null);
 				return;
 			}
-			string[] array = SeatsForSave();
+			string[] array = NamesForSave();
+			SaveShots.Request(text, path, array);
 			using (BinaryWriter binaryWriter = new BinaryWriter(File.Create(path)))
 			{
 				binaryWriter.Write(Magic);
@@ -139,9 +133,10 @@ public static class ColonySaves
 				Colonies.Write(binaryWriter);
 				WaveSplit.Write(binaryWriter);
 				TeamHud.Write(binaryWriter);
-				WriteNames(binaryWriter, array);
+				binaryWriter.Write(TeamsMagic);
+				ColonyMap.WriteTable(binaryWriter, ColonyMap.Current);
 			}
-			Log.Info($"Colony saves: \"{text}\" saved with its colonies: {Ownership.CarryCount} owners, seats {SeatsText(array)} ({new FileInfo(path).Length} bytes in {Path.GetFileName(path)})");
+			Log.Info($"Colony saves: \"{text}\" saved with its colonies: {Ownership.CarryCount} owners, teams {TeamsText(ColonyMap.Current)} ({new FileInfo(path).Length} bytes in {Path.GetFileName(path)})");
 		}
 		catch (Exception ex)
 		{
@@ -181,14 +176,12 @@ public static class ColonySaves
 		}
 	}
 
-	/// <summary>A new game: no save's colonies.</summary>
+	/// <summary>A new game: no save's colonies, no teams known.</summary>
 	public static void Clear()
 	{
 		_pending = null;
 		_loaded = null;
-		_savedSeats = null;
-		_seatNames = null;
-		_map = null;
+		ColonyMap.Reset();
 	}
 
 	/// <summary>
@@ -211,9 +204,7 @@ public static class ColonySaves
 		Ownership.Reset();
 		Colonies.Reset();
 		WaveSplit.Reset();
-		_savedSeats = null;
-		_seatNames = null;
-		_map = null;
+		ColonyMap.Reset();
 		List<DXEntity> all = Engine.Entities(DXGame.Current);
 		int num = all.Count((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter");
 		if (pending == null)
@@ -247,8 +238,9 @@ public static class ColonySaves
 			Colonies.Read(binaryReader);
 			WaveSplit.Read(binaryReader);
 			TeamHud.Read(binaryReader);
-			_savedSeats = ReadNames(binaryReader);
-			Log.Info($"Colony saves: the save's colonies and owners carried into this session ({fileName}): {num2} of {carryCount} owners match the loaded game, {num} command centers; seats in the save: " + ((_savedSeats != null) ? SeatsText(_savedSeats) : "not kept (saved by an older TABMP): every colony stays with the seat number it had - the host is player 0"));
+			ColonyMap.Table table = ReadTeams(binaryReader);
+			ColonyMap.Load(table);
+			Log.Info($"Colony saves: the save's colonies and owners carried into this session ({fileName}): {num2} of {carryCount} owners match the loaded game, {num} command centers; teams in the save: " + ((table != null) ? TeamsText(table) : "not kept (saved by an older TABMP): the colonies go to the players by their colours"));
 			if (num2 * 10 < carryCount * 9)
 			{
 				Log.Warn($"Colony saves: {carryCount - num2} of the save's {carryCount} owners match nothing in the loaded game - its .zxsav doesn't hold the game its .tabmp was made from (a client's save made before the client-save fix kept the units of that player's last start state); those buildings and units are missing or go to the nearest command center's player");
@@ -261,314 +253,60 @@ public static class ColonySaves
 			WaveSplit.Reset();
 			// (the team panel's losses start from zero)
 			TeamHud.SnapshotForSave(resync: false);
-			_savedSeats = null;
+			ColonyMap.Reset();
 			Log.Warn("Colony saves: reading " + fileName + " failed: " + ex.Message + " - owners by the nearest command center");
 		}
 	}
 
-	/// <summary>
-	/// Session.BeginLockstep, before the owners and colonies are rebuilt (every PC, a resync too): the seats of a loaded
-	/// save's colonies in this game. The host decides (from the save's seat names and the players now) and keeps the
-	/// decision in the recording's header (<paramref name="headerDir"/>) for a replay; a client takes what came with Begin
-	/// (<see cref="ReadSeats"/>); a replay the header's (<paramref name="recorded"/>). The carried owners, colony states,
-	/// wave split and losses then move to those seats.
-	/// </summary>
-	public static void BeginSeats(string recorded, string headerDir)
+	/// <summary>Each colony's team (names), for the save's pictures: the players in it here, or else who played it.</summary>
+	private static string[] NamesForSave()
 	{
-		string[] saved = _savedSeats;
-		_savedSeats = null;
-		Session instance = Session.Instance;
-		int[] map;
-		string who;
-		if (instance != null && instance.IsClient)
-		{
-			map = _rxMap;
-			_seatNames = _rxNames;
-			_rxMap = null;
-			_rxNames = null;
-			who = "the host's decision";
-		}
-		else if (recorded != null)
-		{
-			map = ParseMap(recorded);
-			who = "the recording's";
-		}
-		else
-		{
-			List<(int seat, string name)> list = Players(instance);
-			map = null;
-			_seatNames = ((saved != null) ? Decide(saved, list, out map) : Merge(_seatNames, list));
-			who = "decided here";
-			if (map != null && headerDir != null && !Same(map))
-			{
-				try
-				{
-					File.AppendAllText(Path.Combine(headerDir, "header.txt"), "seats=" + string.Join(",", map) + "\r\n");
-				}
-				catch (Exception ex)
-				{
-					Log.Warn("Colony saves: the seats couldn't go into the recording's header: " + ex.Message);
-				}
-			}
-		}
-		_map = map;
-		if (map == null || Same(map))
-		{
-			if (map != null || saved != null)
-			{
-				Log.Info("Seats: every saved colony stays at its seat number (" + who + "); players " + SeatsText(_seatNames));
-			}
-			return;
-		}
-		Ownership.Reseat(map);
-		Colonies.Reseat(map);
-		WaveSplit.Reseat(map);
-		TeamHud.Reseat(map);
-		Log.Info("Seats: the save's colonies move (" + who + "): " + string.Join(", ", map.Select((int q, int s) => $"the save's player {s} -> player {q}")) + "; players " + SeatsText(_seatNames));
-	}
-
-	/// <summary>The host's Begin message, at its end: the seats decided (<see cref="BeginSeats"/>) and the seat names.</summary>
-	public static void WriteSeats(BinaryWriter w)
-	{
-		int[] array = _map ?? new int[0];
-		string[] array2 = _seatNames ?? new string[0];
-		w.Write(SeatsMagic);
-		w.Write((byte)Math.Min(array.Length, 255));
-		for (int i = 0; i < array.Length && i < 255; i++)
-		{
-			w.Write((byte)array[i]);
-		}
-		w.Write((byte)Math.Min(array2.Length, 255));
-		for (int j = 0; j < array2.Length && j < 255; j++)
-		{
-			w.Write(array2[j] ?? "");
-		}
-	}
-
-	/// <summary>A client's Begin message, after the start parameters: the host's seats (none from an older host).</summary>
-	public static void ReadSeats(BinaryReader r)
-	{
-		_rxMap = null;
-		_rxNames = null;
-		try
-		{
-			Stream baseStream = r.BaseStream;
-			if (baseStream.Length - baseStream.Position < 6 || r.ReadInt32() != SeatsMagic)
-			{
-				return;
-			}
-			int[] array = new int[r.ReadByte()];
-			for (int i = 0; i < array.Length; i++)
-			{
-				array[i] = r.ReadByte();
-			}
-			string[] array2 = new string[r.ReadByte()];
-			for (int j = 0; j < array2.Length; j++)
-			{
-				array2[j] = Norm(r.ReadString());
-			}
-			_rxMap = ((array.Length > 0 && array.Distinct().Count() == array.Length) ? array : null);
-			_rxNames = array2;
-		}
-		catch (Exception ex)
-		{
-			Log.Warn("Colony saves: the host's seats couldn't be read: " + ex.Message);
-		}
-	}
-
-	/// <summary>
-	/// The host's seats for a loaded save: <paramref name="map"/>[the save's seat] = the seat now. A player gets the colony
-	/// saved under their name; a player who isn't in the save (or under another name) the colony of their own seat number
-	/// if nobody here had it, else the first one nobody here had; the colonies of players who aren't here go to seat
-	/// numbers nobody plays. Returns the seat names now.
-	/// </summary>
-	private static string[] Decide(string[] saved, List<(int seat, string name)> players, out int[] map)
-	{
-		int num = saved.Length;
-		map = Enumerable.Repeat(-1, num).ToArray();
-		List<(int seat, string name)> list = new List<(int, string)>();
-		foreach (var player in players)
-		{
-			int num2 = -1;
-			for (int i = 0; i < num; i++)
-			{
-				if (player.name.Length > 0 && map[i] < 0 && string.Equals(saved[i], player.name, StringComparison.OrdinalIgnoreCase))
-				{
-					num2 = i;
-					break;
-				}
-			}
-			if (num2 >= 0)
-			{
-				map[num2] = player.seat;
-			}
-			else
-			{
-				list.Add(player);
-			}
-		}
-		foreach (var item in list)
-		{
-			int num3 = ((item.seat < num && map[item.seat] < 0) ? item.seat : Array.IndexOf(map, -1));
-			if (num3 < 0)
-			{
-				Log.Warn($"Seats: no colony left for {Label(item.name)} (player {item.seat}): the save has {num} colonies");
-				continue;
-			}
-			map[num3] = item.seat;
-			Log.Info($"Seats: {Label(item.name)} isn't in the save - takes the save's player {num3}'s colony" + ((saved[num3].Length > 0) ? (" (" + saved[num3] + "'s, who isn't here)") : ""));
-		}
-		HashSet<int> hashSet = new HashSet<int>(players.Select(((int seat, string name) p) => p.seat).Concat(map.Where((int q) => q >= 0)));
-		int num4 = 0;
-		for (int j = 0; j < num; j++)
-		{
-			if (map[j] < 0)
-			{
-				while (hashSet.Contains(num4))
-				{
-					num4++;
-				}
-				map[j] = num4;
-				hashSet.Add(num4);
-				Log.Info($"Seats: the save's player {j} ({Label(saved[j])}) isn't here - the colony goes to player {num4}, nobody's seat now");
-			}
-		}
-		int num5 = Math.Max(map.DefaultIfEmpty(-1).Max(), players.Select(((int seat, string name) p) => p.seat).DefaultIfEmpty(-1).Max()) + 1;
-		string[] array = Enumerable.Repeat("", num5).ToArray();
-		for (int k = 0; k < num; k++)
-		{
-			array[map[k]] = saved[k];
-		}
-		foreach (var player2 in players)
-		{
-			if (player2.name.Length > 0)
-			{
-				array[player2.seat] = player2.name;
-			}
-		}
-		return array;
-	}
-
-	/// <summary>The seat names without a save's: the ones before (this level's, at a resync) with the players now on top.</summary>
-	private static string[] Merge(string[] before, List<(int seat, string name)> players)
-	{
-		int num = Math.Max(before?.Length ?? 0, players.Select(((int seat, string name) p) => p.seat).DefaultIfEmpty(-1).Max() + 1);
-		string[] array = Enumerable.Repeat("", num).ToArray();
-		before?.CopyTo(array, 0);
-		foreach (var player in players)
-		{
-			if (player.name.Length > 0)
-			{
-				array[player.seat] = player.name;
-			}
-		}
-		return array;
-	}
-
-	/// <summary>This game's players (seat, name), the host first.</summary>
-	private static List<(int seat, string name)> Players(Session s)
-	{
-		int[] source = ((s?.Lock is LockstepN lockstepN) ? lockstepN.Players : ((s != null && s.Coop) ? new int[2] { 0, 1 } : new int[1] { s?.Me ?? 0 }));
-		return source.Select((int q) => (q, Norm(s?.PlayerNameOf(q)))).ToList();
-	}
-
-	/// <summary>Who had each colony, for a save's .tabmp: this game's seat table, or (no session start yet) the names known.</summary>
-	private static string[] SeatsForSave()
-	{
-		string[] array = new string[Math.Max(Colonies.Players, Ownership.CarrySeats)];
+		string[] array = new string[Math.Max(Colonies.Players, Math.Max(Ownership.CarrySeats, ColonyMap.Current.Colors.Length))];
 		for (int i = 0; i < array.Length; i++)
 		{
-			array[i] = ((_seatNames != null) ? ((i < _seatNames.Length) ? _seatNames[i] : "") : Norm(Session.Instance?.PlayerNameOf(i)));
+			array[i] = ColonyMap.NamesOf(i) ?? "";
 		}
 		return array;
 	}
 
-	private static void WriteNames(BinaryWriter w, string[] names)
-	{
-		w.Write(SeatsMagic);
-		w.Write(names.Length);
-		foreach (string value in names)
-		{
-			w.Write(value ?? "");
-		}
-	}
-
-	/// <summary>The seats section of a .tabmp; null in one saved before it existed.</summary>
-	private static string[] ReadNames(BinaryReader r)
+	/// <summary>The teams section of a .tabmp; one saved before teams: seat n = player n's colony; none: null.</summary>
+	private static ColonyMap.Table ReadTeams(BinaryReader r)
 	{
 		Stream baseStream = r.BaseStream;
-		if (baseStream.Length - baseStream.Position < 8 || r.ReadInt32() != SeatsMagic)
+		if (baseStream.Length - baseStream.Position < 4)
 		{
 			return null;
 		}
 		int num = r.ReadInt32();
-		if (num <= 0 || num > 255)
+		if (num == TeamsMagic)
+		{
+			return ColonyMap.ReadTable(r);
+		}
+		if (num != SeatsMagic)
 		{
 			return null;
 		}
-		string[] array = new string[num];
-		for (int i = 0; i < num; i++)
-		{
-			array[i] = Norm(r.ReadString());
-		}
-		return array;
-	}
-
-	/// <summary>A player name as every PC has it (the protocol cuts names to 24 characters, without control characters).</summary>
-	private static string Norm(string name)
-	{
-		string text = new string((name ?? "").Where((char ch) => !char.IsControl(ch)).ToArray()).Trim();
-		if (text.Length <= 24)
-		{
-			return text;
-		}
-		return text.Substring(0, 24);
-	}
-
-	private static bool Same(int[] map)
-	{
-		for (int i = 0; i < map.Length; i++)
-		{
-			if (map[i] != i)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private static int[] ParseMap(string text)
-	{
-		if (string.IsNullOrEmpty(text))
+		int num2 = r.ReadInt32();
+		if (num2 <= 0 || num2 > 255)
 		{
 			return null;
 		}
-		try
+		string[] array = new string[num2];
+		for (int i = 0; i < num2; i++)
 		{
-			int[] array = text.Split(',').Select((string v) => int.Parse(v.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-			return (array.All((int q) => q >= 0 && q <= 250) && array.Distinct().Count() == array.Length) ? array : null;
+			array[i] = r.ReadString();
 		}
-		catch (FormatException)
-		{
-			return null;
-		}
+		return ColonyMap.FromSeats(array);
 	}
 
-	private static string Label(string name)
+	private static string TeamsText(ColonyMap.Table t)
 	{
-		if (!string.IsNullOrEmpty(name))
-		{
-			return name;
-		}
-		return "(name not known)";
-	}
-
-	private static string SeatsText(string[] names)
-	{
-		if (names == null || names.Length == 0)
+		if (t.Colors.Length == 0)
 		{
 			return "(none known)";
 		}
-		return string.Join(", ", names.Select((string n, int i) => $"{i} {Label(n)}"));
+		return string.Join(", ", t.Colors.Select((int c, int i) => $"colony {i} {((c >= 0) ? Pings.ColorNames[c] : "no colour")}: " + string.Join(" + ", (from k in t.Known
+			where k.colony == i
+			select k.name).DefaultIfEmpty("nobody"))));
 	}
 }

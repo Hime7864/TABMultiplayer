@@ -72,7 +72,7 @@ internal sealed class MainForm : Form
 
 	private Panel _gcColony;
 
-	private DarkCheck _gMulti;
+	private ComboBox _gColonies;
 
 	private ComboBox _gBand;
 
@@ -457,17 +457,25 @@ internal sealed class MainForm : Form
 		_gcSize.Controls.Add(_gZExtras);
 		ZombieOptionsEnabled();
 		panel.Controls.Add(_gcSize);
-		// mc39: multi-colony in its own card - off: the game's own single colony
-		_gcColony = Theme.CardPanel("Multi-colony", 28, 588, 712, 178);
-		_gMulti = Theme.Check("Multi-colony: each player has their own colony", _s.MultiColony, 16, 48, 680);
-		_gMulti.CheckedChanged += delegate
+		// teams by colour: the direct host chooses how many colonies (colour groups) the new map gets
+		_gcColony = Theme.CardPanel("Colonies", 28, 588, 712, 178);
+		_gcColony.Controls.Add(Theme.L("Colonies (teams by colour)", 16, 30, Theme.Small, Theme.Sub));
+		_gColonies = Theme.Combo(16, 48, 260);
+		_gColonies.Items.Add("One per player");
+		_gColonies.Items.Add("1 - everyone shares one colony");
+		for (int i = 2; i <= Config.MaxPlayers; i++)
 		{
-			_s.MultiColony = _gMulti.Checked;
+			_gColonies.Items.Add(i + " colonies");
+		}
+		_gColonies.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers, _s.DirectColonies));
+		_gColonies.SelectedIndexChanged += delegate
+		{
+			_s.DirectColonies = Math.Max(0, _gColonies.SelectedIndex);
 			ColonyOptionsEnabled();
 			MapSizeNote();
 			UpdateHostGameSummary();
 		};
-		Theme.Tip.SetToolTip(_gMulti, "On: each player has their own command center, starting units, resources, research and mayors, spread round the map - one colony per player (2 to 4 players).\nWith 3 or 4 players the map grows (x players / 2: x1 with 4 players is x2), so every colony has as much land as in a 2-player game.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.\nOff: the game's own - one colony that every player builds and commands together.");
+		Theme.Tip.SetToolTip(_gColonies, "Players with the same colour share one colony (command center, units and resources); a colour of your own is a colony of your own.\nThe new map gets this many colonies: the players' colours must make this many groups (an automatic colour is a group of its own).\nOne per player: every player has their own colony. 1: the game's own - one colony that every player builds and commands together.");
 		_gcColony.Controls.Add(Theme.L("Zombies between the colonies", 16, 86, Theme.Small, Theme.Sub));
 		_gBand = Theme.Combo(16, 104, 200);
 		_gBand.Items.AddRange(new object[6] { "None", "Half", "Normal", "1.5x", "Double", "Triple" });
@@ -493,7 +501,7 @@ internal sealed class MainForm : Form
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gColExtras, "On: doom villages, giants, mutants and ravens as the game makes them (scaled on larger maps), kept away from the colonies.\nOff: none.");
-		_gcColony.Controls.Add(_gMulti);
+		_gcColony.Controls.Add(_gColonies);
 		_gcColony.Controls.Add(_gBand);
 		_gcColony.Controls.Add(_gEven);
 		_gcColony.Controls.Add(_gColExtras);
@@ -674,13 +682,13 @@ internal sealed class MainForm : Form
 		}
 	}
 
-	/// <summary>mc38: the colony options only matter with multi-colony on a new map.</summary>
+	/// <summary>mc38: the colony options only matter with more than one colony on a new map.</summary>
 	private void ColonyOptionsEnabled()
 	{
-		bool enabled = _s.MultiColony && _s.HostGame == "new";
-		if (_gMulti != null)
+		bool enabled = _s.DirectColonyCount() > 1 && _s.HostGame == "new";
+		if (_gColonies != null)
 		{
-			_gMulti.Enabled = _s.HostGame == "new";
+			_gColonies.Enabled = _s.HostGame == "new";
 		}
 		if (_gBand != null)
 		{
@@ -702,7 +710,7 @@ internal sealed class MainForm : Form
 		{
 			return;
 		}
-		int colonies = ((_s.MultiColony && _s.HostGame == "new") ? _s.ColonyCount(_s.Players) : 1);
+		int colonies = _s.HostGame == "new" ? _s.DirectColonyCount() : 1;
 		_gSizeText.Text = SeedBook.MapSizeText(_s.MapScale, colonies) + ((SeedBook.ColonyMapScale(_s.MapScale, colonies) > 1.0) ? "" : "  -  normal");
 	}
 
@@ -750,7 +758,7 @@ internal sealed class MainForm : Form
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", " + _s.ColoniesText(_s.Players) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\"")));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.DirectColonyCount() > 1 ? (", " + _s.ColoniesText(_s.DirectColonyCount()) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\"")));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -864,8 +872,8 @@ internal sealed class MainForm : Form
 		_s.NewTheme = seedSel.Theme;
 		_s.NewDur = SeedBook.DurationIndex(seedSel.Duration);
 		_s.NewPop = SeedBook.PopulationIndex(seedSel.Population);
-		// 0.22.0: the chosen scale that makes this map's size with the players now (x players / 2 with 3 or 4 multi-colony players)
-		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells, (_s.MultiColony && _s.HostGame == "new") ? _s.ColonyCount(_s.Players) : 1);
+		// 0.22.0: the chosen scale that makes this map's size with the colonies now (x colonies / 2 with 3 or more)
+		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells, _s.HostGame == "new" ? _s.DirectColonyCount() : 1);
 		if (_gSize != null)
 		{
 			_gSize.Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)));
@@ -1523,7 +1531,7 @@ internal sealed class MainForm : Form
 			_players.Items.Add($"{i} players (3+ player mode)");
 		}
 		_players.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers - 2, _s.Players - 2));
-		Theme.Tip.SetToolTip(_players, "2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace.");
+		Theme.Tip.SetToolTip(_players, "2 players: the proven 2-player mode. 3 to " + Config.MaxPlayers + " players: orders go through the host, and the game runs at the slowest PC's pace.");
 		hp.Controls.Add(_players);
 		hp.Controls.Add(Theme.L("Port", 212, 46, Theme.Small, Theme.Sub));
 		_port = Theme.Num(_s.Port, 1025, 65000, 212, 64);
@@ -2183,7 +2191,7 @@ internal sealed class MainForm : Form
 			return;
 		}
 		Config cfg = _cfg;
-		ApplyPlay(cfg, _s);
+		ApplyPlay(cfg, _s, _s.DirectColonyCount());
 		if (_s.Hosting && _s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave))
 		{
 			Show("game");
@@ -2211,13 +2219,15 @@ internal sealed class MainForm : Form
 		Close();
 	}
 
-	/// <summary>The host or join config from the settings (the host runs the multi-core simulation; the client follows the host's).</summary>
-	internal static void ApplyPlay(Config c, LauncherSettings _s)
+	/// <summary>The host or join config from the settings (the host runs the multi-core simulation; the client follows the host's);
+	/// <paramref name="colonies"/>: the colonies (colour groups) a new map the host makes gets.</summary>
+	internal static void ApplyPlay(Config c, LauncherSettings _s, int colonies)
 	{
 		ApplyOptions(c, _s);
 		c.Mode = (_s.Hosting ? Mode.Host : Mode.Join);
 		c.Port = (_s.Hosting ? _s.Port : _s.JoinPort);
 		c.Players = _s.Players;
+		c.Color = _s.Color;
 		c.InputDelay = ((_s.Delay > 0) ? _s.Delay : 3);
 		c.AutoDelay = _s.Delay <= 0;
 		c.QuickStart = _s.Hosting && (_s.QuickStart || _s.QuickNoResearch);
@@ -2240,8 +2250,8 @@ internal sealed class MainForm : Form
 		c.ZombieSpread = _s.ZombieSpread;
 		c.ZombieTypes = _s.ZombieTypes;
 		c.ZombieExtras = _s.ZombieExtras;
-		// mc38: multi-colony (only a new map the host makes; the joining player gets the host's map)
-		c.Colonies = ((_s.Hosting && _s.HostGame == "new" && _s.MultiColony) ? _s.ColonyCount(_s.Players) : 1);
+		// teams by colour: a new map the host makes gets one colony per colour group (the joining player gets the host's map)
+		c.Colonies = _s.Hosting && _s.HostGame == "new" ? Math.Max(1, Math.Min(SeedBook.MaxColonies, colonies)) : 1;
 		c.EvenStarts = _s.EvenStarts;
 		c.BandDensity = _s.BandDensity;
 		c.ColonyExtras = _s.ColonyExtras;

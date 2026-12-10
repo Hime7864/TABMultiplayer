@@ -9,6 +9,15 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.0 (community build). Every player needs 0.24.0.
+- Teams by colour: every player picks a colour (lobby or Play page). The same colour = a shared colony; your own
+  colour = your own colony. Up to 8 players.
+- Right-click a player in the party: Open Steam profile; the host can also make them host or remove them.
+- Game setup is for the party's host (or a direct host) and sets up new games only; load saves with "The game" box.
+- Saves keep a picture of each player's base, shown in the launcher's save picker.
+- When the host leaves, the other players' games save and return to the launcher.
+- New games are named after their map ("The Deep Forest co-op", "... co-op 2") unless you name them.
+
 TABMP 0.23.4 (community build). Every player needs 0.23.4.
 - Steam & tools > "Copy the last game's logs": a zip of the last game's logs (every player's, the network dumps and
   the launcher's) goes in the clipboard - paste it into your bug report.

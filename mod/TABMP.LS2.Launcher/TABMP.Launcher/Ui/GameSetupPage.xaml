@@ -81,24 +81,28 @@
 		<StackPanel Margin="34,6,30,30">
 			<StackPanel Margin="0,0,0,18">
 				<TextBlock Text="Game setup" Style="{StaticResource H1}"/>
-				<TextBlock Text="What you start when you host - for a Steam party or a direct connection." Style="{StaticResource Hint}" FontSize="13.5" Margin="0,4,0,0"/>
+				<TextBlock Text="The new survival map you start when you host - for your Steam party or a direct connection. Load a save from the Play page." Style="{StaticResource Hint}" FontSize="13.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
 			</StackPanel>
 
-			<!-- What to start -->
+			<!-- The host picked a save to load (the Play page's Load save): these settings are for a new game -->
+			<Border x:Name="LoadNote" Style="{StaticResource Banner}" Visibility="Collapsed">
+				<Grid>
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="Auto"/>
+						<ColumnDefinition Width="*"/>
+						<ColumnDefinition Width="Auto"/>
+					</Grid.ColumnDefinitions>
+					<TextBlock Style="{StaticResource Icon}" Text="&#xE838;" FontSize="20" Foreground="{StaticResource AccentBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+					<TextBlock x:Name="LoadNoteText" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"/>
+					<Button Grid.Column="2" Content="Play a new game instead" Margin="14,0,0,0" VerticalAlignment="Center" Click="UseNewGame_Click"/>
+				</Grid>
+			</Border>
+
+			<!-- The new map -->
 			<Border Style="{StaticResource Card}">
 				<StackPanel>
 					<TextBlock Text="Map settings" Style="{StaticResource H2}" Margin="0,0,0,14"/>
-					<Border Style="{StaticResource SegmentTrack}">
-						<StackPanel Orientation="Horizontal">
-							<RadioButton x:Name="GNew" Style="{StaticResource Segment}" GroupName="hostgame" Content="New survival game" Checked="HostGame_Checked"
-									ToolTip="The game creates a new survival map with these settings by itself, as soon as it has started."/>
-							<RadioButton x:Name="GLoad" Style="{StaticResource Segment}" GroupName="hostgame" Content="Load a save" Checked="HostGame_Checked"
-									ToolTip="The game loads this save by itself, as soon as it has started."/>
-						</StackPanel>
-					</Border>
-
-					<!-- New map -->
-					<StackPanel x:Name="NewPanel" Margin="0,20,0,0">
+					<StackPanel x:Name="NewPanel">
 						<TextBlock Text="Map" Style="{StaticResource Caption}"/>
 						<UniformGrid x:Name="ThemeTiles" Columns="3" Margin="0,2,-10,0"/>
 						<TextBlock x:Name="ThemeNote" Style="{StaticResource Hint}" Margin="0,0,0,14"/>
@@ -112,7 +116,8 @@
 							</Grid.ColumnDefinitions>
 							<StackPanel>
 								<TextBlock Text="Game name (the save's name)" Style="{StaticResource Caption}"/>
-								<TextBox x:Name="GName" MaxLength="16" TextChanged="GName_TextChanged"/>
+								<TextBox x:Name="GName" MaxLength="16" TextChanged="GName_TextChanged" Tag="Automatic: map name + co-op"
+										ToolTip="Leave empty to name the game after its map (&quot;The Deep Forest co-op&quot;, then &quot;... co-op 2&quot; and so on), so every game keeps its own save."/>
 							</StackPanel>
 							<StackPanel Grid.Column="2">
 								<TextBlock Text="Duration" Style="{StaticResource Caption}"/>
@@ -136,20 +141,6 @@
 							</StackPanel>
 							<CheckBox x:Name="GRandom" Grid.Column="2" VerticalAlignment="Bottom" Margin="0,0,0,6" Content="Random seed (a new map)"
 									Checked="GRandom_Changed" Unchecked="GRandom_Changed"/>
-						</Grid>
-					</StackPanel>
-
-					<!-- Load a save -->
-					<StackPanel x:Name="LoadPanel" Margin="0,20,0,0" Visibility="Collapsed">
-						<ListBox x:Name="Saves" MaxHeight="300" MinHeight="80" SelectionChanged="Saves_SelectionChanged"/>
-						<Grid Margin="0,10,0,0">
-							<TextBlock x:Name="SavesNote" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,120,0"/>
-							<Button HorizontalAlignment="Right" Click="RefreshSaves_Click">
-								<StackPanel Orientation="Horizontal">
-									<TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-									<TextBlock Text="Refresh" VerticalAlignment="Center"/>
-								</StackPanel>
-							</Button>
 						</Grid>
 					</StackPanel>
 				</StackPanel>
@@ -218,7 +209,7 @@
 						</Grid.ColumnDefinitions>
 						<Slider x:Name="GSize" Minimum="4" Maximum="8" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"
 								ValueChanged="GSize_ValueChanged"
-								ToolTip="How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25. With multi-colony and 3 or 4 players the map grows by players / 2 (x1 with 4 players is x2, at most the game's largest map, 512 x 512 cells). How many zombies a larger map gets, and of which types, is set below."/>
+								ToolTip="How much land the new map has, from x1 (the normal survival map) to x2 its area, in steps of x0.25. With 3 or more colonies the map grows by colonies / 2 (x1 with 4 colonies is x2, at most the game's largest map, 512 x 512 cells). How many zombies a larger map gets, and of which types, is set below."/>
 						<Border Grid.Column="1" Margin="18,0,0,0" CornerRadius="4" Background="#26E8C060" Padding="12,5" MinWidth="200">
 							<TextBlock x:Name="GSizeText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold"/>
 						</Border>
@@ -251,13 +242,20 @@
 				</StackPanel>
 			</Border>
 
-			<!-- Multi-colony -->
+			<!-- Colonies: teams by colour -->
 			<Border x:Name="ColonyCard" Style="{StaticResource Card}">
 				<StackPanel>
-					<TextBlock Text="Multi-colony" Style="{StaticResource H2}" Margin="0,0,0,12"/>
-					<CheckBox x:Name="GMulti" Content="Each player has their own colony" Checked="GMulti_Changed" Unchecked="GMulti_Changed"
-							ToolTip="On: each player has their own command center, starting units, resources, research and mayors, spread round the map - one colony per player (2 to 4 players; a Steam party: its members). With 3 or 4 players the map grows (x players / 2), so every colony has as much land as in a 2-player game. A colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.&#x0a;Off: the game's own - one colony that every player builds and commands together."/>
-					<Grid Margin="0,14,0,0">
+					<TextBlock Text="Colonies" Style="{StaticResource H2}" Margin="0,0,0,12"/>
+					<!-- A Steam party: the colour groups decide -->
+					<TextBlock x:Name="PartyColonies" TextWrapping="Wrap" FontSize="13.5"/>
+					<!-- A direct host: chosen here (the players' colours must make this many groups) -->
+					<StackPanel x:Name="DirectColonies" Width="260" HorizontalAlignment="Left">
+						<TextBlock Text="Colonies (teams by colour)" Style="{StaticResource Caption}"/>
+						<ComboBox x:Name="GColonies" SelectionChanged="GColonies_SelectionChanged" AutomationProperties.Name="Colonies"
+								ToolTip="Players with the same colour share one colony (command center, units and resources); a colour of your own is a colony of your own. Over a direct connection the map is made before anyone joins, so choose how many colonies it gets: the players' colours must make this many groups (an automatic colour is a group of its own).&#x0a;One per player: every player has their own colony.&#x0a;1: the game's own - one colony that every player builds and commands together."/>
+					</StackPanel>
+					<TextBlock x:Name="ColonyHint" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+					<Grid x:Name="ColonyOptions" Margin="0,14,0,0">
 						<Grid.ColumnDefinitions>
 							<ColumnDefinition Width="220"/>
 							<ColumnDefinition Width="28"/>

@@ -47,7 +47,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **No log text in the game:** notices and diagnostics go to the log only.
 - **Only players pause:** the game's own windows no longer pause the game for everyone.
 - **Steam invites** pop up as a card (in the launcher and in the game) with a Join button.
-- **2 to 4 players**, one colony per player in multi-colony.
+- **2 to 8 players** (0.24: teams by colour).
 - **The launcher in the game's style**, with a picture for each map and a **map preview**: see the map from above
   in the game's art (forest, mountains, resources, the infected, the colonies), zoom in and look around before you
   host it. Recent maps show their pictures.
@@ -76,6 +76,17 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Steam & tools > Copy the last game's logs** puts a zip of the last game's logs (every player's) in the clipboard:
   paste it into your bug report.
 
+### Teams by colour, 8 players, save pictures (0.24.0)
+- **Teams by colour:** every player picks a colour in the lobby (their avatar's outline). The same colour = the
+  same colony, shared; a colour of your own = a colony of your own. Up to **8 players**.
+- **Lobby menu:** right-click a player to open their Steam profile; the host can also make them host or remove them.
+- **Game setup** is for the party's host (or a direct host) and only sets up new games; saves are loaded from the
+  "The game" box.
+- **Save pictures:** a save keeps a picture of each player's base; the launcher shows yours in the save picker, and
+  party members see their own base when the host picks a save.
+- **Host left:** when the host leaves, the other players' games save and go back to the launcher.
+- **Game names** default to the map's name ("The Deep Forest co-op", "... co-op 2").
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.
@@ -85,7 +96,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
   - It is the same on every PC.
 - **Sending supplies** (**Ctrl+Shift+T**, multi-colony): give gold, wood, stone, iron or oil to a teammate, with a
   flat 10% tax.
-- **Up to 4 colonies:** multi-colony gives one colony per player for 2–4 players, and the map grows to fit.
+- **Up to 8 colonies** (0.24: one per colour team), and the map grows to fit.
 - **Fair waves:** each zombie wave is split evenly between the colonies still standing.
 - **Fallen colonies:** a colony that loses its command center shows as fallen on every PC, also after a resync, and
   the game ends when the last one falls.
@@ -102,7 +113,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 ## What the original mod does
 
 - **Co-op for 2+ players.** Players either share one colony or each have their own (multi-colony). The original
-  allows 3 to 8 players as an experimental mode; this fork supports 2 to 4.
+  allows 3 to 8 players as an experimental mode; this fork supports 2 to 8, in teams by colour.
 - **Hosting and joining:** invite links, automatic UPnP port forwarding, a firewall check, and hosting or joining
   from the launcher or the game's own main menu.
 - **Staying in sync:** if the games ever drift apart, the host repairs the difference in place within a few seconds.

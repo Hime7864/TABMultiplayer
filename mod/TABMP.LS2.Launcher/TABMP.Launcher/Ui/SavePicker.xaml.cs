@@ -20,8 +20,9 @@ internal partial class SavePicker : UserControl
 		InitializeComponent();
 	}
 
-	/// <summary>Lists the saves in <paramref name="dir"/>, <paramref name="current"/> selected.</summary>
-	public void Fill(string dir, string current)
+	/// <summary>Lists the saves in <paramref name="dir"/>, <paramref name="current"/> selected, each with the picture of
+	/// <paramref name="me"/>'s (the host's) base if it has pictures.</summary>
+	public void Fill(string dir, string current, string me)
 	{
 		List.Items.Clear();
 		LoadBtn.IsEnabled = false;
@@ -36,7 +37,7 @@ internal partial class SavePicker : UserControl
 			SetNote(saves.Count == 0 ? "No saves in " + dir : $"{saves.Count} saves in {dir}", false);
 			foreach (SaveFile s in saves)
 			{
-				ListBoxItem item = SaveFiles.Row(s, this);
+				ListBoxItem item = SaveFiles.Row(s, this, me ?? "");
 				List.Items.Add(item);
 				if (string.Equals(s.Name, current, StringComparison.OrdinalIgnoreCase))
 				{

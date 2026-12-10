@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using Steamworks;
+using TABMP.Launcher.Ui;
 
 namespace TABMP.Launcher.Steam;
 
@@ -30,6 +31,9 @@ public sealed class PartyMember
 	public bool VersionOk;
 
 	public bool IsMe;
+
+	/// <summary>Teams by colour: the member's chosen colour (0..7), or -1 = automatic (also a launcher that doesn't publish one).</summary>
+	public int Color = -1;
 }
 
 /// <summary>What a party's game starts with: whose game, its password, how many players, and which start it is.</summary>
@@ -47,8 +51,13 @@ public sealed class PartyLaunch
 /// <summary>
 /// The Steam party: a friends-only Steam lobby of They Are Billions players running TABMP. The lobby owner hosts.
 /// <para>Lobby data (host): "tabmp" = 1, "ver" (TABMP version), "info" (the host's game, for the members), "state"
-/// ("lobby" or "started"), and once started "pw" (the game password), "session" (a new id per start) and "players".
-/// Member data: "ready" (1/0) and "ver".</para>
+/// ("lobby" or "started"), once started "pw" (the game password), "session" (a new id per start) and "players", and
+/// "kick" (the Steam ids the host removed, ';' separated: their launchers leave, and refuse to join again while listed).
+/// Member data: "ready" (1/0), "ver" and "color" (teams by colour: 0..7, -1 or missing = automatic).</para>
+/// <para>Save pictures (host, while it has a save with pictures picked): "shots" = "1;&lt;id&gt;;&lt;seat&gt;,&lt;escaped
+/// name&gt;;..." and per picture "shot&lt;i&gt;" = "&lt;id&gt;:&lt;JPEG in base64&gt;" (at most 8, each under Steam's 8 KB
+/// per value). A picture's id prefix tells a member that it belongs to the "shots" it read (the keys aren't updated
+/// together). Launchers that don't know the keys ignore them.</para>
 /// <para>When the host starts, the members' launchers see a new "session" and raise <see cref="LaunchRequested"/>;
 /// a player who joins after the start doesn't launch by itself (<see cref="HostStarted"/> lets the window offer it).</para>
 /// </summary>
@@ -68,7 +77,18 @@ public static class SteamParty
 
 	public static bool MyReady { get; internal set; }
 
+	/// <summary>Teams by colour: this player's chosen colour (-1 = automatic), published as member data "color".</summary>
+	public static int MyColor { get; internal set; } = -1;
+
 	public static string HostInfo { get; internal set; } = "";
+
+	/// <summary>The pictures of the bases in the host's picked save (a member: as received, null until complete or without any).</summary>
+	internal static List<SaveShot> HostShots { get; set; }
+
+	/// <summary>The most pictures the host publishes, and the largest JPEG (its base64 and id fit in one lobby value).</summary>
+	internal const int MaxShots = 8;
+
+	internal const int MaxShotBytes = 5800;
 
 	public static bool HostStarted => CurrentLaunch != null;
 
@@ -135,9 +155,65 @@ public static class SteamParty
 		}
 	}
 
+	/// <summary>Teams by colour: this player's colour (-1 = automatic), into the party's member data while in one.</summary>
+	public static void SetColor(int color)
+	{
+		MyColor = color >= 0 && color < 8 ? color : -1;
+		if (InParty)
+		{
+			SteamPartyNative.SetMemberData("color", MyColor.ToString());
+			SteamPartyNative.Refresh();
+		}
+	}
+
+	/// <summary>Invites a friend; the host takes them off the removed list first (an invite is a welcome back).</summary>
 	public static bool Invite(ulong friendId)
 	{
-		return InParty && SteamPartyNative.Invite(friendId);
+		if (!InParty)
+		{
+			return false;
+		}
+		if (IsHost && SteamPartyNative.Kicked.Remove(friendId))
+		{
+			SteamPartyNative.PublishKicked();
+		}
+		return SteamPartyNative.Invite(friendId);
+	}
+
+	/// <summary>Host: hands the party to another member (Steam makes them the lobby owner: they choose and start the game).</summary>
+	public static bool MakeHost(ulong memberId)
+	{
+		return IsHost && memberId != SteamService.MyId && SteamPartyNative.MakeHost(memberId);
+	}
+
+	/// <summary>
+	/// Host: removes a member. Steam can't kick, so the id goes into the lobby data "kick": that member's launcher leaves
+	/// and won't join again while it's listed (until the host invites them again).
+	/// </summary>
+	public static void Kick(ulong memberId)
+	{
+		if (IsHost && memberId != SteamService.MyId && SteamPartyNative.Kicked.Add(memberId))
+		{
+			SteamPartyNative.PublishKicked();
+			LauncherLog.Info($"Steam party: removed {memberId} ({SteamService.NameOf(memberId)})");
+		}
+	}
+
+	/// <summary>Opens a Steam user's profile: in the Steam overlay when this process has one, else in the Steam client.</summary>
+	public static void OpenProfile(ulong id)
+	{
+		if (id == 0 || (SteamService.Available && SteamPartyNative.OverlayToUser(id)))
+		{
+			return;
+		}
+		try
+		{
+			System.Diagnostics.Process.Start("steam://url/SteamIDPage/" + id);
+		}
+		catch (Exception ex)
+		{
+			RaiseError("Couldn't open the Steam profile: " + ex.Message);
+		}
 	}
 
 	public static void SetHostInfo(string summary)
@@ -147,6 +223,21 @@ public static class SteamParty
 			HostInfo = summary ?? "";
 			SteamPartyNative.SetLobbyData("info", HostInfo);
 		}
+	}
+
+	/// <summary>
+	/// Host: publishes the pictures of the picked save's bases; <paramref name="id"/> names that set ("": none) and
+	/// <paramref name="make"/> makes them (only when the set changed).
+	/// </summary>
+	internal static void SetHostShots(string id, Func<List<SaveShot>> make)
+	{
+		if (!IsHost || (id ?? "") == SteamPartyNative.PublishedShotsId)
+		{
+			return;
+		}
+		List<SaveShot> shots = id == "" ? null : make();
+		HostShots = shots;
+		SteamPartyNative.PublishShots(id ?? "", shots);
 	}
 
 	/// <summary>Host: marks the party's game as started (a new password and session) and returns what to start with.</summary>
@@ -299,6 +390,14 @@ internal static class SteamPartyNative
 			SteamParty.RaiseError("That Steam lobby isn't a TABMP party.");
 			return;
 		}
+		if (ReadKicked(lobby).Contains(SteamService.MyId))
+		{
+			SteamMatchmaking.LeaveLobby(lobby);
+			SteamParty.Phase = PartyPhase.None;
+			SteamParty.RaiseChanged();
+			SteamParty.RaiseError("The host removed you from this party: you can join it again once they invite you.");
+			return;
+		}
 		// a game already running when we come in isn't launched by itself (the window offers to join it)
 		SeenSession = SteamMatchmaking.GetLobbyData(lobby, "session");
 		Entered(r.m_ulSteamIDLobby);
@@ -316,8 +415,12 @@ internal static class SteamPartyNative
 		SteamParty.MyReady = false;
 		SteamParty.CurrentLaunch = null;
 		_lastSignature = "";
+		PublishedShotsId = null;
+		_shotsHeader = null;
+		SteamParty.HostShots = null;
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ver", ModInfo.Version);
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ready", "0");
+		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "color", SteamParty.MyColor.ToString());
 		SteamFriends.SetRichPresence("connect", "+connect_lobby " + lobbyId);
 		Refresh();
 	}
@@ -326,6 +429,47 @@ internal static class SteamPartyNative
 	{
 		LeaveQuiet();
 		SteamParty.RaiseChanged();
+	}
+
+	/// <summary>The members the host removed (lobby data "kick"), as read last (the host: as it publishes them).</summary>
+	internal static readonly HashSet<ulong> Kicked = new HashSet<ulong>();
+
+	private static HashSet<ulong> ReadKicked(CSteamID lobby)
+	{
+		HashSet<ulong> ids = new HashSet<ulong>();
+		foreach (string s in (SteamMatchmaking.GetLobbyData(lobby, "kick") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+		{
+			if (ulong.TryParse(s, out ulong id))
+			{
+				ids.Add(id);
+			}
+		}
+		return ids;
+	}
+
+	/// <summary>Host: <see cref="Kicked"/> into the lobby data "kick".</summary>
+	public static void PublishKicked()
+	{
+		SetLobbyData("kick", string.Join(";", Kicked));
+		Refresh();
+	}
+
+	public static bool MakeHost(ulong member)
+	{
+		bool ok = SteamMatchmaking.SetLobbyOwner(new CSteamID(SteamParty.LobbyId), new CSteamID(member));
+		LauncherLog.Info($"Steam party: making {member} ({SteamService.NameOf(member)}) the host ({(ok ? "done" : "Steam refused")})");
+		return ok;
+	}
+
+	/// <summary>Opens the user's profile in the Steam overlay; false if this process has no overlay.</summary>
+	public static bool OverlayToUser(ulong id)
+	{
+		if (!SteamUtils.IsOverlayEnabled())
+		{
+			return false;
+		}
+		SteamFriends.ActivateGameOverlayToUser("steamid", new CSteamID(id));
+		return true;
 	}
 
 	private static void LeaveQuiet()
@@ -343,7 +487,11 @@ internal static class SteamPartyNative
 		SteamParty.MyReady = false;
 		SteamParty.CurrentLaunch = null;
 		SteamParty.HostInfo = "";
+		Kicked.Clear();
 		SeenSession = null;
+		PublishedShotsId = null;
+		_shotsHeader = null;
+		SteamParty.HostShots = null;
 	}
 
 	public static void SetMemberData(string key, string value)
@@ -360,6 +508,81 @@ internal static class SteamPartyNative
 		{
 			SteamMatchmaking.SetLobbyData(new CSteamID(SteamParty.LobbyId), key, value ?? "");
 		}
+	}
+
+	/// <summary>The id of the pictures this host published last (null: none yet), how many keys, and (a member) the "shots" read last.</summary>
+	internal static string PublishedShotsId;
+
+	private static int _publishedShots;
+
+	private static string _shotsHeader;
+
+	/// <summary>Host: the pictures into the lobby data (see <see cref="SteamParty"/>), the header last.</summary>
+	public static void PublishShots(string id, List<SaveShot> shots)
+	{
+		if (SteamParty.LobbyId == 0)
+		{
+			return;
+		}
+		CSteamID lobby = new CSteamID(SteamParty.LobbyId);
+		int n = shots?.Count ?? 0;
+		int bytes = 0;
+		for (int i = 0; i < n; i++)
+		{
+			bytes += shots[i].Jpeg.Length;
+			if (!SteamMatchmaking.SetLobbyData(lobby, "shot" + i, id + ":" + Convert.ToBase64String(shots[i].Jpeg)))
+			{
+				LauncherLog.Warn($"Steam party: Steam refused the save picture {i} ({shots[i].Jpeg.Length} bytes)");
+			}
+		}
+		for (int i = n; i < _publishedShots; i++)
+		{
+			SteamMatchmaking.DeleteLobbyData(lobby, "shot" + i);
+		}
+		SteamMatchmaking.SetLobbyData(lobby, "shots", n == 0 ? "" : "1;" + id + ";" + string.Join(";", shots.Select((SaveShot s) => s.Seat + "," + Uri.EscapeDataString(s.Name ?? ""))));
+		_publishedShots = n;
+		PublishedShotsId = id;
+		LauncherLog.Info(n == 0 ? "Steam party: no save pictures for the members" : $"Steam party: {n} save pictures published for the members ({bytes / 1024} KB, set {id})");
+	}
+
+	/// <summary>A member: the host's pictures from the lobby data, once every one of the set named in "shots" is there.</summary>
+	private static void ReadShots(CSteamID lobby)
+	{
+		string header = SteamMatchmaking.GetLobbyData(lobby, "shots") ?? "";
+		if (header == _shotsHeader && (SteamParty.HostShots != null || header == ""))
+		{
+			return;
+		}
+		_shotsHeader = header;
+		SteamParty.HostShots = null;
+		string[] parts = header.Split(';');
+		if (parts.Length < 3 || parts[0] != "1" || parts[1] == "")
+		{
+			return;
+		}
+		string prefix = parts[1] + ":";
+		List<SaveShot> shots = new List<SaveShot>();
+		try
+		{
+			for (int i = 2; i < parts.Length && shots.Count < SteamParty.MaxShots; i++)
+			{
+				string[] e = parts[i].Split(',');
+				string v = SteamMatchmaking.GetLobbyData(lobby, "shot" + (i - 2)) ?? "";
+				if (e.Length != 2 || !v.StartsWith(prefix, StringComparison.Ordinal))
+				{
+					// not all there yet (the next refresh tries again)
+					return;
+				}
+				shots.Add(new SaveShot { Seat = int.Parse(e[0]), Name = Uri.UnescapeDataString(e[1]), Jpeg = Convert.FromBase64String(v.Substring(prefix.Length)) });
+			}
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("Steam party: the host's save pictures couldn't be read: " + ex.Message);
+			return;
+		}
+		SteamParty.HostShots = shots;
+		LauncherLog.Info($"Steam party: the host's save pictures received ({shots.Count}, {shots.Sum((SaveShot s) => s.Jpeg.Length) / 1024} KB, set {parts[1]}): " + string.Join(", ", shots.Select((SaveShot s) => s.Seat + " " + s.Name)));
 	}
 
 	public static bool Invite(ulong friend)
@@ -389,6 +612,19 @@ internal static class SteamPartyNative
 			SteamParty.RaiseError("The party was closed.");
 			return;
 		}
+		if (owner != SteamService.MyId || owner != SteamParty.HostId)
+		{
+			// the host's list is its own (a new host takes the list over)
+			Kicked.Clear();
+			Kicked.UnionWith(ReadKicked(lobby));
+		}
+		if (owner != SteamService.MyId && Kicked.Contains(SteamService.MyId))
+		{
+			LeaveQuiet();
+			SteamParty.RaiseChanged();
+			SteamParty.RaiseError("The host removed you from the party.");
+			return;
+		}
 		string hostVer = SteamMatchmaking.GetLobbyData(lobby, "ver");
 		List<PartyMember> members = new List<PartyMember>();
 		for (int i = 0; i < n; i++)
@@ -403,7 +639,8 @@ internal static class SteamPartyNative
 				IsHost = m.m_SteamID == owner,
 				ModVersion = ver,
 				VersionOk = ver == "" || ver == hostVer,
-				IsMe = m.m_SteamID == SteamService.MyId
+				IsMe = m.m_SteamID == SteamService.MyId,
+				Color = int.TryParse(SteamMatchmaking.GetLobbyMemberData(lobby, m, "color"), out int color) && color >= 0 && color < 8 ? color : -1
 			});
 		}
 		members = members.OrderByDescending((PartyMember m) => m.IsHost).ThenBy((PartyMember m) => m.Id).ToList();
@@ -413,11 +650,16 @@ internal static class SteamPartyNative
 		SteamParty.HostInfo = SteamMatchmaking.GetLobbyData(lobby, "info") ?? "";
 		if (hostChanged && owner == SteamService.MyId)
 		{
-			// the host left and Steam made us the owner: our lobby data now counts
+			// the host left (or handed the party over) and Steam made us the owner: our lobby data now counts
 			SteamMatchmaking.SetLobbyData(lobby, "ver", ModInfo.Version);
 			SteamMatchmaking.SetLobbyData(lobby, "state", "lobby");
 			SteamMatchmaking.SetLobbyData(lobby, "session", "");
 			SteamParty.CurrentLaunch = null;
+			PublishedShotsId = null;
+		}
+		if (owner != SteamService.MyId)
+		{
+			ReadShots(lobby);
 		}
 		string state = SteamMatchmaking.GetLobbyData(lobby, "state");
 		string session = SteamMatchmaking.GetLobbyData(lobby, "session") ?? "";
@@ -439,7 +681,7 @@ internal static class SteamPartyNative
 		{
 			SteamParty.CurrentLaunch = null;
 		}
-		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session;
+		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}:{m.Color}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session + "|" + _shotsHeader + "|" + (SteamParty.HostShots?.Count ?? -1);
 		if (signature != _lastSignature)
 		{
 			_lastSignature = signature;

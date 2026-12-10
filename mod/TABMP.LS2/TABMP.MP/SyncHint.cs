@@ -16,20 +16,23 @@ internal enum SyncHintKind
 	/// <summary>The players' games no longer match (a repair or resync follows).</summary>
 	Desync,
 	/// <summary>The game is being sent to every player again.</summary>
-	Resync
+	Resync,
+	/// <summary>The host left the game: this game is saved, then the launcher opens (see HostLeft.cs).</summary>
+	HostLeft
 }
 
 public sealed partial class Session
 {
-	/// <summary>The co-op game has run at least once this session (so a later stop is a resync, not the start).</summary>
-	private bool _hintRan;
+	/// <summary>The game was ended for a resync (until the next start runs): what the hint shows while it isn't running.</summary>
+	private bool _hintResync;
 
 	/// <summary>When the current wait for another player began (Now, -1 while not waiting).</summary>
 	private double _hintWaitSince = -1.0;
 
 	/// <summary>
 	/// What the in-game sync hint should show now: a wait for another player's orders (who), the games out of sync,
-	/// or a resync. None outside a co-op game, before the first start and after the end (the loading screen covers those).
+	/// a resync, or (a client) that the host left the game while it is saved. None outside a co-op game, before the first
+	/// start and after the end (the loading screen covers those).
 	/// </summary>
 	internal SyncHintKind SyncHint(out string who)
 	{
@@ -39,14 +42,19 @@ public sealed partial class Session
 			_hintWaitSince = -1.0;
 			return SyncHintKind.None;
 		}
+		if (_hostLeftAt >= 0.0)
+		{
+			_hintWaitSince = -1.0;
+			return SyncHintKind.HostLeft;
+		}
 		if (State == SessionState.Running)
 		{
-			_hintRan = true;
+			_hintResync = false;
 		}
 		else
 		{
 			_hintWaitSince = -1.0;
-			return _hintRan ? SyncHintKind.Resync : SyncHintKind.None;
+			return _hintResync ? SyncHintKind.Resync : SyncHintKind.None;
 		}
 		if (CoopFirstDesync >= 0)
 		{
@@ -103,7 +111,8 @@ public sealed partial class Session
 
 /// <summary>
 /// The in-game sync hint: a small plate at the top of the screen, shown only while something is wrong - the game
-/// waiting for another player ("Waiting for Bob"), the games out of sync, or a resync - and gone again as soon as it
+/// waiting for another player ("Waiting for Bob"), the games out of sync, a resync, or the host having left (the game is
+/// saved before the launcher opens) - and gone again as soon as it
 /// is over. Just a hint: one short line and an icon, no numbers (the details go to the log). Main thread only.
 /// </summary>
 internal static class SyncHintView
@@ -191,12 +200,14 @@ internal static class SyncHintView
 		{
 			SyncHintKind.Waiting => string.IsNullOrEmpty(_who) ? "Waiting for the others" : ("Waiting for " + _who),
 			SyncHintKind.Desync => "Out of sync",
+			SyncHintKind.HostLeft => "The host left - saving...",
 			_ => "Resyncing"
 		};
 		Color color = _shown switch
 		{
 			SyncHintKind.Waiting => Color.FromArgb(240, 215, 140),
 			SyncHintKind.Desync => Color.FromArgb(240, 140, 105),
+			SyncHintKind.HostLeft => Color.FromArgb(150, 200, 240),
 			_ => Color.FromArgb(205, 230, 120)
 		};
 		HudKit.Put(ref _text, HudKit.KName, text, color);
@@ -222,8 +233,8 @@ internal static class SyncHintView
 		HudKit.Place(scene, _plate, x, y, pw, ph, Z);
 		_plate.Opacity = _opacity;
 		HudKit.Place(scene, _icon, x + pad, y + (h - iconSize) / 2f, isz, isz, Z + 1);
-		// the waiting hourglass and the resync arrows turn; the out-of-sync mark pulses
-		if (kind == SyncHintKind.Desync)
+		// the waiting hourglass and the resync arrows turn; the out-of-sync mark and the host-left disk pulse
+		if (kind == SyncHintKind.Desync || kind == SyncHintKind.HostLeft)
 		{
 			_icon.Angle = 0f;
 			_icon.Opacity = _opacity * (0.65f + 0.35f * (float)Math.Sin(now / 220.0));
@@ -259,7 +270,8 @@ internal static class SyncHintView
 		return bitmap;
 	}
 
-	/// <summary>The hint's icon: an hourglass (waiting), a warning mark (out of sync), circling arrows (resync).</summary>
+	/// <summary>The hint's icon: an hourglass (waiting), a warning mark (out of sync), a disk (the host left: saving),
+	/// circling arrows (resync).</summary>
 	private static Bitmap Icon(SyncHintKind kind, int s)
 	{
 		Bitmap bitmap = new Bitmap(s, s, PixelFormat.Format32bppArgb);
@@ -290,6 +302,25 @@ internal static class SyncHintView
 			g.FillPolygon(body, new PointF[3] { new PointF(s * 0.5f, m), new PointF(s - m, s - m * 1.3f), new PointF(m, s - m * 1.3f) });
 			g.FillRectangle(mark, s * 0.45f, s * 0.36f, s * 0.1f, s * 0.3f);
 			g.FillEllipse(mark, s * 0.44f, s * 0.71f, s * 0.12f, s * 0.12f);
+			break;
+		}
+		case SyncHintKind.HostLeft:
+		{
+			// a floppy disk: the body, its label and the shutter
+			using SolidBrush body = new SolidBrush(Color.FromArgb(150, 200, 240));
+			using SolidBrush cut = new SolidBrush(Color.FromArgb(30, 34, 24));
+			float w = s - 2f * m;
+			using (GraphicsPath disk = new GraphicsPath())
+			{
+				disk.AddPolygon(new PointF[5]
+				{
+					new PointF(m, m), new PointF(m + w * 0.8f, m), new PointF(s - m, m + w * 0.2f), new PointF(s - m, s - m), new PointF(m, s - m)
+				});
+				g.FillPath(body, disk);
+			}
+			g.FillRectangle(cut, m + w * 0.22f, m, w * 0.5f, w * 0.3f);
+			g.FillRectangle(body, m + w * 0.52f, m + w * 0.04f, w * 0.12f, w * 0.2f);
+			g.FillRectangle(cut, m + w * 0.16f, m + w * 0.52f, w * 0.68f, w * 0.4f);
 			break;
 		}
 		default:

@@ -143,11 +143,10 @@ public static class ColonyParams
 	}
 
 	/// <summary>
-	/// Colonies.Begin, once the colony states (and any carry) are in place: each player's copy of the set.
-	/// <paramref name="own"/>: the player whose mayors the game applied to its own set at the load - the save's player 0,
-	/// who may sit at another seat now (ColonySaves); player 0's set is then made again with player 0's own mayors.
+	/// Colonies.Begin, once the colony states (and any carry) are in place: each colony's copy of the set (teams share
+	/// their colony's). Colony ids don't move over a reload (ColonyMap), so the game's own set keeps colony 0's mayors.
 	/// </summary>
-	public static void Begin(object[] states, int own = 0)
+	public static void Begin(object[] states)
 	{
 		Reset();
 		if (_apply == null || states.Length < 2)
@@ -159,7 +158,7 @@ public static class ColonyParams
 			IList list = (IList)_listField.GetValue(null);
 			object obj = _appliedField.GetValue(null);
 			// Every mod applied so far, in order, without the save's player 0's mayors' (the game applied those at load or when chosen).
-			HashSet<object> hashSet = new HashSet<object>(MayorMods(states[(own > 0 && own < states.Length) ? own : 0]), RefEq.I);
+			HashSet<object> hashSet = new HashSet<object>(MayorMods(states[0]), RefEq.I);
 			List<object> list2 = ((IEnumerable)obj).Cast<object>().Where((object m) => !hashSet.Contains(m)).ToList();
 			int num = states.Length;
 			Dictionary<object, object>[] array = new Dictionary<object, object>[num];
@@ -204,24 +203,8 @@ public static class ColonyParams
 				}
 				num2 += list4.Count;
 			}
-			if (own > 0 && own < num)
-			{
-				// the game's own set has the mayors of the colony now at seat `own` (applied to it above): player 0's is
-				// made again from the defaults, as the copies are
-				foreach (object item4 in list)
-				{
-					_resetToDefaults.Invoke(item4, null);
-				}
-				obj.GetType().GetMethod("Clear").Invoke(obj, null);
-				List<object> list5 = MayorMods(states[0]).ToList();
-				foreach (object item5 in list2.Concat(list5))
-				{
-					ApplyFor(0, item5);
-				}
-				Log.Info($"Colony parameters: the save's player 0's colony is player {own}'s now - player 0's parameters made again with its own {list5.Count} mayor mod(s)");
-			}
 			_ready = true;
-			Log.Info($"Colony parameters: {num - 1} more parameter set(s) of {list.Count} entries; {list2.Count} level mod(s) each, {hashSet.Count} of the game's own mayor mods kept to player {Math.Max(0, own)}, {num2} other players' mayor mods applied to theirs");
+			Log.Info($"Colony parameters: {num - 1} more parameter set(s) of {list.Count} entries; {list2.Count} level mod(s) each, {hashSet.Count} of the game's own mayor mods kept to colony 0, {num2} other colonies' mayor mods applied to theirs");
 		}
 		catch (Exception e)
 		{
@@ -287,7 +270,7 @@ public static class ColonyParams
 		{
 			return 0;
 		}
-		return Session.Instance?.Me ?? 0;
+		return Session.Instance?.MyColony ?? 0;
 	}
 
 	private static void Swap(ref object __result, int p)

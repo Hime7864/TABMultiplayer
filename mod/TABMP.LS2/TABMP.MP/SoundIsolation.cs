@@ -84,9 +84,9 @@ public static class SoundIsolation
 		}
 	}
 
-	private static bool IsOther(int player)
+	private static bool IsOther(int colony)
 	{
-		return player >= 0 && player != Session.Instance.Me;
+		return colony >= 0 && colony != Session.Instance.MyColony;
 	}
 
 	/// <summary>Presentation raised here belongs to another player (see the class summary).</summary>

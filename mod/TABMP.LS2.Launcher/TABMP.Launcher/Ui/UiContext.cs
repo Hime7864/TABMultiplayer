@@ -71,16 +71,22 @@ internal sealed class UiContext
 
 	/// <summary>
 	/// The player's role: in a Steam party the lobby owner hosts and the others are clients (joining one is too);
-	/// otherwise a client only with the direct connection open on Join (<see cref="SetDirectJoin"/>).
+	/// otherwise a client only with the direct connection open on Join (<see cref="SetDirectOpen"/>).
 	/// </summary>
 	public Role Role { get; private set; } = Role.Host;
 
 	public bool IsClient => Role == Role.Client;
 
-	/// <summary><see cref="Role"/> changed.</summary>
+	/// <summary>
+	/// This player sets up the game (Game setup, the save picker): they own a Steam party (or are making one), or have
+	/// the direct connection open on Host outside a party.
+	/// </summary>
+	public bool CanSetUp { get; private set; }
+
+	/// <summary><see cref="Role"/> or <see cref="CanSetUp"/> changed.</summary>
 	public event Action RoleChanged;
 
-	private bool _directJoin;
+	private bool _directOpen;
 
 	public UiContext(Config cfg, string modDir, string gameDir)
 	{
@@ -112,26 +118,71 @@ internal sealed class UiContext
 
 	public void RaiseSetupChanged() => SetupChanged?.Invoke();
 
-	/// <summary>The Play page's direct connection: open on Join (true) or not.</summary>
-	public void SetDirectJoin(bool join)
+	/// <summary>The Play page's direct connection is open (true) or not; its Host / Join choice is <see cref="LauncherSettings.Hosting"/>.</summary>
+	public void SetDirectOpen(bool open)
 	{
-		_directJoin = join;
+		_directOpen = open;
 		UpdateRole();
 	}
 
-	/// <summary>Works out <see cref="Role"/> again (the party or the direct connection changed); raises <see cref="RoleChanged"/>.</summary>
+	/// <summary>Works out <see cref="Role"/> and <see cref="CanSetUp"/> again (the party or the direct connection changed); raises <see cref="RoleChanged"/>.</summary>
 	public void UpdateRole()
 	{
 		PartyPhase phase = SteamService.Available ? SteamParty.Phase : PartyPhase.None;
+		bool directJoin = _directOpen && !S.Hosting;
 		Role role = phase == PartyPhase.Lobby ? (SteamParty.IsHost ? Role.Host : Role.Client)
 			: phase == PartyPhase.Joining ? Role.Client
 			: phase == PartyPhase.Creating ? Role.Host
-			: _directJoin ? Role.Client : Role.Host;
-		if (role != Role)
+			: directJoin ? Role.Client : Role.Host;
+		bool setUp = phase == PartyPhase.Lobby ? SteamParty.IsHost
+			: phase == PartyPhase.Creating || (phase == PartyPhase.None && _directOpen && S.Hosting);
+		if (role != Role || setUp != CanSetUp)
 		{
 			Role = role;
+			CanSetUp = setUp;
 			RoleChanged?.Invoke();
 		}
+	}
+
+	/// <summary>
+	/// Teams by colour: each player's colour from their choices in slot order (-1 = automatic). An automatic player gets
+	/// the lowest colour nobody picked (and no automatic player before them got), so each is a group of its own - as the
+	/// host's game decides it.
+	/// </summary>
+	public static int[] FinalColors(IReadOnlyList<int> picks)
+	{
+		int[] final = new int[picks.Count];
+		bool[] taken = new bool[Pings.Colors.Length];
+		foreach (int p in picks)
+		{
+			if (p >= 0 && p < taken.Length)
+			{
+				taken[p] = true;
+			}
+		}
+		for (int i = 0; i < picks.Count; i++)
+		{
+			int p = picks[i];
+			if (p < 0 || p >= taken.Length)
+			{
+				p = Array.IndexOf(taken, false);
+				if (p < 0)
+				{
+					// more players than colours can't happen (at most Config.MaxPlayers = 8): share the last one
+					p = taken.Length - 1;
+				}
+				taken[p] = true;
+			}
+			final[i] = p;
+		}
+		return final;
+	}
+
+	/// <summary>The Steam party's colour groups (its members' colours, <see cref="FinalColors"/>), at least 1.</summary>
+	public static int PartyColonies()
+	{
+		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
+		return Math.Max(1, FinalColors(members.Select(m => m.Color).ToList()).Distinct().Count());
 	}
 
 	/// <summary>The game info the mod wrote (TABMP_gameinfo.txt), with the known themes and the usual save folder as defaults.</summary>
@@ -187,7 +238,8 @@ internal sealed class UiContext
 				? " · map x" + s.MapScale.ToString("0.##", CultureInfo.InvariantCulture) + " (zombies: " + new[] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, s.ZombieSpread))]
 					+ (s.ZombieTypes == 0 ? ", types stretched" : ", normal type distances") + (s.ZombieExtras == 0 ? ", more villages/giants" : "") + ")"
 				: "";
-			string colonies = s.MultiColony ? " · " + s.ColoniesText(PlannedPlayers()) + " (zombies between: " + BandText() + (s.EvenStarts ? ", even starts" : "") + (s.ColonyExtras ? "" : ", no villages/giants") + ")" : "";
+			int n = PlannedColonies();
+			string colonies = n > 1 ? " · " + s.ColoniesText(n) + " (zombies between: " + BandText() + (s.EvenStarts ? ", even starts" : "") + (s.ColonyExtras ? "" : ", no villages/giants") + ")" : "";
 			return "New survival: " + ThemeLabel(s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[s.NewDur]) + ", " + SeedBook.PopulationNames[s.NewPop]
 				+ ", " + (s.SeedRandom || s.NewSeed == "" ? "random seed" : "seed " + s.NewSeed) + size + colonies;
 		}
@@ -209,28 +261,32 @@ internal sealed class UiContext
 		return SteamService.Available && SteamParty.InParty ? Math.Max(2, SteamParty.Members.Count) : S.Players;
 	}
 
-	/// <summary>0.22.0: the colonies the host's new map gets (1: multi-colony is off or it isn't a new map).</summary>
+	/// <summary>
+	/// Teams by colour: the colonies the host's new map gets - the Steam party's colour groups while in one, else the
+	/// direct host's choice (<see cref="LauncherSettings.DirectColonyCount"/>). 1: one colony everyone shares.
+	/// </summary>
 	public int PlannedColonies()
 	{
-		return S.MultiColony && S.HostGame == "new" ? S.ColonyCount(PlannedPlayers()) : 1;
+		return Math.Min(SeedBook.MaxColonies, SteamService.Available && SteamParty.InParty ? PartyColonies() : S.DirectColonyCount());
 	}
 
 	/// <summary>
 	/// The command line of a hidden run of this exe that makes the host's new map exactly as hosting would now (the
-	/// config <see cref="MainForm.ApplyPlay"/> makes for the host, with the planned players) and writes its picture to
+	/// config <see cref="MainForm.ApplyPlay"/> makes for the host, with the planned players and colonies) and writes its picture to
 	/// <paramref name="png"/> (--map-preview: no network, the game closes once the map is made).
 	/// </summary>
 	public string MapPreviewArgs(string png)
 	{
 		LauncherSettings s = S;
 		Config c = new Config();
+		int colonies = PlannedColonies();
 		(bool hosting, int players, string game) saved = (s.Hosting, s.Players, s.HostGame);
 		try
 		{
 			s.Hosting = true;
 			s.Players = Math.Max(2, Math.Min(Config.MaxPlayers, PlannedPlayers()));
 			s.HostGame = "new";
-			MainForm.ApplyPlay(c, s);
+			MainForm.ApplyPlay(c, s, colonies);
 		}
 		finally
 		{
@@ -270,6 +326,21 @@ internal sealed class UiContext
 
 	/// <summary>True if the host's choice can't start yet (a save to load isn't picked, or it's gone).</summary>
 	public bool HostGameIncomplete => S.HostGame == "load" && (string.IsNullOrEmpty(S.HostSave) || SaveFiles.Find(Info.SaveDir, S.HostSave) == null);
+
+	/// <summary>The name this PC plays under in the game (the Steam name, or the launcher's name without Steam).</summary>
+	public string MyPlayerName => MainForm.SteamName() ?? S.Name ?? "";
+
+	/// <summary>The host's picked save (loading a save), or null.</summary>
+	public SaveFile HostSaveFile => S.HostGame == "load" && !string.IsNullOrEmpty(S.HostSave) ? SaveFiles.Find(Info.SaveDir, S.HostSave) : null;
+
+	/// <summary>The picture of the host's own base in the picked save, and what it shows; null without one.</summary>
+	public SaveShot HostGameShot(out string caption)
+	{
+		SaveFile save = HostSaveFile;
+		SaveShot shot = save == null ? null : SaveFiles.OwnShot(SaveFiles.Shots(save), MyPlayerName);
+		caption = SaveFiles.ShotCaption(shot, MyPlayerName);
+		return shot;
+	}
 
 	/// <summary>The player name with the characters the protocol uses taken out.</summary>
 	public static string CleanName(string name)
@@ -365,13 +436,13 @@ internal sealed class UiContext
 	/// <summary>The host or join config from the settings (direct connect).</summary>
 	public Config DirectConfig()
 	{
-		MainForm.ApplyPlay(Cfg, S);
+		MainForm.ApplyPlay(Cfg, S, PlannedColonies());
 		return Cfg;
 	}
 
 	/// <summary>
 	/// The Steam party host's config: hosting on the usual port without UPnP (the party connects through Steam), with
-	/// the party's password and size. The Steam-only values are put back afterwards, so they aren't saved.
+	/// the party's password, size and colour groups. The Steam-only values are put back afterwards, so they aren't saved.
 	/// </summary>
 	public Config PartyHostConfig(PartyLaunch launch, int players)
 	{
@@ -399,11 +470,12 @@ internal sealed class UiContext
 	private Config WithSteamValues(Action set)
 	{
 		LauncherSettings s = S;
+		int colonies = PlannedColonies();
 		(bool hosting, int players, string hostPw, bool upnp, string join, int joinPort, string joinPw) saved = (s.Hosting, s.Players, s.HostPassword, s.Upnp, s.JoinAddress, s.JoinPort, s.JoinPassword);
 		try
 		{
 			set();
-			MainForm.ApplyPlay(Cfg, s);
+			MainForm.ApplyPlay(Cfg, s, colonies);
 			return Cfg;
 		}
 		finally

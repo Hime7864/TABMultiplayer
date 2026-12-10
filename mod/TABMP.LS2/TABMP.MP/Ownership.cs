@@ -15,13 +15,14 @@ namespace TABMP.MP;
 
 /// <summary>
 /// Multi-colony stage 1 (mc14, doc 26): who owns what. On a map with two or more command centers every player's
-/// entity (team Player) belongs to one player, and each player selects and commands only their own.
+/// entity (team Player) belongs to one colony, and each player selects and commands only their colony's (teams: the
+/// players of one colour share a colony, <see cref="ColonyMap"/> - "owner" and "acting" here are colonies).
 /// <list type="bullet">
 /// <item>At the lockstep's start the table is rebuilt identically on every PC: from the owners carried over from
-/// before the session's save (a resync), or else the command centers in id order are players 0, 1, ... and every
-/// player entity belongs to the nearest command center's player.</item>
+/// before the session's save (a resync), or else the command centers in id order are colonies 0, 1, ... and every
+/// player entity belongs to the nearest command center's colony.</item>
 /// <item>In the simulation, an entity made while an entity is updating belongs to that entity's owner (a unit trained
-/// in a barracks, a colonist from a house); one made by a command belongs to the command's player (a building placed).
+/// in a barracks, a colonist from a house); one made by a command belongs to the colony of the command's player (a building placed).
 /// Every 30 ticks, player entities still without an owner (a neutral village that joined) take the nearest command
 /// center's.</item>
 /// <item>Entity ids change when a game is saved and loaded (every session start, every resync), so owners are carried
@@ -232,24 +233,8 @@ public static class Ownership
 	/// <summary>mc43: how many owners the last snapshot (or start.bin / a .tabmp) carries.</summary>
 	public static int CarryCount => _carry.Count;
 
-	/// <summary>The seats the carried owners use (the highest owner + 1; 0 without a carry).</summary>
+	/// <summary>The colonies the carried owners use (the highest owner + 1; 0 without a carry).</summary>
 	public static int CarrySeats => (_carry.Count == 0) ? 0 : (_carry.Max(c => c.owner) + 1);
-
-	/// <summary>
-	/// ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried owners move to the seats their players
-	/// have in this game (<paramref name="map"/>[the save's seat] = the seat now).
-	/// </summary>
-	public static void Reseat(int[] map)
-	{
-		for (int i = 0; i < _carry.Count; i++)
-		{
-			var c = _carry[i];
-			if (c.owner < map.Length)
-			{
-				_carry[i] = (c.type, c.x, c.y, (byte)map[c.owner]);
-			}
-		}
-	}
 
 	/// <summary>How many carried owners find their entity in <paramref name="all"/> (ColonySaves: is a .tabmp this save's?).</summary>
 	public static int CarryMatches(List<DXEntity> all)
@@ -482,14 +467,14 @@ public static class Ownership
 		}
 	}
 
-	/// <summary>A command's selection, cut to the command's player's own entities (on every PC, the same).</summary>
-	public static List<DXEntity> OwnOnly(List<DXEntity> sel, int player)
+	/// <summary>A command's selection, cut to the entities of the command's player's colony (on every PC, the same).</summary>
+	public static List<DXEntity> OwnOnly(List<DXEntity> sel, int colony)
 	{
 		if (!On || sel.Count == 0)
 		{
 			return sel;
 		}
-		List<DXEntity> list = sel.Where((DXEntity e) => Of(e) == player).ToList();
+		List<DXEntity> list = sel.Where((DXEntity e) => Of(e) == colony).ToList();
 		if (list.Count != sel.Count)
 		{
 			CommandTrimmed++;
@@ -544,7 +529,7 @@ public static class Ownership
 			if (instance != null && __instance is DXComponent dXComponent)
 			{
 				int num = Of(dXComponent.Entity);
-				if (num >= 0 && num != instance.Me)
+				if (num >= 0 && num != instance.MyColony)
 				{
 					__0 = false;
 					SelectRefused++;

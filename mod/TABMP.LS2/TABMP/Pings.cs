@@ -15,7 +15,8 @@ namespace TABMP;
 /// </summary>
 public static class Pings
 {
-	/// <summary>Each player's colour, by player number (also used for their order markers).</summary>
+	/// <summary>The 8 colours, by colour index: each player's is the one picked in the lobby (teams by colour,
+	/// <see cref="ColonyMap.ColorOf"/>); also used for their order markers, and for their team's colony.</summary>
 	public static readonly Color[] Colors = new Color[8]
 	{
 		Color.FromArgb(40, 190, 255),
@@ -61,9 +62,10 @@ public static class Pings
 	/// <summary>Colours that are hard to see on the minimap (it is mostly dark blue/green): see <see cref="MiniMapColor"/>.</summary>
 	private static readonly bool[] _weakOnMiniMap = new bool[8] { true, false, false, false, false, true, false, true };
 
+	/// <summary>A player's colour index (<see cref="ColonyMap.ColorOf"/>).</summary>
 	private static int Slot(int player)
 	{
-		return (player % Colors.Length + Colors.Length) % Colors.Length;
+		return ColonyMap.ColorOf(player);
 	}
 
 	private static int MiniMapLayers(int player)
@@ -75,7 +77,7 @@ public static class Pings
 		return 2;
 	}
 
-	/// <summary>The ring colour on the minimap: player 1's light blue is too close to the minimap's own, so it is darker there.</summary>
+	/// <summary>The ring colour on the minimap: the light blue is too close to the minimap's own, so it is darker there.</summary>
 	private static Color MiniMapColor(int player)
 	{
 		if (Slot(player) != 0)
@@ -87,14 +89,14 @@ public static class Pings
 
 	public static Color ColorOf(int player)
 	{
-		return Colors[(player % Colors.Length + Colors.Length) % Colors.Length];
+		return Colors[ColonyMap.ColorOf(player)];
 	}
 
 	/// <summary>"Name (colour)", e.g. "Johnny (orange)".</summary>
 	public static string NameOf(int player)
 	{
 		string text = Session.Instance?.PlayerNameOf(player);
-		return (string.IsNullOrEmpty(text) ? ("Player " + (player + 1)) : text) + " (" + ColorNames[(player % 8 + 8) % 8] + ")";
+		return (string.IsNullOrEmpty(text) ? ("Player " + (player + 1)) : text) + " (" + ColorNames[ColonyMap.ColorOf(player)] + ")";
 	}
 
 	/// <summary>Ctrl+Shift+P: camera to the newest ping, then the next older one on each press (starts over after 4 s).</summary>

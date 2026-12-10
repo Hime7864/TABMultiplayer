@@ -20,6 +20,10 @@ internal sealed class LauncherSettings
 	/// <summary>Players in a hosted game (2 to Config.MaxPlayers; 3+ is a party game).</summary>
 	public int Players = 2;
 
+	/// <summary>Teams by colour: this player's colour, an index into Pings.Colors (0..7), or -1 = automatic (the host gives
+	/// the lowest colour nobody picked). Players with the same colour share one colony (Config.Color).</summary>
+	public int Color = -1;
+
 	/// <summary>The port to host on, and the port to join when the address doesn't give one.</summary>
 	public int Port = 27077;
 
@@ -93,8 +97,9 @@ internal sealed class LauncherSettings
 	/// <summary>What the host starts: "new" survival map or "load" a save (an older file's "" - the game chosen by hand in the game's menu - reads as "new").</summary>
 	public string HostGame = "new";
 
-	/// <summary>A new map's name, seed (if not random), theme, and duration and population as indexes into <see cref="SeedBook"/>'s steps.</summary>
-	public string NewName = "TABMP co-op";
+	/// <summary>A new map's name, seed (if not random), theme, and duration and population as indexes into <see cref="SeedBook"/>'s steps.
+	/// An empty name is automatic: the mod names the game "&lt;map&gt; co-op", numbered when that save exists (TABMP.MP.GameName).</summary>
+	public string NewName = "";
 
 	public string NewSeed = "";
 
@@ -117,23 +122,22 @@ internal sealed class LauncherSettings
 
 	public int ZombieExtras;
 
-	/// <summary>mc39: the Multi-colony tick box (off: the game's own single colony; on: one colony per player,
-	/// <see cref="ColonyCount"/>) and its options (see Config.Colonies, EvenStarts, BandDensity, ColonyExtras).</summary>
-	public bool MultiColony;
+	/// <summary>The direct host's new map: how many colonies (colour groups) it gets; 0 = one per player (every player
+	/// a colour of their own). A Steam party's host doesn't use it: the party's colour groups decide.</summary>
+	public int DirectColonies;
 
-	/// <summary>0.22.0: the colonies a new multi-colony map gets for this many players: one per player (2 to
-	/// SeedBook.MaxColonies).</summary>
-	public int ColonyCount(int players)
+	/// <summary>The colonies the direct host's new map gets for its players (1 = one colony everyone shares).</summary>
+	public int DirectColonyCount()
 	{
-		return Math.Max(2, Math.Min(SeedBook.MaxColonies, players));
+		int players = Math.Max(2, Math.Min(Config.MaxPlayers, Players));
+		return Math.Max(1, Math.Min(SeedBook.MaxColonies, DirectColonies <= 0 ? players : Math.Min(DirectColonies, players)));
 	}
 
-	/// <summary>0.22.0: "4 colonies, map x2" - the colonies a new multi-colony map gets for this many players, with the
-	/// map's size when they make it larger (SeedBook.ColonyMapScale).</summary>
-	public string ColoniesText(int players)
+	/// <summary>"4 colonies, map x2" - a new map with this many colonies, with the map's size when they make it larger
+	/// (SeedBook.ColonyMapScale).</summary>
+	public string ColoniesText(int colonies)
 	{
-		int n = ColonyCount(players);
-		return n + " colonies" + (n > 2 ? ", map x" + SeedBook.ColonyMapScale(MapScale, n).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "");
+		return colonies + " colonies" + (colonies > 2 ? ", map x" + SeedBook.ColonyMapScale(MapScale, colonies).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "");
 	}
 
 	public bool EvenStarts = true;
@@ -296,7 +300,8 @@ internal sealed class LauncherSettings
 					launcherSettings.HostGame = v == "load" ? "load" : "new";
 					break;
 				case "newname":
-					launcherSettings.NewName = v;
+					// the old fixed default "TABMP co-op" becomes the automatic name
+					launcherSettings.NewName = v == "TABMP co-op" ? "" : v;
 					break;
 				case "newseed":
 					launcherSettings.NewSeed = v;
@@ -331,9 +336,12 @@ internal sealed class LauncherSettings
 				case "zombieextras":
 					launcherSettings.ZombieExtras = Math.Max(0, Math.Min(1, I(0)));
 					break;
-				// an older "colonies" key (a set number of colonies) is ignored: multi-colony is always one colony per player
-				case "multicolony":
-					launcherSettings.MultiColony = B();
+				// older "colonies" and "multicolony" keys are ignored: teams by colour decide the colonies
+				case "color":
+					launcherSettings.Color = I(-1) is int col && col >= 0 && col < 8 ? col : -1;
+					break;
+				case "directcolonies":
+					launcherSettings.DirectColonies = Math.Max(0, Math.Min(Config.MaxPlayers, I(0)));
 					break;
 				case "evenstarts":
 					launcherSettings.EvenStarts = B();
@@ -390,6 +398,7 @@ internal sealed class LauncherSettings
 			"name=" + Name,
 			"hosting=" + b(Hosting),
 			"players=" + Players,
+			"color=" + Color,
 			"port=" + Port,
 			"joinport=" + JoinPort,
 			"inputdelay=" + Delay,
@@ -432,7 +441,7 @@ internal sealed class LauncherSettings
 			"zombiespread=" + ZombieSpread,
 			"zombietypes=" + ZombieTypes,
 			"zombieextras=" + ZombieExtras,
-			"multicolony=" + b(MultiColony),
+			"directcolonies=" + DirectColonies,
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
 			"colonyextras=" + b(ColonyExtras),

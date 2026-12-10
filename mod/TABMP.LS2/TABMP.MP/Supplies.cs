@@ -10,8 +10,8 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// 0.22.0: sending supplies to a teammate's colony (multi-colony games only), with a flat 25% tax (10% up to 0.23.0):
-/// the sender pays N, the receiver gets floor(N x 0.75).
+/// 0.22.0: sending supplies to another colony (multi-colony games only; teams: to another team's colony - teammates share
+/// theirs), with a flat 25% tax (10% up to 0.23.0): the sender pays N, the receiver gets floor(N x 0.75).
 ///
 /// Only the stockpiled resources move: gold, wood, stone, iron and oil (ZXLevelState int_6, int_2..int_5; each
 /// player's own colony state, see <see cref="Colonies"/>). Food, energy and workers are capacities of the buildings,
@@ -140,7 +140,8 @@ public static class Supplies
 
 	// ---- the command (every PC, same tick) ----
 
-	/// <summary>Runs a transfer on every PC at its tick (see the class summary). Feedback is shown only to the two players.</summary>
+	/// <summary>Runs a transfer on every PC at its tick (see the class summary): from the sender's colony to the colony in
+	/// the command. Feedback is shown only to the sender and the receiving team.</summary>
 	public static void Execute(byte[] data, int sender, int me)
 	{
 		try
@@ -151,6 +152,7 @@ public static class Supplies
 				return;
 			}
 			int to = data[1];
+			int colony = ColonyMap.ColonyOf(sender);
 			int res = data[2];
 			int requested = BitConverter.ToInt32(data, 3);
 			bool own = sender == me;
@@ -159,31 +161,31 @@ public static class Supplies
 				Log.Info("Supplies: not a multi-colony game - dropped");
 				return;
 			}
-			if (res < 0 || res >= Names.Length || requested <= 0 || to == sender || to >= Colonies.Players || sender < 0 || sender >= Colonies.Players)
+			if (res < 0 || res >= Names.Length || requested <= 0 || to == colony || to >= Colonies.Players || colony < 0 || colony >= Colonies.Players)
 			{
-				Log.Warn($"Supplies: invalid transfer from player {sender} (to {to}, resource {res}, amount {requested}) - dropped");
+				Log.Warn($"Supplies: invalid transfer from player {sender} of colony {colony} (to colony {to}, resource {res}, amount {requested}) - dropped");
 				return;
 			}
 			string name = Names[res];
-			if (Colonies.IsOut(sender))
+			if (Colonies.IsOut(colony))
 			{
-				Log.Info($"Supplies: player {sender}'s colony has fallen - their transfer is dropped");
+				Log.Info($"Supplies: player {sender}'s colony {colony} has fallen - their transfer is dropped");
 				return;
 			}
 			if (Colonies.IsOut(to))
 			{
-				Log.Info($"Supplies: player {to}'s colony has fallen - transfer from player {sender} dropped");
+				Log.Info($"Supplies: colony {to} has fallen - transfer from player {sender} dropped");
 				if (own)
 				{
-					Session.Instance?.ShowNotice("Supplies not sent: " + Pings.NameOf(to) + "'s colony has fallen", 5000);
+					Session.Instance?.ShowNotice("Supplies not sent: " + ColonyMap.Label(to) + "'s colony has fallen", 5000);
 				}
 				return;
 			}
-			object from = Colonies.StateOf(sender);
+			object from = Colonies.StateOf(colony);
 			object dest = Colonies.StateOf(to);
 			if (from == null || dest == null || from == dest)
 			{
-				Log.Warn($"Supplies: no colony state for player {sender} or {to} - dropped");
+				Log.Warn($"Supplies: no colony state for colony {colony} or {to} - dropped");
 				return;
 			}
 			int have = Get(from, res);
@@ -199,14 +201,14 @@ public static class Supplies
 			}
 			if (arrive <= 0)
 			{
-				Log.Info($"Supplies: player {sender} -> {to}: nothing to send ({name}: has {have}, asked {requested}, room {room}) at tick {SimContext.Tick}");
+				Log.Info($"Supplies: player {sender} (colony {colony}) -> colony {to}: nothing to send ({name}: has {have}, asked {requested}, room {room}) at tick {SimContext.Tick}");
 				if (own)
 				{
-					Session.Instance?.ShowNotice((room <= 0) ? ("Supplies not sent: " + Pings.NameOf(to) + "'s " + name + " storage is full") : ((have <= 0) ? ("Supplies not sent: you have no " + name) : ("Supplies not sent: too little " + name + $" (nothing would arrive after the {TaxPercent}% tax)")), 5000);
+					Session.Instance?.ShowNotice((room <= 0) ? ("Supplies not sent: " + ColonyMap.Label(to) + "'s " + name + " storage is full") : ((have <= 0) ? ("Supplies not sent: you have no " + name) : ("Supplies not sent: too little " + name + $" (nothing would arrive after the {TaxPercent}% tax)")), 5000);
 				}
 				return;
 			}
-			int saved = Ownership.Enter(sender);
+			int saved = Ownership.Enter(colony);
 			try
 			{
 				_fields[res].SetValue(from, have - sent);
@@ -224,19 +226,23 @@ public static class Supplies
 			{
 				Ownership.Restore(saved);
 			}
-			Log.Info($"Supplies: player {sender} -> {to}: {sent} {name} sent, {arrive} arrived (asked {requested}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
+			Log.Info($"Supplies: player {sender} (colony {colony}) -> colony {to}: {sent} {name} sent, {arrive} arrived (asked {requested}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
 			if (own)
 			{
-				string text = $"You sent {sent} {name} to {Pings.NameOf(to)} ({arrive} arrived, {TaxPercent}% tax)";
+				string text = $"You sent {sent} {name} to {ColonyMap.Label(to)} ({arrive} arrived, {TaxPercent}% tax)";
 				if (full)
 				{
 					text += " - their storage is full, the rest stayed with you";
 				}
 				Session.Instance?.ShowNotice(text, 6000);
 			}
-			else if (to == me)
+			else if (to == ColonyMap.ColonyOf(me))
 			{
-				Session.Instance?.ShowNotice($"{Pings.NameOf(sender)} sent you {arrive} {name}", 6000);
+				Session.Instance?.ShowNotice($"{Pings.NameOf(sender)} sent your colony {arrive} {name}", 6000);
+			}
+			else if (colony == ColonyMap.ColonyOf(me))
+			{
+				Session.Instance?.ShowNotice($"{Pings.NameOf(sender)} sent {sent} {name} to {ColonyMap.Label(to)} ({arrive} arrived)", 6000);
 			}
 		}
 		catch (Exception ex)
@@ -272,14 +278,14 @@ public static class Supplies
 	/// <summary>The amount on the slider: what the player chose, cut to what their colony has of the chosen resource.</summary>
 	internal static int Chosen(Session s)
 	{
-		int have = Have(s.Me, _res);
+		int have = Have(s.MyColony, _res);
 		return _all ? have : Math.Min(_amount, have);
 	}
 
 	/// <summary>Sets the slider to a fraction (0 to 1) of what the colony has; at the far right it follows the stock (all).</summary>
 	internal static void SetFraction(Session s, float f)
 	{
-		int have = Have(s.Me, _res);
+		int have = Have(s.MyColony, _res);
 		f = Math.Max(0f, Math.Min(1f, f));
 		_all = f >= 0.995f;
 		_amount = _all ? have : (int)Math.Round(f * have);
@@ -288,7 +294,7 @@ public static class Supplies
 	/// <summary>Moves the amount up (+1) or down (-1) by a twentieth of what the colony has.</summary>
 	internal static void StepBy(Session s, int d)
 	{
-		int have = Have(s.Me, _res);
+		int have = Have(s.MyColony, _res);
 		int step = Math.Max(1, (int)Math.Round(have / 20.0));
 		_amount = Math.Max(0, Math.Min(have, Chosen(s) + d * step));
 		_all = have > 0 && _amount >= have;
@@ -318,37 +324,37 @@ public static class Supplies
 		{
 			return "Trading is unavailable";
 		}
-		if (Colonies.IsOut(s.Me))
+		if (Colonies.IsOut(s.MyColony))
 		{
 			return "Your colony has fallen";
 		}
-		if (NextRecipient(s.Me, -1) < 0)
+		if (NextRecipient(s.MyColony, -1) < 0)
 		{
-			return "No teammate left";
+			return "No other colony left";
 		}
 		return null;
 	}
 
-	/// <summary>The chosen teammate, or the next one whose colony stands if the choice isn't valid any more (-1: none).</summary>
+	/// <summary>The chosen colony, or the next one that stands if the choice isn't valid any more (-1: none).</summary>
 	internal static int Recipient(Session s)
 	{
-		if (_to < 0 || _to == s.Me || _to >= Colonies.Players || Colonies.IsOut(_to))
+		if (_to < 0 || _to == s.MyColony || _to >= Colonies.Players || Colonies.IsOut(_to))
 		{
-			_to = NextRecipient(s.Me, -1);
+			_to = NextRecipient(s.MyColony, -1);
 		}
 		return _to;
 	}
 
-	/// <summary>Chooses a teammate (one whose colony stands).</summary>
+	/// <summary>Chooses another colony (one that stands).</summary>
 	internal static void SetRecipient(Session s, int p)
 	{
-		if (p >= 0 && p != s.Me && p < Colonies.Players && !Colonies.IsOut(p))
+		if (p >= 0 && p != s.MyColony && p < Colonies.Players && !Colonies.IsOut(p))
 		{
 			_to = p;
 		}
 	}
 
-	/// <summary>The next teammate after <paramref name="after"/> whose colony stands (-1: none).</summary>
+	/// <summary>The next colony after <paramref name="after"/> that stands, other than <paramref name="me"/> (-1: none).</summary>
 	internal static int NextRecipient(int me, int after)
 	{
 		int players = Colonies.Players;
@@ -363,14 +369,14 @@ public static class Supplies
 		return -1;
 	}
 
-	/// <summary>How much of a resource a player's colony has now (0 if unknown).</summary>
+	/// <summary>How much of a resource a colony has now (0 if unknown).</summary>
 	internal static int Have(int player, int res)
 	{
 		object state = Resolve() ? Colonies.StateOf(player) : null;
 		return (state == null) ? 0 : Math.Max(0, Get(state, res));
 	}
 
-	/// <summary>How much of a resource a player's colony can still take (0 if unknown).</summary>
+	/// <summary>How much of a resource a colony can still take (0 if unknown).</summary>
 	internal static int RoomOf(int player, int res)
 	{
 		object state = Resolve() ? Colonies.StateOf(player) : null;
@@ -467,7 +473,7 @@ public static class Supplies
 			}
 			if (Pressed(DXKeys.Tab))
 			{
-				_to = NextRecipient(s.Me, Recipient(s));
+				_to = NextRecipient(s.MyColony, Recipient(s));
 			}
 			bool send = Pressed(DXKeys.Enter);
 			if (Pressed(DXKeys.Escape))
@@ -497,12 +503,12 @@ public static class Supplies
 			return;
 		}
 		int to = Recipient(s);
-		int have = Have(s.Me, _res);
+		int have = Have(s.MyColony, _res);
 		int sent = ToSend(s);
 		if (AfterTax(sent) <= 0)
 		{
 			string name = Names[_res];
-			s.ShowNotice((have <= 0) ? ("You have no " + name + " to send") : ((RoomOf(to, _res) <= 0) ? (Pings.NameOf(to) + "'s " + name + " storage is full") : ("Too little " + name + $" to send (nothing would arrive after the {TaxPercent}% tax)")), 4000);
+			s.ShowNotice((have <= 0) ? ("You have no " + name + " to send") : ((RoomOf(to, _res) <= 0) ? (ColonyMap.Label(to) + "'s " + name + " storage is full") : ("Too little " + name + $" to send (nothing would arrive after the {TaxPercent}% tax)")), 4000);
 			return;
 		}
 		byte[] data = new byte[7];

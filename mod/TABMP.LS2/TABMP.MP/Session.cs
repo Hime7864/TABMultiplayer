@@ -61,6 +61,9 @@ public sealed partial class Session
 
 		public string Version = "";
 
+		/// <summary>The colour picked in the lobby (sent in the hello; -1 = automatic).</summary>
+		public int Color = -1;
+
 		public double Rtt = -1.0;
 
 		public double LastPing;
@@ -287,6 +290,9 @@ public sealed partial class Session
 
 	/// <summary>Player names by slot.</summary>
 	private readonly Dictionary<int, string> _names = new Dictionary<int, string>();
+
+	/// <summary>Host: the colours the other players picked in the lobby (their hellos), by slot (-1 = automatic).</summary>
+	private readonly Dictionary<int, int> _wantColors = new Dictionary<int, int>();
 
 	/// <summary>Host of a 3+ player game: the connected players.</summary>
 	private readonly List<PartyPeer> _pp = new List<PartyPeer>();
@@ -662,6 +668,9 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>This player's colony (teams: <see cref="ColonyMap"/>).</summary>
+	public int MyColony => ColonyMap.ColonyOf(Me);
+
 	/// <summary>The commands are written to a recording (record mode, and the host of a co-op game).</summary>
 	public bool Recording
 	{
@@ -857,6 +866,9 @@ public sealed partial class Session
 		_receivingRest = false;
 		_beginPending = false;
 		_earlyPeer = null;
+		_hostToMenu = false;
+		_hostLeftAt = -1.0;
+		_hostLeftWhy = null;
 		EndGame.Reset();
 		Fallen.Reset();
 		Mayors.Reset();
@@ -1015,10 +1027,11 @@ public sealed partial class Session
 				_peer.Send(MsgType.Hello, delegate(BinaryWriter w)
 				{
 					// The protocol version: the host refuses any other.
-					w.Write(10);
+					w.Write(Proto.Version);
 					w.Write((TABMP.ModInfo.Version));
 					w.Write(EngineTag());
 					w.Write(MyName);
+					w.Write(Cfg.Color);   // teams: the colour picked in the lobby
 				});
 			}
 			MsgType type;
@@ -1033,6 +1046,12 @@ public sealed partial class Session
 				{
 					Log.Error($"Co-op message {type} failed", e);
 				}
+			}
+			// the host left the game (its goodbye came): its connection closing is expected - the save and the way back go on
+			if (_peer.Lost && _hostLeftAt >= 0.0)
+			{
+				_peer.Lost = false;
+				Log.Info("Co-op: the host's connection closed after it left the game");
 			}
 			if (_peer.Lost)
 			{
@@ -1296,15 +1315,16 @@ public sealed partial class Session
 	{
 		switch (type)
 		{
-		// Host: the client's protocol, TABMP version, engine MD5 and name; it is refused if any differs.
+		// Host: the client's protocol, TABMP version, engine MD5, name and colour; it is refused if any of the first three differs.
 		case MsgType.Hello:
 		{
 			int num12 = r.ReadInt32();
 			string text6 = Secure.Str(r);
 			string text7 = Secure.Str(r);
 			string text8 = Secure.Str(r);
+			int want = (num12 == Proto.Version) ? r.ReadInt32() : (-1);
 			_peerVersion = text6;
-			string reason = ((num12 != 10) ? $"protocol {num12} (host {10})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text7)));
+			string reason = ((num12 != Proto.Version) ? $"protocol {num12} (host {Proto.Version})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text7)));
 			_peer.Send(MsgType.Welcome, delegate(BinaryWriter w)
 			{
 				w.Write(reason == null);
@@ -1317,6 +1337,7 @@ public sealed partial class Session
 			if (reason == null)
 			{
 				_names[1] = PlayerName(text8);
+				_wantColors[1] = want;
 			}
 			if (reason != null)
 			{
@@ -1326,7 +1347,7 @@ public sealed partial class Session
 			}
 			_helloDone = true;
 			NotePeerEngine(text7, "the client");
-			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ")");
+			Log.Info("Co-op: client " + text8 + " welcomed (TABMP " + text6 + ", engine " + text7 + ", colour " + ColorText(want) + ")");
 			GameLogsResend();
 			if (_coopWait == 0)
 			{
@@ -1440,7 +1461,7 @@ public sealed partial class Session
 					w.Write(_cSeed);
 					w.Write(_cNextId);
 					w.Write(_cDelay);
-					ColonySaves.WriteSeats(w);
+					ColonyMap.Write(w);
 				});
 				Status = "";
 				if (_startIsResync && Cfg.ResyncResume)
@@ -1463,7 +1484,7 @@ public sealed partial class Session
 				ulong num7 = r.ReadUInt64();
 				long num8 = r.ReadInt64();
 				int num9 = r.ReadInt32();
-				ColonySaves.ReadSeats(r);
+				ColonyMap.Read(r);
 				if (num7 != _cSeed || num8 != _cNextId || num9 != _cDelay)
 				{
 					Log.Warn($"Co-op: Begin {num7:X}/{num8}/{num9} differs from the start state header {_cSeed:X}/{_cNextId}/{_cDelay}; using the host's");
@@ -1507,9 +1528,10 @@ public sealed partial class Session
 					throw new InvalidDataException("bad player slot");
 				}
 				_names[array[i]] = PlayerName(Secure.Str(r));
+				ColonyMap.ReadRosterEntry(r, array[i]);
 			}
 			_roster = array;
-			Log.Info("Co-op: players in this game: " + string.Join(", ", array.Select(Pings.NameOf)));
+			Log.Info("Co-op: players in this game: " + string.Join(", ", array.Select((int p) => Pings.NameOf(p) + " colony " + ColonyMap.ColonyOf(p))));
 			break;
 		}
 		case MsgType.Drop:
@@ -1609,6 +1631,12 @@ public sealed partial class Session
 			{
 				Log.Info("Co-op: the other player's game closed (" + text5 + ") - keeping the game for when it's back");
 				_peer.Drop("the other player's game closed");
+				break;
+			}
+			// the host left the running game (Save and exit, Exit, its game closed): this game is saved, then the launcher
+			if (IsClient && text5.StartsWith(HostLeftBye, StringComparison.Ordinal) && State == SessionState.Running && InLevel() && !EndGame.Active)
+			{
+				OnHostLeft(text5);
 				break;
 			}
 			ShowNotice("The other player left (" + text5 + ")", 12000);
@@ -2205,18 +2233,20 @@ public sealed partial class Session
 				{
 				}
 			}
-			if (_peer != null && _peer.Connected && !why.StartsWith("the other player") && !why.StartsWith("resync"))
+			// the host's goodbye says whether it left the game (the clients save it and go back to the launcher)
+			string bye = HostByeText(why);
+			if (_peer != null && _peer.Connected && !why.StartsWith("the other player") && !why.StartsWith("resync") && !why.StartsWith(HostLeftBye))
 			{
 				_peer.Send(MsgType.Bye, delegate(BinaryWriter w)
 				{
-					w.Write(why);
+					w.Write(bye);
 				});
 			}
 			if (Party && HostMode && !why.StartsWith("resync"))
 			{
 				PartyBroadcast(MsgType.Bye, delegate(BinaryWriter w)
 				{
-					w.Write(why);
+					w.Write(bye);
 				}, null, welcomedToo: true);
 			}
 			foreach (PartyPeer item in _pp)
@@ -2941,7 +2971,7 @@ public sealed partial class Session
 				ShowNotice(Status);
 				return;
 			}
-			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? "TABMP co-op" : Cfg.NewGameName.Trim());
+			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? GameName.Auto(Prop(theme, "Name")?.ToString()) : Cfg.NewGameName.Trim());
 			int result;
 			int? fixedSeed = (int.TryParse(Cfg.NewSeed, out result) ? new int?(result) : null);
 			DXGame game = DXGame.Current;
@@ -3132,7 +3162,7 @@ public sealed partial class Session
 		StringBuilder sb = new StringBuilder();
 		L("TABMP-STATUS 1");
 		L(("version=" + TABMP.ModInfo.Version));
-		L("proto=" + 10);
+		L("proto=" + Proto.Version);
 		L("game=" + _gameMd5);
 		L("mode=" + (Party ? Cfg.Players.ToString() : "2"));
 		L("state=" + text);
@@ -3374,9 +3404,11 @@ public sealed partial class Session
 			string text = Secure.Str(r);
 			string text2 = Secure.Str(r);
 			string text3 = Secure.Str(r);
+			int want = (num2 == Proto.Version) ? r.ReadInt32() : (-1);
 			pp.Version = text;
 			pp.Name = PlayerName(text3);
-			string reason = ((num2 != 10) ? $"protocol {num2} (host {10})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text2)));
+			pp.Color = (want >= 0 && want < ColonyMap.Max) ? want : (-1);
+			string reason = ((num2 != Proto.Version) ? $"protocol {num2} (host {Proto.Version})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text2)));
 			int slot = -1;
 			if (reason == null)
 			{
@@ -3395,7 +3427,7 @@ public sealed partial class Session
 				}
 				else
 				{
-					reason = NoColonyFor(slot);
+					reason = NoColonyFor(pp, slot);
 				}
 			}
 			PartySendTo(pp, MsgType.Welcome, delegate(BinaryWriter w)
@@ -3418,7 +3450,8 @@ public sealed partial class Session
 			pp.P.Label = "P" + slot;
 			NotePeerEngine(text2, pp.Label);
 			_names[slot] = PlayerName(text3);
-			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
+			_wantColors[slot] = pp.Color;
+			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ", colour " + ColorText(pp.Color) + ")");
 			GameLogsResend();
 			ShowNotice(pp.Label + " connected (" + text3 + ")", 8000);
 			// A player joining a running game gets in through a resync.
@@ -3700,7 +3733,7 @@ public sealed partial class Session
 			item.Compared = 0L;
 			item.FirstDesync = -1L;
 		}
-		Log.Info("Co-op: all players have loaded the start state; beginning with " + string.Join(", ", _roster.Select(Pings.NameOf)));
+		Log.Info("Co-op: all players have loaded the start state; beginning with " + string.Join(", ", _roster.Select((int p) => p + " " + PlayerNameOf(p))));
 		BeginLockstep(_cSeed, _cNextId, _cDelay, paused: true, replay: false);
 		int[] roster = _roster;
 		PartyBroadcast(MsgType.Roster, delegate(BinaryWriter w)
@@ -3711,6 +3744,7 @@ public sealed partial class Session
 			{
 				w.Write(num);
 				w.Write(PlayerNameOf(num) ?? "");
+				ColonyMap.WriteRosterEntry(w, num);
 			}
 		});
 		PartyBroadcast(MsgType.Begin, delegate(BinaryWriter w)
@@ -3718,7 +3752,7 @@ public sealed partial class Session
 			w.Write(_cSeed);
 			w.Write(_cNextId);
 			w.Write(_cDelay);
-			ColonySaves.WriteSeats(w);
+			ColonyMap.Write(w);
 		});
 		Status = "";
 		ShowNotice($"{roster.Length} players are in - press Space to play (anyone can pause)", 12000);
@@ -3830,7 +3864,7 @@ public sealed partial class Session
 			// mc37: every PC shows whose colony has fallen (from the sim's own out-state)
 			if (Colonies.On && State == SessionState.Running)
 			{
-				list.Add(Colonies.IsOut(item) ? "COLONY FALLEN" : "colony standing");
+				list.Add(Colonies.IsOut(ColonyMap.ColonyOf(item)) ? "COLONY FALLEN" : "colony standing");
 			}
 			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
 		}
@@ -4000,6 +4034,10 @@ public sealed partial class Session
 			End("left the level");
 			return;
 		}
+		if (HostLeftPump())
+		{
+			return;
+		}
 		EndGame.Frame();
 		Mayors.ForceKeyFrame();
 		Fallen.KeyFrame();
@@ -4107,10 +4145,12 @@ public sealed partial class Session
 	}
 
 	/// <summary>
-	/// 0.22.0, multi-colony: why a player in this slot can't join - the map has no colony for them - or null. In a level:
-	/// by its command centers (a loaded save has its own number); before one: the colonies a new map gets.
+	/// 0.22.0, multi-colony; teams: why this joining player can't join - the map has no colony for their colour: every
+	/// colony is played by a team of another colour - or null. In a level: by its command centers (a loaded save has its own
+	/// number); before one: the colonies a new map gets. A player of a loaded save whose teams aren't read yet (before the
+	/// session's start) is let in: the save's player names decide at the start.
 	/// </summary>
-	private string NoColonyFor(int slot)
+	private string NoColonyFor(PartyPeer joiner, int slot)
 	{
 		int colonies;
 		if (Colonies.On)
@@ -4119,17 +4159,53 @@ public sealed partial class Session
 		}
 		else if (DXGame.Current != null && InLevel())
 		{
+			if (ColonySaves.LoadPending)
+			{
+				return null;
+			}
 			colonies = Engine.Entities(DXGame.Current).Count((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter");
 		}
 		else
 		{
 			colonies = MultiColony.Count(Cfg);
 		}
-		if (colonies < 2 || slot < colonies)
+		if (colonies < 2)
 		{
 			return null;
 		}
-		return $"multi-colony: the map has {colonies} colonies, one per player, and all are taken";
+		List<ColonyMap.Seat> seats = new List<ColonyMap.Seat> { new ColonyMap.Seat(Me, ColonyMap.Norm(MyName), Cfg.Color) };
+		seats.AddRange(from p in _pp
+			where p != joiner && p.Welcomed && p.P.Connected && p.Slot > 0
+			select new ColonyMap.Seat(p.Slot, ColonyMap.Norm(p.Name), p.Color));
+		seats.Add(new ColonyMap.Seat(slot, ColonyMap.Norm(joiner.Name), joiner.Color));
+		if (!ColonyMap.WithoutColony(seats, colonies, Colonies.On).Any())
+		{
+			return null;
+		}
+		return $"teams: the map has {colonies} colonies and every one is taken by a team of another colour - pick the colour of a team already here";
+	}
+
+	/// <summary>Host: this game's players for the teams' decision (slot, name, the colour picked in the lobby).</summary>
+	private List<ColonyMap.Seat> MapSeats()
+	{
+		int[] players = ((Lock is LockstepN lockstepN) ? lockstepN.Players : (Coop ? new int[2] { 0, 1 } : new int[1] { Me }));
+		return players.Select((int p) => new ColonyMap.Seat(p, ColonyMap.Norm(PlayerNameOf(p)), (p == Me) ? Cfg.Color : (_wantColors.TryGetValue(p, out var c) ? c : (-1)))).ToList();
+	}
+
+	/// <summary>The colonies the level has: its command centers, or the carried owners' (a fallen colony has no command center).</summary>
+	private static int LevelColonies()
+	{
+		int ccs = Engine.Entities(DXGame.Current).Count((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter");
+		return Math.Max(ccs, Ownership.CarrySeats);
+	}
+
+	private static string ColorText(int color)
+	{
+		if (color < 0 || color >= ColonyMap.Max)
+		{
+			return "automatic";
+		}
+		return Pings.ColorNames[color];
 	}
 
 	/// <summary>The intro of the current map has been skipped (once per start).</summary>
@@ -5370,8 +5446,8 @@ public sealed partial class Session
 		{
 			RecordSeed();
 		}
-		// a loaded save's colonies go back to the players who had them, whatever their seats now (the host decides)
-		ColonySaves.BeginSeats(replay ? Get("seats") : null, (Recording && !replay) ? _runDir : null);
+		// teams: which colony each player plays (the host decides, from the players here and the level's table)
+		ColonyMap.Begin(IsClient, replay, Get("colonymap"), IsClient || replay ? null : MapSeats(), IsClient || replay ? 0 : LevelColonies(), (Recording && !replay) ? _runDir : null);
 		Ownership.Begin(DXGame.Current);
 		Colonies.Begin(DXGame.Current);
 		WaveSplit.Begin(DXGame.Current);
@@ -5916,6 +5992,7 @@ public sealed partial class Session
 		Cursors.Reset();
 		CoopHud.Reset();
 		SyncHintView.Reset();
+		_hintResync = why.StartsWith("resync");
 		TeamHud.End(why);
 		Supplies.Reset();
 		NetLog.Note("session ended: " + why);

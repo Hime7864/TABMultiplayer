@@ -3,6 +3,27 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.0: teams by colour, 8 players, save pictures, host left
+
+- **Teams by colour:** every player - host or not - picks a colour (or Auto) in the lobby or on the Play page; it
+  outlines their avatar in the party slots. Players with the same colour share one colony (command center, units,
+  resources); a colour of your own is a colony of your own. Auto takes the lowest colour nobody picked. Up to
+  **8 players** and 8 colonies; the map grows to fit. Teammates select and command each other's units, the HUD,
+  repair-all, the team panel, waves, mayors and supplies work per colony, and a colony falls for its whole team.
+  Cursors and markers keep each player's colour; the minimap and the command center use the team's. Saves keep the
+  teams. Protocol 11.
+- **Lobby menu:** right-click a player: Open Steam profile; the host also gets Make host and Remove from party.
+- **Game setup** is enabled only for the party's host (or the direct-IP host) and only sets up new games; loading a
+  save is done from "The game" box's Load save. The multi-colony on/off choice is gone: the colours decide (a direct
+  host picks the colony count).
+- **Save pictures:** every co-op save keeps a picture of each player's base (`<save>.tabmp-shots`); the save picker
+  and "The game" box show yours, and party members see their own base when the host picks a save.
+- **The host leaving** (Save & exit, Exit, closing the game) tells everyone: the other games show "The host left -
+  saving...", save the game and go back to the launcher.
+- **Game names:** an empty game name (the new default) names the game after its map - "The Deep Forest co-op", then
+  "... co-op 2" and so on - so new games don't overwrite each other's saves.
+- The "Resyncing" hint shows only during a resync.
+
 ## 0.23.4: copy the last game's logs
 
 - **Copy the last game's logs** (Steam & tools): zips the last game's logs - every player's logs of that game,

@@ -93,6 +93,11 @@ internal static class Fx
 	public static readonly SolidColorBrush Warn = Brush(0xFFF0A040);
 	public static readonly SolidColorBrush Online = Brush(0xFF5AA9FF);
 	public static readonly SolidColorBrush Offline = Brush(0xFF6E6A58);
+
+	/// <summary>Teams by colour: the players' colours (TABMP.Pings.Colors, by colour index) and their names.</summary>
+	public static readonly SolidColorBrush[] PlayerColors = Array.ConvertAll(Pings.Colors, c => Brush(0xFF000000u | (uint)c.R << 16 | (uint)c.G << 8 | c.B));
+
+	public static string ColorName(int color) => color >= 0 && color < Pings.ColorNames.Length ? char.ToUpperInvariant(Pings.ColorNames[color][0]) + Pings.ColorNames[color].Substring(1) : "Automatic";
 }
 
 /// <summary>true: Collapsed, false: Visible.</summary>

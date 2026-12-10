@@ -203,17 +203,17 @@ internal static class TradeHud
 			return size;
 		}
 		HudKit.Off(_reason);
-		// the teammates whose colonies stand
+		// the other colonies that stand (teams: named by their players, in the team's colour)
 		HudKit.Put(ref _toLabel, HudKit.KLabel, "Send to", Color.Empty);
 		_teamCount = 0;
 		for (int p = 0; p < Colonies.Players && _teamCount < MaxTeam; p++)
 		{
-			if (p == s.Me || Colonies.IsOut(p))
+			if (p == s.MyColony || Colonies.IsOut(p))
 			{
 				continue;
 			}
 			_teamPlayer[_teamCount] = p;
-			HudKit.Put(ref _teamNames[_teamCount], HudKit.KName, Name(p), Pings.ColorOf(p));
+			HudKit.Put(ref _teamNames[_teamCount], HudKit.KName, Name(p), Pings.Colors[ColonyMap.ColonyColor(p)]);
 			_teamCount++;
 		}
 		for (int i = _teamCount; i < MaxTeam; i++)
@@ -222,7 +222,7 @@ internal static class TradeHud
 		}
 		for (int r = 0; r < Supplies.ResourceCount; r++)
 		{
-			HudKit.Put(ref _have[r], HudKit.KNum, Supplies.Have(s.Me, r).ToString(), Color.Empty);
+			HudKit.Put(ref _have[r], HudKit.KNum, Supplies.Have(s.MyColony, r).ToString(), Color.Empty);
 		}
 		bool capped;
 		int arrive = Supplies.Arriving(s, out capped);
@@ -231,15 +231,16 @@ internal static class TradeHud
 		return size;
 	}
 
-	private static string Name(int p)
+	/// <summary>A colony's name on the page: its team's names, or "Colony n" when nobody plays it (at most 24 characters).</summary>
+	private static string Name(int colony)
 	{
-		string text = Session.Instance?.PlayerNameOf(p);
+		string text = ColonyMap.NamesOf(colony);
 		if (string.IsNullOrEmpty(text))
 		{
-			text = "Player " + (p + 1);
+			text = "Colony " + (colony + 1);
 		}
 		text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
-		return (text.Length <= 14) ? text : (text.Substring(0, 13) + "..");
+		return (text.Length <= 24) ? text : (text.Substring(0, 23) + "..");
 	}
 
 	/// <summary>Places the page with its top left at (x, y), <paramref name="w"/> wide (after <see cref="Measure"/>).</summary>
@@ -323,7 +324,7 @@ internal static class TradeHud
 	private static void PlaceSlider(Session s, DXScene scene, float cy, float ctrlH, int z)
 	{
 		float k = HudKit.K;
-		int have = Supplies.Have(s.Me, Supplies.Resource);
+		int have = Supplies.Have(s.MyColony, Supplies.Resource);
 		int chosen = Supplies.Chosen(s);
 		int cap = Supplies.Cap(s);
 		float trackH = TrackH * k;

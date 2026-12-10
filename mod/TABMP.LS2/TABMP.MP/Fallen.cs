@@ -171,7 +171,7 @@ public static class Fallen
 				_endIfInfected.SetValue(obj, false);
 				__state = obj;
 				int num = Ownership.Of(entity);
-				Log.Info($"Fallen colonies: player {num}'s command center #{entity.ID:X} at ({entity.CellX}, {entity.CellY}) is overrun at tick {SimContext.Tick} - only that player is out, the game goes on");
+				Log.Info($"Fallen colonies: colony {num}'s command center #{entity.ID:X} at ({entity.CellX}, {entity.CellY}) is overrun at tick {SimContext.Tick} - only that colony (its team) is out, the game goes on");
 			}
 			else
 			{
@@ -265,7 +265,7 @@ public static class Fallen
 				return;
 			}
 			Interlocked.Increment(ref _ccDestroyed);
-			Log.Info($"Fallen colonies: player {Ownership.Of(__0)}'s command center #{__0.ID:X} at ({__0.CellX}, {__0.CellY}) is destroyed at tick {SimContext.Tick} - the game is lost only if no other command center stands");
+			Log.Info($"Fallen colonies: colony {Ownership.Of(__0)}'s command center #{__0.ID:X} at ({__0.CellX}, {__0.CellY}) is destroyed at tick {SimContext.Tick} - the game is lost only if no other command center stands");
 		}
 		catch (Exception ex)
 		{
@@ -359,7 +359,7 @@ public static class Fallen
 					object defences = prm?.GetType().GetProperty("DeffensesLife")?.GetValue(prm);
 					ccText = $"command center #{cc.ID:X} at ({cc.CellX}, {cc.CellY}) life {((life != null) ? _life.GetValue(life) : "?")}/{max} (defences {defences})";
 				}
-				parts.Add($"player {p} ({Pings.NameOf(p)}): {ccText}; {buildings[p]} buildings ({infected[p]} infected), {units[p]} units");
+				parts.Add($"colony {p} ({ColonyMap.Label(p)}): {ccText}; {buildings[p]} buildings ({infected[p]} infected), {units[p]} units");
 			}
 			Log.Info($"Colonies at tick {SimContext.Tick} (after the load): " + string.Join("; ", parts));
 			if (stuck.Count > 0)
@@ -399,9 +399,9 @@ public static class Fallen
 	}
 
 	/// <summary>
-	/// Colonies, after every tick on every PC (sim state only): <paramref name="fell"/> lists the players whose colony
-	/// fell in this tick, <paramref name="standing"/> how many still stand. Tells everyone once (presentation), and when
-	/// none stands and the game's own end hasn't come 30 ticks later, ends the game as lost.
+	/// Colonies, after every tick on every PC (sim state only): <paramref name="fell"/> lists the colonies that fell in
+	/// this tick (teams: the whole team is out), <paramref name="standing"/> how many still stand. Tells everyone once
+	/// (presentation), and when none stands and the game's own end hasn't come 30 ticks later, ends the game as lost.
 	/// </summary>
 	public static void AfterRefresh(List<int> fell, int standing)
 	{
@@ -412,13 +412,14 @@ public static class Fallen
 		}
 		if (fell != null)
 		{
-			int num = Session.Instance?.Me ?? (-1);
+			int num = Session.Instance?.MyColony ?? (-1);
 			foreach (int item in fell)
 			{
-				Log.Info($"Colonies: {Pings.NameOf(item)} (player {item}): colony fallen at tick {SimContext.Tick} - out (their orders are dropped; zombies go for the other colonies)");
+				bool team = ColonyMap.PlayersOf(item).Count() > 1;
+				Log.Info($"Colonies: {ColonyMap.Label(item)} (colony {item}): colony fallen at tick {SimContext.Tick} - out (their orders are dropped; zombies go for the other colonies)");
 				if (standing > 0)
 				{
-					Session.Instance?.ShowNotice((item == num) ? "Your command center has fallen - your colony is out. You can keep watching." : (Pings.NameOf(item) + "'s command center has fallen - their colony is out."), 10000);
+					Session.Instance?.ShowNotice((item == num) ? (team ? "Your command center has fallen - your team's colony is out. You can keep watching." : "Your command center has fallen - your colony is out. You can keep watching.") : (ColonyMap.Label(item) + "'s command center has fallen - " + (team ? "their team is out." : "their colony is out.")), 10000);
 				}
 			}
 		}

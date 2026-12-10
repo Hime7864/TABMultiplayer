@@ -13,14 +13,15 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// Multi-colony stage 2 (mc15, doc 26): one colony state per player. The game keeps the colony - resources, production,
+/// Multi-colony stage 2 (mc15, doc 26): one colony state per colony (teams: the players of one colour share one,
+/// <see cref="ColonyMap"/>; "player" below means the colony). The game keeps the colony - resources, production,
 /// workers, food, energy, population, research, mayors, its command center - in one ZXLevelState, and all its code
 /// reaches it through one accessor (ZXLevelState.smethod_0). With ownership on, player 1 gets a copy, and the accessor
 /// answers with the acting player's state:
 /// <list type="bullet">
 /// <item>in the simulation: the updating entity's owner, or the running command's player; anyone else (zombies, the
 /// level's own events) acts as player 0;</item>
-/// <item>outside the simulation (the HUD, drawing, input): this PC's player.</item>
+/// <item>outside the simulation (the HUD, drawing, input): this PC's player's colony (<see cref="Session.MyColony"/>).</item>
 /// </list>
 /// The copy shares everything that belongs to the world - the entities, the fog (shared vision), the zombie noise grid,
 /// the waves, script variables - by reference; value fields that belong to the world are kept equal after every tick
@@ -70,18 +71,6 @@ public static class Colonies
 
 	/// <summary>Player 1's carried state from before a save (or from start.bin), applied at the next start.</summary>
 	private static byte[] _carry;
-
-	/// <summary>
-	/// A loaded save's seats in this game (ColonySaves; [the save's seat] = the seat now), for the next start: the carried
-	/// states go to their players' seats, and the game's own state (the save's player 0) to that player's. Null: the same.
-	/// </summary>
-	private static int[] _seats;
-
-	/// <summary>ColonySaves (every PC before <see cref="Begin"/>): the carried colonies' seats in this game.</summary>
-	public static void Reseat(int[] map)
-	{
-		_seats = map;
-	}
 
 	private static Func<object, int> _team;
 
@@ -237,7 +226,7 @@ public static class Colonies
 			}
 			else
 			{
-				num = Session.Instance?.Me ?? 0;
+				num = Session.Instance?.MyColony ?? 0;
 			}
 		}
 		if (num <= 0)
@@ -269,7 +258,7 @@ public static class Colonies
 		int num = Ownership.Acting;
 		if (num < 0)
 		{
-			num = (SimContext.InSim ? Math.Max(0, Ownership.Target) : (Session.Instance?.Me ?? 0));
+			num = (SimContext.InSim ? Math.Max(0, Ownership.Target) : (Session.Instance?.MyColony ?? 0));
 		}
 		object[] states = _states;
 		if (num < 0 || num >= states.Length)
@@ -376,7 +365,7 @@ public static class Colonies
 			{
 				return enumerable;
 			}
-			p = Session.Instance?.Me ?? 0;
+			p = Session.Instance?.MyColony ?? 0;
 		}
 		return enumerable.Where((DXEntity e) => Ownership.Of(e) == p).ToList();
 	}
@@ -490,7 +479,7 @@ public static class Colonies
 		int acting = Ownership.Acting;
 		if (acting < 0 && !SimContext.InSim)
 		{
-			acting = Session.Instance?.Me ?? (-1);
+			acting = Session.Instance?.MyColony ?? (-1);
 		}
 		return acting;
 	}
@@ -586,8 +575,6 @@ public static class Colonies
 		ColonyPower.Reset();
 		byte[] carry = _carry;
 		_carry = null;
-		int[] seats = _seats;
-		_seats = null;
 		if (!Ownership.On)
 		{
 			return;
@@ -608,10 +595,8 @@ public static class Colonies
 			{
 				num = Math.Max(num, BitConverter.ToInt32(carry, 0));
 			}
-			if (seats != null)
-			{
-				num = Math.Max(num, seats.Max() + 1);
-			}
+			// teams: every colony a player plays here has a state (ColonyMap, the same on every PC)
+			num = Math.Max(num, ColonyMap.Count);
 			object[] array = new object[num];
 			array[0] = obj;
 			for (int i = 1; i < num; i++)
@@ -636,15 +621,14 @@ public static class Colonies
 			string text = "";
 			if (carry != null)
 			{
-				text = ApplyCarry(carry, array, seats);
+				text = ApplyCarry(carry, array);
 			}
 			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
 			_states = array;
 			RefreshCCs();
 			On = true;
 			Log.Info("Colonies: entities nobody owns (zombies, giants, mutants) face the nearest command center's colony; infected head for: " + string.Join(", ", Enumerable.Range(0, num).Select((int p) => $"player {p} {G.F("ZX.ZXLevelState::point_0")?.GetValue(array[p])}")));
-			// a loaded save's player 0 (whose mayors the game applied at the load) may sit at another seat now
-			ColonyParams.Begin(array, (seats != null && seats.Length > 0) ? seats[0] : 0);
+			ColonyParams.Begin(array);
 			ColonyPower.Begin(num);
 			PointHudAtMyColony();
 			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
@@ -666,7 +650,7 @@ public static class Colonies
 	{
 		try
 		{
-			int num = Session.Instance?.Me ?? 0;
+			int num = Session.Instance?.MyColony ?? 0;
 			object obj = G.M("Class54::smethod_1").Invoke(null, null);
 			FieldInfo fieldInfo = G.F("Class54::commandCenter_0");
 			if (_ccField == null)
@@ -1269,8 +1253,8 @@ public static class Colonies
 		}
 	}
 
-	/// <summary>The carried states of the save's players 1, 2, ... into <paramref name="states"/> (at their seats now, with <paramref name="seats"/>).</summary>
-	private static string ApplyCarry(byte[] carry, object[] states, int[] seats)
+	/// <summary>The carried states of the save's colonies 1, 2, ... into <paramref name="states"/>.</summary>
+	private static string ApplyCarry(byte[] carry, object[] states)
 	{
 		int num = 0;
 		using (BinaryReader binaryReader = new BinaryReader(new MemoryStream(carry)))
@@ -1288,10 +1272,9 @@ public static class Colonies
 						continue;
 					}
 					byte[] b = binaryReader.ReadBytes(binaryReader.ReadInt32());
-					int num4 = (seats != null && i < seats.Length) ? seats[i] : i;
-					if (num4 < states.Length && dictionary.TryGetValue(key, out var value))
+					if (i < states.Length && dictionary.TryGetValue(key, out var value))
 					{
-						value.SetValue(states[num4], Deser(value.FieldType, b));
+						value.SetValue(states[i], Deser(value.FieldType, b));
 						num++;
 					}
 				}
@@ -1465,7 +1448,6 @@ public static class Colonies
 		On = false;
 		_states = new object[0];
 		_carry = null;
-		_seats = null;
 		_out = new bool[0];
 		_ccs = new DXEntity[0];
 	}

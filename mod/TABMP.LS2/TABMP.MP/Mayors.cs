@@ -175,16 +175,17 @@ public static class Mayors
 	private static bool ShowPrefix()
 	{
 		_showBlocked = false;
-		// mc18: a colony's mayor window opens only on that player's PC
+		// mc18: a colony's mayor window opens only on its chooser's PC (teams: the colony's player with the lowest slot,
+		// ColonyMap.Lead - the same on every PC); colony 0's is the game's own window
 		if (Colonies.On && Session.LockstepRunning)
 		{
 			if (_myShowPending)
 			{
 				_myShowPending = false;
 			}
-			else if ((Session.Instance?.Me ?? 0) != 0)
+			else if (ColonyMap.Lead(0) != (Session.Instance?.Me ?? 0))
 			{
-				Log.Info("Mayor window for player 0's colony: not shown on this PC");
+				Log.Info($"Mayor window for colony 0: not shown on this PC (player {ColonyMap.Lead(0)} chooses it)");
 				_showBlocked = true;
 				return false;
 			}
@@ -555,8 +556,9 @@ public static class Mayors
 							continue;
 						}
 						_m4.Invoke(obj2, new object[1] { true });
-						Log.Info($"Mayor: player {p}'s colony reached {num2} colonists - mayor {i} due" + ((p == me) ? " (window on this PC in 6 s)" : ""));
-						if (p == me)
+						bool mine = ColonyMap.Lead(p) == me;
+						Log.Info($"Mayor: colony {p} reached {num2} colonists - mayor {i} due, chosen by player {ColonyMap.Lead(p)}" + (mine ? " (window on this PC in 6 s)" : ""));
+						if (mine)
 						{
 							_myShowPending = true;
 							DXHelper_Task.ExecuteWithDelay(6000, delegate
@@ -599,17 +601,17 @@ public static class Mayors
 		string text2 = Id(_female.GetValue(inst));
 		string text3 = Id(mayor);
 		_names[text3] = MayorName(mayor);
-		Log.Info($"Mayor: this player ({instance.Me}) chooses {text3} for their colony");
+		Log.Info($"Mayor: this player ({instance.Me}) chooses {text3} for their colony {instance.MyColony}");
 		// mc17: an ordinary lockstep command from this player (the game isn't paused), applied at the same tick everywhere
 		instance.QueueCommand(CmdKind.ChooseMayor, Encode((mayor == _male.GetValue(inst)) ? 0 : 1, text, text2, text3));
 		instance.ShowNotice("You chose " + NameOf(text3) + " - taking office...", 3000);
 	}
 
 	/// <summary>
-	/// mc16, multi-colony: another player's ChooseMayor, applied straight to their colony state (this PC's own mayor
+	/// mc16, multi-colony: another player's ChooseMayor, applied straight to their colony's state (this PC's own mayor
 	/// window, if one is open, is for this PC's colony and stays as it is): the mayor's own apply (its mayor record,
 	/// bonus technologies and buildings, extra resources), the window flag cleared, and the other candidate's portrait
-	/// marked used - what the window's button does.
+	/// marked used - what the window's button does. Teams: only the colony's chooser sends one (ColonyMap.Lead).
 	/// </summary>
 	private static void ApplyToColony(byte[] data, int player)
 	{
@@ -620,10 +622,11 @@ public static class Mayors
 		string text = binaryReader.ReadString();
 		object obj = ById(text);
 		object obj2 = ById((text == id) ? id2 : id);
-		object obj3 = Colonies.StateOf(player);
+		int colony = ColonyMap.ColonyOf(player);
+		object obj3 = Colonies.StateOf(colony);
 		if (obj == null || obj3 == null)
 		{
-			Log.Error($"ChooseMayor for player {player}: mayor {text} or the colony state not found");
+			Log.Error($"ChooseMayor for player {player} (colony {colony}): mayor {text} or the colony state not found");
 			return;
 		}
 		G.M("ZX.ZXMayor::method_1").Invoke(obj, new object[1] { obj3 });
@@ -641,8 +644,8 @@ public static class Mayors
 		{
 			Log.Warn("ChooseMayor: other candidate's portrait: " + ex.Message);
 		}
-		Log.Info($"ChooseMayor: player {player}'s colony takes mayor {text}");
-		Session.Instance?.ShowNotice(Pings.NameOf(player) + " chose a mayor: " + (MayorName(obj) ?? text), 5000);
+		Log.Info($"ChooseMayor: player {player}'s colony {colony} takes mayor {text}");
+		Session.Instance?.ShowNotice(Pings.NameOf(player) + " chose a mayor" + ((colony == Session.Instance.MyColony) ? " for your colony" : "") + ": " + (MayorName(obj) ?? text), 5000);
 	}
 
 	/// <summary>A mayor's id ("" if none).</summary>

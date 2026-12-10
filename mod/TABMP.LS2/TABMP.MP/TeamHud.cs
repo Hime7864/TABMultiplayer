@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -52,9 +53,10 @@ public static class TeamHud
 		}
 	}
 
-	/// <summary>One player's (or the shared colony's) line, as of a tick.</summary>
+	/// <summary>One colony's line (a team: its players' names), or the shared colony's, as of a tick.</summary>
 	private sealed class Row
 	{
+		/// <summary>The colony.</summary>
 		public int Player;
 
 		public int Colonists;
@@ -553,26 +555,6 @@ public static class TeamHud
 		_carry = array;
 	}
 
-	/// <summary>ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried counters move to the seats their
-	/// players have in this game (<paramref name="map"/>[the save's seat] = the seat now).</summary>
-	public static void Reseat(int[] map)
-	{
-		long[] carry = _carry;
-		if (carry == null)
-		{
-			return;
-		}
-		long[] array = new long[Max * 5];
-		for (int i = 0; i < map.Length && i < Max; i++)
-		{
-			if (map[i] >= 0 && map[i] < Max && carry.Length >= i * 5 + 5)
-			{
-				Array.Copy(carry, i * 5, array, map[i] * 5, 5);
-			}
-		}
-		_carry = array;
-	}
-
 	/// <summary>The session ends (or stops for a resync): no more counting; the final scores to the log (not for a resync).</summary>
 	public static void End(string why)
 	{
@@ -585,7 +567,7 @@ public static class TeamHud
 			stringBuilder.Append($"Team panel: final scores at tick {snap.Tick} ({why}):");
 			foreach (Row item in Ranked(snap))
 			{
-				stringBuilder.Append("\r\n  ").Append(snap.PerPlayer ? Pings.NameOf(item.Player) : "Colony").Append($": score {item.Score} - {item.Buildings} buildings ({item.BuildingPts} pts), {item.Colonists} colonists, {item.Army} army ({item.ArmyPts} pts); lost {item.LostBuildings} buildings (-{item.LostBuildingPts}), {item.LostUnits} army units (-{item.LostUnitPts}), {item.LostColonists} colonists (-{item.LostColonists})");
+				stringBuilder.Append("\r\n  ").Append(snap.PerPlayer ? ColonyMap.Label(item.Player) : "Colony").Append($": score {item.Score} - {item.Buildings} buildings ({item.BuildingPts} pts), {item.Colonists} colonists, {item.Army} army ({item.ArmyPts} pts); lost {item.LostBuildings} buildings (-{item.LostBuildingPts}), {item.LostUnits} army units (-{item.LostUnitPts}), {item.LostColonists} colonists (-{item.LostColonists})");
 				if (item.InfectedPts > 0)
 				{
 					stringBuilder.Append($", infected buildings -{item.InfectedPts}");
@@ -674,6 +656,23 @@ public static class TeamHud
 		return text.Substring(0, 13) + "..";
 	}
 
+	/// <summary>A colony's row name: its team's names (at most 24 characters), or "Colony n" when nobody plays it.</summary>
+	private static string TeamName(int colony)
+	{
+		List<int> players = ColonyMap.PlayersOf(colony).ToList();
+		if (players.Count == 1)
+		{
+			return PlayerName(players[0]);
+		}
+		string text = ColonyMap.NamesOf(colony) ?? ("Colony " + (colony + 1));
+		text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
+		if (text.Length <= 24)
+		{
+			return text;
+		}
+		return text.Substring(0, 23) + "..";
+	}
+
 	/// <summary>The cells' texts and the columns' widths.</summary>
 	private static void Compose(Session s, Snapshot snap)
 	{
@@ -704,18 +703,18 @@ public static class TeamHud
 			Row row = snap.Rows[i];
 			bool perPlayer = snap.PerPlayer;
 			bool fallen = perPlayer && Colonies.IsOut(row.Player);
-			Color color = perPlayer ? Pings.ColorOf(row.Player) : ColonyColor;
+			Color color = perPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : ColonyColor;
 			if (fallen)
 			{
 				color = Dim(color);
 			}
-			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? PlayerName(row.Player) : "Colony", color).W);
+			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? TeamName(row.Player) : "Colony", color).W);
 			wCiv = Math.Max(wCiv, HudKit.Put(ref _cells[i, 1], HudKit.KNum, row.Colonists.ToString(), Color.Empty).W);
 			wArmy = Math.Max(wArmy, HudKit.Put(ref _cells[i, 2], HudKit.KNum, row.Army.ToString(), Color.Empty).W);
 			HudKit.Cell lost = fallen ? HudKit.Put(ref _cells[i, 3], HudKit.KNote, "fallen", FallenColor) : HudKit.Put(ref _cells[i, 3], HudKit.KNote, row.LostBuildings + "/" + row.LostUnits, LostColor);
 			wLost = Math.Max(wLost, lost.W);
 			wScore = Math.Max(wScore, HudKit.Put(ref _cells[i, 4], HudKit.KNum, row.Score.ToString(), Color.Empty).W);
-			if (perPlayer && row.Player == s.Me)
+			if (perPlayer && row.Player == s.MyColony)
 			{
 				_myRow = i;
 			}

@@ -128,8 +128,8 @@ public static class Replay
 	public static void Execute(NetCommand c, int me)
 	{
 		NetLog.Command(c);
-		// mc14: the command's player acts (what it makes is theirs)
-		int saved = Ownership.Enter(c.Player);
+		// mc14: the command's player's colony acts (what it makes is the colony's; teams share one, ColonyMap)
+		int saved = Ownership.Enter(ColonyMap.ColonyOf(c.Player));
 		try
 		{
 			ExecuteAs(c, me);
@@ -150,12 +150,13 @@ public static class Replay
 	private static void ExecuteAs(NetCommand c, int me)
 	{
 		CmdKind kind = (CmdKind)c.Kind;
+		int colony = ColonyMap.ColonyOf(c.Player);
 		// mc37: a player whose colony has fallen gives no more orders (every PC drops them at the same tick)
-		if (Colonies.IsOut(c.Player) && (kind == CmdKind.HudExecute || kind == CmdKind.HudRightClick || kind == CmdKind.RepairAll || kind == CmdKind.CancelOrder || kind == CmdKind.ChooseMayor))
+		if (Colonies.IsOut(colony) && (kind == CmdKind.HudExecute || kind == CmdKind.HudRightClick || kind == CmdKind.RepairAll || kind == CmdKind.CancelOrder || kind == CmdKind.ChooseMayor))
 		{
 			if (_outDropped++ < 20)
 			{
-				Log.Info($"Replay: player {c.Player}'s colony has fallen - their {kind} is dropped");
+				Log.Info($"Replay: player {c.Player}'s colony {colony} has fallen - their {kind} is dropped");
 			}
 			return;
 		}
@@ -163,7 +164,7 @@ public static class Replay
 		{
 		case CmdKind.HudExecute:
 		case CmdKind.HudRightClick:
-			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player);
+			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player, colony);
 			break;
 		case CmdKind.ChooseMayor:
 			Mayors.Apply(c.Data, c.Player == me, c.Player);
@@ -272,7 +273,7 @@ public static class Replay
 		}
 	}
 
-	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player)
+	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player, int colony)
 	{
 		object obj = Hud.Current();
 		if (obj == null)
@@ -285,8 +286,8 @@ public static class Replay
 			select game.GetEntityByID(id) into e
 			where e != null && !e.Disposed
 			select e).ToList();
-		// mc14: a player's command moves only their own entities (the same cut on every PC)
-		list = Ownership.OwnOnly(list, player);
+		// mc14: a player's command moves only their colony's entities (the same cut on every PC)
+		list = Ownership.OwnOnly(list, colony);
 		if (list.Count == 0 && s.Selection.Length != 0)
 		{
 			Log.Debug("Replay: selection gone, skipping " + kind);
@@ -300,9 +301,9 @@ public static class Replay
 		object value6 = Hud.F_MouseCell.GetValue(obj);
 		object value7 = Hud.F_Bool4.GetValue(obj);
 		object value8 = Hud.F_Reentry.GetValue(obj);
-		// mc23: the HUD's own command center is the command's player's while it runs (the build panel's commands run
+		// mc23: the HUD's own command center is the command's colony's while it runs (the build panel's commands run
 		// from it: the Silent Beholder is built on it)
-		object hudCC = Colonies.SetHudCC(player);
+		object hudCC = Colonies.SetHudCC(colony);
 		try
 		{
 			Hud.SelectionSet.SetValue(null, Hud.MakeSelectionSet(list));

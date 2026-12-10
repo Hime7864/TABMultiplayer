@@ -69,8 +69,38 @@
 			</Setter>
 		</Style>
 
+		<!-- A colour to pick (teams by colour): a dot in the colour (Background; the automatic one shows "A"), ringed when chosen -->
+		<Style x:Key="ColorSwatch" TargetType="RadioButton">
+			<Setter Property="Cursor" Value="Hand"/>
+			<Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+			<Setter Property="Margin" Value="0,0,4,0"/>
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="RadioButton">
+						<Grid Width="24" Height="24" Background="Transparent">
+							<Ellipse x:Name="ring" Stroke="Transparent" StrokeThickness="2"/>
+							<Ellipse Margin="4" Fill="{TemplateBinding Background}" Stroke="#60000000" StrokeThickness="1"/>
+							<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.FontSize="10" TextElement.FontWeight="Bold"
+									TextElement.Foreground="{StaticResource SubBrush}"/>
+						</Grid>
+						<ControlTemplate.Triggers>
+							<Trigger Property="IsMouseOver" Value="True">
+								<Setter TargetName="ring" Property="Stroke" Value="{StaticResource BrassDarkBrush}"/>
+							</Trigger>
+							<Trigger Property="IsChecked" Value="True">
+								<Setter TargetName="ring" Property="Stroke" Value="{StaticResource TextBrush}"/>
+							</Trigger>
+							<Trigger Property="IsEnabled" Value="False">
+								<Setter Property="Opacity" Value="0.4"/>
+							</Trigger>
+						</ControlTemplate.Triggers>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
+
 		<DataTemplate x:Key="MemberTemplate" DataType="{x:Type ui:MemberVm}">
-			<Grid Height="178" Margin="0,0,12,12" x:Name="cell">
+			<Grid Height="190" Margin="0,0,12,12" x:Name="cell">
 				<Grid.Triggers>
 					<EventTrigger RoutedEvent="FrameworkElement.Loaded">
 						<BeginStoryboard>
@@ -80,9 +110,9 @@
 						</BeginStoryboard>
 					</EventTrigger>
 				</Grid.Triggers>
-				<!-- A member -->
+				<!-- A member (right click: make host, remove, Steam profile) -->
 				<Border CornerRadius="6" BorderBrush="{Binding RingBrush}" BorderThickness="1" Padding="10"
-						Visibility="{Binding IsEmpty, Converter={StaticResource InvBoolVis}}">
+						Visibility="{Binding IsEmpty, Converter={StaticResource InvBoolVis}}" MouseRightButtonUp="Member_RightClick">
 					<Border.Background>
 						<LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
 							<GradientStop Color="#F01F2416" Offset="0"/>
@@ -91,8 +121,9 @@
 					</Border.Background>
 					<Grid>
 						<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-							<Grid Width="66" Height="66">
-								<Ellipse Margin="-5" Stroke="{Binding RingBrush}" StrokeThickness="2.5"/>
+							<Grid Width="66" Height="66" Margin="0,5,0,0">
+								<Ellipse Margin="-5" Stroke="{Binding ColorBrush}" StrokeThickness="3" Opacity="{Binding ColorOpacity}"
+										StrokeDashArray="{Binding ColorDash}" ToolTip="{Binding ColorTip}"/>
 								<Ellipse Fill="#FF2A2A1C"/>
 								<TextBlock Text="{Binding Initial}" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"
 										HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -102,7 +133,7 @@
 									</Ellipse.Fill>
 								</Ellipse>
 							</Grid>
-							<TextBlock Text="{Binding Name}" Margin="0,12,0,0" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center"
+							<TextBlock Text="{Binding Name}" Margin="0,11,0,0" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center"
 									TextTrimming="CharacterEllipsis" MaxWidth="160"/>
 							<Border CornerRadius="10" Padding="10,3" Margin="0,7,0,0" HorizontalAlignment="Center" Background="{Binding PillBackground}">
 								<StackPanel Orientation="Horizontal">
@@ -111,6 +142,31 @@
 									<TextBlock Text="{Binding PillText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding PillForeground}"/>
 								</StackPanel>
 							</Border>
+							<!-- Teams by colour: the colour, or "Team <colour>" when others share it -->
+							<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0" ToolTip="{Binding ColorTip}">
+								<TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{Binding ColorBrush}" VerticalAlignment="Center"
+										Margin="0,0,5,0" Visibility="{Binding IsTeam, Converter={StaticResource BoolVis}}"/>
+								<Ellipse Width="8" Height="8" Fill="{Binding ColorBrush}" Opacity="{Binding ColorOpacity}" VerticalAlignment="Center" Margin="0,0,6,0"
+										Visibility="{Binding IsTeam, Converter={StaticResource InvBoolVis}}"/>
+								<TextBlock Text="{Binding TeamText}" FontSize="11.5" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
+								<!-- Your colour: pick it here -->
+								<Button Visibility="{Binding IsMe, Converter={StaticResource BoolVis}}" Margin="6,0,0,0" VerticalAlignment="Center" Cursor="Hand"
+										Click="MyColor_Click" ToolTip="Your colour: same colour = same colony" AutomationProperties.Name="Your colour">
+									<Button.Template>
+										<ControlTemplate TargetType="Button">
+											<Border x:Name="bd" CornerRadius="9" Width="18" Height="18" Background="#FF252A19" BorderBrush="{StaticResource BrassDarkBrush}" BorderThickness="1">
+												<TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="8" Foreground="{StaticResource SubBrush}"
+														HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,1,0,0"/>
+											</Border>
+											<ControlTemplate.Triggers>
+												<Trigger Property="IsMouseOver" Value="True">
+													<Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+												</Trigger>
+											</ControlTemplate.Triggers>
+										</ControlTemplate>
+									</Button.Template>
+								</Button>
+							</StackPanel>
 						</StackPanel>
 						<!-- Host crown -->
 						<Border Visibility="{Binding IsHost, Converter={StaticResource BoolVis}}" HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -191,10 +247,15 @@
 						<TextBlock x:Name="MeName" Style="{StaticResource H2}" FontSize="20"/>
 						<TextBlock x:Name="MeSub" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
 					</StackPanel>
-					<StackPanel x:Name="NamePanel" Grid.Column="2" VerticalAlignment="Center" Width="250">
-						<TextBlock Text="In-game name" Style="{StaticResource Caption}"/>
-						<TextBox x:Name="NameBox" MaxLength="24" Tag="The name the other players see" TextChanged="NameBox_TextChanged"
-								ToolTip="The name the other players see in the game (their lobby, pings and chat)."/>
+					<StackPanel Grid.Column="2" VerticalAlignment="Center" Width="250">
+						<StackPanel x:Name="NamePanel" Margin="0,0,0,12">
+							<TextBlock Text="In-game name" Style="{StaticResource Caption}"/>
+							<TextBox x:Name="NameBox" MaxLength="24" Tag="The name the other players see" TextChanged="NameBox_TextChanged"
+									ToolTip="The name the other players see in the game (their lobby, pings and chat)."/>
+						</StackPanel>
+						<!-- Teams by colour -->
+						<TextBlock Text="Your colour  ·  same colour = same colony" Style="{StaticResource Caption}"/>
+						<WrapPanel x:Name="ColorSwatches" Margin="-2,0,0,0"/>
 					</StackPanel>
 				</Grid>
 			</Border>
@@ -237,7 +298,7 @@
 						</Button>
 					</Grid>
 
-					<!-- The four slots: you, then the others; an open slot invites a friend -->
+					<!-- The eight slots: you, then the others; an open slot invites a friend -->
 					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
 						<ItemsControl.ItemsPanel>
 							<ItemsPanelTemplate>
@@ -245,6 +306,8 @@
 							</ItemsPanelTemplate>
 						</ItemsControl.ItemsPanel>
 					</ItemsControl>
+					<TextBlock x:Name="TeamHint" Style="{StaticResource Hint}" Margin="0,0,0,4" Visibility="Collapsed"
+							Text="Same colour = same colony: pick your colour on your slot. Right-click a player for more."/>
 
 					<!-- The game: the host's choice (New game / Load save), or what the host chose (a member) -->
 					<ui:GameBox x:Name="PartyGame" Margin="0,4,0,0" Visibility="Collapsed" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>
@@ -330,8 +393,7 @@
 									</Grid.ColumnDefinitions>
 									<StackPanel>
 										<TextBlock Text="Players" Style="{StaticResource Caption}"/>
-										<ComboBox x:Name="PlayersBox" SelectionChanged="PlayersBox_SelectionChanged"
-												ToolTip="2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace."/>
+										<ComboBox x:Name="PlayersBox" SelectionChanged="PlayersBox_SelectionChanged"/>
 									</StackPanel>
 									<StackPanel Grid.Column="2">
 										<TextBlock Text="Port" Style="{StaticResource Caption}"/>

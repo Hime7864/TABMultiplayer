@@ -66,8 +66,8 @@ public sealed class Config
 	/// <summary>A lighter field dump: with --fields-active, entities other than the player's own are dumped one level deep only (set by --fields-every).</summary>
 	public bool Lean;
 
-	/// <summary>The most players a game can have (and so the most colonies, one each, <see cref="SeedBook.MaxColonies"/>).</summary>
-	public const int MaxPlayers = 4;
+	/// <summary>The most players a game can have (and so the most colonies, <see cref="SeedBook.MaxColonies"/>).</summary>
+	public const int MaxPlayers = 8;
 
 	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to <see cref="MaxPlayers"/> = the 3+ player mode, <see cref="TABMP.MP.LockstepN"/>).</summary>
 	public int Players = 2;
@@ -77,6 +77,10 @@ public sealed class Config
 
 	/// <summary>The name shown to the other players.</summary>
 	public string PlayerName = "";
+
+	/// <summary>Teams by colour: this player's colour, an index into <see cref="TABMP.Pings.Colors"/> (0..7), or -1 =
+	/// automatic (the host gives the lowest colour nobody picked). Players with the same colour share one colony.</summary>
+	public int Color = -1;
 
 	/// <summary>Game options (this player only, presentation): the other players' move markers, building markers, pings, ping sound, build ghosts and the info line.</summary>
 	public bool ShowMoveMarkers = true;
@@ -154,8 +158,8 @@ public sealed class Config
 	public bool ShowFullMap;
 
 	/// <summary>Multi-colony (branch multicolony, stage 1): the number of colonies on a new map (--colonies; 1 = the game's
-	/// own; 2 to SeedBook.MaxColonies (4), one per player: a command center with its starting units each (MultiColony);
-	/// 0.22.0: with 3 or 4 the map grows by colonies / 2, SeedBook.CellsFor).</summary>
+	/// own; 2 to SeedBook.MaxColonies (8), one per colour team - the launcher sets the lobby's colour groups: a command
+	/// center with its starting units each (MultiColony); 0.22.0: with 3 or more the map grows by colonies / 2, SeedBook.CellsFor).</summary>
 	public int Colonies = 1;
 
 	/// <summary>Multi-colony (mc6): even starts - a clearing, forest, stone and iron guaranteed around every colony
@@ -485,6 +489,7 @@ public sealed class Config
 		if (k == "colonyextras") { ColonyExtras = v != "0"; return; }
 		if (k == "banddensity") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BandDensity); return; }
 		if (k == "colonies") { int.TryParse(v, out Colonies); return; }
+		if (k == "color") { int.TryParse(v, out Color); Color = Color < 0 || Color > 7 ? -1 : Color; return; }
 		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
 		if (k == "smallquietzones") { SmallQuietZones = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
@@ -1141,6 +1146,7 @@ public sealed class Config
 		A("players", Players);
 		A("diagnostics", Diagnostics ? 1 : 0);
 		A("playername", PlayerName);
+		A("color", Color);
 		A("showmovemarkers", ShowMoveMarkers ? 1 : 0);
 		A("showbuildmarkers", ShowBuildMarkers ? 1 : 0);
 		A("showghosts", ShowGhosts ? 1 : 0);

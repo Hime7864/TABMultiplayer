@@ -174,7 +174,7 @@ public static class ColonyPower
 		{
 			return 0;
 		}
-		return Session.Instance?.Me ?? 0;
+		return Session.Instance?.MyColony ?? 0;
 	}
 
 	public static uint[,] Pick(uint[,] game)

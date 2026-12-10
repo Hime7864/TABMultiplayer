@@ -356,7 +356,7 @@ internal static class MapPicture
 		}
 	}
 
-	/// <summary>The command centers (the colony medallion, in each player's colour in order), the doom villages and the oil.</summary>
+	/// <summary>The command centers (the colony medallion, in each colony's colour in order), the doom villages and the oil.</summary>
 	private static void DrawExtras(Graphics g, IList extras, float scale, Func<float, float, PointF> at)
 	{
 		if (extras == null)
@@ -411,7 +411,7 @@ internal static class MapPicture
 		int s = Math.Max(12, (int)(scale * 5f));
 		foreach (var m in marks.Where(m => m.kind == 0))
 		{
-			using Bitmap marker = HudArt.ColonyMarker(Pings.ColorOf(m.player), s);
+			using Bitmap marker = HudArt.ColonyMarker(Pings.Colors[ColonyMap.ColonyColor(m.player)], s);
 			g.DrawImage(marker, m.at.X - s / 2f, m.at.Y - s / 2f, s, s);
 		}
 	}

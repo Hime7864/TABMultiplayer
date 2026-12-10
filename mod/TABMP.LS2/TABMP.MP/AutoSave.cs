@@ -128,8 +128,9 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>The current game's name (the game's own save name), cleaned for a file name.</summary>
-	private static string GameNameForSave()
+	/// <summary>The current game's name (the game's own save name), cleaned for a file name; <paramref name="ifUnknown"/>
+	/// when the game has none.</summary>
+	private static string GameNameForSave(string ifUnknown = "TABMP co-op")
 	{
 		string text = null;
 		try
@@ -149,7 +150,7 @@ public sealed partial class Session
 			}
 		}
 		string name = sb.ToString().Trim();
-		return name.Length == 0 ? "TABMP co-op" : name;
+		return name.Length == 0 ? ifUnknown : name;
 	}
 
 	/// <summary>When a save was written (UTC), or DateTime.MinValue if it doesn't exist.</summary>

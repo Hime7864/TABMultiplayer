@@ -10,13 +10,14 @@ using TABMP.Game;
 namespace TABMP.MP;
 
 /// <summary>
-/// Multi-colony co-op (branch "multicolony", doc 26), stage 1: spawning only. With --colonies 2 to 4 a new map gets:
+/// Multi-colony co-op (branch "multicolony", doc 26), stage 1: spawning only. With --colonies 2 to 8 (one per colour team) a new map gets:
 /// <list type="bullet">
 /// <item>no zombies and no extras: the zombie layer is emptied, and doom villages, giants, mutants and ravens are set to 0
 /// while the map is made (restored afterwards);</item>
 /// <item>a command center with its starting units per colony: with 2, placed symmetrically about the map's centre along
-/// the screen's horizontal (left and right), so both are equally far from the map's edges; with 3 or 4 (0.22.0), evenly
-/// round the centre on screen, half-way to the map's edge (4: the centres of the map's quarters).</item>
+/// the screen's horizontal (left and right), so both are equally far from the map's edges; with 3 to 8 (0.22.0), evenly
+/// round the centre on screen, half-way to the map's edge with up to 4 (4: the centres of the map's quarters), further
+/// out with more.</item>
 /// </list>
 /// The game makes the map as usual (one colony in the middle); this moves that colony to the first spot and copies the
 /// command center and its starting units (from their templates) to the others. Map making is host-only, so this can't
@@ -32,6 +33,9 @@ public static class MultiColony
 	/// <summary>0.22.0: how far 3 or 4 colonies sit from the centre, as a share of the way to the map's edge (0.5 with 4:
 	/// the centres of the map's quarters).</summary>
 	private const double SpreadShareMany = 0.5;
+
+	/// <summary>Teams: how far 5 to 8 colonies sit from the centre (so 8 on the largest map are about 110 cells apart).</summary>
+	private const double SpreadShareCrowd = 0.7;
 
 	/// <summary>Extra free cells wanted around a command center (its starting units stand within this margin).</summary>
 	private const int Margin = 4;
@@ -162,7 +166,8 @@ public static class MultiColony
 			int bh = h + 2 * Margin;
 			_buildable = BuildableRect(level);
 			_room = new Size(w + 2 * DefenseRoom, h + 2 * DefenseRoom);
-			int minApart = Math.Max(40, playable / 5);
+			// teams: 5 to 8 colonies stand nearer each other than playable / 5 - the search keeps them most of their spacing apart
+			int minApart = Math.Min(Math.Max(40, playable / 5), (int)(0.8 * Nearest(wanted)));
 			Point[] spots = new Point[count];
 			List<Rectangle> claimed = new List<Rectangle>();
 			for (int i = 0; i < count; i++)
@@ -273,9 +278,10 @@ public static class MultiColony
 
 	/// <summary>
 	/// Where the colonies are wanted. 2 (as before 0.22.0): left and right of the centre on screen, SpreadShare of the
-	/// half-width out. 3 or 4: evenly round the centre on screen, SpreadShareMany of the way to the edge of the playable
-	/// area (a square on screen: the cell diamond |dx| + |dy| &lt;= half-width) - 4 at the centres of its quarters (the
-	/// screen's corners), 3 as a triangle centred in it. Screen coordinates: x = (dx - dy) / sqrt 2, y = (dx + dy) / sqrt 2.
+	/// half-width out. 3 to 8: evenly round the centre on screen, SpreadShareMany (up to 4) or SpreadShareCrowd (5 to 8) of
+	/// the way to the edge of the playable area (a square on screen: the cell diamond |dx| + |dy| &lt;= half-width) - 4 at
+	/// the centres of its quarters (the screen's corners), 3 as a triangle centred in it, 8 at the corners and the sides'
+	/// middles of a square. Screen coordinates: x = (dx - dy) / sqrt 2, y = (dx + dy) / sqrt 2.
 	/// </summary>
 	private static Point[] Wanted(int count, int playable, Point centre)
 	{
@@ -297,7 +303,7 @@ public static class MultiColony
 			double a = start + Math.PI * 2.0 * (double)i / (double)count;
 			double cos = Math.Cos(a);
 			double sin = Math.Sin(a);
-			double reach = SpreadShareMany * side / Math.Max(Math.Abs(cos), Math.Abs(sin));
+			double reach = (count <= 4 ? SpreadShareMany : SpreadShareCrowd) * side / Math.Max(Math.Abs(cos), Math.Abs(sin));
 			xs[i] = reach * cos;
 			ys[i] = reach * sin;
 		}
@@ -312,6 +318,20 @@ public static class MultiColony
 			result[i] = new Point(centre.X + (int)Math.Round((x + y) / Math.Sqrt(2.0)), centre.Y + (int)Math.Round((y - x) / Math.Sqrt(2.0)));
 		}
 		return result;
+	}
+
+	/// <summary>The distance between the two nearest of these spots.</summary>
+	private static double Nearest(Point[] spots)
+	{
+		double d = double.MaxValue;
+		for (int i = 0; i < spots.Length; i++)
+		{
+			for (int j = i + 1; j < spots.Length; j++)
+			{
+				d = Math.Min(d, Dist(spots[i], spots[j]));
+			}
+		}
+		return d;
 	}
 
 	/// <summary>Quiet zone shape: inside QuietCore x the radius nothing; out to the radius, a ramp like the game's cone.</summary>

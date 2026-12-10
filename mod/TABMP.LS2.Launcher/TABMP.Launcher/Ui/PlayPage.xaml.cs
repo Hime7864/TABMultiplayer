@@ -8,8 +8,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -24,6 +26,8 @@ public sealed class MemberVm : Notifier
 	public ulong Id { get; private set; }
 
 	public bool IsEmpty { get; private set; }
+
+	public bool IsMe { get; private set; }
 
 	public string Name { get; private set; }
 
@@ -47,25 +51,53 @@ public sealed class MemberVm : Notifier
 
 	public Brush PillBackground { get; private set; }
 
+	/// <summary>The card's frame: the member's state (host, ready, not ready, another version).</summary>
 	public Brush RingBrush { get; private set; }
+
+	/// <summary>Teams by colour: the avatar's outline in the member's colour; an automatic colour (the one it most
+	/// likely gets) dimmed and dashed.</summary>
+	public Brush ColorBrush { get; private set; }
+
+	public double ColorOpacity { get; private set; }
+
+	public DoubleCollection ColorDash { get; private set; }
+
+	public string ColorTip { get; private set; }
+
+	/// <summary>"Team blue" when others share the colour (and so the colony), else the colour's name.</summary>
+	public string TeamText { get; private set; }
+
+	public bool IsTeam { get; private set; }
 
 	private static readonly Brush PillGood = Fx.Brush(0x26A6D35E);
 	private static readonly Brush PillHost = Fx.Brush(0x26E8C060);
 	private static readonly Brush PillIdle = Fx.Brush(0xFF252A19);
 	private static readonly Brush RingIdle = Fx.Brush(0xFF3A3424);
+	private static readonly DoubleCollection AutoDash = Frozen(new DoubleCollection { 2, 1.2 });
+
+	private static DoubleCollection Frozen(DoubleCollection d)
+	{
+		d.Freeze();
+		return d;
+	}
 
 	public static MemberVm Empty() => new MemberVm { IsEmpty = true };
 
-	public static MemberVm For(PartyMember m, bool inParty)
+	public static MemberVm For(PartyMember m, bool inParty, int color, bool team)
 	{
 		MemberVm vm = new MemberVm { Id = m.Id };
-		vm.Update(m, inParty);
+		vm.Update(m, inParty, color, team);
 		return vm;
 	}
 
-	/// <summary>Shows a member; <paramref name="inParty"/> false: you, before a party exists.</summary>
-	public void Update(PartyMember m, bool inParty)
+	/// <summary>
+	/// Shows a member; <paramref name="inParty"/> false: you, before a party exists. <paramref name="color"/>: the colour
+	/// the member plays in (theirs, or the one an automatic colour most likely becomes); <paramref name="team"/>: others
+	/// have it too.
+	/// </summary>
+	public void Update(PartyMember m, bool inParty, int color, bool team)
 	{
+		IsMe = m.IsMe;
 		Name = (m.Name ?? "?") + (m.IsMe ? " (you)" : "");
 		Initial = Avatars.Initial(m.Name);
 		Avatar = Avatars.Get(m.Id);
@@ -93,6 +125,15 @@ public sealed class MemberVm : Notifier
 		{
 			RingBrush = Fx.Bad;
 		}
+		bool auto = m.Color < 0;
+		string name = Fx.ColorName(color);
+		ColorBrush = Fx.PlayerColors[color];
+		ColorOpacity = auto ? 0.45 : 1.0;
+		ColorDash = auto ? AutoDash : null;
+		IsTeam = team;
+		TeamText = team ? "Team " + name.ToLowerInvariant() : name + (auto ? " (auto)" : "");
+		ColorTip = (auto ? "Automatic colour: most likely " + name.ToLowerInvariant() + " (the lowest colour nobody picked)" : name)
+			+ (team ? " - shares one colony with the other " + name.ToLowerInvariant() + " players" : " - a colony of its own");
 		Raise("");
 	}
 
@@ -126,8 +167,16 @@ internal partial class PlayPage : UserControl, IPage
 
 	private PartyPhase _lastPhase = (PartyPhase)(-1);
 
-	/// <summary>The host info last sent to the party.</summary>
+	/// <summary>The host info last sent to the party, and the party's host then.</summary>
 	private string _sentHostInfo;
+
+	private ulong _sentHostId;
+
+	/// <summary>The colonies planned last (a change updates the host's game, Game setup and the party's info).</summary>
+	private int _plannedColonies = -1;
+
+	/// <summary>Your colour's swatches: [0] automatic, [1 + i] colour i.</summary>
+	private readonly List<RadioButton> _swatches = new List<RadioButton>();
 
 	private string _publicIp;
 
@@ -151,6 +200,8 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			PlayersBox.Items.Add(i + " players (3+ player mode)");
 		}
+		PlayersBox.ToolTip = "2 players: the proven 2-player mode. 3 to " + Config.MaxPlayers + " players: orders go through the host, and the game runs at the slowest PC's pace.";
+		BuildSwatches();
 		JoinAddr.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(JoinAddr_TextChanged));
 		List<string> lan = UiContext.LanAddresses();
 		LanIp.Text = lan.Count == 0 ? "none found" : lan[0];
@@ -206,6 +257,8 @@ internal partial class PlayPage : UserControl, IPage
 			JoinPort.Text = S.JoinPort.ToString(CultureInfo.InvariantCulture);
 			JoinPw.Text = S.JoinPassword;
 			(S.Hosting ? ModeHost : ModeJoin).IsChecked = true;
+			_swatches[S.Color + 1].IsChecked = true;
+			SteamParty.SetColor(S.Color);
 		}
 		finally
 		{
@@ -236,19 +289,31 @@ internal partial class PlayPage : UserControl, IPage
 		PushHostInfo();
 	}
 
-	/// <summary>The "The game" boxes: the host's choice (with New game / Load save), or what the party's host chose (a member).</summary>
+	/// <summary>
+	/// The "The game" boxes: the host's choice (with New game / Load save), or what the party's host chose (a member);
+	/// a save's picture of the player's own base with it.
+	/// </summary>
 	private void UpdateGame()
 	{
 		string mine = Ctx.HostGameSummary();
 		bool warn = Ctx.HostGameIncomplete;
-		DirectGame.Show("The game", mine, warn, canChange: true);
+		SaveShot own = Ctx.HostGameShot(out string ownCaption);
+		ImageSource ownImg = SaveFiles.Picture(own?.Jpeg);
+		DirectGame.Show("The game", mine, warn, canChange: true, ownImg, ownCaption);
 		if (SteamService.Available && SteamParty.InParty && !SteamParty.IsHost)
 		{
-			PartyGame.Show("The host's game", string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't chosen yet." : SteamParty.HostInfo, warn: false, canChange: false);
+			IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
+			int me = members.ToList().FindIndex(m => m.IsMe);
+			SaveShot shot = SaveFiles.ShotFor(SteamParty.HostShots, members.Select(m => m.Name).ToList(), me, out bool byName);
+			string caption = shot == null ? null
+				: shot.Seat < 0 ? "Your colony when the host saved"
+				: byName ? "Your base when the host saved"
+				: "Probably your base: player " + (shot.Seat + 1) + "'s" + (string.IsNullOrEmpty(shot.Name) ? "" : " (" + shot.Name + "'s)") + " colony - you aren't in this save under your name";
+			PartyGame.Show("The host's game", string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't chosen yet." : SteamParty.HostInfo, warn: false, canChange: false, SaveFiles.Picture(shot?.Jpeg), caption);
 		}
 		else
 		{
-			PartyGame.Show(SteamService.Available && SteamParty.IsHost ? "The game · the party sees it" : "The game", mine, warn, canChange: true);
+			PartyGame.Show(SteamService.Available && SteamParty.IsHost ? "The game · the party sees it" : "The game", mine, warn, canChange: true, ownImg, ownCaption);
 		}
 	}
 
@@ -376,23 +441,43 @@ internal partial class PlayPage : UserControl, IPage
 		RefreshParty();
 	}
 
-	/// <summary>The host tells the party what it will start.</summary>
+	/// <summary>The host tells the party what it will start, with the pictures of the picked save's bases.</summary>
 	private void PushHostInfo()
 	{
 		if (SteamService.Available && SteamParty.IsHost)
 		{
+			if (_sentHostId != SteamParty.HostId)
+			{
+				// made the host (the host left or handed the party over): our game is the party's now
+				_sentHostId = SteamParty.HostId;
+				_sentHostInfo = null;
+			}
 			string summary = Ctx.HostGameSummary();
 			if (summary != _sentHostInfo)
 			{
 				_sentHostInfo = summary;
 				SteamParty.SetHostInfo(summary);
 			}
+			SaveFile save = Ctx.HostSaveFile;
+			List<SaveShot> shots = save == null ? null : SaveFiles.Shots(save);
+			string id = shots == null ? "" : ((uint)(save.Name.ToLowerInvariant() + "|" + File.GetLastWriteTimeUtc(System.IO.Path.ChangeExtension(save.Path, SaveFiles.ShotsExtension)).Ticks).GetHashCode()).ToString("x8");
+			SteamParty.SetHostShots(id, () => shots.Take(SteamParty.MaxShots)
+				.Select(s => new SaveShot { Seat = s.Seat, Name = s.Name, Jpeg = SaveFiles.Shrink(s.Jpeg, SteamParty.MaxShotBytes) })
+				.Where(s => s.Jpeg != null)
+				.ToList());
 		}
 	}
 
 	private void RefreshParty()
 	{
 		Ctx.UpdateRole();
+		// teams by colour: the colonies follow the party's colours (or the direct host's choice)
+		int planned = Ctx.PlannedColonies();
+		if (planned != _plannedColonies)
+		{
+			_plannedColonies = planned;
+			Ctx.RaiseSetupChanged();
+		}
 		bool avail = SteamService.Available;
 		Fx.Show(SteamBanner, !_steamConnecting && !avail);
 		if (!_steamConnecting && !avail)
@@ -406,10 +491,12 @@ internal partial class PlayPage : UserControl, IPage
 		PartyBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 		bool none = !busy && avail && phase == PartyPhase.None;
 		bool lobby = !busy && avail && phase == PartyPhase.Lobby;
-		// the four slots: before a party (and while it's being made) you and three open slots, in it you and the others
+		// the eight slots: before a party (and while it's being made) you and open slots, in it you and the others
 		bool slots = none || lobby || (!_steamConnecting && avail && phase == PartyPhase.Creating);
 		PartyNone.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
-		PartyGame.Visibility = lobby || (slots && !Ctx.IsClient) ? Visibility.Visible : Visibility.Collapsed;
+		// the game is chosen in a party (its host) or over the direct connection: not before a party exists
+		PartyGame.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
+		TeamHint.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		MembersList.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		PartyLobby.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
 		PartyCountChip.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
@@ -433,7 +520,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		else if (!lobby)
 		{
-			SyncMembers(new[] { new PartyMember { Id = SteamService.MyId, Name = SteamService.MyName, IsMe = true, VersionOk = true } }, inParty: false);
+			SyncMembers(new[] { new PartyMember { Id = SteamService.MyId, Name = SteamService.MyName, IsMe = true, VersionOk = true, Color = S.Color } }, inParty: false);
 		}
 		UpdateDirect();
 		UpdateGame();
@@ -445,8 +532,7 @@ internal partial class PlayPage : UserControl, IPage
 		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
 		PartyCount.Text = members.Count + " / " + Config.MaxPlayers;
 		PartyRole.Text = isHost ? "You host" : "You join";
-		// you in the first slot, the others in the party's order (host first)
-		SyncMembers(members.OrderByDescending(m => m.IsMe).ToList(), inParty: true);
+		SyncMembers(members, inParty: true);
 		// Actions
 		bool started = SteamParty.HostStarted;
 		List<PartyMember> others = members.Where(m => !m.IsMe).ToList();
@@ -502,15 +588,27 @@ internal partial class PlayPage : UserControl, IPage
 		DirectBody.Visibility = party ? Visibility.Collapsed : Visibility.Visible;
 	}
 
-	/// <summary>Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open slots.</summary>
-	private void SyncMembers(IReadOnlyList<PartyMember> members, bool inParty)
+	/// <summary>
+	/// Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open
+	/// slots: you in the first slot, the others in the party's order (host first). Teams by colour: the colours are worked
+	/// out in the party's order, as the host's game does (<see cref="UiContext.FinalColors"/>).
+	/// </summary>
+	private void SyncMembers(IReadOnlyList<PartyMember> party, bool inParty)
 	{
-		int i = 0;
-		foreach (PartyMember m in members)
+		int[] colors = UiContext.FinalColors(party.Select(m => m.Color).ToList());
+		Dictionary<ulong, int> colorOf = new Dictionary<ulong, int>();
+		for (int c = 0; c < party.Count; c++)
 		{
+			colorOf[party[c].Id] = colors[c];
+		}
+		int i = 0;
+		foreach (PartyMember m in party.OrderByDescending(p => p.IsMe))
+		{
+			int color = colorOf[m.Id];
+			bool team = colors.Count(x => x == color) > 1;
 			if (i < _members.Count && !_members[i].IsEmpty && _members[i].Id == m.Id)
 			{
-				_members[i].Update(m, inParty);
+				_members[i].Update(m, inParty, color, team);
 			}
 			else
 			{
@@ -526,11 +624,11 @@ internal partial class PlayPage : UserControl, IPage
 				if (found >= 0)
 				{
 					_members.Move(found, i);
-					_members[i].Update(m, inParty);
+					_members[i].Update(m, inParty, color, team);
 				}
 				else
 				{
-					_members.Insert(i, MemberVm.For(m, inParty));
+					_members.Insert(i, MemberVm.For(m, inParty, color, team));
 				}
 			}
 			i++;
@@ -546,6 +644,139 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			_members.RemoveAt(_members.Count - 1);
 		}
+	}
+
+	// ---------------------------------------------------------------- teams by colour
+
+	/// <summary>Your colour's swatches (Your colour, by the in-game name): automatic, then the 8 colours.</summary>
+	private void BuildSwatches()
+	{
+		Style style = (Style)FindResource("ColorSwatch");
+		for (int c = -1; c < Fx.PlayerColors.Length; c++)
+		{
+			int color = c;
+			RadioButton rb = new RadioButton
+			{
+				Style = style,
+				GroupName = "mycolor",
+				Background = color < 0 ? AutoSwatch : Fx.PlayerColors[color],
+				Content = color < 0 ? "A" : null,
+				ToolTip = ColorChoiceTip(color)
+			};
+			AutomationProperties.SetName(rb, Fx.ColorName(color));
+			rb.Checked += delegate
+			{
+				if (!_binding)
+				{
+					SetMyColor(color);
+				}
+			};
+			_swatches.Add(rb);
+			ColorSwatches.Children.Add(rb);
+		}
+	}
+
+	private static readonly Brush AutoSwatch = Fx.Brush(0xFF2A2A1C);
+
+	private static string ColorChoiceTip(int color) => color < 0
+		? "Automatic: the host gives you the lowest colour nobody picked - a colony of your own."
+		: Fx.ColorName(color) + ": players with the same colour share one colony (command center, units and resources).";
+
+	/// <summary>Your colour (-1 = automatic): saved, given to the game, and shown to the party.</summary>
+	private void SetMyColor(int color)
+	{
+		S.Color = color >= 0 && color < Fx.PlayerColors.Length ? color : -1;
+		_binding = true;
+		_swatches[S.Color + 1].IsChecked = true;
+		_binding = false;
+		SteamParty.SetColor(S.Color);
+		Ctx.SaveSettings();
+		RefreshParty();
+	}
+
+	/// <summary>Your slot's colour button: the colours to pick from.</summary>
+	private void MyColor_Click(object sender, RoutedEventArgs e)
+	{
+		ContextMenu menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = PlacementMode.Bottom };
+		for (int c = -1; c < Fx.PlayerColors.Length; c++)
+		{
+			int color = c;
+			MenuItem item = new MenuItem
+			{
+				Header = MenuHeader(color < 0 ? "\uE8B1" : null, color < 0 ? null : Fx.PlayerColors[color], Fx.ColorName(color) + (color == S.Color ? "  \u2713" : "")),
+				ToolTip = ColorChoiceTip(color)
+			};
+			item.Click += delegate
+			{
+				SetMyColor(color);
+			};
+			menu.Items.Add(item);
+		}
+		menu.IsOpen = true;
+	}
+
+	/// <summary>
+	/// A right click on a member: the host can make them the host or remove them; everyone can open their Steam profile
+	/// (your own slot: only that).
+	/// </summary>
+	private void Member_RightClick(object sender, MouseButtonEventArgs e)
+	{
+		if (!((sender as FrameworkElement)?.DataContext is MemberVm vm) || vm.IsEmpty || vm.Id == 0)
+		{
+			return;
+		}
+		e.Handled = true;
+		ulong id = vm.Id;
+		string name = SteamService.Available ? SteamService.NameOf(id) : vm.Name;
+		ContextMenu menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = PlacementMode.MousePoint };
+		if (!vm.IsMe && SteamService.Available && SteamParty.IsHost)
+		{
+			MenuItem host = new MenuItem { Header = MenuHeader("\uE734", null, "Make host"), ToolTip = name + " chooses and starts the game; you join as a player." };
+			host.Click += async delegate
+			{
+				if (await _w.Confirm("Make " + name + " the host?", name + " chooses and starts the party's game from now on; you join it as a player.", "Make host", "Cancel")
+					&& SteamParty.IsHost && SteamParty.Members.Any(m => m.Id == id) && !SteamParty.MakeHost(id))
+				{
+					_w.Toast("Steam didn't make " + name + " the host.", ToastKind.Error);
+				}
+			};
+			MenuItem kick = new MenuItem { Header = MenuHeader("\uE8F8", null, "Remove from party", Fx.Bad), ToolTip = name + "'s launcher leaves the party, and can't join again until you invite them." };
+			kick.Click += async delegate
+			{
+				if (await _w.Confirm("Remove " + name + " from the party?", name + "'s launcher leaves the party and can't join it again until you invite them.", "Remove", "Cancel")
+					&& SteamParty.IsHost)
+				{
+					SteamParty.Kick(id);
+					_w.Toast(name + " is removed from the party.", ToastKind.Info);
+				}
+			};
+			menu.Items.Add(host);
+			menu.Items.Add(kick);
+			menu.Items.Add(new Separator());
+		}
+		MenuItem profile = new MenuItem { Header = MenuHeader("\uE77B", null, "Open Steam profile") };
+		profile.Click += delegate
+		{
+			SteamParty.OpenProfile(id);
+		};
+		menu.Items.Add(profile);
+		menu.IsOpen = true;
+	}
+
+	/// <summary>A menu item's look: an icon glyph or a colour dot, then the text.</summary>
+	private object MenuHeader(string glyph, Brush dot, string text, Brush color = null)
+	{
+		StackPanel p = new StackPanel { Orientation = Orientation.Horizontal };
+		if (dot != null)
+		{
+			p.Children.Add(new Ellipse { Width = 12, Height = 12, Fill = dot, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+		}
+		else if (glyph != null)
+		{
+			p.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 12, Width = 12, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = color ?? Fx.Sub });
+		}
+		p.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Foreground = color ?? Fx.Text });
+		return p;
 	}
 
 	private void CreateParty_Click(object sender, RoutedEventArgs e)
@@ -764,10 +995,10 @@ internal partial class PlayPage : UserControl, IPage
 	/// <summary>Opens the direct connection section.</summary>
 	public void OpenDirect() => DirectToggle.IsChecked = true;
 
-	/// <summary>The direct connection's choice counts for the role while it's open: Join makes this player a client.</summary>
+	/// <summary>The direct connection counts for the role while it's open: Join makes this player a client, Host lets them set up the game.</summary>
 	private void DirectRoleChanged()
 	{
-		Ctx.SetDirectJoin(DirectToggle.IsChecked == true && !S.Hosting);
+		Ctx.SetDirectOpen(DirectToggle.IsChecked == true);
 		RefreshParty();
 	}
 
@@ -803,8 +1034,8 @@ internal partial class PlayPage : UserControl, IPage
 		if (!_binding && PlayersBox.SelectedIndex >= 0)
 		{
 			S.Players = PlayersBox.SelectedIndex + 2;
-			// 0.22.0: one colony per player - the summary's colonies follow the players
-			UpdateGame();
+			// the direct host's colonies (one per player by default) and so the map's size follow the players
+			RefreshParty();
 		}
 	}
 

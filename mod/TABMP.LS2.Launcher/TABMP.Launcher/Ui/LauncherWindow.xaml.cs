@@ -467,8 +467,8 @@ internal partial class LauncherWindow : Window
 
 	public void Navigate(string key)
 	{
-		// the host chooses the game: a client has no Game setup
-		if (key == "game" && Ctx.IsClient)
+		// only the player who sets up the game (a party's host, a direct host) has Game setup
+		if (key == "game" && !Ctx.CanSetUp)
 		{
 			return;
 		}
@@ -485,13 +485,16 @@ internal partial class LauncherWindow : Window
 		}
 	}
 
-	/// <summary>The role changed: a client can't open Game setup or the save picker (the host chooses the game).</summary>
+	/// <summary>
+	/// The role changed: Game setup and the save picker are only for the player who sets up the game - the host of
+	/// their own Steam party, or a direct host (the direct connection open on Host).
+	/// </summary>
 	private void ApplyRole()
 	{
-		bool client = Ctx.IsClient;
-		NavGame.IsEnabled = !client;
-		NavGame.ToolTip = client ? "The host chooses the game" : null;
-		if (client)
+		bool setUp = Ctx.CanSetUp;
+		NavGame.IsEnabled = setUp;
+		NavGame.ToolTip = setUp ? null : Ctx.IsClient && SteamService.Available && SteamParty.Phase != PartyPhase.None ? "The party's host sets up the game" : "Create a party to set up a game";
+		if (!setUp)
 		{
 			CloseSavePicker();
 			if (_page == "game")
@@ -586,12 +589,12 @@ internal partial class LauncherWindow : Window
 	/// <summary>The host's Load save: the saves to pick from; the save picked becomes the game to start.</summary>
 	public void PickSave()
 	{
-		if (Ctx.IsClient)
+		if (!Ctx.CanSetUp)
 		{
 			return;
 		}
 		Ctx.LoadGameInfo();
-		SavePick.Fill(Ctx.Info.SaveDir, Ctx.S.HostSave);
+		SavePick.Fill(Ctx.Info.SaveDir, Ctx.S.HostSave, Ctx.MyPlayerName);
 		SaveOverlay.Visibility = Visibility.Visible;
 		SaveOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
 		Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)SavePick.FocusList);

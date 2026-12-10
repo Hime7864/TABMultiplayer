@@ -52,8 +52,8 @@ public static class SeedBook
 		return Math.Max(MinMapScale, Math.Min(MaxMapScale, Math.Round(s * s / MapScaleStep) * MapScaleStep));
 	}
 
-	/// <summary>0.22.0, multi-colony: the most colonies a map can have (one per player).</summary>
-	public const int MaxColonies = 4;
+	/// <summary>0.22.0, multi-colony: the most colonies a map can have (one per team, up to one per player).</summary>
+	public const int MaxColonies = 8;
 
 	/// <summary>The engine's largest map: the generator (Class44.smethod_1) limits NCells to 128..512, i.e. x4 the
 	/// vanilla area.</summary>
@@ -61,8 +61,9 @@ public static class SeedBook
 
 	/// <summary>
 	/// 0.22.0, multi-colony: the area scale of a new map with this many colonies. Up to 2 colonies it is the chosen scale;
-	/// with 3 or 4 it grows by colonies / 2, so every colony has about the land it has in a 2-colony game (x1 with 4
-	/// colonies is x2), up to the engine's largest map (512 cells, x4).
+	/// with 3 to 8 it grows by colonies / 2, so every colony has about the land it has in a 2-colony game (x1 with 4
+	/// colonies is x2, with 8 x4), up to the engine's largest map (512 cells, x4): 8 colonies at x1 already reach it, and a
+	/// larger chosen scale can't make that map any larger.
 	/// </summary>
 	public static double ColonyMapScale(double scale, int colonies)
 	{

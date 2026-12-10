@@ -51,12 +51,12 @@ public static class Cursors
 		public DXObject Dot;
 	}
 
-	/// <summary>A one-line text object, re-rendered only when its player, name or flags change (see <see cref="SetLabel"/>).</summary>
+	/// <summary>A one-line text object, re-rendered only when its text, colour or flags change (see <see cref="SetLabel"/>).</summary>
 	private sealed class Label
 	{
 		public DXTextObject T;
 
-		public int Player = -1;
+		public Color Color;
 
 		public string Name;
 
@@ -93,7 +93,7 @@ public static class Cursors
 
 	private static double _lastDraw;
 
-	/// <summary>Cursor and minimap images by player slot (made once; the bitmaps are kept alive with them).</summary>
+	/// <summary>Cursor and minimap images by colour index (made once; the bitmaps are kept alive with them).</summary>
 	private static readonly Bitmap[] _arrowBmp = new Bitmap[8];
 
 	private static readonly DXImage[] _arrowImg = new DXImage[8];
@@ -113,7 +113,7 @@ public static class Cursors
 
 	private static float _scale;
 
-	/// <summary>Multi-colony: each player's command center label and minimap square, by player.</summary>
+	/// <summary>Multi-colony: each colony's command center label and minimap square, by colony.</summary>
 	private static Label[] _ccLabel = new Label[0];
 
 	private static DXObject[] _ccBox = new DXObject[0];
@@ -319,16 +319,18 @@ public static class Cursors
 					value.Arrow = MakeImageObject("_TABMPCursor" + item.Key, ArrowImage(item.Key));
 					value.Name = MakeLabel(12f, ContentAlignment.TopLeft);
 				}
+				// the player's colour (the colours are decided at every start)
+				SetImage(value.Arrow, ArrowImage(item.Key).Item1);
 				PointF pointF = iso.IsometricBottom.ObjectPointToPixelPoint(DXWorldGrid.WorldPointFromScenePoint(value.Pos));
 				if (pointF.X >= -40f && pointF.Y >= -40f && pointF.X <= (float)screenArea.Width && pointF.Y <= (float)screenArea.Height)
 				{
 					// the image's arrow tip on the point; the name under the arrow
-					PointF tip = _arrowTip[Slot(item.Key)];
+					PointF tip = _arrowTip[ColonyMap.ColorOf(item.Key)];
 					value.Arrow.X = pointF.X - tip.X;
 					value.Arrow.Y = pointF.Y - tip.Y;
 					Attach(scene, value.Arrow);
 					value.Arrow.Visible = true;
-					SetLabel(value.Name, item.Key, 0);
+					SetLabel(value.Name, PlayerName(item.Key), Pings.ColorOf(item.Key), 0);
 					value.Name.T.X = pointF.X + 6f * _scale;
 					value.Name.T.Y = value.Arrow.Y + value.Arrow.Height - 2f * _scale;
 					Attach(scene, value.Name.T);
@@ -345,13 +347,13 @@ public static class Cursors
 					{
 						value.Dot = new DXObject("_TABMPCursorDot" + item.Key)
 						{
-							Image = DotImage(item.Key),
 							InheritImageAttributes = false,
 							PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible,
 							MouseClickInteractionEnabled = false,
 							Z = 17
 						};
 					}
+					SetImage(value.Dot, DotImage(item.Key));
 					if (value.Dot.Parent != miniMap)
 					{
 						value.Dot.RemoveFromParent();
@@ -384,7 +386,8 @@ public static class Cursors
 
 	private static readonly string[] _fallbackNames = new string[8];
 
-	/// <summary>Multi-colony: each standing command center gets its player's name in their colour, and a coloured square on the minimap.</summary>
+	/// <summary>Multi-colony: each standing command center gets its team's names in the colony's colour, and the colony
+	/// medallion in that colour on the minimap.</summary>
 	private static void DrawColonies(Session s, DXScene scene, DXIsometricGridObject iso, DXLevel level, DXObject miniMap)
 	{
 		int num = ((Ownership.On && Colonies.On) ? Math.Min(8, Colonies.Players) : 0);
@@ -417,7 +420,7 @@ public static class Cursors
 				_ccLabel[i] = MakeLabel(13f, ContentAlignment.TopCenter);
 			}
 			Label label = _ccLabel[i];
-			SetLabel(label, i, flags);
+			SetLabel(label, ColonyName(i), ColonyColor(i), flags);
 			PointF pointF = iso.IsometricBottom.ObjectPointToPixelPoint(position);
 			float num2 = pointF.X - label.T.Width / 2f;
 			float num3 = pointF.Y + 6f * _scale;
@@ -438,7 +441,6 @@ public static class Cursors
 				{
 					_ccBox[i] = new DXObject("_TABMPColony" + i)
 					{
-						Image = MarkerImage(i),
 						InheritImageAttributes = false,
 						PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible,
 						MouseClickInteractionEnabled = false,
@@ -446,6 +448,8 @@ public static class Cursors
 					};
 				}
 				DXObject dXObject = _ccBox[i];
+				// the colony's colour (the teams are decided at every start)
+				SetImage(dXObject, MarkerImage(i));
 				if (dXObject.Parent != miniMap)
 				{
 					dXObject.RemoveFromParent();
@@ -463,7 +467,7 @@ public static class Cursors
 		}
 	}
 
-	/// <summary>Multi-colony: the mouse over another player's unit or building shows that player's name in their colour next to it.</summary>
+	/// <summary>Multi-colony: the mouse over another colony's unit or building shows its team's names in its colour next to it.</summary>
 	private static void DrawHover(Session s, DXScene scene)
 	{
 		int num = -1;
@@ -476,7 +480,7 @@ public static class Cursors
 				num = Ownership.Of(dXEntity);
 			}
 		}
-		if (num < 0 || num == s.Me)
+		if (num < 0 || num == s.MyColony)
 		{
 			if (_hover != null)
 			{
@@ -488,7 +492,7 @@ public static class Cursors
 		{
 			_hover = MakeLabel(12f, ContentAlignment.TopLeft);
 		}
-		SetLabel(_hover, num, Possessive);
+		SetLabel(_hover, ColonyName(num), ColonyColor(num), Possessive);
 		Point position = DXMouseState.Current.Position;
 		_hover.T.X = (float)position.X + 16f * _scale;
 		_hover.T.Y = (float)position.Y - 4f * _scale - _hover.T.Height;
@@ -515,6 +519,15 @@ public static class Cursors
 		{
 			o.RemoveFromParent();
 			scene.AddObjectSafe(o);
+		}
+	}
+
+	/// <summary>Sets an object's image only when it changed (a colour decided at a start).</summary>
+	private static void SetImage(DXObject o, DXImage image)
+	{
+		if (o.Image != image)
+		{
+			o.Image = image;
 		}
 	}
 
@@ -561,15 +574,14 @@ public static class Cursors
 		};
 	}
 
-	/// <summary>Shows a player's name (with the flags' additions) in their colour; re-renders only when something changed.</summary>
-	private static void SetLabel(Label l, int player, int flags)
+	/// <summary>Shows a name (with the flags' additions) in a colour; re-renders only when something changed.</summary>
+	private static void SetLabel(Label l, string text, Color color, int flags)
 	{
-		string text = PlayerName(player);
-		if (player == l.Player && flags == l.Flags && text == l.Name)
+		if (color == l.Color && flags == l.Flags && text == l.Name)
 		{
 			return;
 		}
-		l.Player = player;
+		l.Color = color;
 		l.Name = text;
 		l.Flags = flags;
 		if ((flags & Possessive) != 0)
@@ -580,19 +592,30 @@ public static class Cursors
 		{
 			text += " - fallen";
 		}
-		l.T.TextRenderer.ColorText = Pings.ColorOf(player);
+		l.T.TextRenderer.ColorText = color;
 		l.T.Text = text;
 		l.T.Image = null;
 		l.T.Create((float)Math.Ceiling(l.T.ComputeWidth()) + 6f * _scale);
 	}
 
+	/// <summary>A colony's label: its team's names ("Colony n" when nobody plays it).</summary>
+	private static string ColonyName(int colony)
+	{
+		return ColonyMap.NamesOf(colony) ?? ("Colony " + (colony + 1));
+	}
+
+	private static Color ColonyColor(int colony)
+	{
+		return Pings.Colors[ColonyMap.ColonyColor(colony)];
+	}
+
 	/// <summary>The game's own arrow cursor in the player's colour, sized for the screen, and where its tip is in it.</summary>
 	private static (DXImage, Size) ArrowImage(int player)
 	{
-		int num = Slot(player);
+		int num = ColonyMap.ColorOf(player);
 		if (_arrowImg[num] == null)
 		{
-			Bitmap bitmap = HudArt.PlayerCursor(Pings.ColorOf(player), (int)Math.Round(CursorPx * _scale), out var tip);
+			Bitmap bitmap = HudArt.PlayerCursor(Pings.Colors[num], (int)Math.Round(CursorPx * _scale), out var tip);
 			_arrowBmp[num] = bitmap;
 			_arrowTip[num] = tip;
 			_arrowImg[num] = DXImageBitmap.From(bitmap, "TABMPCursor" + num);
@@ -603,7 +626,7 @@ public static class Cursors
 	/// <summary>A filled circle in the player's colour with a black outline (the cursor's minimap dot).</summary>
 	private static DXImage DotImage(int player)
 	{
-		int num = Slot(player);
+		int num = ColonyMap.ColorOf(player);
 		if (_dotImg[num] == null)
 		{
 			Bitmap bitmap = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
@@ -611,7 +634,7 @@ public static class Cursors
 			{
 				graphics.SmoothingMode = SmoothingMode.AntiAlias;
 				graphics.Clear(Color.Transparent);
-				using (SolidBrush brush = new SolidBrush(MiniMapColor(player)))
+				using (SolidBrush brush = new SolidBrush(MiniMapColor(num)))
 				{
 					graphics.FillEllipse(brush, 3f, 3f, 26f, 26f);
 				}
@@ -624,24 +647,24 @@ public static class Cursors
 		return _dotImg[num];
 	}
 
-	/// <summary>The game's minimap colony medallion in the player's colour (a command center on the minimap).</summary>
-	private static DXImage MarkerImage(int player)
+	/// <summary>The game's minimap colony medallion in the colony's colour (a command center on the minimap).</summary>
+	private static DXImage MarkerImage(int colony)
 	{
-		int num = Slot(player);
+		int num = ColonyMap.ColonyColor(colony);
 		if (_markerImg[num] == null)
 		{
-			_markerBmp[num] = HudArt.ColonyMarker(Pings.ColorOf(player), 48);
+			_markerBmp[num] = HudArt.ColonyMarker(Pings.Colors[num], 48);
 			_markerImg[num] = DXImageBitmap.From(_markerBmp[num], "TABMPColony" + num);
 		}
 		return _markerImg[num];
 	}
 
-	/// <summary>Player 1's light blue is too close to the minimap's own colours, so it is darker there (as for pings).</summary>
-	private static Color MiniMapColor(int player)
+	/// <summary>A colour on the minimap: the light blue is too close to the minimap's own colours, so it is darker there (as for pings).</summary>
+	private static Color MiniMapColor(int color)
 	{
-		if (Slot(player) != 0)
+		if (color != 0)
 		{
-			return Pings.ColorOf(player);
+			return Pings.Colors[color];
 		}
 		return Color.FromArgb(20, 120, 255);
 	}
@@ -714,7 +737,7 @@ public static class Cursors
 		}
 	}
 
-	/// <summary>Every owned structure's cell area with its owner's minimap colour.</summary>
+	/// <summary>Every owned structure's cell area with its colony's minimap colour.</summary>
 	private static void RefreshOwned()
 	{
 		_owned.Clear();
@@ -728,7 +751,7 @@ public static class Cursors
 			DXEntity entityByID = current.GetEntityByID(entry.Key);
 			if (entityByID != null && !entityByID.Disposed && _structure.IsInstanceOfType(entityByID))
 			{
-				_owned.Add((entityByID.CellArea, MiniMapColor(entry.Value).ToArgb()));
+				_owned.Add((entityByID.CellArea, MiniMapColor(ColonyMap.ColonyColor(entry.Value)).ToArgb()));
 			}
 		}
 	}

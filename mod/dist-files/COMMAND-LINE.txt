@@ -66,7 +66,7 @@ RECORDING NAMES
 
 3. CO-OP
 --------------------------------------------------------------------------------------------------------------
-  --players N                Host: 2 = the 2-player mode (default), 3 or 4 = the 3+ player mode (4 at most).
+  --players N                Host: 2 = the 2-player mode (default), 3 to 8 = the 3+ player mode (8 at most).
   --delay N                  A fixed input delay in ticks (3 = LAN, 6 = internet, 9 = long distance; 30 ticks = 1 s).
                              Without it (and in the launcher's "Automatic"), the host's co-op games adjust it.
   --from-menu launcher       Internal: the game closes and opens the launcher window again with this (the game's
@@ -112,8 +112,8 @@ RECORDING NAMES
                                or stay the game's own
       --no-fog                 test: no fog of war - the whole map is shown, to look at a new map's terrain
                                (the game then treats every cell as seen: for looking at a map alone, not for co-op)
-      --colonies N             multi-colony: N colonies on the new map (1 to 4; 2 = two command centers with their
-                               starting units, left and right of the centre; 3 or 4 = evenly round the centre, on a
+      --colonies N             multi-colony: N colonies on the new map (1 to 8; 2 = two command centers with their
+                               starting units, left and right of the centre; 3 to 8 = evenly round the centre, on a
                                map --map-scale x N/2 as large, at most 512 x 512 cells)
       --even-starts            with --colonies 2: the same start for every colony - a clearing around each command
                                center, and forest, stone and iron topped up nearby to the game's own guarantees

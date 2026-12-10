@@ -10,14 +10,15 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using TABMP.Launcher.Steam;
 using SD = System.Drawing;
 
 namespace TABMP.Launcher.Ui;
 
 /// <summary>
-/// The Game setup page (<see cref="MainForm"/>'s BuildGameSetup, ported): what the host starts - a new survival map
-/// (theme, duration, population, name, seed, size, zombies, multi-colony) or a save - and the list of maps played
-/// (<see cref="SeedBook"/>). The game starts it by itself: there is no choosing in the game's menu.
+/// The Game setup page (<see cref="MainForm"/>'s BuildGameSetup, ported): the new survival map the host starts (theme,
+/// duration, population, name, seed, size, zombies, colonies) and the list of maps played (<see cref="SeedBook"/>). A save
+/// to load is picked on the Play page. The game starts it by itself: there is no choosing in the game's menu.
 /// </summary>
 internal partial class GameSetupPage : UserControl, IPage
 {
@@ -79,10 +80,16 @@ internal partial class GameSetupPage : UserControl, IPage
 		{
 			GBand.Items.Add(n);
 		}
+		GColonies.Items.Add("One per player");
+		GColonies.Items.Add("1 - everyone shares one colony");
+		for (int i = 2; i <= Config.MaxPlayers; i++)
+		{
+			GColonies.Items.Add(i + " colonies");
+		}
 		GSize.Minimum = SeedBook.MinMapScale * 4.0;
 		GSize.Maximum = SeedBook.MaxMapScale * 4.0;
 		Bind();
-		Ctx.SetupChanged += SyncHostGame;
+		Ctx.SetupChanged += ShowSetup;
 		// a click on the fitted map opens it large
 		PreviewZoom.Clicked += OpenBigView;
 		// another game folder: other art
@@ -115,20 +122,18 @@ internal partial class GameSetupPage : UserControl, IPage
 			GZSpread.SelectedIndex = Math.Max(0, Math.Min(2, S.ZombieSpread));
 			GZTypes.SelectedIndex = Math.Max(0, Math.Min(1, S.ZombieTypes));
 			GZExtras.SelectedIndex = Math.Max(0, Math.Min(1, S.ZombieExtras));
-			GMulti.IsChecked = S.MultiColony;
+			GColonies.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers, S.DirectColonies));
 			int band = Array.IndexOf(UiContext.BandValues, S.BandDensity);
 			GBand.SelectedIndex = band >= 0 ? band : 2;
 			GEven.IsChecked = S.EvenStarts;
 			GColExtras.IsChecked = S.ColonyExtras;
-			(S.HostGame == "load" ? GLoad : GNew).IsChecked = true;
 		}
 		finally
 		{
 			_loading = false;
 		}
 		RefreshThemes();
-		ShowHostGame(animate: false);
-		MapSizeNote();
+		ShowSetup();
 		LoadSeeds();
 	}
 
@@ -138,31 +143,9 @@ internal partial class GameSetupPage : UserControl, IPage
 		Ctx.LoadGameInfo();
 		RefreshThemes();
 		LoadSeeds();
-		// New game / Load save on the Play page may have changed the choice; the players (Play page) or the party may
-		// have changed: the colonies and so the map's size with them
-		SetHostGame();
-		ShowHostGame(animate: false);
-	}
-
-	/// <summary>The choice changed (here, or New game / Load save on the Play page): the segment and its panel follow it.</summary>
-	private void SyncHostGame()
-	{
-		if ((GLoad.IsChecked == true) != (S.HostGame == "load") || (S.HostGame == "load" && !string.Equals((Saves.SelectedItem as ListBoxItem)?.Tag as string, S.HostSave, StringComparison.OrdinalIgnoreCase)))
-		{
-			SetHostGame();
-			ShowHostGame(animate: false);
-		}
-		else
-		{
-			RefreshPreview();
-		}
-	}
-
-	private void SetHostGame()
-	{
-		_loading = true;
-		(S.HostGame == "load" ? GLoad : GNew).IsChecked = true;
-		_loading = false;
+		// a save may have been picked on the Play page; the players, the party or its colours may have changed: the
+		// colonies and so the map's size with them
+		ShowSetup();
 	}
 
 	private void Changed()
@@ -173,37 +156,26 @@ internal partial class GameSetupPage : UserControl, IPage
 		}
 	}
 
-	// ---------------------------------------------------------------- what to start
+	// ---------------------------------------------------------------- the new map
 
-	private void HostGame_Checked(object sender, RoutedEventArgs e)
+	/// <summary>The note on a save to load, and the size, zombie and colony options and the preview for the colonies planned now.</summary>
+	private void ShowSetup()
 	{
-		if (_loading)
-		{
-			return;
-		}
-		S.HostGame = GLoad.IsChecked == true ? "load" : "new";
-		ShowHostGame(animate: true);
-		Changed();
-	}
-
-	private void ShowHostGame(bool animate)
-	{
-		string what = S.HostGame;
-		NewPanel.Visibility = what == "new" ? Visibility.Visible : Visibility.Collapsed;
-		LoadPanel.Visibility = what == "load" ? Visibility.Visible : Visibility.Collapsed;
-		PreviewCard.Visibility = NewPanel.Visibility;
-		if (animate)
-		{
-			Fx.Enter(what == "load" ? LoadPanel : NewPanel, 0, 10, 240);
-		}
-		if (what == "load")
-		{
-			RefreshSaves();
-		}
+		bool load = S.HostGame == "load";
+		LoadNote.Visibility = load ? Visibility.Visible : Visibility.Collapsed;
+		LoadNoteText.Text = load ? "You're loading " + (string.IsNullOrEmpty(S.HostSave) ? "a save (none picked yet)" : "the save \"" + S.HostSave + "\"") + " - picked on the Play page. These settings are for a new survival game." : "";
 		ZombieOptionsEnabled();
-		ColonyOptionsEnabled();
+		ShowColonies();
 		MapSizeNote();
 		RefreshPreview();
+	}
+
+	/// <summary>The Play page's Load save picked a save: back to a new game.</summary>
+	private void UseNewGame_Click(object sender, RoutedEventArgs e)
+	{
+		S.HostGame = "new";
+		Ctx.SaveSettings();
+		Ctx.RaiseSetupChanged();
 	}
 
 	/// <summary>The theme tiles, from the game info (locked maps marked).</summary>
@@ -361,7 +333,7 @@ internal partial class GameSetupPage : UserControl, IPage
 	/// <summary>Shows the preview of the map the settings make, if it has been made; else the theme's picture dimmed and the button.</summary>
 	private void RefreshPreview()
 	{
-		if (PreviewZoom == null || S.HostGame != "new")
+		if (PreviewZoom == null)
 		{
 			return;
 		}
@@ -639,25 +611,33 @@ internal partial class GameSetupPage : UserControl, IPage
 		GSizeText.Text = SeedBook.MapSizeText(S.MapScale, colonies) + (SeedBook.ColonyMapScale(S.MapScale, colonies) > 1.0 ? "" : "  -  normal");
 	}
 
-	/// <summary>The map size applies to a new map; the zombie options only matter above x1.</summary>
+	/// <summary>The zombie options only matter above x1.</summary>
 	private void ZombieOptionsEnabled()
 	{
 		if (GZSpread == null)
 		{
 			return;
 		}
-		GSize.IsEnabled = S.HostGame == "new";
-		bool on = S.MapScale > 1.0 && S.HostGame == "new";
+		bool on = S.MapScale > 1.0;
 		GZSpread.IsEnabled = GZTypes.IsEnabled = GZExtras.IsEnabled = on;
-		ZombieHint.Text = S.HostGame != "new" ? "The map size and zombie options apply to a new survival game." : on ? "These apply to this larger map." : "The zombie options apply to maps larger than x1.";
+		ZombieHint.Text = on ? "These apply to this larger map." : "The zombie options apply to maps larger than x1.";
 	}
 
-	/// <summary>The colony options only matter with multi-colony on a new map.</summary>
-	private void ColonyOptionsEnabled()
+	/// <summary>
+	/// Teams by colour: a Steam party's colour groups decide the colonies (shown); a direct host chooses them (the map is
+	/// made before anyone joins). The colony options show with more than one colony.
+	/// </summary>
+	private void ShowColonies()
 	{
-		bool on = S.MultiColony && S.HostGame == "new";
-		GMulti.IsEnabled = S.HostGame == "new";
-		GBand.IsEnabled = GEven.IsEnabled = GColExtras.IsEnabled = on;
+		bool party = SteamService.Available && SteamParty.InParty;
+		int n = Ctx.PlannedColonies();
+		PartyColonies.Visibility = party ? Visibility.Visible : Visibility.Collapsed;
+		DirectColonies.Visibility = party ? Visibility.Collapsed : Visibility.Visible;
+		PartyColonies.Text = n == 1 ? "One colony: everyone in your party has the same colour, so you all share it."
+			: n + " colonies: one per colour in your party (same colour = same colony; an automatic colour is a colony of its own).";
+		ColonyHint.Text = n == 1 ? "One colony that every player builds and commands together - the game's own co-op."
+			: "Each colony has its own command center, starting units, resources, research and mayors, spread round the map; its players share it. A colony whose command center is overrun is out, and the game is lost when every colony has fallen.";
+		ColonyOptions.Visibility = n > 1 ? Visibility.Visible : Visibility.Collapsed;
 	}
 
 	private void Zombie_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -672,15 +652,14 @@ internal partial class GameSetupPage : UserControl, IPage
 		Changed();
 	}
 
-	private void GMulti_Changed(object sender, RoutedEventArgs e)
+	/// <summary>The direct host's colonies (0 = one per player).</summary>
+	private void GColonies_SelectionChanged(object sender, SelectionChangedEventArgs e)
 	{
-		if (!_loading)
+		if (!_loading && GColonies.SelectedIndex >= 0)
 		{
-			S.MultiColony = GMulti.IsChecked == true;
+			S.DirectColonies = GColonies.SelectedIndex;
 			Changed();
 		}
-		ColonyOptionsEnabled();
-		MapSizeNote();
 	}
 
 	private void GBand_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -700,61 +679,6 @@ internal partial class GameSetupPage : UserControl, IPage
 			S.ColonyExtras = GColExtras.IsChecked == true;
 			Changed();
 		}
-	}
-
-	// ---------------------------------------------------------------- saves
-
-	/// <summary>Lists the saves in the game's save folder (<see cref="SaveFiles"/>), newest first.</summary>
-	private void RefreshSaves()
-	{
-		_loading = true;
-		Saves.Items.Clear();
-		try
-		{
-			string dir = Ctx.Info.SaveDir;
-			if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-			{
-				SavesNote.Text = "No save folder yet (" + dir + ") - the game makes it with your first save.";
-				SavesNote.Foreground = Fx.Warn;
-				return;
-			}
-			List<SaveFile> saves = SaveFiles.List(dir);
-			SavesNote.Text = saves.Count == 0 ? "No saves in " + dir : $"{saves.Count} saves in {dir}";
-			SavesNote.Foreground = Fx.Sub;
-			foreach (SaveFile s in saves)
-			{
-				ListBoxItem item = SaveFiles.Row(s, this);
-				Saves.Items.Add(item);
-				if (string.Equals(s.Name, S.HostSave, StringComparison.OrdinalIgnoreCase))
-				{
-					item.IsSelected = true;
-				}
-			}
-		}
-		catch (Exception ex)
-		{
-			SavesNote.Text = "Couldn't read the saves: " + ex.Message;
-			SavesNote.Foreground = Fx.Warn;
-		}
-		finally
-		{
-			_loading = false;
-		}
-	}
-
-	private void Saves_SelectionChanged(object sender, SelectionChangedEventArgs e)
-	{
-		if (!_loading && Saves.SelectedItem is ListBoxItem item)
-		{
-			S.HostSave = (string)item.Tag;
-			Changed();
-		}
-	}
-
-	private void RefreshSaves_Click(object sender, RoutedEventArgs e)
-	{
-		Ctx.LoadGameInfo();
-		RefreshSaves();
 	}
 
 	// ---------------------------------------------------------------- the maps played
@@ -891,8 +815,8 @@ internal partial class GameSetupPage : UserControl, IPage
 		S.NewTheme = s.Theme;
 		S.NewDur = SeedBook.DurationIndex(s.Duration);
 		S.NewPop = SeedBook.PopulationIndex(s.Population);
-		// 0.22.0: the chosen scale that makes this map's size with the players now (x players / 2 with 3 or 4 multi-colony players)
-		S.MapScale = SeedBook.ScaleForCells(s.Cells, S.MultiColony ? S.ColonyCount(Ctx.PlannedPlayers()) : 1);
+		// 0.22.0: the chosen scale that makes this map's size with the colonies now (x colonies / 2 with 3 or more)
+		S.MapScale = SeedBook.ScaleForCells(s.Cells, Ctx.PlannedColonies());
 		S.NewSeed = s.Seed.ToString(CultureInfo.InvariantCulture);
 		S.SeedRandom = false;
 		S.HostGame = "new";

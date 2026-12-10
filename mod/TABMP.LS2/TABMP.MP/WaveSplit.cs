@@ -701,20 +701,6 @@ public static class WaveSplit
 		Log.Info($"Wave split: {num} wave zombies' colonies received with the start state");
 	}
 
-	/// <summary>ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried colonies' seats in this game
-	/// (<paramref name="map"/>[the save's seat] = the seat now).</summary>
-	public static void Reseat(int[] map)
-	{
-		for (int i = 0; i < _carry.Count; i++)
-		{
-			var c = _carry[i];
-			if (c.player < map.Length)
-			{
-				_carry[i] = (c.type, c.x, c.y, (byte)map[c.player]);
-			}
-		}
-	}
-
 	/// <summary>The lockstep starts (after Colonies.Begin, every PC, the same loaded state): the table rebuilt from the carry.</summary>
 	public static void Begin(DXGame g)
 	{

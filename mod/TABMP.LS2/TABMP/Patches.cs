@@ -336,6 +336,11 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class49::vmethod_0"), null, Pre("MenuShown_Postfix"));
 		});
+		// Class39.method_41: back to the main menu (Save and exit, Exit) - the host's goodbye says it left the game
+		P("ReturnToMenu", delegate
+		{
+			_h.Patch(G.M("Class39::method_41"), Pre("ReturnToMenu_Prefix"));
+		});
 		Config current2 = Config.Current;
 		if (current2 == null || current2.SeamlessReload)
 		{
@@ -465,6 +470,11 @@ public static class Patches
 			Telescope.Patch(_h);
 			Fallen.Patch(_h);
 			ColonySaves.Patch(_h);
+		});
+		// Co-op saves: a picture of each player's base beside the save, for the launcher (presentation only).
+		P("Save pictures", delegate
+		{
+			SaveShots.Patch(_h);
 		});
 		// Multi-colony: every wave's zombies are shared between the standing colonies.
 		P("Wave split", delegate
@@ -868,6 +878,11 @@ public static class Patches
 			return true;
 		}
 		Smooth.End();
+		// the save pictures' offscreen frames (SaveShots): no ticks, the sim never sees their camera
+		if (SaveShots.Capturing)
+		{
+			return false;
+		}
 		try
 		{
 			Driver.OnFrame(__instance);
@@ -1309,6 +1324,19 @@ public static class Patches
 		Session.MenuShown = true;
 		Log.Info("Main menu shown");
 		TABMP.Sim.BehaviourTable.Prepare("at the main menu");
+	}
+
+	/// <summary>The game goes back to the main menu (Class39.method_41): the session notes it (<see cref="Session.OnReturnToMenu"/>).</summary>
+	private static void ReturnToMenu_Prefix()
+	{
+		try
+		{
+			Session.Instance?.OnReturnToMenu();
+		}
+		catch (Exception e)
+		{
+			Log.Error("OnReturnToMenu", e);
+		}
 	}
 
 	private static void LevelSetup_Prefix()
