@@ -86,7 +86,14 @@ public sealed class Config
 
 	public bool ShowGhosts = true;
 
-	public bool ShowInfo = true;
+	/// <summary>Show the other co-op players' mouse cursors (in their colour, with their name) on the map and minimap.</summary>
+	public bool ShowCursors = true;
+
+	/// <summary>Show the co-op team panel (each player's colonists, army, losses and score); Ctrl+Shift+S toggles it in the game.</summary>
+	public bool ShowTeamHud = true;
+
+	/// <summary>The diagnostic info on the game screen (tick, link, sync and delay lines; diagnostic notices); Ctrl+Shift+I toggles it in the game.</summary>
+	public bool ShowDiag;
 
 	/// <summary>Reload the start save or a resync straight from the level instead of through the main menu (<see cref="TABMP.SeamlessReload"/>).</summary>
 	public bool SeamlessReload = true;
@@ -140,7 +147,8 @@ public sealed class Config
 	public bool ShowFullMap;
 
 	/// <summary>Multi-colony (branch multicolony, stage 1): the number of colonies on a new map (--colonies; 1 = the game's
-	/// own). With 2: no zombies or extras, and two command centers with their starting units (MultiColony).</summary>
+	/// own; 2 to SeedBook.MaxColonies (4), one per player: a command center with its starting units each (MultiColony);
+	/// 0.22.0: with 3 or 4 the map grows by colonies / 2, SeedBook.CellsFor).</summary>
 	public int Colonies = 1;
 
 	/// <summary>Multi-colony (mc6): even starts - a clearing, forest, stone and iron guaranteed around every colony
@@ -473,6 +481,8 @@ public sealed class Config
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
+		if (k == "showdiag") { ShowDiag = v == "1"; return; }
+		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
 		if (k == null)
 		{
 			return;
@@ -686,12 +696,6 @@ public sealed class Config
 				else
 				{
 					long.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out Affinity);
-				}
-				break;
-			case 'f':
-				if (k == "showinfo")
-				{
-					ShowInfo = v != "0";
 				}
 				break;
 			case 'r':
@@ -1037,6 +1041,10 @@ public sealed class Config
 				{
 					int.TryParse(v, out TileColours);
 				}
+				else if (k == "showcursors")
+				{
+					ShowCursors = v != "0";
+				}
 				break;
 			}
 			break;
@@ -1159,7 +1167,9 @@ public sealed class Config
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);
-		A("showinfo", ShowInfo ? 1 : 0);
+		A("showcursors", ShowCursors ? 1 : 0);
+		A("showteamhud", ShowTeamHud ? 1 : 0);
+		A("showdiag", ShowDiag ? 1 : 0);
 		A("seamlessreload", SeamlessReload ? 1 : 0);
 		A("savefilter", SaveFilter ? 1 : 0);
 		A("password", Password);

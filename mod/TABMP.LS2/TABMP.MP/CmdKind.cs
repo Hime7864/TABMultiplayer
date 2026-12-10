@@ -21,6 +21,8 @@ public enum CmdKind : ushort
 	CancelOrder = 8,
 	/// <summary>mc37 test key: a command center overrun as by a zombie's hit (<see cref="Fallen"/>).</summary>
 	TestFallCC = 9,
+	/// <summary>0.22.0: resources sent to a teammate's colony, 10% tax (<see cref="Supplies"/>).</summary>
+	SendSupplies = 10,
 	/// <summary>Reserved (a diagnostics dump; ignored).</summary>
 	DebugDump = 50,
 	Custom = 100

@@ -18,7 +18,7 @@ HOW TO RUN
   - Options are not case-sensitive.
   - With --auto, a run does exactly what its options say: everything about the run itself (mode, quick start,
     field dumps, profile, players, end-test keys, ...) starts from the defaults, whatever the launcher used last.
-    Only your own settings come from TABMP.ini: player name, game options (markers, pings, info text), window
+    Only your own settings come from TABMP.ini: player name, game options (markers, pings, diagnostic info), window
     size and monitor, port, input delay and engine. Give an option to override any of them.
   - Command-line runs always have the full diagnostic logging on (the launcher's Play turns it off).
 
@@ -107,8 +107,9 @@ RECORDING NAMES
                                or stay the game's own
       --no-fog                 test: no fog of war - the whole map is shown, to look at a new map's terrain
                                (the game then treats every cell as seen: for looking at a map alone, not for co-op)
-      --colonies N             multi-colony test build: N colonies on the new map (1 or 2; 2 = two
-                               command centers with their starting units, left and right of the centre)
+      --colonies N             multi-colony: N colonies on the new map (1 to 4; 2 = two command centers with their
+                               starting units, left and right of the centre; 3 or 4 = evenly round the centre, on a
+                               map --map-scale x N/2 as large, at most 512 x 512 cells)
       --even-starts            with --colonies 2: the same start for every colony - a clearing around each command
                                center, and forest, stone and iron topped up nearby to the game's own guarantees
       --band-density X         with --colonies 2: the zombie band between the colonies at X times its normal density

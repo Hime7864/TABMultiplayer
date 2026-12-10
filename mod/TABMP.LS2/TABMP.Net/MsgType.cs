@@ -63,5 +63,7 @@ public enum MsgType : byte
 	/// <summary>Another player's building placement preview (presentation only).</summary>
 	Ghost = 41,
 	/// <summary>0.20.0: the game's log folder and the players' logs for it (by kind byte, see TABMP.MP.GameLogs).</summary>
-	GameLog = 42
+	GameLog = 42,
+	/// <summary>Another player's mouse cursor on the map (presentation only, see TABMP.MP.Cursors).</summary>
+	Cursor = 43
 }

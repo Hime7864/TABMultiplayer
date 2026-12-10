@@ -485,14 +485,21 @@ internal sealed class MainForm : Form
 		{
 			_s.MultiColony = _gMulti.Checked;
 			ColonyOptionsEnabled();
+			MapSizeNote();
 			UpdateHostGameSummary();
 		};
 		Theme.Tip.SetToolTip(_gMulti, "On: each player has their own command center, starting units, resources, research and mayors, on opposite sides of the map.\nA colony whose command center is overrun is out (its player can keep watching); the game is lost when every colony has fallen.\nOff: the game's own - one colony that every player builds and commands together.");
 		_gcColony.Controls.Add(Theme.L("Colonies", 16, 86, Theme.Small, Theme.Sub));
 		_gColonies = Theme.Combo(16, 104, 120);
-		_gColonies.Items.AddRange(new object[1] { "2" });
-		_gColonies.SelectedIndex = 0;
-		Theme.Tip.SetToolTip(_gColonies, "How many colonies the map has (2 for now).");
+		_gColonies.Items.AddRange(new object[4] { "One per player", "2", "3", "4" });
+		_gColonies.SelectedIndex = ((_s.Colonies >= 2) ? Math.Min(3, _s.Colonies - 1) : 0);
+		_gColonies.SelectedIndexChanged += delegate
+		{
+			_s.Colonies = ((_gColonies.SelectedIndex <= 0) ? 0 : (_gColonies.SelectedIndex + 1));
+			MapSizeNote();
+			UpdateHostGameSummary();
+		};
+		Theme.Tip.SetToolTip(_gColonies, "How many colonies the map has: one per player (2 to 4), or a set number (a colony nobody has is left to the zombies).\nWith 3 or 4 the map grows (x colonies / 2: x1 with 4 colonies is x2), so every colony has as much land as in a 2-colony game.");
 		_gcColony.Controls.Add(Theme.L("Zombies between the colonies", 152, 86, Theme.Small, Theme.Sub));
 		_gBand = Theme.Combo(152, 104, 200);
 		_gBand.Items.AddRange(new object[6] { "None", "Half", "Normal", "1.5x", "Double", "Triple" });
@@ -742,7 +749,8 @@ internal sealed class MainForm : Form
 		{
 			return;
 		}
-		_gSizeText.Text = SeedBook.MapSizeText(_s.MapScale) + ((_s.MapScale > 1.0) ? "" : "  -  normal");
+		int colonies = ((_s.MultiColony && _s.HostGame == "new") ? _s.ColonyCount(_s.Players) : 1);
+		_gSizeText.Text = SeedBook.MapSizeText(_s.MapScale, colonies) + ((SeedBook.ColonyMapScale(_s.MapScale, colonies) > 1.0) ? "" : "  -  normal");
 	}
 
 	/// <summary>The note under the theme list: the map's description, or that it is locked.</summary>
@@ -789,7 +797,7 @@ internal sealed class MainForm : Form
 	{
 		if (_hostGameSummary != null)
 		{
-			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", 2 colonies (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
+			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.MultiColony ? (", " + _s.ColoniesText(_s.Players) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : ((!(_s.HostGame == "load")) ? "Start or load a game yourself in the game" : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\""))));
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
 			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
@@ -879,7 +887,7 @@ internal sealed class MainForm : Form
 			panel.Controls.Add(label);
 			panel.Controls.Add(RowLabel(item.Title, 38, 3, Theme.Bold, Theme.Text, 420, panel));
 			string text = (string.IsNullOrEmpty(item.ThemeName) ? ThemeLabel(item.Theme) : item.ThemeName);
-			panel.Controls.Add(RowLabel($"{text}  ·  {SeedBook.DurationText(item.Duration)}  ·  {SeedBook.PopulationText(item.Population)}" + ((item.Cells != SeedBook.VanillaCells) ? ("  ·  map x" + SeedBook.ScaleForCells(item.Cells).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)) : "") + $"  ·  seed {item.Seed}", 38, 21, Theme.Small, Theme.Sub, 480, panel));
+			panel.Controls.Add(RowLabel($"{text}  ·  {SeedBook.DurationText(item.Duration)}  ·  {SeedBook.PopulationText(item.Population)}" + ((item.Cells != SeedBook.VanillaCells) ? ("  ·  map x" + SeedBook.AreaOfCells(item.Cells).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)) : "") + $"  ·  seed {item.Seed}", 38, 21, Theme.Small, Theme.Sub, 480, panel));
 			panel.Controls.Add(RowLabel(item.When.ToString("yyyy-MM-dd HH:mm"), 530, 12, Theme.Small, Theme.Sub, 140, panel));
 			Click(panel, delegate
 			{
@@ -903,7 +911,8 @@ internal sealed class MainForm : Form
 		_s.NewTheme = seedSel.Theme;
 		_s.NewDur = SeedBook.DurationIndex(seedSel.Duration);
 		_s.NewPop = SeedBook.PopulationIndex(seedSel.Population);
-		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells);
+		// 0.22.0: the chosen scale that makes this map's size with the colonies set now (x colonies / 2 with 3 or 4)
+		_s.MapScale = SeedBook.ScaleForCells(seedSel.Cells, (_s.MultiColony && _s.HostGame == "new") ? _s.ColonyCount(_s.Players) : 1);
 		if (_gSize != null)
 		{
 			_gSize.Value = Math.Max(4, Math.Min((int)(SeedBook.MaxMapScale * 4.0), (int)Math.Round(_s.MapScale * 4.0)));
@@ -1524,8 +1533,13 @@ internal sealed class MainForm : Form
 		Panel panel = Page("Play", "Host a co-op game or join one.");
 		Panel panel2 = Theme.CardPanel("You", 28, 92, 340, 96);
 		panel2.Controls.Add(Theme.L("In-game name", 16, 46, Theme.Small, Theme.Sub));
-		_name = Theme.Box(_s.Name, 16, 64, 306);
+		_name = Theme.Box(SteamName() ?? _s.Name, 16, 64, 306);
 		_name.MaxLength = 24;
+		if (SteamName() != null)
+		{
+			// Steam players play under their Steam name
+			_name.Enabled = false;
+		}
 		panel2.Controls.Add(_name);
 		panel.Controls.Add(panel2);
 		Panel panel3 = Theme.CardPanel("Game", 380, 92, 360, 96);
@@ -2148,7 +2162,7 @@ internal sealed class MainForm : Form
 		_s.ShowGhosts = _oGhosts.Checked;
 		_s.ShowPings = _oPings.Checked;
 		_s.PingSound = _oSound.Checked;
-		_s.ShowInfo = _oInfo.Checked;
+		_s.ShowDiag = _oInfo.Checked;
 		_s.PingSeconds = (int)_oSecs.Value;
 		_s.Threads = ThreadChoices[Math.Max(0, _oThreads.SelectedIndex)];
 		_s.CoopDiagnostics = _dCoop.Checked;
@@ -2171,17 +2185,31 @@ internal sealed class MainForm : Form
 		ApplyOptions(c, _s);
 	}
 
+	/// <summary>The Steam name to play under (cleaned of the characters the protocol uses), or null without Steam.</summary>
+	internal static string SteamName()
+	{
+		if (!Steam.SteamService.Available)
+		{
+			return null;
+		}
+		string n = new string((Steam.SteamService.MyName ?? "").Trim().Where((char ch) => ch != '|' && ch != '=' && !char.IsControl(ch)).ToArray());
+		return n.Length == 0 ? null : n;
+	}
+
 	/// <summary>Puts the settings every mode shares (name, display options, window, engine, threads) into a config.</summary>
 	internal static void ApplyOptions(Config c, LauncherSettings _s)
 	{
-		c.PlayerName = _s.Name;
+		// With Steam the in-game name is always the Steam name; custom names are only for players without Steam (GOG)
+		c.PlayerName = SteamName() ?? _s.Name;
 		c.ShowMoveMarkers = _s.ShowMoveMarkers;
 		c.ShowBuildMarkers = _s.ShowBuildMarkers;
 		c.ShowGhosts = _s.ShowGhosts;
 		c.ShowPings = _s.ShowPings;
+		c.ShowCursors = _s.ShowCursors;
+		c.ShowTeamHud = _s.ShowTeamHud;
 		c.PingSound = _s.PingSound;
 		c.PingSeconds = _s.PingSeconds;
-		c.ShowInfo = _s.ShowInfo;
+		c.ShowDiag = _s.ShowDiag;
 		c.OrderMarkers = true;
 		c.Window = _s.Window;
 		c.Monitor = _s.Monitor;
@@ -2210,6 +2238,13 @@ internal sealed class MainForm : Form
 		}
 		Config cfg = _cfg;
 		ApplyPlay(cfg, _s);
+		string colonyProblem = (_s.Hosting ? _s.ColonyProblem(_s.Players) : null);
+		if (colonyProblem != null)
+		{
+			Show("game");
+			MessageBox.Show(this, colonyProblem, "TABMP - multi-colony");
+			return;
+		}
 		if (_s.Hosting && _s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave))
 		{
 			Show("game");
@@ -2320,7 +2355,7 @@ internal sealed class MainForm : Form
 		c.ZombieTypes = _s.ZombieTypes;
 		c.ZombieExtras = _s.ZombieExtras;
 		// mc38: multi-colony (only a new map the host makes; the joining player gets the host's map)
-		c.Colonies = ((_s.Hosting && _s.HostGame == "new" && _s.MultiColony) ? 2 : 1);
+		c.Colonies = ((_s.Hosting && _s.HostGame == "new" && _s.MultiColony) ? _s.ColonyCount(_s.Players) : 1);
 		c.EvenStarts = _s.EvenStarts;
 		c.BandDensity = _s.BandDensity;
 		c.ColonyExtras = _s.ColonyExtras;
@@ -2355,8 +2390,8 @@ internal sealed class MainForm : Form
 		DarkCheck oSound = _oSound;
 		bool enabled = (_oSecs.Enabled = _oPings.Checked);
 		oSound.Enabled = enabled;
-		_oInfo = Theme.Check("Show the TABMP info text when the game starts (top left: tick, connection, sync)", _s.ShowInfo, 16, 252);
-		Theme.Tip.SetToolTip(_oInfo, "The small status text in the top left corner of the game. Ctrl + Shift + I shows or hides it during the game.");
+		_oInfo = Theme.Check("Show diagnostic info (tick, connection and sync details)", _s.ShowDiag, 16, 252);
+		Theme.Tip.SetToolTip(_oInfo, "For troubleshooting: tick, connection, sync and delay details in the top left corner of the game, and technical notices. Ctrl + Shift + I shows or hides it during the game. The details are always written to the log.");
 		Control[] array = new Control[7] { _oMove, _oBuild, _oGhosts, _oPings, _oSound, _oSecs, _oInfo };
 		foreach (Control value in array)
 		{

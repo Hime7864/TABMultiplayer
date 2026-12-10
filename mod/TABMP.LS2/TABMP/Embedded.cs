@@ -53,6 +53,23 @@ public static class Embedded
 		Log.Info("Engine loader installed; DXVision will come from " + ((engine == "woven") ? "the game exe, with the mod's hooks woven in" : (_rebuiltPath ?? "the game exe (original)")));
 	}
 
+	/// <summary>
+	/// One embedded assembly's bytes (e.g. "STEAMWORKS.NET") for code outside the game's AppDomain - the launcher's Steam
+	/// party. Loads the exe only to read its resources and use its decrypt method; ModInfo.Build must be the exe's build.
+	/// </summary>
+	public static byte[] ExtractFrom(string exePath, string name)
+	{
+		lock (_loaded)
+		{
+			if (_game == null)
+			{
+				_game = Assembly.LoadFrom(exePath);
+			}
+		}
+		string resource = Items.Single(((string name, string resource) a) => a.name == name).resource;
+		return Extract(resource);
+	}
+
 	/// <summary>Where the woven engine is cached (engine\DXVision.TABMP.dll).</summary>
 	public static string WovenPath(string modDir)
 	{

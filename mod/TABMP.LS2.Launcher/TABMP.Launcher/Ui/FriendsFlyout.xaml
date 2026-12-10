@@ -1,0 +1,72 @@
+<UserControl x:Class="TABMP.Launcher.Ui.FriendsFlyout" x:ClassModifier="internal"
+	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+	xmlns:ui="clr-namespace:TABMP.Launcher.Ui">
+	<DockPanel Margin="22,20,14,16">
+		<Grid DockPanel.Dock="Top" Margin="0,0,8,0">
+			<StackPanel>
+				<TextBlock Text="Invite friends" Style="{StaticResource H2}" FontSize="20"/>
+				<TextBlock x:Name="Subtitle" Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Friends who own the game can join your party."/>
+			</StackPanel>
+			<Button x:Name="CloseBtn" Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"
+					Background="Transparent" BorderThickness="0" Click="Close_Click" ToolTip="Close"/>
+		</Grid>
+		<Grid DockPanel.Dock="Top" Margin="0,16,8,12">
+			<TextBox x:Name="Search" Tag="Search friends" Padding="34,0,10,0" TextChanged="Search_TextChanged"/>
+			<TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="13" Foreground="{StaticResource DimBrush}" HorizontalAlignment="Left" Margin="12,0,0,0" IsHitTestVisible="False"/>
+		</Grid>
+		<TextBlock x:Name="Empty" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,8,8,0" Visibility="Collapsed"/>
+		<ItemsControl x:Name="List" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+			<ItemsControl.Template>
+				<ControlTemplate TargetType="ItemsControl">
+					<ScrollViewer CanContentScroll="True" Focusable="False" Padding="0,0,8,0">
+						<ItemsPresenter/>
+					</ScrollViewer>
+				</ControlTemplate>
+			</ItemsControl.Template>
+			<ItemsControl.ItemsPanel>
+				<ItemsPanelTemplate>
+					<VirtualizingStackPanel/>
+				</ItemsPanelTemplate>
+			</ItemsControl.ItemsPanel>
+			<ItemsControl.ItemTemplate>
+				<DataTemplate DataType="{x:Type ui:FriendVm}">
+					<Border x:Name="row" CornerRadius="10" Padding="10,8" Margin="0,0,0,4" Background="Transparent">
+						<Grid>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="Auto"/>
+								<ColumnDefinition Width="*"/>
+								<ColumnDefinition Width="Auto"/>
+							</Grid.ColumnDefinitions>
+							<Grid Width="40" Height="40">
+								<Ellipse Fill="#FF2A2C33"/>
+								<TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
+								<Ellipse>
+									<Ellipse.Fill>
+										<ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill"/>
+									</Ellipse.Fill>
+								</Ellipse>
+								<Ellipse Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{Binding StatusBrush}" Stroke="#FF15161A" StrokeThickness="2.5"/>
+							</Grid>
+							<StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+								<TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+								<TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{Binding StatusBrush}" Margin="0,1,0,0"/>
+							</StackPanel>
+							<Button Grid.Column="2" MinHeight="32" Padding="14,0" Click="Invite_Click" Tag="{Binding}" IsEnabled="{Binding CanInvite}">
+								<StackPanel Orientation="Horizontal">
+									<TextBlock Text="{Binding InviteGlyph}" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,7,0"/>
+									<TextBlock Text="{Binding InviteText}" VerticalAlignment="Center"/>
+								</StackPanel>
+							</Button>
+						</Grid>
+					</Border>
+					<DataTemplate.Triggers>
+						<Trigger SourceName="row" Property="IsMouseOver" Value="True">
+							<Setter TargetName="row" Property="Background" Value="#FF1E2025"/>
+						</Trigger>
+					</DataTemplate.Triggers>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+	</DockPanel>
+</UserControl>

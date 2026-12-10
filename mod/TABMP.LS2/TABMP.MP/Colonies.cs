@@ -111,7 +111,6 @@ public static class Colonies
 		try
 		{
 			_scList = G.F("ZX.Systems.SysColonists::list_0");
-			_scIndex = G.F("ZX.Systems.SysColonists::int_0");
 			_scLock = G.F("ZX.Systems.SysColonists::dxsimpleLock_0");
 			h.Patch(G.M("ZX.Systems.SysColonists::method_1"), new HarmonyMethod(typeof(Colonies), "Wander_Prefix"));
 			Log.Info("Colonies: colonists' wandering patched (a building of their own colony)");
@@ -124,45 +123,50 @@ public static class Colonies
 
 	private static FieldInfo _scList;
 
-	private static FieldInfo _scIndex;
-
 	private static FieldInfo _scLock;
 
 	private static int _wanderLogged;
 
 	/// <summary>
 	/// mc40: SysColonists.method_1, "a random working building" for a colonist to walk to (30 % of the time the command
-	/// center, else the next building in the game's list of every player building, in turn). With colonies on, the next
-	/// building of the acting player's (the colonist's owner's) colony; none: their command center, as the game does with
-	/// an empty list. Same lock and turn counter as the game, so it stays the same on every PC.
+	/// center, else the next building in the game's list of every player building, in turn).
+	/// <para>The game's "in turn" is one counter shared by every colonist. The multi-core simulation updates colonists of
+	/// different tiles at the same time, so which colonist got which turn depended on the threads' timing: colonists
+	/// walked to different buildings on each PC (the Worker_A/Worker_B target desyncs). In the simulation the building is
+	/// now drawn from the updating colonist's own random stream, among the buildings sorted by id - the same on every
+	/// PC. With colonies on, only the acting player's (the colonist's owner's) buildings; none: their command center.</para>
 	/// </summary>
 	private static bool Wander_Prefix(object __instance, ref object __result)
 	{
-		if (!On)
+		if (!(SimContext.InSim && SimContext.Active))
 		{
 			return true;
 		}
-		int acting = Ownership.Acting;
-		if (acting < 0)
+		int acting = -1;
+		if (On)
 		{
-			return true;
+			// a colonist nobody owns yet (adopted every 30 ticks): the colony of the nearest command center, never the
+			// game's shared counter
+			acting = Ownership.Acting;
+			if (acting < 0)
+			{
+				acting = Math.Max(0, Ownership.Target);
+			}
 		}
+		List<DXEntity> candidates = new List<DXEntity>();
 		DXSimpleLock dXSimpleLock = _scLock.GetValue(__instance) as DXSimpleLock;
-		object obj = null;
 		dXSimpleLock?.Enter();
 		try
 		{
-			if (_scList.GetValue(__instance) is IList { Count: var count } list && count > 0)
+			if (_scList.GetValue(__instance) is IList list)
 			{
-				int num = (int)_scIndex.GetValue(__instance);
-				for (int i = 1; i <= count; i++)
+				foreach (object o in list)
 				{
-					int num2 = (num + i) % count;
-					if (list[num2] is DXEntity e && Math.Max(0, Ownership.Of(e)) == acting)
+					// no Disposed check: a building destroyed this tick by another tile's update would be in or out of the
+					// list depending on the threads' timing (the game's own pick doesn't check it either)
+					if (o is DXEntity e && (!On || Math.Max(0, Ownership.Of(e)) == acting))
 					{
-						_scIndex.SetValue(__instance, num2);
-						obj = e;
-						break;
+						candidates.Add(e);
 					}
 				}
 			}
@@ -171,15 +175,26 @@ public static class Colonies
 		{
 			dXSimpleLock?.Exit();
 		}
-		if (obj == null)
+		object obj;
+		if (candidates.Count > 0)
+		{
+			candidates.Sort((a, b) => a.ID.CompareTo(b.ID));
+			obj = candidates[(int)(SimContext.NextDraw() % (uint)candidates.Count)];
+		}
+		else if (On)
 		{
 			_ccField = _ccField ?? G.F("ZX.ZXLevelState::commandCenter_0");
 			object obj2 = StateOf(acting);
 			obj = ((obj2 != null) ? _ccField.GetValue(obj2) : null);
 		}
-		if (_wanderLogged++ == 0)
+		else
 		{
-			Log.Info($"Colonies: a colonist of player {acting} wanders to {obj?.GetType().Name} (its own colony's buildings only)");
+			// no building: the game returns the command center without touching its counter
+			return true;
+		}
+		if (System.Threading.Interlocked.Increment(ref _wanderLogged) == 1)
+		{
+			Log.Info($"Colonies: a colonist (player {acting}) wanders to {obj?.GetType().Name} (drawn from its own stream among {candidates.Count} buildings)");
 		}
 		__result = obj;
 		return false;
@@ -458,6 +473,11 @@ public static class Colonies
 			Init(obj);
 			List<DXEntity> source = Engine.Entities(g).Where((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter").ToList();
 			int num = Math.Max(2, source.Select((DXEntity c) => Ownership.Of(c)).DefaultIfEmpty(0).Max() + 1);
+			// mc37: a colony whose command center was destroyed has none after a reload: the carry still counts it
+			if (carry != null && carry.Length >= 4)
+			{
+				num = Math.Max(num, BitConverter.ToInt32(carry, 0));
+			}
 			object[] array = new object[num];
 			array[0] = obj;
 			for (int i = 1; i < num; i++)
@@ -746,7 +766,7 @@ public static class Colonies
 	/// <summary>After every tick (both PCs): the world's value fields made equal again (a change on either side wins).</summary>
 	private static DXEntity[] _ccs = new DXEntity[0];
 
-	/// <summary>mc37: players whose command center is overrun or gone (updated after every tick, on every PC).</summary>
+	/// <summary>mc37: players who own no standing command center (updated after every tick, on every PC).</summary>
 	private static bool[] _out = new bool[0];
 
 	public static bool IsOut(int p)
@@ -759,32 +779,70 @@ public static class Colonies
 		return false;
 	}
 
+	/// <summary>The player's standing command center (null when fallen or not multi-colony), as of the last tick.</summary>
+	public static DXEntity StandingCC(int p)
+	{
+		DXEntity[] ccs = _ccs;
+		if (On && p >= 0 && p < ccs.Length)
+		{
+			return ccs[p];
+		}
+		return null;
+	}
+
 	private static int _nearestLogged;
 
-	/// <summary>mc36: each colony's command center (from its state), for <see cref="NearestPlayer"/>.</summary>
+	/// <summary>
+	/// mc36/mc37: each colony's standing command center, for <see cref="NearestPlayer"/> and <see cref="IsOut"/>.
+	/// A colony stands while its player owns a command center that is neither infected nor gone. This is read from the
+	/// entities and the owner table (sim state, the same on every PC), not from the colony state's command center
+	/// field: a copied state starts with player 0's command center there and keeps it when the player has none of its
+	/// own (after a reload, e.g. a resync, with their command center destroyed), and the game's getter fills an empty
+	/// field with the first command center it finds - either way a fallen colony looked like it still stood.
+	/// </summary>
 	private static void RefreshCCs()
 	{
-		object[] states = _states;
-		DXEntity[] array = new DXEntity[states.Length];
-		_ccField = _ccField ?? G.F("ZX.ZXLevelState::commandCenter_0");
-		for (int i = 0; i < states.Length; i++)
+		int n = _states.Length;
+		DXEntity[] array = new DXEntity[n];
+		Type type = Fallen.CommandCenterType;
+		DXGame current = DXGame.Current;
+		if (type != null && current != null)
 		{
-			array[i] = _ccField.GetValue(states[i]) as DXEntity;
+			foreach (DXEntity item in current.EntitiesOfType(type))
+			{
+				if (item != null && !item.Disposed && !Fallen.IsInfected(item))
+				{
+					int num = Ownership.Of(item);
+					// the lowest id if a player has several (the set's order isn't the same on every PC)
+					if (num >= 0 && num < n && (array[num] == null || item.ID < array[num].ID))
+					{
+						array[num] = item;
+					}
+				}
+			}
 		}
 		_ccs = array;
-		bool[] array2 = new bool[array.Length];
+		bool[] array2 = new bool[n];
 		bool[] @out = _out;
-		for (int j = 0; j < array.Length; j++)
+		List<int> list = null;
+		int num2 = 0;
+		for (int i = 0; i < n; i++)
 		{
-			array2[j] = array[j] == null || array[j].Disposed || Fallen.IsInfected(array[j]);
-			if (array2[j] && (j >= @out.Length || !@out[j]) && On)
+			array2[i] = array[i] == null;
+			if (!array2[i])
 			{
-				int num = Session.Instance?.Me ?? (-1);
-				Log.Info($"Colonies: player {j}'s colony has fallen at tick {SimContext.Tick} - out (their orders are dropped; zombies go for the other colonies)");
-				Session.Instance?.ShowNotice((j == num) ? "Your command center has fallen - your colony is out. You can keep watching." : $"Player {j + 1}'s command center has fallen - their colony is out.", 10000);
+				num2++;
+			}
+			else if (i >= @out.Length || !@out[i])
+			{
+				(list ?? (list = new List<int>())).Add(i);
 			}
 		}
 		_out = array2;
+		if (On && n > 0)
+		{
+			Fallen.AfterRefresh(list, num2);
+		}
 	}
 
 	/// <summary>mc36: the player whose command center is nearest to an entity (-1: none standing).</summary>
@@ -1271,5 +1329,7 @@ public static class Colonies
 		On = false;
 		_states = new object[0];
 		_carry = null;
+		_out = new bool[0];
+		_ccs = new DXEntity[0];
 	}
 }

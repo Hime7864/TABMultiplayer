@@ -16,7 +16,7 @@ namespace TABMP.Launcher;
 
 /// <summary>
 /// The entry point of the launcher exe ("They Are Billions Unofficial Multiplayer Mod.exe"). Normally it shows the launcher window
-/// (<see cref="MainForm"/>) and then starts the game with the mod; it also runs straight from the command line
+/// (<see cref="Ui.LauncherWindow"/>, WPF; the classic <see cref="MainForm"/> opens from it) and then starts the game with the mod; it also runs straight from the command line
 /// (--auto and the many test options), restarts the game from the in-game menu (--from-menu), and runs the
 /// determinism test tools (--compare, --compare-all, --compare-coop, --hunt, --order-test, --autotest).
 /// </summary>
@@ -33,6 +33,9 @@ internal static class Program
 		string text = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
 		// 0.19.7: the launcher's own log, and any unhandled error logged and shown instead of a silent exit.
 		LauncherLog.Init(text, args);
+		// Started by Steam's Play button ("<launcher>" %command%): the game exe Steam adds and a "+connect_lobby <id>"
+		// (an accepted invite) are taken out; the game folder Steam gave is the hint when --game-dir isn't given.
+		args = Steam.SteamLaunch.Preprocess(args, out string steamGameDir);
 		AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
 		{
 			LauncherLog.Error("Unhandled error (the launcher stops)", e.ExceptionObject as Exception);
@@ -61,7 +64,7 @@ internal static class Program
 		// Unattended runs (no launcher window) don't ask for the game folder.
 		bool flag = args.Contains("--auto") || args.Any((string x) => x.StartsWith("--compare") || x == "--hunt" || x == "--order-test" || x == "--autotest");
 		string source;
-		string text2 = GameFolder.Resolve(text, fromArgs, out source);
+		string text2 = GameFolder.Resolve(text, fromArgs ?? steamGameDir, out source);
 		LauncherLog.GameFolderInfo(text2, source);
 		string gameDirLogged = text2;
 		if (text2 == null && !flag)
@@ -459,7 +462,7 @@ internal static class Program
 				break;
 			case "--colonies":
 				int.TryParse(next(), out config.Colonies);
-				config.Colonies = Math.Max(1, Math.Min(2, config.Colonies));
+				config.Colonies = Math.Max(1, Math.Min(SeedBook.MaxColonies, config.Colonies));
 				break;
 			case "--show-full-map":
 				config.ShowFullMap = true;
@@ -745,33 +748,37 @@ internal static class Program
 			}
 			if (!flag2)
 			{
-				// An invite link on the command line (e.g. opened from a tabmp:// link) is filled into the Join page.
+				// An invite link on the command line (e.g. opened from a tabmp:// link) is filled into the direct join settings.
 				MainForm.PendingInvite = args.Select(Invite.Find).FirstOrDefault((Invite x) => x != null);
 				LauncherLog.Info("Showing the launcher window");
-				using (MainForm mainForm = new MainForm(config, text, text2))
+				Ui.LauncherUi.Choice choice = Ui.LauncherUi.Run(config, text, text2);
+				if (choice.Config == null)
 				{
-					if (mainForm.ShowDialog() != DialogResult.OK || mainForm.Result == null)
-					{
-						LauncherLog.Info("The launcher window was closed without starting the game");
-						return 0;
-					}
-					config = mainForm.Result;
-					text2 = mainForm.GameDir;
+					LauncherLog.Info("The launcher window was closed without starting the game");
+					return 0;
 				}
+				config = choice.Config;
+				text2 = choice.GameDir;
 				LauncherLog.Info("Start chosen in the launcher window: " + config.Describe());
 				if (text2 != null && !string.Equals(text2, gameDirLogged, StringComparison.OrdinalIgnoreCase))
 				{
 					LauncherLog.GameFolderInfo(text2, "the launcher window");
 				}
-				try
+				// A Steam party's config (the tunnel's local address and port, the party's password) isn't kept.
+				if (!choice.SteamParty)
 				{
-					config.Save(text11);
-				}
-				catch
-				{
+					try
+					{
+						config.Save(text11);
+					}
+					catch
+					{
+					}
 				}
 			}
 			config.ModDir = text;
+			// From here on the game pumps Steam's callbacks.
+			Steam.SteamService.StopPumping();
 			return RunGame(text2, text, config);
 		}
 		string next()

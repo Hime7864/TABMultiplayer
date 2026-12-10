@@ -351,6 +351,8 @@ public static class Checksum
 		if (TABMP.MP.Colonies.On)
 		{
 			num2 = (num2 ^ TABMP.MP.Colonies.ExtraHash()) * 1099511628211L;
+			// which colony each wave zombie goes for
+			num2 = (num2 ^ TABMP.MP.WaveSplit.Hash) * 1099511628211L;
 		}
 		Snapshot snapshot = new Snapshot
 		{

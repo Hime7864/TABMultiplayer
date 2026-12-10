@@ -113,7 +113,8 @@ public static class Ownership
 		else
 		{
 			_acting = 0;
-			_target = (Colonies.On ? (Colonies.NearestPlayer(e) + 1) : 0);
+			// a wave zombie faces the colony it was sent to (WaveSplit), anything else the nearest
+			_target = (Colonies.On ? (WaveSplit.TargetOf(e) + 1) : 0);
 		}
 		return result;
 	}
@@ -240,7 +241,8 @@ public static class Ownership
 			return;
 		}
 		List<DXEntity> all = Engine.Entities(DXGame.Current).ToList();
-		if (all.Count((DXEntity e) => IsCC(e)) < 2)
+		// mc37: one command center left can be this game with a colony's destroyed - then its entities are in the table
+		if (all.Count((DXEntity e) => IsCC(e)) < 2 && !all.Any((DXEntity e) => e != null && !e.Disposed && _owner.ContainsKey(e.ID)))
 		{
 			// a different game (one colony) than the last multi-colony session
 			Reset();

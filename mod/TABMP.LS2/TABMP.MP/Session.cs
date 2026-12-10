@@ -316,11 +316,6 @@ public sealed partial class Session
 	/// <summary>The status line on the overlay.</summary>
 	public string Status = "";
 
-	/// <summary>A message shown on the overlay until <see cref="NoticeUntil"/>.</summary>
-	public string Notice;
-
-	public DateTime NoticeUntil;
-
 	/// <summary>True while applying the other player's pause, so the pause patch doesn't send it back.</summary>
 	public bool ApplyingRemotePause;
 
@@ -819,7 +814,7 @@ public sealed partial class Session
 		if (!_resyncClock.IsRunning) _resyncClock.Restart();
 		Log.Info($"Co-op: RESYNC #{Resyncs} ({why})" + ResyncT);
 		CoopNote("resync (" + why + "): the host's game is sent to the other player again");
-		ShowNotice("CO-OP RESYNC: " + why + " - sending the current game to the other player...", 15000);
+		ShowNotice("Resyncing - sending the game to the other player...", 15000, "sync");
 		SetLocalPaused(paused: true);
 		if (_peer != null && _peer.Connected)
 		{
@@ -959,7 +954,14 @@ public sealed partial class Session
 		if (HostMode && Upnp.Done && _upnpStarted && !_upnpAnnounced)
 		{
 			_upnpAnnounced = true;
-			ShowNotice("CO-OP HOST - " + Upnp.Status, Upnp.Ok ? 8000 : 20000);
+			if (Upnp.Ok)
+			{
+				DiagNotice("Router: " + Upnp.Status, 8000);
+			}
+			else
+			{
+				ShowNotice("The router ports couldn't be opened automatically (UPnP) - players outside your network may not be able to join", 12000);
+			}
 		}
 		if (HostMode && Party)
 		{
@@ -977,11 +979,11 @@ public sealed partial class Session
 				Log.Info("Co-op: connected to " + _peer.Remote);
 				if (IsClient)
 				{
-					ShowNotice("Connected to the host (" + _peer.Remote + ")", 5000);
+					ShowNotice("Connected to the host", 5000, "conn");
 				}
 				else
 				{
-					ShowNotice("The other player connected (" + _peer.Remote + ")", 5000);
+					ShowNotice("The other player connected", 5000, "conn");
 				}
 			}
 			if (HostMode && _peer.Connected)
@@ -1003,7 +1005,7 @@ public sealed partial class Session
 			{
 				_lastAuthError = _peer.AuthError;
 				Status = "Can't join: " + _peer.AuthError + (_peer.WrongPassword ? " - check the game password in the launcher" : "");
-				ShowNotice("CO-OP: " + Status, 15000);
+				Log.Warn("Co-op: " + Status);
 			}
 			if (IsClient && _peer.Connected && !_sentHello)
 			{
@@ -1035,7 +1037,7 @@ public sealed partial class Session
 				_peer.Lost = false;
 				string text = "the connection to the other player was lost" + ((_peer.Error != null) ? (" (" + _peer.Error + ")") : "");
 				Log.Warn("Co-op: " + text);
-				ShowNotice("CO-OP: " + text + (IsClient ? " - reconnecting..." : " - waiting for it to reconnect"), 20000);
+				ShowNotice(IsClient ? "Connection to the host lost - reconnecting..." : "Connection to the other player lost - waiting for them to reconnect...", 12000, "conn");
 				bool flag = State == SessionState.Running;
 				Log.Info($"Graphics device when the connection dropped: {GpuState()} (rendering errors so far {Diag.RenderErrors})");
 				if (flag)
@@ -1068,7 +1070,7 @@ public sealed partial class Session
 				}
 				else if (IsClient && flag)
 				{
-					ShowNotice("CO-OP: the connection to the host was lost - reconnecting. The host's game loads by itself when it's back.", 30000);
+					ShowNotice("Connection to the host lost - reconnecting. The game loads by itself when it's back.", 12000, "conn");
 				}
 				return;
 			}
@@ -1093,7 +1095,7 @@ public sealed partial class Session
 						{
 							w.Write("requested by the other player (Ctrl+Shift+R)");
 						});
-						ShowNotice("CO-OP: asked the host to resync", 5000);
+						ShowNotice("Asked the host to resync", 5000, "sync");
 					}
 				}
 				_resyncKey = flag3;
@@ -1128,14 +1130,14 @@ public sealed partial class Session
 					if (DXGame.Current != null && DXGame.Current.Paused && !EndGame.Active)
 					{
 						Log.Info("Co-op: resuming after the resync");
-						ShowNotice("CO-OP: back in sync", 3000);
+						ShowNotice("Back in sync", 3000, "sync");
 						DXGame.Current.Paused = false;   // the pause patch sends it to the other player
 					}
 				}
 				else if (left != _autoResumeShown)
 				{
 					_autoResumeShown = left;
-					ShowNotice($"CO-OP: back in sync - resuming in {left}... (pause to stay paused)", 1500);
+					ShowNotice($"Back in sync - resuming in {left}... (pause to stay paused)", 1500, "sync");
 				}
 			}
 			if (_coopWait > 0 && !InLevel())
@@ -1152,7 +1154,7 @@ public sealed partial class Session
 			if (IsClient && _coopFilesReady && !_incomingResync && State == SessionState.Idle && !MenuShown && Now > _nextMenuHint)
 			{
 				_nextMenuHint = Now + 15000.0;
-				ShowNotice("CO-OP: the host started a new game - return to the main menu to join it", 14000);
+				ShowNotice("The host started a new game - return to the main menu to join it", 12000, "menuhint");
 			}
 			if ((_coopWait > 0 || _beginPending) && DXGame.Current != null && !DXGame.Current.Paused && InLevel())
 			{
@@ -1276,7 +1278,7 @@ public sealed partial class Session
 		}
 		MixedBuilds = true;
 		CoopNote("cross-play: " + who + " runs the " + ((build == "?") ? "other" : build) + " game build (engine " + md5 + "); this PC runs " + ModInfo.Build.Name + " (engine " + Embedded.DXVisionMd5 + ")");
-		ShowNotice("CO-OP: cross-play game (" + ModInfo.Build.Name + " with " + ((build == "?") ? "the other build" : build) + ")", 10000);
+		DiagNotice("Cross-play game (" + ModInfo.Build.Name + " with " + ((build == "?") ? "the other build" : build) + ")", 10000);
 	}
 
 	/// <summary>Handles one co-op message (2-player game, both sides; the party code handles 3+ player messages).</summary>
@@ -1308,7 +1310,7 @@ public sealed partial class Session
 			}
 			if (reason != null)
 			{
-				ShowNotice("CO-OP: the other player can't join: different " + reason, 20000);
+				ShowNotice("The other player can't join: different " + reason, 15000);
 				Log.Warn("Co-op: refused the client: " + reason);
 				break;
 			}
@@ -1341,7 +1343,6 @@ public sealed partial class Session
 			if (!num4)
 			{
 				Status = "The host refused: different " + text;
-				ShowNotice("CO-OP: " + Status, 30000);
 				Log.Warn("Co-op: " + Status);
 			}
 			else
@@ -1367,7 +1368,7 @@ public sealed partial class Session
 			{
 				if (!_resyncClock.IsRunning) _resyncClock.Restart();
 				Log.Info("Co-op: resync: the host's game is coming" + ResyncT);
-				ShowNotice("CO-OP: receiving the host's game - it loads by itself", 10000);
+				ShowNotice("Resyncing - loading the host's game...", 10000, "sync");
 			}
 			// 0.15.1: with --instance the folder name carries it, so several joining games in one mod folder (the
 			// multi-player test) don't write into the same folder.
@@ -1438,7 +1439,7 @@ public sealed partial class Session
 				}
 				else
 				{
-					ShowNotice("CO-OP HOST - both players are in. Press Space to unpause and play (either player can pause).", 15000);
+					ShowNotice("Both players are in - press Space to play (either player can pause)", 12000);
 				}
 			}
 			break;
@@ -1458,13 +1459,13 @@ public sealed partial class Session
 				Status = "";
 				if (_incomingResync)
 				{
-					ShowNotice("CO-OP: back in sync - the game resumes in a moment (either player can pause)", 4000);
+					ShowNotice("Back in sync - the game resumes in a moment", 4000, "sync");
 					Log.Info("Co-op: back in sync" + ResyncT);
 					_resyncClock.Reset();
 				}
 				else
 				{
-					ShowNotice("CO-OP CLIENT - in the game. The host unpauses (either player can pause).", 15000);
+					ShowNotice("In the game - the host unpauses (either player can pause)", 12000);
 				}
 			}
 			break;
@@ -1503,7 +1504,7 @@ public sealed partial class Session
 			long num10 = r.ReadInt64();
 			(Lock as LockstepN)?.Drop(player4, num10);
 			CoopNote($"{Pings.NameOf(player4)} left: dropped after tick {num10}");
-			ShowNotice("CO-OP: " + Pings.NameOf(player4) + " left - the game continues without them", 10000);
+			ShowNotice(Pings.NameOf(player4) + " left - the game continues without them", 10000);
 			break;
 		}
 		case MsgType.Input:
@@ -1524,7 +1525,7 @@ public sealed partial class Session
 			{
 				_autoResumeAt = 0.0;
 				SetLocalPaused(flag);
-				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000);
+				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
 			}
 			break;
 		}
@@ -1596,7 +1597,7 @@ public sealed partial class Session
 				_peer.Drop("the other player's game closed");
 				break;
 			}
-			ShowNotice("CO-OP: the other player left (" + text5 + ")", 20000);
+			ShowNotice("The other player left (" + text5 + ")", 12000);
 			Log.Info("Co-op: the other player left: " + text5);
 			if (State == SessionState.Running)
 			{
@@ -1622,7 +1623,7 @@ public sealed partial class Session
 				SetLocalPaused(paused: true);
 				End("resync: " + text4);
 			}
-			ShowNotice("CO-OP RESYNC: " + text4 + " - the host's game loads in a moment...", 15000);
+			ShowNotice("Resyncing - the host's game loads in a moment...", 15000, "sync");
 			break;
 		}
 		case MsgType.Ghost:
@@ -1631,6 +1632,15 @@ public sealed partial class Session
 			if (State == SessionState.Running)
 			{
 				Ghosts.OnMessage(player2, on, type2, a, valid, bad, bad2);
+			}
+			break;
+		}
+		case MsgType.Cursor:
+		{
+			Cursors.Read(r, out var cuPlayer, out var cuOn, out var cuPoint);
+			if (State == SessionState.Running)
+			{
+				Cursors.OnMessage(cuPlayer, cuOn, cuPoint);
 			}
 			break;
 		}
@@ -1691,7 +1701,7 @@ public sealed partial class Session
 		State = SessionState.Loading;
 		SetLocalPaused(paused: true);
 		Status = (Party ? "Waiting for the players..." : (_helloDone ? "Sending the start state to the other player..." : $"Waiting for the other player to connect (port {Cfg.Port})..."));
-		ShowNotice("CO-OP HOST - " + Status, 15000);
+		Log.Info("Co-op: " + Status);
 	}
 
 	/// <summary>
@@ -1863,7 +1873,7 @@ public sealed partial class Session
 		CoopFirstDesync = -1L;
 		_compareFrom = 0L;
 		RepairReset();
-		_lastRepairAt = -1e9;   // a new start state: the repair guard starts over
+		_recentRepairs.Clear();   // a new start state: the repair guard starts over
 		Driver.RebuildPhysicsAt = -1L;
 		CoopCompared = 0L;
 		_coopStalls = 0L;
@@ -1952,6 +1962,25 @@ public sealed partial class Session
 			_peer?.Send(MsgType.Ghost, delegate(BinaryWriter w)
 			{
 				Ghosts.Write(w, player, on, type, area, valid, bad0, bad1);
+			});
+		}
+	}
+
+	/// <summary>Sends this player's map cursor (<see cref="Cursors"/>).</summary>
+	public void CoopSendCursor(int player, bool on, PointF p)
+	{
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.Cursor, delegate(BinaryWriter w)
+			{
+				Cursors.Write(w, player, on, p);
+			});
+		}
+		else
+		{
+			_peer?.Send(MsgType.Cursor, delegate(BinaryWriter w)
+			{
+				Cursors.Write(w, player, on, p);
 			});
 		}
 	}
@@ -2100,11 +2129,11 @@ public sealed partial class Session
 			else if (HostMode && Cfg.AutoResync)
 			{
 				_resyncAt = Now + 1000.0;   // 0.11.2: was 3 s; the desync report still holds it back until it is written (DesyncReportPending)
-				ShowNotice("CO-OP " + text + " - resyncing in a moment (the host's game is sent to the other player)", 10000);
+				ShowNotice("Out of sync - resyncing...", 10000, "sync");
 			}
 			else
 			{
-				ShowNotice("CO-OP " + text + (HostMode ? ". Ctrl+Shift+R resyncs" : ". The host resyncs (or press Ctrl+Shift+R)"), 30000);
+				ShowNotice(HostMode ? "Out of sync - press Ctrl+Shift+R to resync" : "Out of sync - the host can resync (or press Ctrl+Shift+R)", 12000, "sync");
 			}
 		}
 	}
@@ -2178,6 +2207,47 @@ public sealed partial class Session
 		CoopResetForNextGame();
 	}
 
+	/// <summary>
+	/// The player-facing status line at the top of the screen ("" while nothing holds the game up): before the game the
+	/// setup status; in a co-op game resyncing, out of sync, reconnecting, waiting for a player, or the mayor vote.
+	/// </summary>
+	public string PlayerStatus()
+	{
+		if (State != SessionState.Running)
+		{
+			return Status ?? "";
+		}
+		if (!Coop)
+		{
+			return "";
+		}
+		if (_repairR >= 0 || _resyncAt > 0.0)
+		{
+			return "Resyncing...";
+		}
+		if (CoopFirstDesync >= 0)
+		{
+			return HostMode ? "Out of sync - press Ctrl+Shift+R to resync" : "Out of sync - waiting for the host to resync (Ctrl+Shift+R asks)";
+		}
+		if (!Party && _peer != null && !_peer.Connected)
+		{
+			return IsClient ? "Reconnecting to the host..." : "Waiting for the other player to reconnect...";
+		}
+		if (Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick))
+		{
+			if (Lock is LockstepN lockstepN)
+			{
+				int[] waiting = lockstepN.WaitingFor(lockstepN.NextTick);
+				if (waiting.Length != 0)
+				{
+					return "Waiting for " + string.Join(", ", waiting.Select((int p) => PlayerNameOf(p) ?? ("Player " + (p + 1)))) + "...";
+				}
+			}
+			return "Waiting for " + (PlayerNameOf(1 - Me) ?? "the other player") + "...";
+		}
+		return Mayors.Status ?? "";
+	}
+
 	/// <summary>The co-op line on the overlay: link, sync state, waits, input delay, mayor vote.</summary>
 	public string CoopStatus()
 	{
@@ -2202,7 +2272,8 @@ public sealed partial class Session
 		{
 			text += string.Format(" | input delay {0:0} ms{1}", (double)lockstep.Delay * 33.333333333333336, (_auto != null) ? " (auto)" : "");
 		}
-		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
+		string fallen = Fallen.StatusText();
+		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "") + ((fallen != null) ? (" | " + fallen) : "");
 	}
 
 	/// <summary>Forgets the desync report's state.</summary>
@@ -2628,7 +2699,7 @@ public sealed partial class Session
 	{
 		string hostSave = Cfg.HostSave;
 		Log.Info("Game setup: loading the save " + hostSave);
-		ShowNotice("CO-OP HOST - loading " + hostSave + "...", 8000);
+		ShowNotice("Loading " + hostSave + "...", 8000);
 		try
 		{
 			G.M("Class39::method_30").Invoke(DXGame.Current, new object[1] { hostSave });
@@ -2649,6 +2720,7 @@ public sealed partial class Session
 	{
 		Ownership.Reset();
 		Colonies.Reset();
+		WaveSplit.Reset();
 		ColonySaves.Clear();
 		try
 		{
@@ -2667,7 +2739,7 @@ public sealed partial class Session
 			if (theme == null)
 			{
 				Log.Warn($"Game setup: map theme {Cfg.NewTheme} isn't in this game");
-				ShowNotice("CO-OP HOST - that map isn't available: start a game by hand", 15000);
+				ShowNotice("That map isn't available: start a game by hand", 15000);
 				return;
 			}
 			object obj = Prop(theme, "Locked");
@@ -2685,7 +2757,7 @@ public sealed partial class Session
 			if (((uint)num & (flag ? 1u : 0u)) != 0)
 			{
 				Log.Warn("Game setup: map theme " + Prop(theme, "Name")?.ToString() + " is locked for this account");
-				ShowNotice(string.Format("CO-OP HOST - the map \"{0}\" is still locked on this account: start a game by hand", Prop(theme, "Name")), 15000);
+				ShowNotice(string.Format("The map \"{0}\" is still locked on this account: start a game by hand", Prop(theme, "Name")), 15000);
 				return;
 			}
 			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? "TABMP co-op" : Cfg.NewGameName.Trim());
@@ -2719,8 +2791,8 @@ public sealed partial class Session
 				usedSeed = fixedSeed ?? DXRandom.Global.NextSignedInt();
 				SetProp(p, "Seed", usedSeed);
 				SetProp(p, "Name", name);
-				// 0.16.0: the map size (Config.MapScale: x1-x2 the vanilla area).
-				SetProp(p, "NCells", SeedBook.CellsForScale(Cfg.MapScale));
+				// 0.16.0: the map size (Config.MapScale: x1-x2 the vanilla area); 0.22.0: x colonies / 2 with 3 or 4 colonies.
+				SetProp(p, "NCells", SeedBook.CellsFor(Cfg.MapScale, MultiColony.Count(Cfg)));
 				// The game's difficulty is the lower of the duration and population steps.
 				SetProp(p, "DifficultyType", Enum.ToObject(T("ZX.GameSystems.ZXSurvivalDifficultyType"), Math.Min(durIdx, popIdx)));
 				SetProp(account, "LastRandomLevelParams", p);
@@ -2752,20 +2824,20 @@ public sealed partial class Session
 					Environment.Exit(0);
 				}
 				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { obj4 });
-				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}, map size {6}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)", SeedBook.MapSizeText(Cfg.MapScale)));
+				Log.Info(string.Format("Game setup: new survival game \"{0}\": {1}, {2}, {3}, seed {4}{5}, map size {6}", name, Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx], usedSeed, fixedSeed.HasValue ? " (chosen)" : " (random)", SeedBook.MapSizeText(Cfg.MapScale, MultiColony.Count(Cfg))));
 			};
 			Action action2 = delegate
 			{
 				G.M("Class54::vmethod_0").Invoke(sysProp.GetValue(game), null);
 			};
 			Log.Info("Game setup: starting a new survival game from the launcher's settings");
-			ShowNotice(string.Format("CO-OP HOST - creating the map: {0}, {1}, {2}", Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx]), 10000);
+			ShowNotice(string.Format("Creating the map: {0}, {1}, {2}", Prop(theme, "Name"), SeedBook.DurationText(SeedBook.Durations[durIdx]), SeedBook.PopulationNames[popIdx]), 10000);
 			methodInfo.Invoke(game, new object[5] { 20, action, action2, null, true });
 		}
 		catch (Exception ex)
 		{
 			Log.Error("Game setup: starting the new game failed", ex.InnerException ?? ex);
-			ShowNotice("CO-OP HOST - starting the game from the launcher failed: start a game by hand", 15000);
+			ShowNotice("Starting the game from the launcher failed: start a game by hand", 15000);
 		}
 	}
 
@@ -3059,7 +3131,7 @@ public sealed partial class Session
 				if (text != Status)
 				{
 					Status = text;
-					ShowNotice("CO-OP HOST - " + text, 8000);
+					Log.Info("Co-op: " + text);
 				}
 			}
 		}
@@ -3135,6 +3207,10 @@ public sealed partial class Session
 				{
 					reason = "the game is full (8 players)";
 				}
+				else
+				{
+					reason = NoColonyFor(slot);
+				}
 			}
 			PartySendTo(pp, MsgType.Welcome, delegate(BinaryWriter w)
 			{
@@ -3147,7 +3223,7 @@ public sealed partial class Session
 			});
 			if (reason != null)
 			{
-				ShowNotice("CO-OP: " + text3 + " can't join: " + reason, 20000);
+				ShowNotice(text3 + " can't join: " + reason, 15000);
 				Log.Warn("Co-op: refused " + text3 + ": " + reason);
 				break;
 			}
@@ -3199,7 +3275,7 @@ public sealed partial class Session
 				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != paused)
 				{
 					SetLocalPaused(paused);
-					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000);
+					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000, "pause");
 				}
 			}
 			break;
@@ -3241,6 +3317,20 @@ public sealed partial class Session
 			PartyBroadcast(MsgType.Ghost, delegate(BinaryWriter w)
 			{
 				Ghosts.Write(w, gs, gOn, gType, gArea, gValid, gB0, gB1);
+			}, pp);
+			break;
+		}
+		case MsgType.Cursor:
+		{
+			Cursors.Read(r, out var _, out var cuOn, out var cuPoint);
+			int cuSlot = pp.Slot;
+			if (State == SessionState.Running)
+			{
+				Cursors.OnMessage(cuSlot, cuOn, cuPoint);
+			}
+			PartyBroadcast(MsgType.Cursor, delegate(BinaryWriter w)
+			{
+				Cursors.Write(w, cuSlot, cuOn, cuPoint);
 			}, pp);
 			break;
 		}
@@ -3349,11 +3439,11 @@ public sealed partial class Session
 				w.Write(t);
 			});
 			CoopNote($"{pp.Label} {why}: dropped after tick {t}; {lockstepN.Players.Length} players continue");
-			ShowNotice("CO-OP: " + pp.Label + " " + why + " - the game continues without them (they can rejoin)", 15000);
+			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
 		}
 		else
 		{
-			ShowNotice("CO-OP: " + pp.Label + " " + why, 8000);
+			ShowNotice(pp.Label + " " + why, 8000);
 		}
 	}
 
@@ -3439,7 +3529,7 @@ public sealed partial class Session
 			w.Write(_cDelay);
 		});
 		Status = "";
-		ShowNotice($"CO-OP HOST - {roster.Length} players are in. Press Space to unpause and play (anyone can pause).", 15000);
+		ShowNotice($"{roster.Length} players are in - press Space to play (anyone can pause)", 12000);
 	}
 
 	/// <summary>Compares a player's checksum with the host's; a difference plans a full resync in 3 s (no repair with 3+ players).</summary>
@@ -3478,11 +3568,11 @@ public sealed partial class Session
 			{
 				_resyncAt = Now + 3000.0;
 			}
-			ShowNotice("CO-OP " + text + " - resyncing in 3 s", 10000);
+			ShowNotice("Out of sync - resyncing...", 10000, "sync");
 		}
 		else
 		{
-			ShowNotice("CO-OP " + text + ". Ctrl+Shift+R resyncs", 30000);
+			ShowNotice("Out of sync - press Ctrl+Shift+R to resync", 12000, "sync");
 		}
 	}
 
@@ -3538,7 +3628,8 @@ public sealed partial class Session
 			}
 		}
 		string status = Mayors.Status;
-		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "");
+		string fallen = Fallen.StatusText();
+		return text + " | " + text2 + text3 + ((status != null) ? (" | " + status) : "") + ((fallen != null) ? (" | " + fallen) : "");
 	}
 
 	/// <summary>The player list panel's text: each player with role and link, and the sync state.</summary>
@@ -3551,7 +3642,7 @@ public sealed partial class Session
 		int[] array = ((Lock is LockstepN lockstepN) ? lockstepN.Players.ToArray() : (Party ? _roster : new int[2] { 0, 1 }));
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
-		if (State == SessionState.Running && Lock != null)
+		if (State == SessionState.Running && Lock != null && Overlay.Shown)
 		{
 			stringBuilder.Append("  ·  tick ").Append(Lock.NextTick);
 		}
@@ -3572,9 +3663,15 @@ public sealed partial class Session
 			{
 				list.Add(Link(item));
 			}
+			// mc37: every PC shows whose colony has fallen (from the sim's own out-state)
+			if (Colonies.On && State == SessionState.Running)
+			{
+				list.Add(Colonies.IsOut(item) ? "COLONY FALLEN" : "colony standing");
+			}
 			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
 		}
-		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? $"DESYNC at tick {CoopFirstDesync}" : ((State == SessionState.Running) ? $"in sync ({CoopCompared} ticks checked)" : "not started yet"));
+		bool diag = Overlay.Shown;
+		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? (diag ? $"DESYNC at tick {CoopFirstDesync}" : "out of sync") : ((State == SessionState.Running) ? (diag ? $"in sync ({CoopCompared} ticks checked)" : "in sync") : "not started yet"));
 		return stringBuilder.ToString();
 	}
 
@@ -3676,12 +3773,24 @@ public sealed partial class Session
 		return null;
 	}
 
-	/// <summary>Shows a notice on the overlay for <paramref name="ms"/> milliseconds (and logs it).</summary>
-	public void ShowNotice(string text, int ms = 6000)
+	/// <summary>
+	/// Shows a short player-facing notice on the overlay for about <paramref name="ms"/> milliseconds (and logs it). A
+	/// notice with the same <paramref name="key"/> (default: the text) replaces the older one, e.g. the steps of a resync.
+	/// </summary>
+	public void ShowNotice(string text, int ms = 6000, string key = null)
 	{
-		Notice = text;
-		NoticeUntil = DateTime.UtcNow.AddMilliseconds(ms);
+		Overlay.Notify(text, ms, key);
 		Log.Info("NOTICE: " + text);
+	}
+
+	/// <summary>A diagnostic notice: always logged, shown only while the diagnostic info is on (<see cref="Overlay.Shown"/>).</summary>
+	public void DiagNotice(string text, int ms = 6000)
+	{
+		if (Overlay.Shown)
+		{
+			Overlay.Notify(text, ms, null);
+		}
+		Log.Info("NOTICE (diagnostic): " + text);
 	}
 
 	/// <summary>
@@ -3736,11 +3845,14 @@ public sealed partial class Session
 		EndGame.Frame();
 		Mayors.ForceKeyFrame();
 		Fallen.KeyFrame();
+		Supplies.Frame();
 		Pings.Frame();
 		OrderMarkers.Frame();
 		if (Coop && !Replaying)
 		{
 			Ghosts.Frame(this);
+			Cursors.Frame(this);
+			TeamHud.Frame(this);
 			Bot.Frame(this);
 		}
 		if (Replaying)
@@ -3831,6 +3943,32 @@ public sealed partial class Session
 			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities" + ResyncT);
 			OnLevelReady();
 		}
+	}
+
+	/// <summary>
+	/// 0.22.0, multi-colony: why a player in this slot can't join - the map has no colony for them - or null. In a level:
+	/// by its command centers (a loaded save has its own number); before one: the colonies a new map gets.
+	/// </summary>
+	private string NoColonyFor(int slot)
+	{
+		int colonies;
+		if (Colonies.On)
+		{
+			colonies = Colonies.Players;
+		}
+		else if (DXGame.Current != null && InLevel())
+		{
+			colonies = Engine.Entities(DXGame.Current).Count((DXEntity e) => e != null && !e.Disposed && e.GetType().Name == "CommandCenter");
+		}
+		else
+		{
+			colonies = MultiColony.Count(Cfg);
+		}
+		if (colonies < 2 || slot < colonies)
+		{
+			return null;
+		}
+		return $"multi-colony: the map has {colonies} colonies, one per player, and all are taken";
 	}
 
 	/// <summary>The intro of the current map has been skipped (once per start).</summary>
@@ -4007,7 +4145,7 @@ public sealed partial class Session
 		string text = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 		_runDir = Path.Combine(RunsDir(), "rec-" + text + (string.IsNullOrEmpty(Cfg.Instance) ? "" : ("-" + Cfg.Instance)));
 		Directory.CreateDirectory(_runDir);
-		Status = "Recording: saving the start state...";
+		Status = (Coop ? "Preparing the game for the other players..." : "Recording: saving the start state...");
 		Log.Info("Recording into " + _runDir);
 		try
 		{
@@ -4030,6 +4168,8 @@ public sealed partial class Session
 			// mc14: the owners by type and position (entity ids change with the save and load)
 			Ownership.SnapshotForSave();
 			Colonies.SnapshotForSave();
+			WaveSplit.SnapshotForSave();
+			TeamHud.SnapshotForSave(_resync);
 			// mc42: a loaded save's colonies and owners (its .tabmp) on the session's first start
 			if (!_resync)
 			{
@@ -4064,7 +4204,7 @@ public sealed partial class Session
 			return;
 		}
 		State = SessionState.Loading;
-		Status = "Recording: reloading the start state...";
+		Status = (Coop ? "Loading the game..." : "Recording: reloading the start state...");
 		LoadHarnessSave();
 	}
 
@@ -4248,6 +4388,8 @@ public sealed partial class Session
 				binaryWriter.Write(array);
 				Ownership.Write(binaryWriter);
 				Colonies.Write(binaryWriter);
+				WaveSplit.Write(binaryWriter);
+				TeamHud.Write(binaryWriter);
 			}
 			num = list.Count;
 			num2 = array.Length / 1024;
@@ -4590,6 +4732,8 @@ public sealed partial class Session
 				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
 				Ownership.Read(binaryReader);
 				Colonies.Read(binaryReader);
+				WaveSplit.Read(binaryReader);
+				TeamHud.Read(binaryReader);
 				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
 				long tWalls = sw.ElapsedMilliseconds;
@@ -4904,7 +5048,7 @@ public sealed partial class Session
 				{
 					_gpuLastLog = Now;
 					Log.Warn($"Load of {_pendingLoad} waits: the graphics device is lost (rendering errors {Diag.RenderErrors}, device {GpuState()}) - waiting for it to be restored");
-					ShowNotice("CO-OP: the game's graphics were reset by Windows - click on this game window to continue loading");
+					ShowNotice("The game's graphics were reset by Windows - click on this game window to continue loading");
 					try
 					{
 						Form form = MainForm();
@@ -5067,6 +5211,8 @@ public sealed partial class Session
 		}
 		Ownership.Begin(DXGame.Current);
 		Colonies.Begin(DXGame.Current);
+		WaveSplit.Begin(DXGame.Current);
+		TeamHud.Begin();
 		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
@@ -5598,6 +5744,9 @@ public sealed partial class Session
 			Log.Info(steamPhysics + " (game end)");
 		}
 		Ghosts.Reset();
+		Cursors.Reset();
+		TeamHud.End(why);
+		Supplies.Reset();
 		if (Coop)
 		{
 			CoopEnd(why);

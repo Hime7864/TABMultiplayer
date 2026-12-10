@@ -20,6 +20,7 @@ namespace TABMP.MakeRefs;
 /// <item>weave the mod's hooks into it with <see cref="Weaver"/> and the hook interface (TABMP.SimShim.dll).</item>
 /// </list>
 /// Usage: MakeRefs --game-dir "&lt;They Are Billions folder&gt;" --shim &lt;TABMP.SimShim.dll&gt; --out &lt;file&gt;
+///        [--steamworks-out &lt;file&gt;] (the game's Steamworks.NET, which the launcher's Steam party compiles against)
 /// </summary>
 internal static class Program
 {
@@ -28,6 +29,7 @@ internal static class Program
 		string gameDir = Arg(args, "--game-dir");
 		string shimPath = Arg(args, "--shim");
 		string outPath = Arg(args, "--out");
+		string steamworksOut = Arg(args, "--steamworks-out");
 		if (gameDir == null || shimPath == null || outPath == null)
 		{
 			Console.Error.WriteLine("Usage: MakeRefs --game-dir \"<They Are Billions folder>\" --shim <TABMP.SimShim.dll> --out <file>");
@@ -48,7 +50,7 @@ internal static class Program
 			}
 			Console.WriteLine("Game: " + build.Name + " build, " + exe);
 
-			byte[] original = ExtractEngine(exe, build);
+			byte[] original = ExtractAssembly(exe, build, "DXVISION");
 			Console.WriteLine($"Engine taken out of the game: {original.Length} bytes, md5 {Md5(original)}");
 
 			byte[] woven = Weaver.Weave(original, File.ReadAllBytes(shimPath), Path.GetDirectoryName(typeof(object).Assembly.Location), out string report);
@@ -56,6 +58,13 @@ internal static class Program
 			File.WriteAllBytes(outPath, woven);
 			Console.WriteLine($"Woven engine written: {outPath} ({woven.Length} bytes, md5 {Md5(woven)})");
 			Console.WriteLine("  " + report.Replace("\n", "\n  "));
+			if (steamworksOut != null)
+			{
+				byte[] steamworks = ExtractAssembly(exe, build, "STEAMWORKS.NET");
+				Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(steamworksOut)));
+				File.WriteAllBytes(steamworksOut, steamworks);
+				Console.WriteLine($"Steamworks.NET written: {steamworksOut} ({steamworks.Length} bytes, md5 {Md5(steamworks)})");
+			}
 			return 0;
 		}
 		catch (Exception e)
@@ -73,12 +82,13 @@ internal static class Program
 	}
 
 	/// <summary>
-	/// DXVision.dll from the game exe: the embedded resource is decrypted with the game's own method (found through the
-	/// build's obfuscated names in <see cref="GameBuild"/>), then inflated. The same steps as TABMP.Embedded.Extract.
+	/// One of the game's embedded assemblies (DXVision, Steamworks.NET, ...) from the exe: the embedded resource is
+	/// decrypted with the game's own method (found through the build's obfuscated names in <see cref="GameBuild"/>),
+	/// then inflated. The same steps as TABMP.Embedded.Extract.
 	/// </summary>
-	private static byte[] ExtractEngine(string exe, GameBuild build)
+	private static byte[] ExtractAssembly(string exe, GameBuild build, string name)
 	{
-		string resource = build.Assemblies.Single(a => a.name == "DXVISION").resource;
+		string resource = build.Assemblies.Single(a => a.name == name).resource;
 		Assembly game = Assembly.LoadFrom(exe);
 		MethodInfo decrypt = game.GetType(Esc(build.LoaderType), throwOnError: true)
 			.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)

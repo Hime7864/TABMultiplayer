@@ -10,23 +10,28 @@ using TABMP.Game;
 namespace TABMP.MP;
 
 /// <summary>
-/// Multi-colony co-op (branch "multicolony", doc 26), stage 1: spawning only. With --colonies 2 a new map gets:
+/// Multi-colony co-op (branch "multicolony", doc 26), stage 1: spawning only. With --colonies 2 to 4 a new map gets:
 /// <list type="bullet">
 /// <item>no zombies and no extras: the zombie layer is emptied, and doom villages, giants, mutants and ravens are set to 0
 /// while the map is made (restored afterwards);</item>
-/// <item>two command centers with their starting units, placed symmetrically about the map's centre along the screen's
-/// horizontal (left and right), so both are equally far from the map's edges.</item>
+/// <item>a command center with its starting units per colony: with 2, placed symmetrically about the map's centre along
+/// the screen's horizontal (left and right), so both are equally far from the map's edges; with 3 or 4 (0.22.0), evenly
+/// round the centre on screen, half-way to the map's edge (4: the centres of the map's quarters).</item>
 /// </list>
 /// The game makes the map as usual (one colony in the middle); this moves that colony to the first spot and copies the
-/// command center and its starting units (from their templates) to the second. Map making is host-only, so this can't
+/// command center and its starting units (from their templates) to the others. Map making is host-only, so this can't
 /// desync. Who controls what, and the resource pools, are later stages.
 /// </summary>
 public static class MultiColony
 {
 	private static readonly BindingFlags Inst = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-	/// <summary>How far the colonies sit from the centre, as a share of the map's half-width along the screen's horizontal.</summary>
+	/// <summary>How far 2 colonies sit from the centre, as a share of the map's half-width along the screen's horizontal.</summary>
 	public const double SpreadShare = 0.45;
+
+	/// <summary>0.22.0: how far 3 or 4 colonies sit from the centre, as a share of the way to the map's edge (0.5 with 4:
+	/// the centres of the map's quarters).</summary>
+	private const double SpreadShareMany = 0.5;
 
 	/// <summary>Extra free cells wanted around a command center (its starting units stand within this margin).</summary>
 	private const int Margin = 4;
@@ -34,6 +39,12 @@ public static class MultiColony
 	public static bool On(Config cfg)
 	{
 		return cfg != null && cfg.Colonies >= 2;
+	}
+
+	/// <summary>0.22.0: the colonies a new map gets (2 to <see cref="SeedBook.MaxColonies"/>; 1 when multi-colony is off).</summary>
+	public static int Count(Config cfg)
+	{
+		return On(cfg) ? Math.Min(SeedBook.MaxColonies, cfg.Colonies) : 1;
 	}
 
 	/// <summary>Before the map is made: no doom villages, giants, mutants or ravens. Returns the undo.</summary>
@@ -133,36 +144,34 @@ public static class MultiColony
 			Log.Info($"Multi-colony: the game's colony at ({ccCell.X}, {ccCell.Y}): command center {cc.CellSize.Width}x{cc.CellSize.Height}, starting units: " + string.Join(", ", from u in units
 				group u by u.GetType().Name into g
 				select g.Key + " x" + g.Count()));
-			// 3. The spots: symmetric about the playable area's centre along the screen's horizontal, which is the cell
-			// direction (1, -1) (the playable area is the diamond |dx| + |dy| <= half-width in cells).
+			// 3. The spots: with 2, symmetric about the playable area's centre along the screen's horizontal, which is the
+			// cell direction (1, -1) (the playable area is the diamond |dx| + |dy| <= half-width in cells); with 3 or 4
+			// evenly round the centre (Wanted).
+			int count = Count(cfg);
 			int playable = (int)Math.Round((double)nCells * Convert.ToDouble(Prop(level, "FactorPlayableArea") ?? 1.0));
 			Point centre = new Point(nCells / 2, nCells / 2);
-			int t = (int)Math.Round((double)playable / 2.0 * SpreadShare / 2.0);
-			Point[] wanted = new Point[2]
-			{
-				new Point(centre.X - t, centre.Y + t),
-				new Point(centre.X + t, centre.Y - t)
-			};
+			Point[] wanted = Wanted(count, playable, centre);
 			int w = cc.CellSize.Width;
 			int h = cc.CellSize.Height;
 			// mc5 (user: no need for perfect symmetry or placement, just not right against trees, water or mountains):
-			// each colony is searched on its own near its wanted spot; colony 2 keeps MinApart cells from colony 1. Tiers:
-			// open ground with buildable room all round; then trees allowed (cleared); then only the colony itself buildable.
+			// each colony is searched on its own near its wanted spot; every later colony keeps MinApart cells from the
+			// earlier ones. Tiers: open ground with buildable room all round; then trees allowed (cleared); then only the
+			// colony itself buildable.
 			int half = playable / 2;
 			int bw = w + 2 * Margin;
 			int bh = h + 2 * Margin;
 			_buildable = BuildableRect(level);
 			_room = new Size(w + 2 * DefenseRoom, h + 2 * DefenseRoom);
 			int minApart = Math.Max(40, playable / 5);
-			Point[] spots = new Point[2];
+			Point[] spots = new Point[count];
 			List<Rectangle> claimed = new List<Rectangle>();
-			for (int i = 0; i < 2; i++)
+			for (int i = 0; i < count; i++)
 			{
 				Point? point = null;
 				int tier = 0;
 				for (; tier < 3; tier++)
 				{
-					point = FindSpot(wanted[i], bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, claimed, (i == 0) ? null : new Point?(spots[0]), minApart, tier >= 1, tier < 2);
+					point = FindSpot(wanted[i], bw, bh, centre, half, terrain, objects, extras, cc, units, nCells, claimed, spots.Take(i).ToArray(), minApart, tier >= 1, tier < 2);
 					if (point.HasValue)
 					{
 						break;
@@ -183,7 +192,7 @@ public static class MultiColony
 			if (cfg.EvenStarts)
 			{
 				Random random = new Random(seed * 13 + 5);
-				for (int i = 0; i < 2; i++)
+				for (int i = 0; i < count; i++)
 				{
 					EvenStart(i + 1, spots[i], terrain, objects, centre, half, random);
 				}
@@ -200,47 +209,109 @@ public static class MultiColony
 			{
 				PlaceRoamers(extras, zombies, terrain, objects, spots, ccCell, villages, centre, half, w, h, new Random(seed * 23 + 9));
 			}
-			// 4. Colony 1 = the game's colony, moved. Colony 2 = copies from the templates.
+			// 4. Colony 1 = the game's colony, moved. The others = copies from the templates.
 			Point offset1 = new Point(spots[0].X - ccCell.X, spots[0].Y - ccCell.Y);
 			cc.Cell = spots[0];
 			foreach (DXEntity item in units)
 			{
 				item.Cell = new Point(item.CellX + offset1.X, item.CellY + offset1.Y);
 			}
-			DXEntity cc2 = Copy(cc);
-			if (cc2 == null)
+			DXEntity[] ccs = new DXEntity[count];
+			ccs[0] = cc;
+			int[] copied = new int[count];
+			copied[0] = units.Count;
+			List<DXEntity> keep = new List<DXEntity>(units);
+			keep.Add(cc);
+			int made = 1;
+			for (int i = 1; i < count; i++)
 			{
-				Log.Warn("Multi-colony: the command center couldn't be copied - only one colony");
-				return;
-			}
-			cc2.Cell = spots[1];
-			extras.Add(cc2);
-			List<DXEntity> units2 = new List<DXEntity>();
-			foreach (DXEntity item2 in units)
-			{
-				DXEntity dXEntity2 = Copy(item2);
-				if (dXEntity2 != null)
+				DXEntity cc2 = Copy(cc);
+				if (cc2 == null)
 				{
-					dXEntity2.Cell = new Point(item2.CellX - spots[0].X + spots[1].X, item2.CellY - spots[0].Y + spots[1].Y);
-					extras.Add(dXEntity2);
-					units2.Add(dXEntity2);
+					Log.Warn($"Multi-colony: the command center couldn't be copied - only {made} colonies");
+					break;
+				}
+				cc2.Cell = spots[i];
+				extras.Add(cc2);
+				keep.Add(cc2);
+				ccs[i] = cc2;
+				made++;
+				foreach (DXEntity item2 in units)
+				{
+					DXEntity dXEntity2 = Copy(item2);
+					if (dXEntity2 != null)
+					{
+						dXEntity2.Cell = new Point(item2.CellX - spots[0].X + spots[i].X, item2.CellY - spots[0].Y + spots[i].Y);
+						extras.Add(dXEntity2);
+						keep.Add(dXEntity2);
+						copied[i]++;
+					}
 				}
 			}
-			// mc5: both colonies' spots are cleared of generated entities after both exist (mc4's fallback put colony 2
+			// mc5: every colony's spot is cleared of generated entities after all exist (mc4's fallback put colony 2
 			// on colony 1 and removed colony 1's units as "in the way").
-			List<DXEntity> keep = new List<DXEntity>(units);
-			keep.AddRange(units2);
-			keep.Add(cc);
-			keep.Add(cc2);
-			ClearAround(spots[0], w, h, extras, cc, keep);
-			ClearAround(spots[1], w, h, extras, cc2, keep);
-			double d = Dist(spots[0], spots[1]);
-			Log.Info($"Multi-colony: 2 colonies at ({spots[0].X}, {spots[0].Y}) and ({spots[1].X}, {spots[1].Y}) (wanted ({wanted[0].X}, {wanted[0].Y}) and ({wanted[1].X}, {wanted[1].Y})), {d:0} cells apart; edge distance (|dx|+|dy| from the centre vs the half-width {playable / 2}): {Diamond(spots[0], centre)} and {Diamond(spots[1], centre)}; colony 2 got {units2.Count} of {units.Count} starting units");
+			for (int i = 0; i < made; i++)
+			{
+				ClearAround(spots[i], w, h, extras, ccs[i], keep);
+			}
+			double d = double.MaxValue;
+			for (int i = 0; i < made; i++)
+			{
+				for (int j = i + 1; j < made; j++)
+				{
+					d = Math.Min(d, Dist(spots[i], spots[j]));
+				}
+			}
+			IEnumerable<int> colonies = Enumerable.Range(0, made);
+			Log.Info($"Multi-colony: {made} colonies at " + string.Join(", ", colonies.Select((int i) => $"({spots[i].X}, {spots[i].Y})")) + " (wanted " + string.Join(", ", colonies.Select((int i) => $"({wanted[i].X}, {wanted[i].Y})")) + $"), nearest two {d:0} cells apart; edge distance (|dx|+|dy| from the centre vs the half-width {playable / 2}): " + string.Join(", ", colonies.Select((int i) => Diamond(spots[i], centre).ToString())) + "; starting units: " + string.Join(", ", colonies.Select((int i) => $"colony {i + 1} {copied[i]}")) + $" of {units.Count}");
 		}
 		catch (Exception e)
 		{
 			Log.Error("Multi-colony: placing the colonies failed", e);
 		}
+	}
+
+	/// <summary>
+	/// Where the colonies are wanted. 2 (as before 0.22.0): left and right of the centre on screen, SpreadShare of the
+	/// half-width out. 3 or 4: evenly round the centre on screen, SpreadShareMany of the way to the edge of the playable
+	/// area (a square on screen: the cell diamond |dx| + |dy| &lt;= half-width) - 4 at the centres of its quarters (the
+	/// screen's corners), 3 as a triangle centred in it. Screen coordinates: x = (dx - dy) / sqrt 2, y = (dx + dy) / sqrt 2.
+	/// </summary>
+	private static Point[] Wanted(int count, int playable, Point centre)
+	{
+		if (count <= 2)
+		{
+			int t = (int)Math.Round((double)playable / 2.0 * SpreadShare / 2.0);
+			return new Point[2]
+			{
+				new Point(centre.X - t, centre.Y + t),
+				new Point(centre.X + t, centre.Y - t)
+			};
+		}
+		double side = (double)playable / 2.0 / Math.Sqrt(2.0);
+		double start = ((count == 4) ? (Math.PI * 1.25) : (-Math.PI / 2.0));
+		double[] xs = new double[count];
+		double[] ys = new double[count];
+		for (int i = 0; i < count; i++)
+		{
+			double a = start + Math.PI * 2.0 * (double)i / (double)count;
+			double cos = Math.Cos(a);
+			double sin = Math.Sin(a);
+			double reach = SpreadShareMany * side / Math.Max(Math.Abs(cos), Math.Abs(sin));
+			xs[i] = reach * cos;
+			ys[i] = reach * sin;
+		}
+		// centred on screen (a triangle's box), so no colony is nearer an edge than it needs to be
+		double mx = (xs.Max() + xs.Min()) / 2.0;
+		double my = (ys.Max() + ys.Min()) / 2.0;
+		Point[] result = new Point[count];
+		for (int i = 0; i < count; i++)
+		{
+			double x = xs[i] - mx;
+			double y = ys[i] - my;
+			result[i] = new Point(centre.X + (int)Math.Round((x + y) / Math.Sqrt(2.0)), centre.Y + (int)Math.Round((y - x) / Math.Sqrt(2.0)));
+		}
+		return result;
 	}
 
 	/// <summary>Quiet zone shape: inside QuietCore x the radius nothing; out to the radius, a ramp like the game's cone.</summary>
@@ -1131,8 +1202,8 @@ public static class MultiColony
 	}
 
 	/// <summary>mc5: the nearest placeable spot (spiral, up to 64 cells) away from the claimed areas and at least minApart
-	/// cells from <paramref name="other"/>.</summary>
-	private static Point? FindSpot(Point wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells, List<Rectangle> claimed, Point? other, int minApart, bool treesOk, bool useRoom)
+	/// cells from every one of <paramref name="others"/> (the colonies placed before).</summary>
+	private static Point? FindSpot(Point wanted, int bw, int bh, Point centre, int half, Array terrain, Array objects, IList extras, DXEntity cc, List<DXEntity> units, int nCells, List<Rectangle> claimed, Point[] others, int minApart, bool treesOk, bool useRoom)
 	{
 		List<Rectangle> taken = Taken(extras, cc, units);
 		taken.AddRange(claimed);
@@ -1147,7 +1218,7 @@ public static class MultiColony
 						continue;
 					}
 					Point point = new Point(wanted.X + dx, wanted.Y + dy);
-					if ((!other.HasValue || !(Dist(point, other.Value) < (double)minApart)) && Placeable(point, bw, bh, centre, half, terrain, objects, taken, nCells, treesOk, useRoom) >= 0)
+					if (!others.Any((Point o) => Dist(point, o) < (double)minApart) && Placeable(point, bw, bh, centre, half, terrain, objects, taken, nCells, treesOk, useRoom) >= 0)
 					{
 						return point;
 					}

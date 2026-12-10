@@ -405,6 +405,8 @@ public static class ColonyPower
 			return;
 		}
 		InstallLate();
+		// the rechecks below read "is the player in build mode" (local UI state): as in a tick, never
+		TABMP.Patches.SimSetupScope++;
 		try
 		{
 			object value = _inst.GetValue(null);
@@ -495,6 +497,10 @@ public static class ColonyPower
 		catch (Exception e)
 		{
 			Log.Error("Colony power: making the per-colony grids failed", e);
+		}
+		finally
+		{
+			TABMP.Patches.SimSetupScope--;
 		}
 	}
 

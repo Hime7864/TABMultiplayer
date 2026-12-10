@@ -59,6 +59,16 @@ public static class Patches
 
 	public static long PausedEnergyChecksSkipped;
 
+	/// <summary>
+	/// Shared-state setup outside a tick (ColonyPower.Begin rechecking every building's power) on this thread: build mode
+	/// reads as "not in build mode" as in a tick. A player holding a building placement at that moment changed which
+	/// buildings counted as connected on that PC only.
+	/// </summary>
+	[ThreadStatic]
+	public static int SimSetupScope;
+
+	public static long EnergyWalks;
+
 	private static FieldInfo _visibleCells;
 
 	private static int _gateSites;
@@ -429,12 +439,32 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class51::method_12"), Pre("VoiceForRemote_Prefix"));
 		});
+		// Other players' sounds and notifications (their unit deaths, building alerts, actions) don't play on this PC.
+		P("Sound isolation", delegate
+		{
+			SoundIsolation.Patch(_h);
+		});
 		P("Mayors", delegate
 		{
 			Mayors.Patch(_h);
 			Telescope.Patch(_h);
 			Fallen.Patch(_h);
 			ColonySaves.Patch(_h);
+		});
+		// Multi-colony: every wave's zombies are shared between the standing colonies.
+		P("Wave split", delegate
+		{
+			WaveSplit.Patch(_h);
+		});
+		// Co-op team panel: losses counted from the game's entity deaths (counters only, never game state).
+		P("Team panel", delegate
+		{
+			TeamHud.Patch(_h);
+		});
+		// Multi-colony: buildings on the minimap in their owner's colour (presentation only).
+		P("Minimap owner colours", delegate
+		{
+			Cursors.Patch(_h);
 		});
 		P("End of the game", delegate
 		{
@@ -529,6 +559,11 @@ public static class Patches
 		P("Paused energy check only in the tick", delegate
 		{
 			_h.Patch(G.M("ZX.Entities.SystemForBuildings::DXVision.IDXSystem.System_OnStartFrame"), Pre("PausedEnergyCheck_Prefix"));
+		});
+		// SystemForBuildings.method_0 (the "not enough energy" walk): ties by id, and once per colony.
+		P("Energy walk in a fixed order, per colony", delegate
+		{
+			_h.Patch(G.M("ZX.Entities.SystemForBuildings::method_0"), Pre("BuildingEnergy_Prefix"));
 		});
 		// Class47 (on-screen effects) in visual scope. Elsewhere, code that checks DXWorldGrid.VisibleCells (what this player
 		// sees) is gated: the branch taken for a visible cell runs in visual scope, see VisibleGate_Transpiler.
@@ -663,9 +698,10 @@ public static class Patches
 			_h.Patch(G.M("ZX.Commands.EntityBonusCreation::vmethod_13"), Pre("BonusExecute_Prefix"), null, null, Pre("BonusExecute_Finalizer"));
 		});
 		// Building.method_47 recomputes a building's supply; the HUD calls it from tooltips - only the simulation may.
+		// It also adds the colony state's command center extras, so it runs as the building's owner (finalizer restores).
 		P("Building supply only from the simulation", delegate
 		{
-			_h.Patch(G.M("ZX.Entities.Building::method_47"), Pre("SupplyRecompute_Prefix"));
+			_h.Patch(G.M("ZX.Entities.Building::method_47"), Pre("SupplyRecompute_Prefix"), null, null, Pre("SupplyRecompute_Finalizer"));
 		});
 		// A modal screen open on one PC (e.g. the mayor window) must not change what the game logic does in a tick.
 		array = new string[2] { "Class54::OnStartUpdate", "Class39::method_31" };
@@ -1227,10 +1263,10 @@ public static class Patches
 		return true;
 	}
 
-	/// <summary>Ctrl+Shift+key is the mod's: the HUD doesn't get it.</summary>
+	/// <summary>Ctrl+Shift+key is the mod's: the HUD doesn't get it; nor any key while the supplies panel is open.</summary>
 	private static bool HudKeyDown_Prefix(ref bool __result)
 	{
-		if (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey))
+		if (Supplies.Open || (Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey)))
 		{
 			__result = true;
 			return false;
@@ -1792,15 +1828,138 @@ public static class Patches
 		return _buildCommandObj ?? (_buildCommandObj = _buildCommand.Invoke(null, null));
 	}
 
-	/// <summary>In a tick, "is the player in build mode" is always false.</summary>
+	/// <summary>In a tick (or shared-state setup, <see cref="SimSetupScope"/>), "is the player in build mode" is always false.</summary>
 	private static bool BuildModeInSim_Prefix(ref bool __result)
 	{
-		if (!MP || !SimContext.InSim || SimContext.InVisual)
+		if (!MP || ((!SimContext.InSim || SimContext.InVisual) && SimSetupScope == 0))
 		{
 			return true;
 		}
 		__result = false;
 		Interlocked.Increment(ref BuildModeReadsInSim);
+		return false;
+	}
+
+	private static MethodInfo _bParams, _lsEnergyBalance, _bEnableCheck;
+
+	private static PropertyInfo _bNoEnergy;
+
+	private static Type _buildingType;
+
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (PropertyInfo disable, PropertyInfo need)> _paramProps = new System.Collections.Concurrent.ConcurrentDictionary<Type, (PropertyInfo, PropertyInfo)>();
+
+	private static int _energyWalkErrors;
+
+	/// <summary>
+	/// SystemForBuildings.method_0, the "not enough energy" walk: buildings that need energy, most first, are disabled
+	/// while the colony's energy balance is negative. In a session it is redone here:
+	/// <list type="bullet">
+	/// <item>ties (equal energy needed) go by id - the game's stable sort kept the entity set's order, which depends on
+	/// the order entities came and went;</item>
+	/// <item>with colonies on, once per colony with that colony's balance and buildings (the game's single walk used
+	/// player 0's balance for every colony's buildings).</item>
+	/// </list>
+	/// </summary>
+	private static bool BuildingEnergy_Prefix()
+	{
+		if (!MP || !Session.LockstepRunning)
+		{
+			return true;
+		}
+		try
+		{
+			if (_bParams == null)
+			{
+				_buildingType = G.T("ZX.Entities.Building");
+				_bParams = G.M("ZX.Entities.ZXEntity::method_22");
+				_lsEnergyBalance = G.M("ZX.ZXLevelState::method_30");
+				_bEnableCheck = G.M("ZX.Entities.Building::vmethod_17");
+				_bNoEnergy = _buildingType.GetProperty("DisabledByNoEnoughEnergy", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			}
+			if (Hud.LevelState() == null)
+			{
+				return false;
+			}
+			var all = new List<(DXEntity b, int need, int owner)>();
+			foreach (DXEntity e in DXGame.Current.EntitiesOfType(_buildingType))
+			{
+				if (e == null)
+				{
+					continue;
+				}
+				int owner = Colonies.On ? Math.Max(0, Ownership.Of(e)) : 0;
+				// the building's parameters are its owner's (mayor and research mods per colony)
+				int savedP = Colonies.On ? Ownership.Enter(owner) : 0;
+				try
+				{
+					object prm = _bParams.Invoke(e, null);
+					if (prm == null)
+					{
+						continue;
+					}
+					var (disable, need) = _paramProps.GetOrAdd(prm.GetType(), t => (t.GetProperty("DisableWithoutEnergy"), t.GetProperty("EnergyNeeded")));
+					if ((bool)disable.GetValue(prm))
+					{
+						all.Add((e, (int)need.GetValue(prm), owner));
+					}
+				}
+				finally
+				{
+					if (Colonies.On)
+					{
+						Ownership.Restore(savedP);
+					}
+				}
+			}
+			all.Sort((x, y) => x.need != y.need ? y.need.CompareTo(x.need) : x.b.ID.CompareTo(y.b.ID));
+			int players = Colonies.On ? Colonies.Players : 1;
+			for (int p = 0; p < players; p++)
+			{
+				int saved = Colonies.On ? Ownership.Enter(p) : 0;
+				try
+				{
+					object ls = Colonies.On ? Colonies.StateOf(p) : Hud.LevelState();
+					if (ls == null)
+					{
+						continue;
+					}
+					int balance = (int)_lsEnergyBalance.Invoke(ls, null);
+					foreach (var (b, need, owner) in all)
+					{
+						if (owner != p)
+						{
+							continue;
+						}
+						if (balance < 0)
+						{
+							_bNoEnergy.SetValue(b, true);
+							balance += need;
+						}
+						else
+						{
+							_bNoEnergy.SetValue(b, false);
+						}
+						_bEnableCheck.Invoke(b, null);
+					}
+				}
+				finally
+				{
+					if (Colonies.On)
+					{
+						Ownership.Restore(saved);
+					}
+				}
+			}
+			Interlocked.Increment(ref EnergyWalks);
+		}
+		catch (Exception ex)
+		{
+			// the game's own walk swallows everything too; logged a few times
+			if (Interlocked.Increment(ref _energyWalkErrors) <= 3)
+			{
+				Log.Warn("Building energy walk: " + (ex.InnerException ?? ex).Message);
+			}
+		}
 		return false;
 	}
 
@@ -1855,15 +2014,34 @@ public static class Patches
 		return list2;
 	}
 
-	/// <summary>A building's supply is only recomputed by the simulation (the HUD's tooltips called it at any time).</summary>
-	private static bool SupplyRecompute_Prefix()
+	/// <summary>
+	/// A building's supply is only recomputed by the simulation (the HUD's tooltips called it at any time). For a command
+	/// center it adds the colony state's extra food, energy and workers, and the colony state accessor answers with
+	/// this PC's player outside the simulation: a recompute at a session start or a mayor/parameter mod applied there
+	/// gave player 1's command center the host's extras on the host and its own on the client (tick-0 desync, food +80 /
+	/// energy +20, after every resync). It now always runs as the building's owner.
+	/// </summary>
+	private static bool SupplyRecompute_Prefix(object __instance, out int __state)
 	{
-		if (!Session.LockstepRunning || (SimContext.InSim && SimContext.Active))
+		__state = int.MinValue;
+		if (Session.LockstepRunning && !(SimContext.InSim && SimContext.Active))
 		{
-			return true;
+			SupplyRecomputesSkipped++;
+			return false;
 		}
-		SupplyRecomputesSkipped++;
-		return false;
+		if (Colonies.On && __instance is DXEntity e)
+		{
+			__state = Ownership.Enter(Math.Max(0, Ownership.Of(e)));
+		}
+		return true;
+	}
+
+	private static void SupplyRecompute_Finalizer(int __state)
+	{
+		if (__state != int.MinValue)
+		{
+			Ownership.Restore(__state);
+		}
 	}
 
 	/// <summary>The order confirmation effect: only for this player's own commands, and not again if instant feedback played it.</summary>

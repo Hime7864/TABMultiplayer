@@ -12,6 +12,8 @@
     <Deterministic>true</Deterministic>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>CS0649;CS0169;CS0414;CS0162;CS0168;CS0219</NoWarn>
+    <!-- The launcher window is WPF (TABMP.Launcher\Ui); the classic WinForms window (MainForm) stays for the diagnostics. -->
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
@@ -20,7 +22,14 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Web.Extensions" />
+    <!-- WPF's markup compiler loads every reference with its dependencies: System.Web.Extensions needs System.Web. -->
+    <Reference Include="System.Web" />
     <ProjectReference Include="..\TABMP.LS2\TABMP.LS2.csproj" />
+    <!-- The game's own Steamworks.NET (made into refs\ by build.ps1): compiled against, never copied - it's loaded from the game folder at run time. -->
+    <Reference Include="Steamworks.NET">
+      <HintPath>$(MSBuildThisFileDirectory)../../refs/Steamworks.NET.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="TABMP.Launcher.logo.png" LogicalName="TABMP.Launcher.logo.png" />

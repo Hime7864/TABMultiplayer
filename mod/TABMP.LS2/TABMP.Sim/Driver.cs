@@ -1214,7 +1214,7 @@ public static class Driver
 		if (doing != null)
 		{
 			PhysicsRebuild.Faulted = true;
-			Session.Instance?.ShowNotice("Physics: a native fault stopped the physics rebuild at tick " + i + "; continuing without it (a desync may follow)");
+			Session.Instance?.DiagNotice("Physics: a native fault stopped the physics rebuild at tick " + i + "; continuing without it (a desync may follow)");
 		}
 	}
 
@@ -1562,7 +1562,9 @@ public static class Driver
 			Ownership.AfterTick(n);
 			Telescope.AfterTick();
 			Colonies.AfterTick();
+			WaveSplit.AfterTick(n);
 			Mayors.ColonyTick(n);
+			TeamHud.AfterTick(n);
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);

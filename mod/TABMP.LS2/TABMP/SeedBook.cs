@@ -52,6 +52,69 @@ public static class SeedBook
 		return Math.Max(MinMapScale, Math.Min(MaxMapScale, Math.Round(s * s / MapScaleStep) * MapScaleStep));
 	}
 
+	/// <summary>0.22.0, multi-colony: the most colonies a map can have (one per player).</summary>
+	public const int MaxColonies = 4;
+
+	/// <summary>The engine's largest map: the generator (Class44.smethod_1) limits NCells to 128..512, i.e. x4 the
+	/// vanilla area.</summary>
+	public const int MaxCells = 512;
+
+	/// <summary>
+	/// 0.22.0, multi-colony: the area scale of a new map with this many colonies. Up to 2 colonies it is the chosen scale;
+	/// with 3 or 4 it grows by colonies / 2, so every colony has about the land it has in a 2-colony game (x1 with 4
+	/// colonies is x2), up to the engine's largest map (512 cells, x4).
+	/// </summary>
+	public static double ColonyMapScale(double scale, int colonies)
+	{
+		scale = Math.Max(MinMapScale, Math.Min(MaxMapScale, scale));
+		if (colonies <= 2)
+		{
+			return scale;
+		}
+		double max = (double)MaxCells * MaxCells / ((double)VanillaCells * VanillaCells);
+		return Math.Min(max, scale * Math.Min(colonies, MaxColonies) / 2.0);
+	}
+
+	/// <summary>The map width (cells) for an area scale and a number of colonies (1 or 2: <see cref="CellsForScale"/>).</summary>
+	public static int CellsFor(double scale, int colonies)
+	{
+		if (colonies <= 2)
+		{
+			return CellsForScale(scale);
+		}
+		return Math.Max(VanillaCells, Math.Min(MaxCells, (int)Math.Round(VanillaCells * Math.Sqrt(ColonyMapScale(scale, colonies)))));
+	}
+
+	/// <summary>The chosen area scale (to the nearest quarter) that makes a map this wide with this many colonies.</summary>
+	public static double ScaleForCells(int cells, int colonies)
+	{
+		if (colonies <= 2)
+		{
+			return ScaleForCells(cells);
+		}
+		double s = (double)cells / VanillaCells;
+		s = s * s / (Math.Min(colonies, MaxColonies) / 2.0);
+		return Math.Max(MinMapScale, Math.Min(MaxMapScale, Math.Round(s / MapScaleStep) * MapScaleStep));
+	}
+
+	/// <summary>0.22.0: the area (to the nearest quarter, up to x4) of a map this wide, for the list of maps played.</summary>
+	public static double AreaOfCells(int cells)
+	{
+		double s = (double)cells / VanillaCells;
+		return Math.Round(s * s / MapScaleStep) * MapScaleStep;
+	}
+
+	/// <summary>"x3 (443 x 443 cells; x1.5 for 4 colonies)" - the size a new map gets with this many colonies.</summary>
+	public static string MapSizeText(double scale, int colonies)
+	{
+		if (colonies <= 2)
+		{
+			return MapSizeText(scale);
+		}
+		int c = CellsFor(scale, colonies);
+		return "x" + ColonyMapScale(scale, colonies).ToString("0.##", CultureInfo.InvariantCulture) + " (" + c + " x " + c + " cells; x" + Math.Max(MinMapScale, Math.Min(MaxMapScale, scale)).ToString("0.##", CultureInfo.InvariantCulture) + " for " + Math.Min(colonies, MaxColonies) + " colonies)";
+	}
+
 	/// <summary>"x1.5 (314 x 314)" for the launcher and the logs.</summary>
 	public static string MapSizeText(double scale)
 	{

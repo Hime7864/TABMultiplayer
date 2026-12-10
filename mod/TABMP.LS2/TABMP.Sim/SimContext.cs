@@ -340,6 +340,21 @@ public static class SimContext
 		return (int)(Mix(_rngState) >> 33);
 	}
 
+	/// <summary>
+	/// A draw from this thread's current stream (keyed by the updating entity and tick, see <see cref="Reseed"/>): the same
+	/// on every PC whatever thread runs the entity. For mod code that must choose in the simulation.
+	/// </summary>
+	public static uint NextDraw()
+	{
+		_rngState += 11400714819323198485uL;
+		uint value = (uint)(Mix(_rngState) >> 32);
+		if (Trace.Enabled)
+		{
+			Trace.Draw(value);
+		}
+		return value;
+	}
+
 	/// <summary>Host and client use different local bands, so a local object can never collide with the other PC's.</summary>
 	public static void SetRole(bool client)
 	{

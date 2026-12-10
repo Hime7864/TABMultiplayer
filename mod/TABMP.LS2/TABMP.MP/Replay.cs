@@ -170,6 +170,9 @@ public static class Replay
 		case CmdKind.TestFallCC:
 			Fallen.Execute(c.Data);
 			break;
+		case CmdKind.SendSupplies:
+			Supplies.Execute(c.Data, c.Player, me);
+			break;
 		case CmdKind.DebugDump:
 			Session.Instance?.OnDebugDump();
 			break;

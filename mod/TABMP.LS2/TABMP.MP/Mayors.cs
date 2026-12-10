@@ -660,7 +660,7 @@ public static class Mayors
 			Log.Warn("ChooseMayor: other candidate's portrait: " + ex.Message);
 		}
 		Log.Info($"ChooseMayor: player {player}'s colony takes mayor {text}");
-		Session.Instance?.ShowNotice("The other player chose a mayor: " + (MayorName(obj) ?? text), 5000);
+		Session.Instance?.ShowNotice(Pings.NameOf(player) + " chose a mayor: " + (MayorName(obj) ?? text), 5000);
 	}
 
 	/// <summary>A mayor's id ("" if none).</summary>

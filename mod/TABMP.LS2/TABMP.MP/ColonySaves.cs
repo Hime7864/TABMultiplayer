@@ -76,6 +76,8 @@ public static class ColonySaves
 			}
 			Ownership.SnapshotForSave();
 			Colonies.SnapshotForSave();
+			WaveSplit.SnapshotForSave();
+			TeamHud.SnapshotForSave(resync: true);
 			if (Ownership.CarryCount == 0)
 			{
 				Log.Info("Colony saves: \"" + text + "\" - no owners to keep (not a multi-colony game any more); its .tabmp is left as it is");
@@ -87,6 +89,8 @@ public static class ColonySaves
 				binaryWriter.Write(1);
 				Ownership.Write(binaryWriter);
 				Colonies.Write(binaryWriter);
+				WaveSplit.Write(binaryWriter);
+				TeamHud.Write(binaryWriter);
 			}
 			Log.Info($"Colony saves: \"{text}\" saved with its colonies ({new FileInfo(path).Length} bytes in {Path.GetFileName(path)})");
 		}
@@ -152,6 +156,8 @@ public static class ColonySaves
 			}
 			Ownership.Read(binaryReader);
 			Colonies.Read(binaryReader);
+			WaveSplit.Read(binaryReader);
+			TeamHud.Read(binaryReader);
 			Log.Info("Colony saves: the save's colonies and owners carried into this session (" + Path.GetFileName(pending) + ")");
 		}
 		catch (Exception ex)

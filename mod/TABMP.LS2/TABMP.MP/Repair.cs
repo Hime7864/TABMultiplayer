@@ -21,7 +21,7 @@ namespace TABMP.MP;
 ///      (plus the moving units next to them), the colony's level-state numbers and the world grid (kind 5);
 ///   4. the client applies them and takes the checksum of R-1 again (kind 6). If it now equals the host's, the host
 ///      lets the lockstep go on (kind 7); if not - or if an entity exists on one side only, or it takes too long, or
-///      this is the second desync within 20 s of a repair - the host falls back to the full resync (kind 8).
+///      4 repairs already succeeded in the last minute - the host falls back to the full resync (kind 8).
 /// After a repair both games rebuild the physics world at tick R and forget their recent paths, so neither carries
 /// hidden state from before the repair.
 /// The repair's two dumps also make the desync report. --no-repair turns it off (full resync, as before).
@@ -44,8 +44,14 @@ public sealed partial class Session
 	/// <summary>When the running repair started (<see cref="Now"/>, ms).</summary>
 	private double _repairStarted;
 
-	/// <summary>When the last repair ended (either way); a second desync soon after goes to a full resync.</summary>
-	private double _lastRepairAt = -1e9;
+	/// <summary>When the recent successful repairs ended: too many in <see cref="RepairWindowMs"/> go to a full resync.</summary>
+	private readonly List<double> _recentRepairs = new List<double>();
+
+	/// <summary>A desync is repaired in place unless this many repairs already succeeded in the window (a cause the
+	/// repair can't remove keeps coming back: a resync then starts both games from the host's save).</summary>
+	private const int RepairsPerWindow = 4;
+
+	private const double RepairWindowMs = 60000.0;
 
 	private bool _repairDumped;           // this machine's dump at R-1 is taken (host) / sent (client)
 
@@ -60,7 +66,7 @@ public sealed partial class Session
 	/// <summary>Successful repairs this session (for the session report).</summary>
 	public int Repairs;
 
-	/// <summary>When a desync test key was last used on either PC: a desync made on purpose doesn't count as "a second desync soon after a repair".</summary>
+	/// <summary>When a desync test key was last used on either PC: a desync made on purpose doesn't count against the repair limit.</summary>
 	private double _testNudgeAt = -1e9;
 
 	/// <summary>Message kind 9: client-&gt;host "a test key was used here".</summary>
@@ -81,32 +87,79 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>The real names of the presentation-only fields skipped by <see cref="SimOnly"/>, resolved on first use.</summary>
-	private static HashSet<string> _visualFields;
+	/// <summary>Presentation-only entity fields by entity type name (dump labels; resolved on first use per type).</summary>
+	private static readonly Dictionary<string, HashSet<string>> _visualByType = new Dictionary<string, HashSet<string>>();
 
-	/// <summary>0.12.1: dump lines of presentation-only state, not compared for the repair: the sprite component, and
-	/// a building's animation script and render-frame counter (they differ between any two PCs).</summary>
+	/// <summary>(declaring type, field) pairs that are presentation only: a building's animation script and render-frame
+	/// counter, a zombie's "sound played" time (set only while it is on this PC's screen).</summary>
+	private static (Type type, string label)[] _visualRules;
+
+	/// <summary>
+	/// 0.12.1: dump lines of presentation-only state, not compared for the repair: the sprite and selection components,
+	/// and the fields in <see cref="_visualRules"/>. The dump writes short field labels (int_2, ...), which other types
+	/// use too (Unit.int_2 is CellsAwayCommandCenterWhenRoaming, game state), so a field is skipped only when the dump's
+	/// entity type has the rule's declaring type.
+	/// </summary>
 	private static string SimOnly(string dump)
 	{
-		if (_visualFields == null)
-		{
-			var set = new HashSet<string>();
-			foreach (string n in new[] { "ZX.Entities.Building::dxscript_0", "ZX.Entities.Building::int_2" })
-			{
-				try { var f = G.F(n); if (f != null) set.Add(f.Name); } catch { }
-			}
-			_visualFields = set;
-		}
+		int nl = dump.IndexOf('\n');
+		string head = nl < 0 ? dump : dump.Substring(0, nl);
+		int sp = head.IndexOf(" pos=", StringComparison.Ordinal);
+		HashSet<string> visual = VisualLabels(sp < 0 ? head : head.Substring(0, sp));
 		var sb = new System.Text.StringBuilder(dump.Length);
 		foreach (string line in dump.Split('\n'))
 		{
 			string t = line.TrimStart();
 			if (t.StartsWith("[ZX.Components.CSprite]") || t.StartsWith("[ZX.Components.CSelectable]") || t.StartsWith("_Index=")) continue;
 			// 0.12.2: by prefix - the obfuscated names themselves contain '=' (0.12.1 cut the name at the first one)
-			if (!t.StartsWith("[") && _visualFields.Any(n => t.StartsWith(n + "=", StringComparison.Ordinal))) continue;
+			if (visual.Count > 0 && !t.StartsWith("[") && visual.Any(n => t.StartsWith(n + "=", StringComparison.Ordinal))) continue;
 			sb.Append(line).Append('\n');
 		}
 		return sb.ToString();
+	}
+
+	private static HashSet<string> VisualLabels(string typeName)
+	{
+		lock (_visualByType)
+		{
+			if (_visualByType.TryGetValue(typeName, out var set))
+			{
+				return set;
+			}
+			if (_visualRules == null)
+			{
+				var rules = new List<(Type, string)>();
+				foreach (string n in new[] { "ZX.Entities.Building::dxscript_0", "ZX.Entities.Building::int_2", "ZX.Entities.Zombie::int_3" })
+				{
+					try
+					{
+						FieldInfo f = G.F(n);
+						if (f != null) rules.Add((f.DeclaringType, G.FieldLabel(f)));
+					}
+					catch (Exception e)
+					{
+						Log.Warn("Repair: presentation field " + n + " not found: " + e.Message);
+					}
+				}
+				_visualRules = rules.ToArray();
+			}
+			set = new HashSet<string>();
+			Type type = null;
+			try { type = G.T(typeName); } catch { }
+			if (type == null)
+			{
+				type = Hud.ZXEntityType.Assembly.GetType(typeName, false);
+			}
+			if (type != null)
+			{
+				foreach (var (decl, label) in _visualRules)
+				{
+					if (decl.IsAssignableFrom(type)) set.Add(label);
+				}
+			}
+			_visualByType[typeName] = set;
+			return set;
+		}
 	}
 
 	/// <summary>Whether a desync may be repaired; <paramref name="why"/> says why not (then the host does a full resync).</summary>
@@ -116,8 +169,11 @@ public sealed partial class Session
 		if (!Cfg.Repair) { why = "repair is off (--no-repair)"; return false; }
 		if (Party || !(Lock is Lockstep)) { why = "not a 2-player game"; return false; }
 		if (EndGame.Active) { why = "the game has ended"; return false; }
-		// 0.12.1: 20 s (was a minute), and not for desyncs made on purpose with the test keys
-		if (Now - _lastRepairAt < 20000.0 && Now - _testNudgeAt > 3000.0) { why = "a second desync within 20 s of a repair"; return false; }
+		// 0.20.1-fix: a second desync soon after a repair is repaired again (the 20 s rule turned every one into a full
+		// resync - the loop); only a run of repairs that keep failing to hold goes to the resync.
+		double now = Now;
+		_recentRepairs.RemoveAll(t => now - t > RepairWindowMs);
+		if (_recentRepairs.Count >= RepairsPerWindow && now - _testNudgeAt > 3000.0) { why = $"{_recentRepairs.Count} repairs in the last {RepairWindowMs / 1000:0} s"; return false; }
 		return true;
 	}
 
@@ -140,7 +196,7 @@ public sealed partial class Session
 		_reportDone = true;
 		Log.Info($"Co-op: REPAIR: holding the game at the end of tick {_repairR - 1} (desync at tick {desyncTick})" + ResyncT);
 		CoopNote($"repair: the games stop at tick {_repairR - 1} to compare and repair");
-		ShowNotice($"CO-OP: out of step at tick {desyncTick} - repairing...", 10000);
+		ShowNotice("Out of sync - repairing...", 10000, "sync");
 		_peer?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
 		{
 			w.Write(RepHold);
@@ -241,7 +297,7 @@ public sealed partial class Session
 				_repairStarted = Now;
 				if (!_resyncClock.IsRunning) _resyncClock.Restart();
 				Log.Info($"Co-op: REPAIR: the host holds the game at the end of tick {tick - 1}" + ResyncT);
-				ShowNotice("CO-OP: out of step - repairing...", 10000);
+				ShowNotice("Out of sync - repairing...", 10000, "sync");
 			}
 			break;
 		case RepTheirs:
@@ -291,7 +347,7 @@ public sealed partial class Session
 				DesyncReset();
 				string text = b.Length > 0 ? System.Text.Encoding.UTF8.GetString(b) : "";
 				Log.Info("Co-op: REPAIRED - " + text + ResyncT);
-				ShowNotice("CO-OP: repaired - back in sync (" + text + ")", 5000);
+				ShowNotice("Back in sync", 3000, "sync");
 				_resyncClock.Reset();
 			}
 			break;
@@ -435,7 +491,7 @@ public sealed partial class Session
 		double secs = (Now - _repairStarted) / 1000.0;
 		string text = $"{_repairCount} unit{(_repairCount == 1 ? "" : "s")} repaired in {secs:F1} s";
 		Repairs++;
-		_lastRepairAt = Now;
+		_recentRepairs.Add(Now);
 		RepairReset();
 		Driver.RebuildPhysicsAt = from;
 		// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
@@ -447,7 +503,7 @@ public sealed partial class Session
 		DesyncReset();
 		Log.Info($"Co-op: REPAIRED ({text}); the game goes on from tick {from}; the other game: {summary}" + ResyncT);
 		CoopNote("REPAIRED: " + text);
-		ShowNotice("CO-OP: repaired - back in sync (" + text + ")", 5000);
+		ShowNotice("Back in sync", 3000, "sync");
 		_resyncClock.Reset();
 		byte[] t = System.Text.Encoding.UTF8.GetBytes(text);
 		_peer?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
@@ -475,7 +531,6 @@ public sealed partial class Session
 	{
 		Log.Warn("Co-op: repair given up: " + why + " - full resync" + ResyncT);
 		CoopNote("repair given up: " + why);
-		_lastRepairAt = Now;
 		RepairReset();
 		_peer?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
 		{

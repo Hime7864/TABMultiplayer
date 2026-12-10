@@ -9,6 +9,60 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.22.1 (community build). Every player needs 0.22.1.
+- With Steam, your in-game name is your Steam name (the name box is gone); only players without Steam (GOG) type one.
+- The team panel is part of the game's HUD now. Your command center label no longer says "(you)".
+
+TABMP 0.22.0 (community build): player colours and cursors, quieter co-op, sending supplies. Every player needs 0.22.0.
+- Steam party: the Direct connect section's big button starts the party's game while you're in a party (the host
+  pressed it and the party never heard of the start).
+- Sending supplies (multi-colony): Ctrl+Shift+T opens the panel; 1-5 pick gold/wood/stone/iron/oil, + / - the amount
+  (50, 100, 250, 500, 1000, all), Tab the teammate (3+ players), Enter sends, Esc closes. A flat 10% tax: you pay N,
+  they get N x 0.9 rounded down. Only what fits their storage is sent; nothing is sent to or from a fallen colony.
+- Less text on the screen: at the top centre, at most 3 short notices (newest first, fading out, no repeats) and one
+  status line only while something holds the game up ("Waiting for <name>...", "Reconnecting to the host...",
+  "Resyncing..."). Tick numbers, checksums, repair details and other technical notices go to the log only. The top
+  left tick / link / sync text is now Game options > "Show diagnostic info", off by default (Ctrl+Shift+I in game).
+- Multi-colony for up to 4 players: Game setup > Multi-colony > Colonies is "One per player" (2 to 4, a Steam party's
+  members or the Players count) or 2, 3 or 4. With 3 or 4 colonies the map grows by colonies / 2 (x1 with 4 colonies
+  is x2, 362 x 362 cells; at most the game's largest map, 512 x 512), and the command centers stand evenly round the
+  centre (4: one in each quarter), each with its own safe zone, starting units and resources, and zombie bands between
+  neighbours. The host won't start a multi-colony game with more players than colonies, and turns away a player who
+  would have no colony (5 to 8 players: Multi-colony off, one shared colony).
+- Team panel (above the bottom bar's right end, in the game's own panel style; Game options > "Show the team panel",
+  Ctrl+Shift+S shows or hides it in game): one line per player in their colour (multi-colony; one line for a shared
+  colony, with its players' names) with colonists, army units, buildings / army
+  units lost and a score: every finished building, wall and tower is worth its cost / 10 (at least 1), each army
+  unit its cost / 10 (at least 2), each colonist 1; a building destroyed or overrun and an army unit killed take
+  their points off again (a killed colonist 1). Demolishing your own building is no loss. The score is the same on
+  every PC, survives resyncs and is kept in multi-colony saves; the final scores are written to the log.
+
+TABMP 0.21.0 (community build): STEAM PARTIES and a new launcher. Every player needs 0.21.0.
+- The launcher has a new look. The old window is still there for the diagnostics: Steam & tools > Classic launcher.
+- Steam version: Play > Steam party. Create a party, invite friends from the friends list (their Steam names and
+  avatars are shown), everyone presses Ready, and the host presses Start game. The friends' games start by themselves
+  and connect to the host through Steam: no port forwarding, UPnP or IP address is needed. Friends can also accept
+  the invite in Steam, or use "Join game" on your name in their friends list.
+- Steam & tools > Steam launch option: makes Steam's Play button (and accepted invites) start the mod's launcher. It
+  sets the game's launch option in Steam to "<the launcher's path>" %command% (Steam is closed and started again to
+  do it; its settings file is backed up once as localconfig.vdf.tabmp-backup). Remove it there too, or clear the
+  launch option in the game's Properties in Steam. The game's own files are not changed.
+- GOG players (and anyone else) still play with Play > Direct connect: host on a port, or join by address or an
+  invite link, as before.
+
+TABMP 0.20.1.1 (community fix): co-op resync loops. Every player needs 0.20.1.1.
+- Multi-colony: the second player's command center got the host's extra food and energy on the host after every load
+  or resync, so the games differed from tick 0.
+- Colonists picking a building to walk to depended on the timing of the multi-core simulation's threads, so workers
+  walked to different buildings on each PC. They now pick the same building on every PC.
+- The "not enough energy" check that switches buildings off goes in a fixed order on every PC, and in multi-colony
+  games each colony is checked against its own energy (it used the host colony's for everyone's buildings).
+- Starting a session while holding a building placement no longer changes which buildings count as powered on that
+  PC only.
+- A desync soon after a repair is repaired again instead of reloading the whole game; a full resync only follows 4
+  repairs within a minute (or a repair that fails).
+- Repairs no longer send buildings' animation state, and no longer skip a unit's own state that shares a field name.
+
 TABMP 0.20.1: fixes for co-op desyncs (GitHub issue #2). Buildings placed on a farm's field (e.g. hunting lodges) no
 longer desync the game, or cause a resync loop after loading a save. A player whose game had already played a game
 before joining no longer desyncs at the start. Games with 3 or more players now write a desync report too.

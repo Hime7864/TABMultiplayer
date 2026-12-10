@@ -231,7 +231,9 @@ public static class ColonyParams
 		return list;
 	}
 
-	/// <summary>Runs the game's smethod_6 for one player's set (from Begin, or the all-players loop).</summary>
+	/// <summary>Runs the game's smethod_6 for one player's set (from Begin, or the all-players loop). It runs as that
+	/// player: from Begin it is outside the simulation, where the colony state and the parameter rule would otherwise
+	/// answer with this PC's player (host 0, client 1) while the game refreshes its shared command objects.</summary>
 	private static void ApplyFor(int p, object mod)
 	{
 		bool forced = _forced;
@@ -240,12 +242,14 @@ public static class ColonyParams
 		_forced = true;
 		_for = p;
 		_forSet = true;
+		int saved = Ownership.Enter(p);
 		try
 		{
 			_apply.Invoke(null, new object[1] { mod });
 		}
 		finally
 		{
+			Ownership.Restore(saved);
 			_forced = forced;
 			_for = @for;
 			_forSet = forSet;

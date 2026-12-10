@@ -25,9 +25,11 @@ $ver = [regex]::Match((Get-Content 'mod\TABMP.LS2\TABMP\ModInfo.cs' -Raw), 'Vers
 if (-not $ver) { Fail "couldn't read the version from ModInfo.cs" }
 Write-Host "TABMP $ver"
 
-# 1. The engine to compile against (refs\DXVision.woven.dll), made from your own game.
+# 1. The engine to compile against (refs\DXVision.woven.dll) and the game's Steamworks.NET (refs\Steamworks.NET.dll,
+#    for the launcher's Steam party), made from your own game.
 $engine = 'refs\DXVision.woven.dll'
-if ($RefreshEngine -or -not (Test-Path $engine)) {
+$steamworks = 'refs\Steamworks.NET.dll'
+if ($RefreshEngine -or -not (Test-Path $engine) -or -not (Test-Path $steamworks)) {
 	if (-not $GameDir) {
 		# The usual install folders, if no folder was given.
 		$GameDir = @(
@@ -42,7 +44,7 @@ if ($RefreshEngine -or -not (Test-Path $engine)) {
 	Write-Host "Making the engine to compile against from $GameDir ..."
 	dotnet build -c Release tools\MakeRefs\MakeRefs.csproj -v q -nologo
 	if ($LASTEXITCODE -ne 0) { Fail "building tools\MakeRefs" }
-	& 'tools\MakeRefs\bin\Release\net48\MakeRefs.exe' --game-dir $GameDir --shim 'mod\TABMP.LS2\TABMP.SimShim.dll' --out $engine
+	& 'tools\MakeRefs\bin\Release\net48\MakeRefs.exe' --game-dir $GameDir --shim 'mod\TABMP.LS2\TABMP.SimShim.dll' --out $engine --steamworks-out $steamworks
 	if ($LASTEXITCODE -ne 0) { Fail "making $engine" }
 }
 
