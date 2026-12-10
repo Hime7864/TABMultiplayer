@@ -1,7 +1,15 @@
-# They Are Billions Unofficial Multiplayer Mod (TABMP)
+# They Are Billions Unofficial Multiplayer Mod (TABMP) - community fork
 
-A fan-made co-op multiplayer mod for **They Are Billions**: two or more players run the same colony together over
-the internet or a LAN.
+A fan-made co-op multiplayer mod for **They Are Billions**: two or more players play the same map together over the
+internet or a LAN.
+
+> **This is a fork.** TABMP was created by **[Tanaille](https://github.com/Tanaille)**. The original project, its
+> history and its releases are at **[Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)**. This
+> fork starts from the original's 0.20.1 and adds the changes listed below. Everything else, including the lockstep
+> engine, the deterministic simulation, multi-colony, repairs and resyncs, the launcher and the tooling, is
+> Tanaille's work. If you enjoy the mod, consider supporting the original author:
+>
+> [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H8C52BME31)
 
 > **Unofficial.** This mod is not made, affiliated with or endorsed by Numantian Games. "They Are Billions" is a
 > trademark of Numantian Games.
@@ -10,36 +18,73 @@ the internet or a LAN.
 > version). The mod contains none of the game's code or files. It works with the game installed on each player's
 > PC.
 
-## What it does
+## What this fork changes
 
-This mod adds co-op multiplayer functionality to They Are Billions.
+All the details are in [CHANGES.md](CHANGES.md). In short:
 
-- **Co-op for 2+ players.** Players can either control the same colony or have their own separate ones.
-  3 to 8 players is an experimental mode.
-- **Hosting and joining:** generate an invite link to share, auto UPnP port forwarding, a firewall check, and hosting or joining
+### Steam integration and a new launcher (0.21)
+- **Steam parties:** create a party from the launcher and invite Steam friends (with their names and avatars).
+  Everyone readies up, the host presses Start, and everyone's game starts by itself.
+- **No port forwarding with Steam:** the mod's connection is carried over Steam's relayed peer-to-peer network.
+  Direct IP and invite links still work, for GOG players and anyone without Steam.
+- **Steam Play button:** one click sets the game's Steam launch option, so Steam's Play button and accepted invites
+  open the mod. The game's own files are not changed.
+- **New launcher:** a modern animated window with Play, Game setup, Options, Steam & tools and About pages. The
+  original window is still there as the Classic launcher, for diagnostics, bug reports and replays.
+- **Steam names:** with Steam, your in-game name is your Steam name.
+
+### In the game (0.22)
+- **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
+  buildings show on the minimap in their colour, and command centers carry their owner's name.
+- **Team panel** in the game's HUD (**Ctrl+Shift+S**): each player's colonists, army, losses and a score.
+  - The score adds buildings and population.
+  - It subtracts destroyed buildings and killed units.
+  - It is the same on every PC.
+- **Sending supplies** (**Ctrl+Shift+T**, multi-colony): give gold, wood, stone, iron or oil to a teammate, with a
+  flat 10% tax.
+- **Up to 4 colonies:** multi-colony gives one colony per player for 2–4 players, and the map grows to fit.
+- **Fair waves:** each zombie wave is split evenly between the colonies still standing.
+- **Fallen colonies:** a colony that loses its command center shows as fallen on every PC, also after a resync, and
+  the game ends when the last one falls.
+- **Quieter co-op:** your teammates' unit deaths, alarms and actions no longer play sounds on your PC.
+- **Cleaner screen:** at most a few short notices that fade out. Diagnostic details go to the log, or to an
+  optional readout (**Ctrl+Shift+I**).
+
+### Desync fixes (0.20.1.1)
+- **Multi-colony start:** the second command center got the host's extra food and energy on one PC only.
+- **Colonists:** where workers walked depended on the multi-core simulation's thread timing.
+- **Energy:** the "not enough energy" check now goes through buildings in a fixed order, per colony.
+- **Desync repairs:** they are retried instead of escalating straight to a full resync.
+
+## What the original mod does
+
+- **Co-op for 2+ players.** Players either share one colony or each have their own (multi-colony). 3 to 8 players
+  is an experimental mode.
+- **Hosting and joining:** invite links, automatic UPnP port forwarding, a firewall check, and hosting or joining
   from the launcher or the game's own main menu.
 - **Staying in sync:** if the games ever drift apart, the host repairs the difference in place within a few seconds.
   If that fails, it saves the game state and sends it to the others again.
 - **Seeing your partner:** their order markers, building placements ("ghosts") and map pings in their colour.
-- **Larger maps:** up to twice the normal map's area, with options for how many zombies they get and of which
-  types (see [docs/map-size-and-zombies.md](docs/map-size-and-zombies.md)).
-- **The launcher:** it remembers your settings, keeps a list of the maps you've played, installs updates from the
-  GitHub releases and builds bug reports.
+- **Larger maps:** options for map size, how many zombies the map gets and which types (see
+  [docs/map-size-and-zombies.md](docs/map-size-and-zombies.md)).
+- **The launcher:** it remembers your settings, keeps a list of the maps you've played and builds bug reports.
 
 ## Installing and playing
 
-1. Download the latest release zip from [Releases](https://github.com/Tanaille/TABMultiplayer/releases) and unzip
-   it into any folder. It doesn't have to be inside the game folder.
-2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time it launches, it finds the game by itself or, failing that, lets
-   you specify where it is installed.
-3. **Host:** pick Host, configure the map settings in **Game setup**, then copy the invite link and send it to the other player(s). Start a game.
+1. Download the latest zip from this fork's [Releases](https://github.com/Hime7864/TABMultiplayer/releases) and
+   unzip it into any folder. It doesn't have to be inside the game folder.
+2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time, it finds the game by itself or asks
+   where it is installed.
+3. **With Steam:** on the Play page, create a party and invite your friends. Once everyone is ready, the host
+   presses **Start game**. Optionally, use **Steam & tools > Steam launch option** so Steam's Play button opens the
+   mod.
+4. **Without Steam (or by IP):** open **Direct connect**.
+   - **Host:** pick Host and set up the map in **Game setup**, then send the invite link.
+   - **Join:** paste the invite link, or type the host's address, port and password.
 
-   **Join:** pick Join and paste the invite link, or type the host's address, port and (optional) password manually.
-
-Every player needs the same TABMP version. GOG and Steam players can play together. The host must let the launcher through the 
-Windows firewall, and needs its router port open. UPnP usually does this
-automatically. If UPnP fails or the host uses a double-NATed network topology they will need to manually configure port
-forwarding. Consult your router/firewall manual for help configuring port forwarding.
+Every player needs the same TABMP version. GOG and Steam players can play together over Direct connect. For a direct
+host, the launcher must be allowed through the Windows firewall and the router port must be open. UPnP usually opens
+it automatically; otherwise forward the port by hand. Steam parties need neither.
 
 `README-TABMP.txt` in the release has the version history, and `COMMAND-LINE.txt` lists the command-line options.
 
@@ -53,6 +98,9 @@ forwarding. Consult your router/firewall manual for help configuring port forwar
 - The hooks make the simulation deterministic: seeded random numbers, simulation ids, path finding at fixed points in
   the tick, a physics world rebuilt in a fixed order, and a fixed update order. A multi-core option updates map tiles
   in parallel without changing the result.
+- Steam (this fork) uses the game's own Steamworks.NET and Steam libraries in the launcher. Steam parties are Steam
+  lobbies, and the mod's TCP connection is tunnelled over Steam P2P through a local port, so the multiplayer code
+  itself is unchanged.
 
 The source is commented throughout. Good places to start are `TABMP.MP/Session.cs` (the multiplayer session),
 `TABMP.Sim/Driver.cs` (the tick) and `TABMP.Sim/SimContext.cs`.
@@ -63,16 +111,16 @@ You need Windows, the [.NET SDK](https://dotnet.microsoft.com/download) (any rec
 Framework 4.8) and your own copy of They Are Billions (GOG V1.1.4 or Steam).
 
 ```
-build.cmd -GameDir "C:\GOG Games\They Are Billions"
+build.cmd -GameDir "C:\Program Files (x86)\Steam\steamapps\common\They Are Billions"
 ```
 
 The result is `dist\TABMP-<version>\` (run the exe in it) and `dist\TABMP-<version>.zip`.
 
-The mod is compiled against the game's engine with the mod's hooks woven in. That engine is the game's code, so
-it isn't in this repository. On the first build, `tools/MakeRefs` makes it from your copy of the game, exactly
-as the mod does at runtime, and keeps it in `refs/`, which is never committed. Run with `-RefreshEngine` after a
-game update. Harmony and Mono.Cecil come from NuGet. On Linux, `build.sh` builds the same, but it needs a
-`refs/DXVision.woven.dll` made on Windows.
+The mod is compiled against the game's engine with the mod's hooks woven in. That engine is the game's code, so it
+isn't in this repository. On the first build, `tools/MakeRefs` makes it from your copy of the game, exactly as the mod
+does at runtime, and keeps it in `refs/`, which is never committed. It also takes out the game's Steamworks.NET, which
+the launcher compiles against. Run with `-RefreshEngine` after a game update. Harmony and Mono.Cecil come from NuGet.
+On Linux, `build.sh` builds the same, but it needs the `refs/` made on Windows.
 
 ### Layout
 
@@ -85,8 +133,10 @@ mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
   TABMP.MP/               the multiplayer session, lockstep, repair, in-game menu and co-op features
   TABMP.Weaving/          weaving the hooks into the player's engine
 mod/TABMP.LS2.Launcher/   the launcher (the exe)
+  TABMP.Launcher/Ui/      the WPF launcher window (this fork)
+  TABMP.Launcher/Steam/   Steam: sign-in, parties, P2P tunnel, launch option (this fork)
 mod/dist-files/           files shipped with the release
-tools/MakeRefs/           build tool: makes the engine to compile against from your game
+tools/MakeRefs/           build tool: makes the engine (and Steamworks.NET) to compile against from your game
 tools/multi-test.ps1      multi-player stability test: a host and several joining games played by the test bot
 tools/zombie-test.ps1     zombie population test: the same map with every combination of the larger-map options
 docs/                     player-facing write-ups (larger maps and zombie scaling)
@@ -94,8 +144,16 @@ docs/                     player-facing write-ups (larger maps and zombie scalin
 
 ## Bug reports
 
-Open an [issue](https://github.com/Tanaille/TABMultiplayer/issues). The launcher's **Diagnostics > Create bug
-report** makes a zip on your desktop with the logs and the latest recordings. By default it removes your user name,
-PC name and public IP address.
+- **Problems with this fork's features** (Steam parties, the new launcher, the 0.21–0.22 additions): open an
+  [issue here](https://github.com/Hime7864/TABMultiplayer/issues).
+- **Everything else:** see the [original project](https://github.com/Tanaille/TABMultiplayer/issues).
+- **Making a report:** the Classic launcher's **Diagnostics > Create bug report** makes a zip on your desktop with
+  the logs and the latest recordings. By default it removes your user name, PC name and public IP address.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H8C52BME31)
+## Credits
+
+- **[Tanaille](https://github.com/Tanaille)**: TABMP itself, the original
+  [TABMultiplayer](https://github.com/Tanaille/TABMultiplayer).
+- **This fork:** desync fixes, Steam integration, the new launcher and the 0.22 co-op features listed above.
+- **Libraries:** [Harmony](https://github.com/pardeike/Harmony) and [Mono.Cecil](https://github.com/jbevain/cecil).
+- **They Are Billions:** © Numantian Games.
