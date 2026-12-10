@@ -367,6 +367,11 @@ public static class Patches
 		{
 			PauseGate.Patch(_h);
 		});
+		// The loading screen stays steady: the game's scene fades don't dim it.
+		P("Loading screen: no scene fades under it", delegate
+		{
+			LoadScreen.Patch(_h);
+		});
 		// Only survival and custom maps are supported.
 		P("Main menu: no campaign / challenge", delegate
 		{

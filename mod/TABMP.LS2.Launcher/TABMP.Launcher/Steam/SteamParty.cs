@@ -64,8 +64,6 @@ public static class SteamParty
 
 	public static bool IsHost => InParty && HostId == SteamService.MyId;
 
-	public static int MaxMembers { get; internal set; } = 2;
-
 	public static IReadOnlyList<PartyMember> Members { get; internal set; } = new List<PartyMember>();
 
 	public static bool MyReady { get; internal set; }
@@ -99,13 +97,14 @@ public static class SteamParty
 		LaunchRequested?.Invoke(l);
 	}
 
-	public static void Create(int maxMembers)
+	/// <summary>Creates the party: room for <see cref="Config.MaxPlayers"/> (you included).</summary>
+	public static void Create()
 	{
 		if (!SteamService.Available || Phase == PartyPhase.Creating || Phase == PartyPhase.Joining)
 		{
 			return;
 		}
-		SteamPartyNative.Create(Math.Max(2, Math.Min(Config.MaxPlayers, maxMembers)));
+		SteamPartyNative.Create();
 	}
 
 	public static void Join(ulong lobbyId)
@@ -139,14 +138,6 @@ public static class SteamParty
 	public static bool Invite(ulong friendId)
 	{
 		return InParty && SteamPartyNative.Invite(friendId);
-	}
-
-	public static void SetMaxMembers(int n)
-	{
-		if (IsHost)
-		{
-			SteamPartyNative.SetMaxMembers(Math.Max(2, Math.Min(Config.MaxPlayers, n)));
-		}
 	}
 
 	public static void SetHostInfo(string summary)
@@ -209,8 +200,6 @@ internal static class SteamPartyNative
 
 	private static CallResult<LobbyEnter_t> _entered;
 
-	private static int _wantMax = 2;
-
 	internal static int LastRefresh;
 
 	/// <summary>The "session" seen last: a different one means the host started (again).</summary>
@@ -248,14 +237,13 @@ internal static class SteamPartyNative
 		}));
 	}
 
-	public static void Create(int max)
+	public static void Create()
 	{
 		LeaveQuiet();
-		_wantMax = max;
 		SteamParty.Phase = PartyPhase.Creating;
 		SteamParty.RaiseChanged();
-		_created.Set(SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, max));
-		LauncherLog.Info($"Steam party: creating a lobby for {max}");
+		_created.Set(SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Config.MaxPlayers));
+		LauncherLog.Info($"Steam party: creating a lobby for {Config.MaxPlayers}");
 	}
 
 	private static void OnCreated(LobbyCreated_t r, bool ioFailure)
@@ -272,7 +260,6 @@ internal static class SteamPartyNative
 		SteamMatchmaking.SetLobbyData(lobby, "ver", ModInfo.Version);
 		SteamMatchmaking.SetLobbyData(lobby, "state", "lobby");
 		SteamMatchmaking.SetLobbyData(lobby, "info", SteamParty.HostInfo ?? "");
-		SteamMatchmaking.SetLobbyData(lobby, "max", _wantMax.ToString());
 		SteamMatchmaking.SetLobbyJoinable(lobby, true);
 		LauncherLog.Info($"Steam party: lobby {r.m_ulSteamIDLobby} created");
 		Entered(r.m_ulSteamIDLobby);
@@ -375,17 +362,6 @@ internal static class SteamPartyNative
 		}
 	}
 
-	public static void SetMaxMembers(int n)
-	{
-		SteamParty.MaxMembers = n;
-		if (SteamParty.LobbyId != 0)
-		{
-			SteamMatchmaking.SetLobbyData(new CSteamID(SteamParty.LobbyId), "max", n.ToString());
-			SteamMatchmaking.SetLobbyMemberLimit(new CSteamID(SteamParty.LobbyId), n);
-		}
-		SteamParty.RaiseChanged();
-	}
-
 	public static bool Invite(ulong friend)
 	{
 		bool ok = SteamMatchmaking.InviteUserToLobby(new CSteamID(SteamParty.LobbyId), new CSteamID(friend));
@@ -435,10 +411,6 @@ internal static class SteamPartyNative
 		SteamParty.HostId = owner;
 		SteamParty.Members = members;
 		SteamParty.HostInfo = SteamMatchmaking.GetLobbyData(lobby, "info") ?? "";
-		if (int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "max"), out var max) && max >= 2)
-		{
-			SteamParty.MaxMembers = Math.Min(Config.MaxPlayers, max);
-		}
 		if (hostChanged && owner == SteamService.MyId)
 		{
 			// the host left and Steam made us the owner: our lobby data now counts
@@ -467,11 +439,11 @@ internal static class SteamPartyNative
 		{
 			SteamParty.CurrentLaunch = null;
 		}
-		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session + "|" + SteamParty.MaxMembers;
+		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session;
 		if (signature != _lastSignature)
 		{
 			_lastSignature = signature;
-			SteamFriends.SetRichPresence("status", $"TABMP party ({members.Count}/{SteamParty.MaxMembers})");
+			SteamFriends.SetRichPresence("status", $"TABMP party ({members.Count}/{Config.MaxPlayers})");
 			SteamParty.RaiseChanged();
 		}
 		if (SteamParty.CurrentLaunch != null && owner != SteamService.MyId && session != SeenSession)

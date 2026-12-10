@@ -3,6 +3,26 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.23.1: trade slider, update button, launcher clean-up
+
+- **Trade slider:** the Trade page picks the amount with a slider, from nothing to all you have of the resource.
+  The part beyond what your teammate's storage can take (after the tax) is red; a slider in the red sends only what
+  fills their storage exactly, and the rest stays with you. The page shows just what is sent and what arrives, and
+  keeps its size. + / - (with Ctrl+Shift+T) move the slider by a twentieth.
+- **Tax 25%:** a transfer now loses 25% on the way (it was 10%).
+- **Smaller command center medallions** on the minimap and in the map previews (half the size).
+- **Update button:** the launcher's Update button (bottom left) looks for a new release on this fork's GitHub page;
+  if there is one, it downloads it, checks it, replaces the mod's files and restarts the launcher. The automatic
+  check at start-up uses this fork's releases too.
+- **Party slots:** the Steam party card shows four player slots; every open one is a + that invites a Steam friend
+  (making the party first if there is none). The party-size dropdowns are gone: a party always has room for 4, and
+  the game starts for the players in it.
+- **Loading screen:** it stays steady while the game changes scenes behind it (it used to fade out and back several
+  times). Its bar keeps the game's brass ends in shape, its glass lights up exactly inside them, and it fills
+  smoothly; the gear turns as the bar fills.
+- **Launcher clean-up:** no more protocol numbers, file checksums or the install status line (it shows only when
+  something is wrong).
+
 ## 0.23.0: co-op panel, trading, launcher-only setup, map previews
 
 | Feature | What it does |

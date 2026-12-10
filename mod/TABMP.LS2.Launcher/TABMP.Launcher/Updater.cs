@@ -40,7 +40,7 @@ internal static class Updater
 	}
 
 	/// <summary>The GitHub repository (owner/name) the releases come from.</summary>
-	public const string Repo = "Tanaille/TABMultiplayer";
+	public const string Repo = "Hime7864/TABMultiplayer";
 
 	/// <summary>The first version number (2 to 4 parts) in a string such as "v0.13.8" or "TABMP 0.13.8", or null.</summary>
 	public static Version Parse(string v)
@@ -93,7 +93,7 @@ internal static class Updater
 			string input;
 			using (WebClient webClient = Client())
 			{
-				input = webClient.DownloadString("https://api.github.com/repos/Tanaille/TABMultiplayer/releases/latest");
+				input = webClient.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
 			}
 			Dictionary<string, object> dictionary = new JavaScriptSerializer
 			{

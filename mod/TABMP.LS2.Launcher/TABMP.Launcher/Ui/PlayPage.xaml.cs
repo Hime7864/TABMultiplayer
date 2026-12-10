@@ -25,8 +25,6 @@ public sealed class MemberVm : Notifier
 
 	public bool IsEmpty { get; private set; }
 
-	public bool CanInvite { get; private set; } = true;
-
 	public string Name { get; private set; }
 
 	public string Initial { get; private set; }
@@ -56,16 +54,17 @@ public sealed class MemberVm : Notifier
 	private static readonly Brush PillIdle = Fx.Brush(0xFF252A19);
 	private static readonly Brush RingIdle = Fx.Brush(0xFF3A3424);
 
-	public static MemberVm Empty(bool canInvite) => new MemberVm { IsEmpty = true, CanInvite = canInvite };
+	public static MemberVm Empty() => new MemberVm { IsEmpty = true };
 
-	public static MemberVm For(PartyMember m)
+	public static MemberVm For(PartyMember m, bool inParty)
 	{
 		MemberVm vm = new MemberVm { Id = m.Id };
-		vm.Update(m);
+		vm.Update(m, inParty);
 		return vm;
 	}
 
-	public void Update(PartyMember m)
+	/// <summary>Shows a member; <paramref name="inParty"/> false: you, before a party exists.</summary>
+	public void Update(PartyMember m, bool inParty)
 	{
 		Name = (m.Name ?? "?") + (m.IsMe ? " (you)" : "");
 		Initial = Avatars.Initial(m.Name);
@@ -74,7 +73,11 @@ public sealed class MemberVm : Notifier
 		VersionBad = !m.VersionOk;
 		VersionShort = "TABMP " + (string.IsNullOrEmpty(m.ModVersion) ? "?" : m.ModVersion);
 		VersionText = "Different TABMP version: " + VersionShort + " (you have " + ModInfo.Version + "). Every player needs the same version.";
-		if (m.IsHost)
+		if (!inParty)
+		{
+			(PillText, PillGlyph, PillForeground, PillBackground, RingBrush) = ("You", "\uE77B", Fx.Accent, PillHost, Fx.Accent);
+		}
+		else if (m.IsHost)
 		{
 			(PillText, PillGlyph, PillForeground, PillBackground, RingBrush) = ("Host", "\uE734", Fx.Accent, PillHost, Fx.Accent);
 		}
@@ -143,11 +146,6 @@ internal partial class PlayPage : UserControl, IPage
 		_w = w;
 		InitializeComponent();
 		MembersList.ItemsSource = _members;
-		for (int i = 2; i <= Config.MaxPlayers; i++)
-		{
-			NewSize.Items.Add(i + " players");
-			HostSize.Items.Add(i + " players");
-		}
 		PlayersBox.Items.Add("2 players (recommended)");
 		for (int i = 3; i <= Config.MaxPlayers; i++)
 		{
@@ -195,9 +193,7 @@ internal partial class PlayPage : UserControl, IPage
 		try
 		{
 			NameBox.Text = S.Name;
-			int size = Math.Max(2, Math.Min(Config.MaxPlayers, S.Players));
-			NewSize.SelectedIndex = size - 2;
-			PlayersBox.SelectedIndex = size - 2;
+			PlayersBox.SelectedIndex = Math.Max(2, Math.Min(Config.MaxPlayers, S.Players)) - 2;
 			HostPort.Text = S.Port.ToString(CultureInfo.InvariantCulture);
 			HostPw.Text = S.HostPassword;
 			UpnpBox.IsChecked = S.Upnp;
@@ -254,12 +250,14 @@ internal partial class PlayPage : UserControl, IPage
 		}
 	}
 
+	/// <summary>Shows the install line only when something is wrong (missing files, an unknown game build).</summary>
 	public void UpdateInstallLine()
 	{
 		InstallLine.Text = Ctx.InstallSummary(out bool ok);
 		InstallLine.ToolTip = "Game folder: " + Ctx.GameDir;
-		InstallLine.Foreground = ok ? (Brush)FindResource("DimBrush") : Fx.Bad;
-		InstallDot.Fill = ok ? Fx.Good : Fx.Bad;
+		InstallLine.Foreground = Fx.Bad;
+		InstallDot.Fill = Fx.Bad;
+		InstallRow.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
 	}
 
 	public void FlagName()
@@ -405,10 +403,13 @@ internal partial class PlayPage : UserControl, IPage
 		PartyBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 		bool none = !busy && avail && phase == PartyPhase.None;
 		bool lobby = !busy && avail && phase == PartyPhase.Lobby;
+		// the four slots: before a party (and while it's being made) you and three open slots, in it you and the others
+		bool slots = none || lobby || (!_steamConnecting && avail && phase == PartyPhase.Creating);
 		PartyNone.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
+		HostInfoBox.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
+		MembersList.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		PartyLobby.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
 		PartyCountChip.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
-		HostSizePanel.Visibility = lobby && SteamParty.IsHost ? Visibility.Visible : Visibility.Collapsed;
 		if (phase != _lastPhase)
 		{
 			_lastPhase = phase;
@@ -418,28 +419,33 @@ internal partial class PlayPage : UserControl, IPage
 			}
 			if (lobby)
 			{
+				Fx.Enter(HostInfoBox, 0, 10);
 				Fx.Enter(PartyLobby, 0, 10);
 			}
 		}
-		if (!lobby)
+		if (!slots)
 		{
 			_members.Clear();
+		}
+		else if (!lobby)
+		{
+			SyncMembers(new[] { new PartyMember { Id = SteamService.MyId, Name = SteamService.MyName, IsMe = true, VersionOk = true } }, inParty: false);
+		}
+		if (!lobby)
+		{
 			UpdateLaunchText();
 			return;
 		}
 		bool isHost = SteamParty.IsHost;
 		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
-		int max = Math.Max(members.Count, SteamParty.MaxMembers);
-		PartyCount.Text = members.Count + " / " + max;
-		_binding = true;
-		HostSize.SelectedIndex = Math.Max(0, Math.Min(Config.MaxPlayers - 2, SteamParty.MaxMembers - 2));
-		_binding = false;
+		PartyCount.Text = members.Count + " / " + Config.MaxPlayers;
 		// The game: the host's own summary, or what the host said it will start.
 		HostInfoTitle.Text = isHost ? "Your game (the party sees this)" : "The host's game";
 		HostInfoText.Text = isHost ? Ctx.HostGameSummary() : string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't said yet." : SteamParty.HostInfo;
 		HostInfoText.Foreground = isHost && Ctx.HostGameIncomplete ? Fx.Warn : Fx.Text;
 		ChangeGame.Visibility = isHost ? Visibility.Visible : Visibility.Collapsed;
-		SyncMembers(members, max);
+		// you in the first slot, the others in the party's order (host first)
+		SyncMembers(members.OrderByDescending(m => m.IsMe).ToList(), inParty: true);
 		// Actions
 		bool started = SteamParty.HostStarted;
 		List<PartyMember> others = members.Where(m => !m.IsMe).ToList();
@@ -455,7 +461,6 @@ internal partial class PlayPage : UserControl, IPage
 		StartBtn.IsEnabled = notReady.Count == 0 && badVersion.Count == 0;
 		StartText.Text = others.Count == 0 ? "Start now" : "Start game";
 		JoinBtn.Visibility = !isHost && started ? Visibility.Visible : Visibility.Collapsed;
-		InviteBtn.IsEnabled = members.Count < max;
 		bool waiting = false;
 		string status;
 		Brush color = Fx.Sub;
@@ -466,7 +471,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		else if (isHost)
 		{
-			status = notReady.Count > 0 ? "Waiting for " + string.Join(", ", notReady.Select(m => m.Name)) + " to get ready." : others.Count == 0 ? "Invite friends, or start now: they can join the game from the party later." : "Everyone is ready.";
+			status = notReady.Count > 0 ? "Waiting for " + string.Join(", ", notReady.Select(m => m.Name)) + " to get ready." : others.Count == 0 ? "Press + to invite friends, or start now: they can join the game from the party later." : "Everyone is ready.";
 			waiting = notReady.Count > 0;
 			if (notReady.Count == 0 && others.Count > 0)
 			{
@@ -496,16 +501,15 @@ internal partial class PlayPage : UserControl, IPage
 		LaunchText.Text = party ? (SteamParty.IsHost ? "START PARTY GAME" : "PARTY: WAIT FOR HOST") : S.Hosting ? "HOST GAME" : "JOIN GAME";
 	}
 
-	/// <summary>Updates the member cards in place (new ones fade in), then the open slots.</summary>
-	private void SyncMembers(IReadOnlyList<PartyMember> members, int max)
+	/// <summary>Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open slots.</summary>
+	private void SyncMembers(IReadOnlyList<PartyMember> members, bool inParty)
 	{
-		bool canInvite = members.Count < max;
 		int i = 0;
 		foreach (PartyMember m in members)
 		{
 			if (i < _members.Count && !_members[i].IsEmpty && _members[i].Id == m.Id)
 			{
-				_members[i].Update(m);
+				_members[i].Update(m, inParty);
 			}
 			else
 			{
@@ -521,63 +525,44 @@ internal partial class PlayPage : UserControl, IPage
 				if (found >= 0)
 				{
 					_members.Move(found, i);
-					_members[i].Update(m);
+					_members[i].Update(m, inParty);
 				}
 				else
 				{
-					_members.Insert(i, MemberVm.For(m));
+					_members.Insert(i, MemberVm.For(m, inParty));
 				}
 			}
 			i++;
 		}
-		for (; i < max; i++)
+		for (; i < Config.MaxPlayers; i++)
 		{
-			if (i < _members.Count && _members[i].IsEmpty)
+			if (i >= _members.Count || !_members[i].IsEmpty)
 			{
-				if (_members[i].CanInvite != canInvite)
-				{
-					_members[i] = MemberVm.Empty(canInvite);
-				}
-			}
-			else
-			{
-				_members.Insert(i, MemberVm.Empty(canInvite));
+				_members.Insert(i, MemberVm.Empty());
 			}
 		}
-		while (_members.Count > max)
+		while (_members.Count > Config.MaxPlayers)
 		{
 			_members.RemoveAt(_members.Count - 1);
 		}
 	}
 
-	private int PartySize(ComboBox box) => Math.Max(2, Math.Min(Config.MaxPlayers, box.SelectedIndex + 2));
-
 	private void CreateParty_Click(object sender, RoutedEventArgs e)
 	{
-		SteamParty.Create(PartySize(NewSize));
+		SteamParty.Create();
 		RefreshParty();
 	}
 
-	private void HostSize_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	/// <summary>An open slot's "+": opens the invite list, creating the party first when there's none yet.</summary>
+	private void Slot_Click(object sender, RoutedEventArgs e)
 	{
-		if (_binding || !SteamParty.IsHost || HostSize.SelectedIndex < 0)
+		if (SteamService.Available && SteamParty.Phase == PartyPhase.None)
 		{
-			return;
-		}
-		int n = PartySize(HostSize);
-		if (n < SteamParty.Members.Count)
-		{
-			_w.Toast("The party already has " + SteamParty.Members.Count + " players.", ToastKind.Warn);
+			SteamParty.Create();
 			RefreshParty();
-			return;
 		}
-		SteamParty.SetMaxMembers(n);
-		RefreshParty();
+		_w.OpenFriends();
 	}
-
-	private void InviteFriends_Click(object sender, RoutedEventArgs e) => _w.OpenFriends();
-
-	private void Slot_Click(object sender, RoutedEventArgs e) => _w.OpenFriends();
 
 	private async void Leave_Click(object sender, RoutedEventArgs e)
 	{
@@ -606,9 +591,9 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		if (SteamParty.InParty)
 		{
-			if (SteamParty.Members.Count >= SteamParty.MaxMembers)
+			if (SteamParty.Members.Count >= Config.MaxPlayers)
 			{
-				_w.Toast("The party is full - make it bigger first (Party size).", ToastKind.Warn);
+				_w.Toast("The party is full: a game has room for " + Config.MaxPlayers + " players.", ToastKind.Warn);
 				return false;
 			}
 			if (SteamParty.Invite(id))
@@ -625,7 +610,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		if (SteamParty.Phase == PartyPhase.None)
 		{
-			SteamParty.Create(PartySize(NewSize));
+			SteamParty.Create();
 			_w.Toast("Creating a party - " + SteamService.NameOf(id) + " is invited as soon as it's ready.", ToastKind.Info);
 		}
 		RefreshParty();

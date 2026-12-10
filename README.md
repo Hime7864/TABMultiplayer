@@ -18,6 +18,10 @@ internet or a LAN.
 > version). The mod contains none of the game's code or files. It works with the game installed on each player's
 > PC.
 
+![The launcher](docs/images/launcher-play.png)
+
+![Game setup with the map preview](docs/images/launcher-map-preview.png)
+
 ## What this fork changes
 
 All the details are in [CHANGES.md](CHANGES.md). In short:
@@ -47,6 +51,13 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **The launcher in the game's style**, with a picture for each map and a **map preview**: see the map from above
   in the game's art (forest, mountains, resources, the infected, the colonies), zoom in and look around before you
   host it. Recent maps show their pictures.
+
+### Trade slider, update button and party slots (0.23.1)
+- **Trade slider** from nothing to all you have; the part beyond your teammate's free storage is red and only what
+  fills it is sent. The trade tax is now **25%**.
+- **Update button** in the launcher: gets the newest release from this fork, installs it and restarts.
+- **Party slots:** four slots in the Steam party; click a + to invite a friend.
+- **Smaller command center medallions** on the minimap and in the map previews.
 
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's

@@ -451,7 +451,7 @@ public static class Cursors
 					dXObject.RemoveFromParent();
 					miniMap.AddObject(dXObject);
 				}
-				float num4 = Math.Max(6f, miniMap.InnerArea.Width * 0.09f);
+				float num4 = Math.Max(5f, miniMap.InnerArea.Width * 0.045f);
 				dXObject.Size = new SizeF(num4, num4);
 				dXObject.Center = DXHelper_Point.ChangeCoordinates(DXWorldGrid.ScenePointFromWorldPoint(position), level.PlayableArea, miniMap.InnerArea);
 				dXObject.Visible = true;

@@ -50,9 +50,7 @@ public static class HudArt
 	public enum Glyph
 	{
 		Trade,
-		Team,
-		Plus,
-		Minus
+		Team
 	}
 
 	// ------------------------------------------------------------------ the panel frame
@@ -317,6 +315,87 @@ public static class HudArt
 		return (v < 0) ? 0 : ((v > 255) ? 255 : v);
 	}
 
+	// ------------------------------------------------------------------ the progress bar
+
+	/// <summary>The HUD's green glass bar (Interface/ButtonBar, 1168 x 318): where its glass is, and where its slices are cut.</summary>
+	private static readonly Rectangle BarGlass = new Rectangle(176, 110, 822, 196);
+
+	private const int BarLeftCap = 176;
+
+	/// <summary>The right end is cut before the pipe on top, so the pipe isn't stretched.</summary>
+	private const int BarRightCap = 870;
+
+	/// <summary>
+	/// The HUD's glass bar at <paramref name="width"/> x <paramref name="height"/>, for a progress bar: its brass ends
+	/// kept in proportion (only the middle is stretched), its glass made see-through so a bar drawn under it shows as
+	/// the glass lighting up. <paramref name="glass"/>: the glass in the picture's pixels (draw the progress there,
+	/// under the picture). Null if the game's art can't be read.
+	/// </summary>
+	public static Bitmap ProgressBar(int width, int height, out RectangleF glass)
+	{
+		glass = RectangleF.Empty;
+		Bitmap src = GameArt.Sprite("Interface", "ButtonBar");
+		if (src == null || width < 8 || height < 4)
+		{
+			return null;
+		}
+		// the glass see-through: its green and dark pixels (the brass rims, orange, stay solid)
+		using Bitmap clear = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
+		using (Graphics g = Graphics.FromImage(clear))
+		{
+			g.DrawImage(src, 0, 0, src.Width, src.Height);
+		}
+		BitmapData data = clear.LockBits(new Rectangle(0, 0, clear.Width, clear.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+		try
+		{
+			int[] row = new int[clear.Width];
+			for (int y = BarGlass.Top; y < Math.Min(clear.Height, BarGlass.Bottom); y++)
+			{
+				IntPtr line = data.Scan0 + y * data.Stride;
+				Marshal.Copy(line, row, 0, row.Length);
+				for (int x = BarGlass.Left; x < Math.Min(clear.Width, BarGlass.Right); x++)
+				{
+					int c = row[x];
+					int r = (c >> 16) & 0xFF;
+					int gr = (c >> 8) & 0xFF;
+					if (gr >= r - 6)
+					{
+						row[x] = (c & 0x00FFFFFF) | (100 << 24);
+					}
+				}
+				Marshal.Copy(row, 0, line, row.Length);
+			}
+		}
+		finally
+		{
+			clear.UnlockBits(data);
+		}
+		float s = (float)height / src.Height;
+		int left = (int)Math.Round(BarLeftCap * s);
+		int right = (int)Math.Round((src.Width - BarRightCap) * s);
+		if (left + right >= width)
+		{
+			// too short to keep the ends: the whole bar stretched
+			left = (int)(width * (float)BarLeftCap / src.Width);
+			right = (int)(width * (float)(src.Width - BarRightCap) / src.Width);
+		}
+		Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+		using (Graphics g = Graphics.FromImage(bitmap))
+		{
+			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			using ImageAttributes clamp = new ImageAttributes();
+			clamp.SetWrapMode(WrapMode.TileFlipXY);
+			g.DrawImage(clear, new Rectangle(0, 0, left, height), 0, 0, BarLeftCap, src.Height, GraphicsUnit.Pixel, clamp);
+			g.DrawImage(clear, new Rectangle(left, 0, width - left - right, height), BarLeftCap, 0, BarRightCap - BarLeftCap, src.Height, GraphicsUnit.Pixel, clamp);
+			g.DrawImage(clear, new Rectangle(width - right, 0, right, height), BarRightCap, 0, src.Width - BarRightCap, src.Height, GraphicsUnit.Pixel, clamp);
+		}
+		// the glass: from the left cap to its right edge inside the right end
+		float glassRight = width - (src.Width - BarGlass.Right) * ((float)right / (src.Width - BarRightCap));
+		glass = RectangleF.FromLTRB(left, BarGlass.Top * s, glassRight, BarGlass.Bottom * s);
+		return bitmap;
+	}
+
 	// ------------------------------------------------------------------ map theme pictures
 
 	/// <summary>Per map theme (the game's theme numbers, 1 = BR ... 6 = VO): its ground textures and its trees.</summary>
@@ -506,13 +585,6 @@ public static class HudArt
 			Bust(g, white, s * 0.50f, s * 0.215f, s * 0.50f);
 			break;
 		}
-		case Glyph.Plus:
-			g.FillRectangle(white, s * 0.42f, s * 0.18f, s * 0.16f, s * 0.64f);
-			g.FillRectangle(white, s * 0.18f, s * 0.42f, s * 0.64f, s * 0.16f);
-			break;
-		case Glyph.Minus:
-			g.FillRectangle(white, s * 0.18f, s * 0.42f, s * 0.64f, s * 0.16f);
-			break;
 		}
 	}
 

@@ -9,6 +9,19 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.23.1 (community build). Every player needs 0.23.1.
+- Trade slider: the Trade page picks the amount with a slider, from nothing to all you have of the resource. The
+  part beyond what your teammate's storage can take (after the tax) is red; a slider in the red sends only what
+  fills their storage exactly, and the rest stays with you. + / - (Ctrl+Shift+T) move it by a twentieth.
+- The trade tax is 25% (it was 10%).
+- Command center medallions on the minimap and in the map previews are half the size.
+- Update button (the launcher, bottom left): gets the newest release from this fork's GitHub page, checks it,
+  replaces the mod's files and restarts the launcher.
+- Steam party: four player slots; click a + to invite a Steam friend. The party-size choice is gone.
+- The loading screen stays steady (no more fading out and back while loading); its bar fills smoothly inside the
+  game's brass ends, and the gear turns as it fills.
+- The launcher no longer shows protocol numbers, file checksums or an install line when all is well.
+
 TABMP 0.23.0 (community build). Every player needs 0.23.0.
 - Co-op panel: the team table and a new Trade page share one panel in the game's own HUD art, on the bottom bar's
   right end, with a Team and a Trade button (new icons in the style of the HUD's buttons). Click a page's button to

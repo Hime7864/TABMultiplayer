@@ -97,7 +97,16 @@
 								</StackPanel>
 							</Grid>
 						</Border>
-						<TextBlock x:Name="VersionText" Margin="4,12,0,0" FontSize="11.5" Foreground="{StaticResource DimBrush}"/>
+						<Grid Margin="4,10,0,0">
+							<TextBlock x:Name="VersionText" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource DimBrush}"/>
+							<Button x:Name="RailUpdate" Style="{StaticResource GhostButton}" HorizontalAlignment="Right" MinHeight="0" Padding="8,3" FontSize="11.5" Click="RailUpdate_Click"
+									AutomationProperties.Name="Update" ToolTip="Look for a new TABMP release on GitHub; if there is one, download it, replace the mod's files and restart the launcher">
+								<StackPanel Orientation="Horizontal">
+									<TextBlock Text="&#xE895;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+									<TextBlock Text="Update" VerticalAlignment="Center"/>
+								</StackPanel>
+							</Button>
+						</Grid>
 					</StackPanel>
 				</DockPanel>
 			</Border>
@@ -105,7 +114,6 @@
 
 			<!-- ===== Title bar ===== -->
 			<Grid Grid.Column="1">
-				<TextBlock x:Name="TitleText" Margin="28,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource DimBrush}"/>
 				<StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,22,0">
 					<Button Style="{StaticResource ChromeButton}" Content="&#xE921;" ToolTip="Minimize" Click="Minimize_Click"/>
 					<Button Style="{StaticResource CloseButton}" Content="&#xE8BB;" ToolTip="Close" Click="Close_Click" Margin="4,0,0,0"/>

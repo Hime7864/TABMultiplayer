@@ -10,8 +10,8 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// 0.22.0: sending supplies to a teammate's colony (multi-colony games only), with a flat 10% tax: the sender pays N,
-/// the receiver gets floor(N x 0.9).
+/// 0.22.0: sending supplies to a teammate's colony (multi-colony games only), with a flat 25% tax (10% up to 0.23.0):
+/// the sender pays N, the receiver gets floor(N x 0.75).
 ///
 /// Only the stockpiled resources move: gold, wood, stone, iron and oil (ZXLevelState int_6, int_2..int_5; each
 /// player's own colony state, see <see cref="Colonies"/>). Food, energy and workers are capacities of the buildings,
@@ -22,10 +22,12 @@ namespace TABMP.MP;
 /// cut to what the sender has, and to what fits the receiver's storage (wood/stone/iron/oil up to the storage
 /// capacity int_8, gold up to 40 x it): only what fits is sent (and taxed), nothing is lost to a full storage.
 ///
-/// The choices (teammate, resource, amount: 50, 100, 250, 500, 1000, all) are made on the Trade page of the co-op
-/// panel (<see cref="TradeHud"/>) with the mouse, or with the keys (the real keyboard, never part of the game state):
-/// Ctrl+Shift+T opens/closes the page; while it is open that way, 1-5 pick the resource, + / - the amount, Tab the
-/// teammate, Enter sends and Esc closes, and the game's own hotkeys (control groups, pause...) don't get the keys.
+/// The choices (teammate, resource, amount: a slider from nothing to all this colony has) are made on the Trade page
+/// of the co-op panel (<see cref="TradeHud"/>) with the mouse, or with the keys (the real keyboard, never part of the
+/// game state): Ctrl+Shift+T opens/closes the page; while it is open that way, 1-5 pick the resource, + / - move the
+/// amount by a twentieth of what there is, Tab the teammate, Enter sends and Esc closes, and the game's own hotkeys
+/// (control groups, pause...) don't get the keys. An amount beyond what the teammate's storage can take (after the
+/// tax) is shown in red and isn't sent: only what fills their storage exactly is.
 /// </summary>
 public static class Supplies
 {
@@ -39,10 +41,8 @@ public static class Supplies
 	/// <summary>Gold storage is this many times the resource storage (ZXLevelState.TotalGoldStorage).</summary>
 	private const int GoldPerStorage = 40;
 
-	/// <summary>The amount steps; <see cref="All"/> sends everything the sender has when the command runs.</summary>
-	private static readonly int[] Steps = new int[6] { 50, 100, 250, 500, 1000, All };
-
-	private const int All = int.MaxValue;
+	/// <summary>The tax on a transfer, in percent: the receiver gets the rest, rounded down.</summary>
+	internal const int TaxPercent = 25;
 
 	private const byte Version = 1;
 
@@ -58,7 +58,10 @@ public static class Supplies
 
 	private static int _res = 1;
 
-	private static int _step = 1;
+	/// <summary>The chosen amount (cut to what the colony has when shown or sent); <see cref="_all"/>: everything.</summary>
+	private static int _amount;
+
+	private static bool _all;
 
 	private static int _to = -1;
 
@@ -123,25 +126,16 @@ public static class Supplies
 		return (int)Math.Max(0L, Math.Min(int.MaxValue, cap - Get(state, res)));
 	}
 
-	/// <summary>What arrives of <paramref name="sent"/>: 90%, rounded down.</summary>
+	/// <summary>What arrives of <paramref name="sent"/>: all but the tax, rounded down.</summary>
 	private static int AfterTax(int sent)
 	{
-		return (int)((long)sent * 9L / 10L);
+		return (int)((long)sent * (100 - TaxPercent) / 100L);
 	}
 
-	/// <summary>The least that must be sent for <paramref name="arrive"/> to arrive: ceil(arrive / 0.9).</summary>
+	/// <summary>The least that must be sent for exactly <paramref name="arrive"/> to arrive: ceil(arrive / (1 - tax)).</summary>
 	private static int SentFor(int arrive)
 	{
-		return (int)(((long)arrive * 10L + 8L) / 9L);
-	}
-
-	private static string AmountText(int n)
-	{
-		if (n != All)
-		{
-			return n.ToString();
-		}
-		return "all";
+		return (int)Math.Min(int.MaxValue, ((long)arrive * 100L + (100 - TaxPercent - 1)) / (100 - TaxPercent));
 	}
 
 	// ---- the command (every PC, same tick) ----
@@ -205,10 +199,10 @@ public static class Supplies
 			}
 			if (arrive <= 0)
 			{
-				Log.Info($"Supplies: player {sender} -> {to}: nothing to send ({name}: has {have}, asked {AmountText(requested)}, room {room}) at tick {SimContext.Tick}");
+				Log.Info($"Supplies: player {sender} -> {to}: nothing to send ({name}: has {have}, asked {requested}, room {room}) at tick {SimContext.Tick}");
 				if (own)
 				{
-					Session.Instance?.ShowNotice((room <= 0) ? ("Supplies not sent: " + Pings.NameOf(to) + "'s " + name + " storage is full") : ((have <= 0) ? ("Supplies not sent: you have no " + name) : ("Supplies not sent: too little " + name + " (nothing would arrive after the 10% tax)")), 5000);
+					Session.Instance?.ShowNotice((room <= 0) ? ("Supplies not sent: " + Pings.NameOf(to) + "'s " + name + " storage is full") : ((have <= 0) ? ("Supplies not sent: you have no " + name) : ("Supplies not sent: too little " + name + $" (nothing would arrive after the {TaxPercent}% tax)")), 5000);
 				}
 				return;
 			}
@@ -230,10 +224,10 @@ public static class Supplies
 			{
 				Ownership.Restore(saved);
 			}
-			Log.Info($"Supplies: player {sender} -> {to}: {sent} {name} sent, {arrive} arrived (asked {AmountText(requested)}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
+			Log.Info($"Supplies: player {sender} -> {to}: {sent} {name} sent, {arrive} arrived (asked {requested}{(full ? ", receiver's storage full" : "")}) at tick {SimContext.Tick}");
 			if (own)
 			{
-				string text = $"You sent {sent} {name} to {Pings.NameOf(to)} ({arrive} arrived, 10% tax)";
+				string text = $"You sent {sent} {name} to {Pings.NameOf(to)} ({arrive} arrived, {TaxPercent}% tax)";
 				if (full)
 				{
 					text += " - their storage is full, the rest stayed with you";
@@ -275,19 +269,42 @@ public static class Supplies
 		}
 	}
 
-	/// <summary>The chosen amount; <see cref="All"/> sends everything.</summary>
-	internal static int Amount => Steps[_step];
-
-	internal static bool AmountIsAll => Steps[_step] == All;
-
-	internal static bool CanStepUp => _step < Steps.Length - 1;
-
-	internal static bool CanStepDown => _step > 0;
-
-	/// <summary>The next larger (+1) or smaller (-1) amount.</summary>
-	internal static void StepBy(int d)
+	/// <summary>The amount on the slider: what the player chose, cut to what their colony has of the chosen resource.</summary>
+	internal static int Chosen(Session s)
 	{
-		_step = Math.Max(0, Math.Min(Steps.Length - 1, _step + d));
+		int have = Have(s.Me, _res);
+		return _all ? have : Math.Min(_amount, have);
+	}
+
+	/// <summary>Sets the slider to a fraction (0 to 1) of what the colony has; at the far right it follows the stock (all).</summary>
+	internal static void SetFraction(Session s, float f)
+	{
+		int have = Have(s.Me, _res);
+		f = Math.Max(0f, Math.Min(1f, f));
+		_all = f >= 0.995f;
+		_amount = _all ? have : (int)Math.Round(f * have);
+	}
+
+	/// <summary>Moves the amount up (+1) or down (-1) by a twentieth of what the colony has.</summary>
+	internal static void StepBy(Session s, int d)
+	{
+		int have = Have(s.Me, _res);
+		int step = Math.Max(1, (int)Math.Round(have / 20.0));
+		_amount = Math.Max(0, Math.Min(have, Chosen(s) + d * step));
+		_all = have > 0 && _amount >= have;
+	}
+
+	/// <summary>The most worth sending to the chosen teammate: what fills their storage exactly after the tax (int.MaxValue: no teammate).</summary>
+	internal static int Cap(Session s)
+	{
+		int to = Recipient(s);
+		return (to >= 0) ? SentFor(RoomOf(to, _res)) : int.MaxValue;
+	}
+
+	/// <summary>What would be sent now: the slider's amount, but no more than fills the teammate's storage.</summary>
+	internal static int ToSend(Session s)
+	{
+		return Math.Min(Chosen(s), Cap(s));
 	}
 
 	/// <summary>Why this player can't send supplies now (null: they can).</summary>
@@ -295,19 +312,19 @@ public static class Supplies
 	{
 		if (!Colonies.On || Colonies.Players < 2)
 		{
-			return "Sending supplies needs a multi-colony game - each player with their own colony";
+			return "Needs a multi-colony game";
 		}
 		if (!Resolve())
 		{
-			return "Sending supplies is unavailable (see the log)";
+			return "Trading is unavailable";
 		}
 		if (Colonies.IsOut(s.Me))
 		{
-			return "Your colony has fallen - you can't send supplies";
+			return "Your colony has fallen";
 		}
 		if (NextRecipient(s.Me, -1) < 0)
 		{
-			return "No teammate's colony is standing to send supplies to";
+			return "No teammate left";
 		}
 		return null;
 	}
@@ -360,15 +377,13 @@ public static class Supplies
 		return (state == null) ? 0 : Room(state, res);
 	}
 
-	/// <summary>What would arrive now of the chosen amount of the chosen resource (after the tax, limited by their storage).</summary>
-	internal static int Arriving(Session s, out bool storageFull)
+	/// <summary>What would arrive now (after the tax); <paramref name="capped"/>: the slider is beyond what their storage takes, so only enough to fill it goes.</summary>
+	internal static int Arriving(Session s, out bool capped)
 	{
-		int to = Recipient(s);
-		int sent = Math.Min(Amount, Have(s.Me, _res));
-		int arrive = AfterTax(sent);
-		int room = (to >= 0) ? RoomOf(to, _res) : 0;
-		storageFull = arrive > room;
-		return Math.Min(arrive, room);
+		int chosen = Chosen(s);
+		int cap = Cap(s);
+		capped = chosen > cap;
+		return AfterTax(Math.Min(chosen, cap));
 	}
 
 	// ---- the keys ----
@@ -444,11 +459,11 @@ public static class Supplies
 			}
 			if (Pressed(DXKeys.Oemplus, DXKeys.Add))
 			{
-				StepBy(1);
+				StepBy(s, 1);
 			}
 			if (Pressed(DXKeys.OemMinus, DXKeys.Subtract))
 			{
-				StepBy(-1);
+				StepBy(s, -1);
 			}
 			if (Pressed(DXKeys.Tab))
 			{
@@ -483,20 +498,20 @@ public static class Supplies
 		}
 		int to = Recipient(s);
 		int have = Have(s.Me, _res);
-		int amount = Steps[_step];
-		int sent = Math.Min(amount, have);
+		int sent = ToSend(s);
 		if (AfterTax(sent) <= 0)
 		{
-			s.ShowNotice((have <= 0) ? ("You have no " + Names[_res] + " to send") : ("Too little " + Names[_res] + " to send (nothing would arrive after the 10% tax)"), 4000);
+			string name = Names[_res];
+			s.ShowNotice((have <= 0) ? ("You have no " + name + " to send") : ((RoomOf(to, _res) <= 0) ? (Pings.NameOf(to) + "'s " + name + " storage is full") : ("Too little " + name + $" to send (nothing would arrive after the {TaxPercent}% tax)")), 4000);
 			return;
 		}
 		byte[] data = new byte[7];
 		data[0] = Version;
 		data[1] = (byte)to;
 		data[2] = (byte)_res;
-		BitConverter.GetBytes(amount).CopyTo(data, 3);
+		BitConverter.GetBytes(sent).CopyTo(data, 3);
 		s.QueueCommand(CmdKind.SendSupplies, data);
-		Log.Info($"Supplies: queued {AmountText(amount)} {Names[_res]} to player {to}");
+		Log.Info($"Supplies: queued {sent} {Names[_res]} to player {to} (slider {Chosen(s)}, their storage takes {Cap(s)} before the tax)");
 	}
 
 	/// <summary>The session ended (game over, player left, resync): the keys go back to the game.</summary>

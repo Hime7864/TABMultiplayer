@@ -408,7 +408,7 @@ internal static class MapPicture
 				g.DrawEllipse(red, m.at.X - r, m.at.Y - r * 0.6f, 2f * r, 1.2f * r);
 			}
 		}
-		int s = Math.Max(20, (int)(scale * 10f));
+		int s = Math.Max(12, (int)(scale * 5f));
 		foreach (var m in marks.Where(m => m.kind == 0))
 		{
 			using Bitmap marker = HudArt.ColonyMarker(Pings.ColorOf(m.player), s);

@@ -3,40 +3,65 @@
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 	xmlns:ui="clr-namespace:TABMP.Launcher.Ui">
 	<UserControl.Resources>
-		<!-- An empty party slot: dashed outline, "+" that lights up on hover -->
+		<!-- An open party slot: a dark brass tile with a big HUD-green "+" (lifts and glows on hover); click to invite a Steam friend -->
 		<Style x:Key="SlotButton" TargetType="Button">
 			<Setter Property="Cursor" Value="Hand"/>
 			<Setter Property="Foreground" Value="{StaticResource SubBrush}"/>
 			<Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+			<Setter Property="ToolTip" Value="Invite a Steam friend"/>
 			<Setter Property="Template">
 				<Setter.Value>
 					<ControlTemplate TargetType="Button">
-						<Grid x:Name="root" Background="Transparent" RenderTransformOrigin="0.5,0.5">
-							<Rectangle x:Name="dash" RadiusX="6" RadiusY="6" Stroke="#FF5E4A2A" StrokeThickness="1.5" StrokeDashArray="5 4" Fill="#590F1209"/>
+						<Grid x:Name="root" Background="Transparent">
+							<Grid.RenderTransform>
+								<TranslateTransform/>
+							</Grid.RenderTransform>
+							<Border x:Name="tile" CornerRadius="6" BorderBrush="{StaticResource BrassDarkBrush}" BorderThickness="1">
+								<Border.Background>
+									<LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+										<GradientStop Color="#E01A1E12" Offset="0"/>
+										<GradientStop Color="#E00E1107" Offset="1"/>
+									</LinearGradientBrush>
+								</Border.Background>
+							</Border>
 							<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-								<Border x:Name="plus" Width="52" Height="52" CornerRadius="26" Background="{DynamicResource RoundButtonFill}" BorderBrush="#FF5E4A2A" BorderThickness="1">
-									<TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
-											Foreground="{TemplateBinding Foreground}"/>
-								</Border>
-								<TextBlock Text="Invite a friend" Margin="0,10,0,0" HorizontalAlignment="Center" FontWeight="SemiBold" Foreground="{TemplateBinding Foreground}"/>
-								<TextBlock Text="Open slot" Margin="0,2,0,0" HorizontalAlignment="Center" FontSize="11.5" Foreground="{StaticResource DimBrush}"/>
+								<Grid Width="66" Height="66">
+									<Ellipse x:Name="ring" Margin="-5" Stroke="{StaticResource BrassDarkBrush}" StrokeThickness="2.5"/>
+									<Ellipse Fill="#FF20231A"/>
+									<TextBlock x:Name="plus" Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="30" Foreground="{StaticResource HudBrush}"
+											HorizontalAlignment="Center" VerticalAlignment="Center"/>
+								</Grid>
+								<TextBlock Text="Invite" Margin="0,12,0,0" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="14" Foreground="{TemplateBinding Foreground}"/>
+								<TextBlock Text="Open slot" Margin="0,7,0,0" Padding="0,3" HorizontalAlignment="Center" FontSize="11.5" Foreground="{StaticResource DimBrush}"/>
 							</StackPanel>
 						</Grid>
 						<ControlTemplate.Triggers>
 							<Trigger Property="IsMouseOver" Value="True">
-								<Setter TargetName="dash" Property="Stroke" Value="{StaticResource AccentBrush}"/>
-								<Setter TargetName="plus" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
-								<Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
-							</Trigger>
-							<Trigger Property="IsPressed" Value="True">
-								<Setter TargetName="root" Property="RenderTransform">
+								<Trigger.EnterActions>
+									<BeginStoryboard>
+										<Storyboard>
+											<DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="-3" Duration="0:0:0.18"/>
+										</Storyboard>
+									</BeginStoryboard>
+								</Trigger.EnterActions>
+								<Trigger.ExitActions>
+									<BeginStoryboard>
+										<Storyboard>
+											<DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.25"/>
+										</Storyboard>
+									</BeginStoryboard>
+								</Trigger.ExitActions>
+								<Setter TargetName="tile" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+								<Setter TargetName="ring" Property="Stroke" Value="{StaticResource HudBrush}"/>
+								<Setter TargetName="plus" Property="Effect">
 									<Setter.Value>
-										<ScaleTransform ScaleX="0.97" ScaleY="0.97"/>
+										<DropShadowEffect ShadowDepth="0" BlurRadius="10" Color="#FFCDE678" Opacity="0.7"/>
 									</Setter.Value>
 								</Setter>
+								<Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
 							</Trigger>
-							<Trigger Property="IsEnabled" Value="False">
-								<Setter TargetName="root" Property="Opacity" Value="0.4"/>
+							<Trigger Property="IsPressed" Value="True">
+								<Setter TargetName="tile" Property="Opacity" Value="0.75"/>
 							</Trigger>
 						</ControlTemplate.Triggers>
 					</ControlTemplate>
@@ -105,7 +130,7 @@
 				</Border>
 				<!-- An open slot -->
 				<Button Style="{StaticResource SlotButton}" Click="Slot_Click"
-						Visibility="{Binding IsEmpty, Converter={StaticResource BoolVis}}" IsEnabled="{Binding CanInvite}"/>
+						Visibility="{Binding IsEmpty, Converter={StaticResource BoolVis}}"/>
 			</Grid>
 		</DataTemplate>
 	</UserControl.Resources>
@@ -177,19 +202,13 @@
 			<!-- Steam party -->
 			<Border x:Name="PartyCard" Style="{StaticResource Card}">
 				<StackPanel>
-					<Grid>
-						<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-							<TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
-							<TextBlock Text="Steam party" Style="{StaticResource H2}" VerticalAlignment="Center"/>
-							<Border x:Name="PartyCountChip" Margin="12,0,0,0" CornerRadius="4" Padding="9,2" Background="#FF252A19" VerticalAlignment="Center" Visibility="Collapsed">
-								<TextBlock x:Name="PartyCount" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
-							</Border>
-						</StackPanel>
-						<StackPanel x:Name="HostSizePanel" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
-							<TextBlock Text="Party size" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-							<ComboBox x:Name="HostSize" Width="130" SelectionChanged="HostSize_SelectionChanged"/>
-						</StackPanel>
-					</Grid>
+					<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+						<TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
+						<TextBlock Text="Steam party" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+						<Border x:Name="PartyCountChip" Margin="12,0,0,0" CornerRadius="4" Padding="9,2" Background="#FF252A19" VerticalAlignment="Center" Visibility="Collapsed">
+							<TextBlock x:Name="PartyCount" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
+						</Border>
+					</StackPanel>
 
 					<!-- Working -->
 					<StackPanel x:Name="PartyBusy" Orientation="Horizontal" Margin="0,26,0,14" Visibility="Collapsed">
@@ -205,44 +224,44 @@
 						</Grid.ColumnDefinitions>
 						<StackPanel>
 							<TextBlock TextWrapping="Wrap" FontSize="14" Text="Create a party, invite your Steam friends and start together - no addresses, ports or firewall rules."/>
-							<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Everyone connects through Steam. Friends can also join you from their Steam friends list."/>
+							<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Press + to invite a friend. Friends can also join you from their Steam friends list."/>
 						</StackPanel>
-						<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
-							<ComboBox x:Name="NewSize" Width="130" Margin="0,0,10,0" ToolTip="How many players the party has room for (you included; 4 at most)."/>
-							<Button Content="Invite friends" Margin="0,0,10,0" Click="InviteFriends_Click"/>
-							<Button x:Name="CreateBtn" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Click="CreateParty_Click">
-								<StackPanel Orientation="Horizontal">
-									<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
-									<TextBlock Text="Create party" VerticalAlignment="Center"/>
-								</StackPanel>
-							</Button>
-						</StackPanel>
+						<Button x:Name="CreateBtn" Grid.Column="1" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Margin="20,0,0,0" VerticalAlignment="Center" Click="CreateParty_Click">
+							<StackPanel Orientation="Horizontal">
+								<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
+								<TextBlock Text="Create party" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Button>
 					</Grid>
+
+					<!-- The game (in a party) -->
+					<Border x:Name="HostInfoBox" Margin="0,16,0,0" Style="{StaticResource SubCard}" Visibility="Collapsed">
+						<Grid>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="Auto"/>
+								<ColumnDefinition Width="*"/>
+								<ColumnDefinition Width="Auto"/>
+							</Grid.ColumnDefinitions>
+							<TextBlock Style="{StaticResource Icon}" Text="&#xE909;" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
+							<StackPanel Grid.Column="1">
+								<TextBlock x:Name="HostInfoTitle" Text="The game" Style="{StaticResource Caption}" Margin="0"/>
+								<TextBlock x:Name="HostInfoText" TextWrapping="Wrap" Margin="0,2,0,0"/>
+							</StackPanel>
+							<Button x:Name="ChangeGame" Grid.Column="2" Content="Change..." Margin="12,0,0,0" VerticalAlignment="Center" Click="ChangeGame_Click"/>
+						</Grid>
+					</Border>
+
+					<!-- The four slots: you, then the others; an open slot invites a friend -->
+					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
+						<ItemsControl.ItemsPanel>
+							<ItemsPanelTemplate>
+								<UniformGrid Columns="4"/>
+							</ItemsPanelTemplate>
+						</ItemsControl.ItemsPanel>
+					</ItemsControl>
 
 					<!-- In a party -->
 					<StackPanel x:Name="PartyLobby" Visibility="Collapsed">
-						<Border x:Name="HostInfoBox" Margin="0,16,0,0" Style="{StaticResource SubCard}">
-							<Grid>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto"/>
-									<ColumnDefinition Width="*"/>
-									<ColumnDefinition Width="Auto"/>
-								</Grid.ColumnDefinitions>
-								<TextBlock Style="{StaticResource Icon}" Text="&#xE909;" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
-								<StackPanel Grid.Column="1">
-									<TextBlock x:Name="HostInfoTitle" Text="The game" Style="{StaticResource Caption}" Margin="0"/>
-									<TextBlock x:Name="HostInfoText" TextWrapping="Wrap" Margin="0,2,0,0"/>
-								</StackPanel>
-								<Button x:Name="ChangeGame" Grid.Column="2" Content="Change..." Margin="12,0,0,0" VerticalAlignment="Center" Click="ChangeGame_Click"/>
-							</Grid>
-						</Border>
-						<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}">
-							<ItemsControl.ItemsPanel>
-								<ItemsPanelTemplate>
-									<UniformGrid Columns="4"/>
-								</ItemsPanelTemplate>
-							</ItemsControl.ItemsPanel>
-						</ItemsControl>
 						<Grid Margin="0,6,0,0">
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="*"/>
@@ -257,12 +276,6 @@
 									<StackPanel Orientation="Horizontal">
 										<TextBlock Text="&#xE89B;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
 										<TextBlock Text="Leave" VerticalAlignment="Center"/>
-									</StackPanel>
-								</Button>
-								<Button x:Name="InviteBtn" Margin="0,0,10,0" Click="InviteFriends_Click">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-										<TextBlock Text="Invite" VerticalAlignment="Center"/>
 									</StackPanel>
 								</Button>
 								<Button x:Name="ReadyBtn" MinWidth="130" Margin="0,0,10,0" Click="Ready_Click">
@@ -486,7 +499,7 @@
 				</StackPanel>
 			</Border>
 
-			<StackPanel Orientation="Horizontal" Margin="4,0,0,0">
+			<StackPanel x:Name="InstallRow" Orientation="Horizontal" Margin="4,0,0,0">
 				<Ellipse x:Name="InstallDot" Width="8" Height="8" Margin="0,0,9,0" VerticalAlignment="Center"/>
 				<TextBlock x:Name="InstallLine" FontSize="12" Foreground="{StaticResource DimBrush}" TextTrimming="CharacterEllipsis"/>
 			</StackPanel>

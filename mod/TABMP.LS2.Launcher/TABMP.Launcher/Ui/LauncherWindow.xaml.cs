@@ -90,8 +90,7 @@ internal partial class LauncherWindow : Window
 		GameSkin.Apply(Ctx.GameDir);
 		InitializeComponent();
 		Title = ModInfo.ProductName + " " + ModInfo.Version;
-		TitleText.Text = ModInfo.ProductName;
-		VersionText.Text = "TABMP " + ModInfo.Version + "  ·  protocol 10";
+		VersionText.Text = "TABMP " + ModInfo.Version;
 		try
 		{
 			using Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("TABMP.Launcher.logo.png");
@@ -924,15 +923,21 @@ internal partial class LauncherWindow : Window
 
 	// ---------------------------------------------------------------- updates
 
-	/// <summary>Asks GitHub for the latest release in the background; shows it in the rail (and on the tools page) if it's newer.</summary>
-	public void CheckForUpdate(bool userAsked)
+	/// <summary>
+	/// Asks GitHub for the latest release in the background; shows it in the rail (and on the tools page) if it's newer.
+	/// <paramref name="install"/> (the rail's Update button): a newer release is installed right away (after the
+	/// player confirms: downloaded, checked, the files replaced, the launcher restarted).
+	/// </summary>
+	public void CheckForUpdate(bool userAsked, bool install = false)
 	{
 		Tools.SetUpdateStatus("Asking GitHub...", Fx.Sub, busy: true);
+		RailUpdate.IsEnabled = false;
 		Task.Run(delegate
 		{
 			Updater.Release r = Updater.Latest(out string why);
 			Dispatcher.BeginInvoke((Action)delegate
 			{
+				RailUpdate.IsEnabled = true;
 				bool newer = Updater.IsNewer(r);
 				_update = newer ? r : null;
 				UpdateText.Text = newer ? "TABMP " + r.Version.ToString(3) + " is available" : "";
@@ -942,13 +947,19 @@ internal partial class LauncherWindow : Window
 					UpdateChip.ToolTip = (r.Name ?? r.Tag) + "\n" + (r.Notes.Length > 600 ? r.Notes.Substring(0, 600) + "..." : r.Notes);
 				}
 				Tools.SetUpdateStatus(r == null ? "Couldn't check: " + why : newer ? r.Version.ToString(3) + " is available" : "Up to date (" + ModInfo.Version + ")", r == null ? Fx.Warn : newer ? Fx.Accent : Fx.Good, busy: false, canInstall: newer);
-				if (userAsked && newer)
+				if (install && newer)
 				{
-					Toast("TABMP " + r.Version.ToString(3) + " is available.", ToastKind.Info);
+					InstallUpdate();
+				}
+				else if (userAsked)
+				{
+					Toast(r == null ? "Couldn't check for updates: " + why : newer ? "TABMP " + r.Version.ToString(3) + " is available." : "You have the latest version (" + ModInfo.Version + ").", r == null ? ToastKind.Warn : ToastKind.Info);
 				}
 			});
 		});
 	}
+
+	private void RailUpdate_Click(object sender, RoutedEventArgs e) => CheckForUpdate(userAsked: true, install: true);
 
 	private void UpdateInstall_Click(object sender, RoutedEventArgs e) => InstallUpdate();
 

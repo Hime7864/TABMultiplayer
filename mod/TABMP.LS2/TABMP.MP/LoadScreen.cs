@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Reflection;
 using DXVision;
+using HarmonyLib;
 using TABMP.Game;
 
 namespace TABMP.MP;
@@ -58,7 +60,15 @@ public static class LoadScreen
 
 	private static DXObject _gear;
 
+	/// <summary>The HUD's glass bar (made for its size, its glass see-through), and the light under its glass.</summary>
 	private static DXObject _track;
+
+	private static DXImage _trackImg;
+
+	private static Size _trackSize;
+
+	/// <summary>The bar's glass in its picture's pixels.</summary>
+	private static RectangleF _glass;
 
 	private static DXObject _fill;
 
@@ -133,6 +143,9 @@ public static class LoadScreen
 			{
 				Keys();
 			}
+			// the scene's fades are held off while the cover is up (not while it fades out itself)
+			_holding = Active;
+			_fadeObject = Active ? (_fadeField?.GetValue(g) as DXObject) : null;
 			Draw(s, scene, (fading && !_ended) ? (float)(1.0 - (Now - _doneAt) / FadeMs) : 1f);
 		}
 		catch (Exception e)
@@ -141,6 +154,44 @@ public static class LoadScreen
 			Remove();
 			_done = true;
 			Active = false;
+		}
+	}
+
+	/// <summary>While true, the game's scene fades are kept off the screen (see <see cref="Animate_Postfix"/>).</summary>
+	private static bool _holding;
+
+	/// <summary>The game's fade: a black object over the scene (Class39.dxobject_0) whose opacity it animates.</summary>
+	private static FieldInfo _fadeField;
+
+	/// <summary>The fade object, read each frame while the cover is up.</summary>
+	private static DXObject _fadeObject;
+
+	/// <summary>
+	/// The game fades every scene change (several while loading): a black object over the scene goes from clear to
+	/// black and back (Class39.method_39), and each new scene's root fades in. The cover is part of the scene, so the
+	/// whole screen dimmed and came back each time. While the cover is up, right after each object's animation advances
+	/// (before anything is drawn) the black object is kept clear and the root fully opaque: the cover stays steady. The
+	/// fades still run their course (the game's scene changes wait for them), they just aren't seen.
+	/// </summary>
+	public static void Patch(Harmony h)
+	{
+		_fadeField = G.F("Class39::dxobject_0");
+		h.Patch(AccessTools.Method(typeof(DXObject), "Animate"), null, new HarmonyMethod(typeof(LoadScreen), "Animate_Postfix"));
+	}
+
+	private static void Animate_Postfix(DXObject __instance)
+	{
+		if (!_holding)
+		{
+			return;
+		}
+		if (__instance.Opacity > 0f && ReferenceEquals(__instance, _fadeObject))
+		{
+			__instance.Opacity = 0f;
+		}
+		else if (__instance.Opacity < 1f && ReferenceEquals(__instance, __instance.Scene?.RootObject))
+		{
+			__instance.Opacity = 1f;
 		}
 	}
 
@@ -204,9 +255,8 @@ public static class LoadScreen
 			_back.PixelVisibilityMode = DXObject.TPixelVisibilityMode.ObjectArea;
 			_back.MouseClickInteractionEnabled = true;
 			_gear = HudKit.NewImage("_TABMPJoinGear", HudKit.GameImage(0uL, "Gear1", null), additive: false);
-			_track = HudKit.NewImage("_TABMPJoinTrack", HudKit.GameImage(0uL, "ButtonBar", null), additive: false) ?? HudKit.NewImage("_TABMPJoinTrack", DXImage.FromColor(Color.FromArgb(255, 30, 40, 25)), additive: false);
-			// light added on the bar's glass
-			_fill = HudKit.NewImage("_TABMPJoinFill", DXImage.FromColor(Color.FromArgb(255, 150, 235, 80)), additive: true);
+			// the progress: a bright bar under the glass bar's see-through glass
+			_fill = HudKit.NewImage("_TABMPJoinFill", DXImage.FromColor(Color.FromArgb(255, 120, 225, 70)), additive: false);
 		}
 		HudKit.Place(scene, _back, 0f, 0f, screen.Width, screen.Height, TopZ);
 		_back.Opacity = opacity;
@@ -242,12 +292,17 @@ public static class LoadScreen
 			stage = "Back to the launcher...";
 			progress = 1f;
 		}
-		_shown += (progress - _shown) * Math.Min(1f, dt * 3f);
+		// eased slowly towards the stage's progress, and never faster than a fifth of the bar a second: a steady glide
+		// instead of jumps between the stages
+		float step = (progress - _shown) * Math.Min(1f, dt * 0.8f);
+		float maxStep = dt * 0.2f;
+		_shown += Math.Max(-maxStep, Math.Min(maxStep, step));
 		if (failed)
 		{
 			_shown = 0f;
 		}
-		// the turning gear (stopped when joining failed)
+		// the gear drives the bar: it turns as the bar fills (two turns from empty to full), so it moves when the
+		// loading moves and rests while waiting
 		float gearSize = 150f * u;
 		float pad = 60f * u;
 		float gx = cx + pad;
@@ -255,10 +310,7 @@ public static class LoadScreen
 		if (_gear != null)
 		{
 			HudKit.Place(scene, _gear, gx, gy, gearSize, gearSize, TopZ + 2);
-			if (!failed)
-			{
-				_gear.Angle = (_gear.Angle + dt * 45f) % 360f;
-			}
+			_gear.Angle = (_shown * 720f) % 360f;
 			_gear.Opacity = opacity;
 		}
 		float tx = gx + gearSize + 40f * u;
@@ -268,19 +320,37 @@ public static class LoadScreen
 		string title = _ended ? "Game over" : (s.HostMode ? "Starting your game" : (string.IsNullOrEmpty(host) ? "Joining the host's game" : ("Joining " + host + "'s game")));
 		Text(scene, ref _title, HudKit.KTitle, title, Cream, tx, ref y, 54f * u, opacity);
 		Text(scene, ref _status, failed ? HudKit.KText : HudKit.KBig, stage, failed ? FailColor : Color.Empty, tx, ref y, 50f * u, opacity);
-		// the progress bar: the HUD's green glass bar, its glass lit up to the progress
-		float barH = 46f * u;
+		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress
+		float barH = (float)Math.Round(64f * u);
 		float barY = y + 4f * u;
 		if (!failed)
 		{
-			HudKit.Place(scene, _track, tx, barY, tw, barH, TopZ + 2);
+			Size barSize = new Size((int)Math.Round(tw), (int)barH);
+			if (_trackSize != barSize)
+			{
+				DXImage old = _trackImg;
+				Bitmap bar = HudArt.ProgressBar(barSize.Width, barSize.Height, out _glass);
+				_trackImg = (bar != null) ? DXImageBitmap.From(bar, "TABMPJoinBar") : DXImage.FromColor(Color.FromArgb(255, 30, 40, 25));
+				if (bar == null)
+				{
+					_glass = new RectangleF(0f, 0f, barSize.Width, barSize.Height);
+				}
+				_trackSize = barSize;
+				if (_track == null)
+				{
+					_track = HudKit.NewImage("_TABMPJoinTrack", _trackImg, additive: false);
+				}
+				else
+				{
+					_track.Image = _trackImg;
+				}
+				HudKit.Dispose(old);
+			}
+			HudKit.Place(scene, _track, tx, barY, barSize.Width, barSize.Height, TopZ + 3);
 			_track.Opacity = opacity;
 			float frac = Math.Max(0.02f, Math.Min(1f, _shown));
-			// the glass inside the bar's brass ends
-			float gx0 = tx + tw * 0.12f;
-			float gw = tw * 0.76f;
-			HudKit.Place(scene, _fill, gx0, barY + barH * 0.3f, gw * frac, barH * 0.4f, TopZ + 3);
-			_fill.Opacity = opacity * 0.6f;
+			HudKit.Place(scene, _fill, tx + _glass.X, barY + _glass.Y, _glass.Width * frac, _glass.Height, TopZ + 2);
+			_fill.Opacity = opacity;
 		}
 		else
 		{
@@ -323,6 +393,7 @@ public static class LoadScreen
 
 	private static void Remove()
 	{
+		_holding = false;
 		if (_listening)
 		{
 			_listening = false;
@@ -336,9 +407,12 @@ public static class LoadScreen
 			HudKit.Remove(o);
 		}
 		HudKit.Dispose(_cardImg);
+		HudKit.Dispose(_trackImg);
 		_back = (_card = (_gear = (_track = (_fill = null))));
 		_cardImg = null;
+		_trackImg = null;
 		_cardSize = Size.Empty;
+		_trackSize = Size.Empty;
 		HudKit.Remove(ref _title);
 		HudKit.Remove(ref _status);
 		HudKit.Remove(ref _hint);

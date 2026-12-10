@@ -85,6 +85,14 @@ internal sealed class ZoomView : Grid
 				Apply();
 			}
 		};
+		// a picture set while the view was hidden or not laid out yet (no size) is fitted once it has one
+		LayoutUpdated += delegate
+		{
+			if (_fitted && _src != null && ActualWidth > 0 && ActualHeight > 0 && Math.Abs(_scale - FitScale) > 1e-6)
+			{
+				Fit();
+			}
+		};
 		_host.MouseWheel += Host_MouseWheel;
 		_host.MouseLeftButtonDown += Host_MouseLeftButtonDown;
 		_host.MouseMove += Host_MouseMove;

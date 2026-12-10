@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -37,7 +36,7 @@ internal partial class AboutPage : UserControl, IPage
 		InitializeComponent();
 		Logo.Source = w.Logo.Source;
 		Product.Text = ModInfo.ProductName;
-		VersionLine.Text = "TABMP " + ModInfo.Version + "  ·  network protocol 10";
+		VersionLine.Text = "Version " + ModInfo.Version;
 		Bind();
 	}
 
@@ -48,26 +47,11 @@ internal partial class AboutPage : UserControl, IPage
 		bool exeFound = File.Exists(exe);
 		Row("Game version", exeFound ? Ctx.GameVersion() : "TheyAreBillions.exe not found", exeFound);
 		GameFolder.Describe(Ctx.GameDir, out bool supported);
-		string md5 = GameFolder.Md5(Ctx.GameDir);
-		Row("Game fingerprint", md5 == null ? "?" : md5.Substring(0, 12) + "...  (must match the other players')", md5 != null && supported);
-		Row("TABMP", ModInfo.Version + ", network protocol 10", true);
+		Row("TABMP", ModInfo.Version, true);
 		foreach (string f in new[] { "TABMP.Multiplayer.dll", "0Harmony.dll", "Mono.Cecil.dll" })
 		{
-			string path = Path.Combine(Ctx.ModDir, f);
-			string v = "missing";
-			if (File.Exists(path))
-			{
-				try
-				{
-					using MD5 m = MD5.Create();
-					v = "ok  (" + string.Concat(m.ComputeHash(File.ReadAllBytes(path)).Take(6).Select(b => b.ToString("x2"))) + "...)";
-				}
-				catch
-				{
-					v = "unreadable";
-				}
-			}
-			Row(f, v, v.StartsWith("ok"));
+			bool found = File.Exists(Path.Combine(Ctx.ModDir, f));
+			Row(f, found ? "ok" : "missing", found);
 		}
 		Row("Game folder", Ctx.GameDir, supported);
 		Row("TABMP folder", Ctx.ModDir, true);

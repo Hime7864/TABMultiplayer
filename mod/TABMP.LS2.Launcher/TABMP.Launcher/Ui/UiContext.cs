@@ -256,7 +256,7 @@ internal sealed class UiContext
 		}
 	}
 
-	/// <summary>A line on the install: missing mod files, an unsupported game build, or OK with the versions.</summary>
+	/// <summary>A line on the install: missing mod files, an unsupported game build, or OK.</summary>
 	public string InstallSummary(out bool ok)
 	{
 		List<string> missing = new[] { "TABMP.Multiplayer.dll", "0Harmony.dll", "Mono.Cecil.dll" }.Where(f => !File.Exists(Path.Combine(ModDir, f))).Select(f => f + " missing").ToList();
@@ -270,7 +270,7 @@ internal sealed class UiContext
 		{
 			return "Game folder problem: " + GameDir + " doesn't have a build TABMP knows (" + ModInfo.SupportedList + ") - pick the game folder on Steam & tools";
 		}
-		return "Install OK  ·  They Are Billions " + GameVersion() + "  ·  TABMP " + ModInfo.Version;
+		return "Install OK";
 	}
 
 	/// <summary>Deletes old run folders: keeps the newest <paramref name="keep"/>, plus up to 10 that had a desync (for bug reports).</summary>
