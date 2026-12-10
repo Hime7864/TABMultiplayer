@@ -438,6 +438,10 @@
 							<Setter TargetName="txt" Property="Foreground" Value="{StaticResource HudBrush}"/>
 							<Setter TargetName="txt" Property="FontWeight" Value="SemiBold"/>
 						</Trigger>
+						<Trigger Property="IsEnabled" Value="False">
+							<Setter Property="Opacity" Value="0.4"/>
+							<Setter Property="Cursor" Value="Arrow"/>
+						</Trigger>
 					</ControlTemplate.Triggers>
 				</ControlTemplate>
 			</Setter.Value>

@@ -5915,6 +5915,7 @@ public sealed partial class Session
 		Ghosts.Reset();
 		Cursors.Reset();
 		CoopHud.Reset();
+		SyncHintView.Reset();
 		TeamHud.End(why);
 		Supplies.Reset();
 		NetLog.Note("session ended: " + why);

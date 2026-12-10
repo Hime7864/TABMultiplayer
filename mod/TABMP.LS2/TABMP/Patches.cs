@@ -874,6 +874,7 @@ public static class Patches
 			Overlay.Update(__instance);
 			LoadScreen.Frame(__instance);
 			InviteCard.Frame(__instance);
+			SyncHintView.Frame(__instance);
 		}
 		catch (Exception e)
 		{

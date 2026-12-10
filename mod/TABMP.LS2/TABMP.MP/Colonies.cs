@@ -26,8 +26,9 @@ namespace TABMP.MP;
 /// the waves, script variables - by reference; value fields that belong to the world are kept equal after every tick
 /// (a change on either side wins). Per player: the resource and colony numbers, research (one-off commands finished),
 /// mayors, bonus templates, per-template counts, control groups and the command center.
-/// <para>The colony numbers are recomputed per player once per tick (LevelStats), with the game's "is it the player's"
-/// test (Team == Player) answering "no" for the other players' entities (TeamAs, rewritten into method_53).</para>
+/// <para>The colony numbers are recomputed per player once per tick (LevelStats), with the other players' entities set
+/// to team None meanwhile (HideOthers). The HUD's own counts of "the player's" entities (the army counters, the resource
+/// tooltips, "repair all") see only this PC's player's entities (TeamAs, PatchHudCounts).</para>
 /// <para>Rebuilt at every lockstep start on both PCs: player 1's state is a copy of player 0's (a new game: the same
 /// start), and over a save and reload (a resync) player 1's own values are carried in start.bin.</para>
 /// </summary>
@@ -106,6 +107,7 @@ public static class Colonies
 			Log.Error("Colonies: patching the colony state accessor failed", e);
 		}
 		PatchInstanceLimits(h);
+		PatchHudCounts(h);
 		try
 		{
 			h.Patch(G.M("Class54::get_CurrentCommandCenter"), new HarmonyMethod(typeof(Colonies), "HudCC_Prefix"));
@@ -379,24 +381,138 @@ public static class Colonies
 		return enumerable.Where((DXEntity e) => Ownership.Of(e) == p).ToList();
 	}
 
-	/// <summary>method_53's "Team == Player" tests go through <see cref="TeamAs"/>.</summary>
-	private static IEnumerable<CodeInstruction> Team_Transpiler(IEnumerable<CodeInstruction> instructions)
+	/// <summary>
+	/// The HUD's own counts of "the player's" entities test Team == Player over every entity of the game, so with
+	/// colonies on they counted every colony's: the army counters at the right edge (Class54.method_37, one per army
+	/// unit type), the resource panel's tooltips (method_5's ZXDynamicHelp delegates: the buildings and units listed
+	/// under wood, stone, iron, oil, gold, food, workers, energy and colonists) and the damaged structures of "repair
+	/// all" (method_10: its button's tooltip, and the structures the replayed command repairs). In those methods and
+	/// their lambdas the team tests go through <see cref="TeamAs"/> and the generic entity lists through
+	/// <see cref="OwnOrUnowned{T}"/>: another player's entities are left out. The army counters and tooltips are drawn
+	/// outside the simulation (this PC's player); the replayed "repair all" runs with its command's player acting, the
+	/// same on every PC.
+	/// </summary>
+	private static void PatchHudCounts(Harmony h)
+	{
+		try
+		{
+			Type hud = G.T("Class54");
+			Type help = G.T("ZX.ZXHelp");
+			MethodInfo getTeam = G.M("ZX.Entities.ZXEntity::get_Team");
+			List<MethodInfo> roots = new List<MethodInfo>
+			{
+				G.M("Class54::method_37"),
+				G.M("Class54::method_10")
+			};
+			roots.AddRange(Lambdas(G.M("Class54::method_5"), hud).Where((MethodInfo m) => m.ReturnType == help));
+			HashSet<MethodInfo> targets = new HashSet<MethodInfo>();
+			foreach (MethodInfo root in roots)
+			{
+				targets.Add(root);
+				targets.UnionWith(Lambdas(root, hud));
+			}
+			int patched = 0;
+			foreach (MethodInfo target in targets)
+			{
+				if (PatchProcessor.ReadMethodBody(target).Any((KeyValuePair<OpCode, object> i) => i.Value is MethodInfo mi && (mi == getTeam || IsEntitiesOfTypeT(mi))))
+				{
+					h.Patch(target, null, null, new HarmonyMethod(typeof(Colonies), "HudCounts_Transpiler"));
+					patched++;
+				}
+			}
+			Log.Info($"Colonies: the HUD's army counters, resource tooltips and repair-all list count only the player's own entities ({patched} methods, {_teamSites} sites)");
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: patching the HUD's counts failed", e);
+		}
+	}
+
+	/// <summary>The methods a method makes delegates of (ldftn) that are declared in <paramref name="owner"/> or its
+	/// nested (compiler-made) classes.</summary>
+	private static IEnumerable<MethodInfo> Lambdas(MethodInfo m, Type owner)
+	{
+		foreach (KeyValuePair<OpCode, object> item in PatchProcessor.ReadMethodBody(m))
+		{
+			if (item.Key == OpCodes.Ldftn && item.Value is MethodInfo mi)
+			{
+				Type type = mi.DeclaringType;
+				while (type != null && type != owner)
+				{
+					type = type.DeclaringType;
+				}
+				if (type != null)
+				{
+					yield return mi;
+				}
+			}
+		}
+	}
+
+	private static bool IsEntitiesOfTypeT(MethodInfo mi)
+	{
+		return mi.IsGenericMethod && mi.Name == "EntitiesOfType" && mi.DeclaringType == typeof(DXGame) && mi.GetParameters().Length == 0;
+	}
+
+	private static IEnumerable<CodeInstruction> HudCounts_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
 		MethodInfo getTeam = G.M("ZX.Entities.ZXEntity::get_Team");
 		MethodInfo teamAs = AccessTools.Method(typeof(Colonies), "TeamAs");
+		MethodInfo own = AccessTools.Method(typeof(Colonies), "OwnOrUnowned");
 		foreach (CodeInstruction instruction in instructions)
 		{
-			if (getTeam != null && instruction.Calls(getTeam))
+			if (instruction.operand is MethodInfo mi)
 			{
-				instruction.opcode = OpCodes.Call;
-				instruction.operand = teamAs;
-				_teamSites++;
+				if (mi == getTeam)
+				{
+					instruction.opcode = OpCodes.Call;
+					instruction.operand = teamAs;
+					_teamSites++;
+				}
+				else if (IsEntitiesOfTypeT(mi))
+				{
+					instruction.opcode = OpCodes.Call;
+					instruction.operand = own.MakeGenericMethod(mi.GetGenericArguments());
+					_teamSites++;
+				}
 			}
 			yield return instruction;
 		}
 	}
 
-	/// <summary>An entity's team as the acting player sees it: another player's entity is "None" (3), not "Player".</summary>
+	/// <summary>Whose entities "the player's" are (see <see cref="TeamAs"/>), or -1: everyone's (the game's own way).</summary>
+	private static int Viewer()
+	{
+		if (!On)
+		{
+			return -1;
+		}
+		int acting = Ownership.Acting;
+		if (acting < 0 && !SimContext.InSim)
+		{
+			acting = Session.Instance?.Me ?? (-1);
+		}
+		return acting;
+	}
+
+	/// <summary>The game's entities of a type, without the other players' (see <see cref="Viewer"/>); nobody's stay.</summary>
+	public static IEnumerable<T> OwnOrUnowned<T>(DXGame g) where T : DXEntity
+	{
+		IEnumerable<T> enumerable = g.EntitiesOfType<T>();
+		int p = Viewer();
+		if (p < 0)
+		{
+			return enumerable;
+		}
+		return enumerable.Where((T e) =>
+		{
+			int owner = Ownership.Of(e);
+			return owner < 0 || owner == p;
+		});
+	}
+
+	/// <summary>An entity's team as the acting player sees it (this PC's player outside the simulation): another
+	/// player's entity is "None" (3), not "Player". In the simulation with nobody acting, the game's own team.</summary>
 	public static int TeamAs(object e)
 	{
 		if (_team == null)
@@ -406,13 +522,13 @@ public static class Colonies
 			_team = System.Linq.Expressions.Expression.Lambda<Func<object, int>>(System.Linq.Expressions.Expression.Convert(System.Linq.Expressions.Expression.Call(System.Linq.Expressions.Expression.Convert(parameterExpression, getMethod.DeclaringType), getMethod), typeof(int)), new System.Linq.Expressions.ParameterExpression[1] { parameterExpression }).Compile();
 		}
 		int num = _team(e);
-		if (num == 0 && On)
+		if (num == 0)
 		{
-			int acting = Ownership.Acting;
-			if (acting >= 0)
+			int viewer = Viewer();
+			if (viewer >= 0)
 			{
 				int num2 = Ownership.Of(e as DXEntity);
-				if (num2 >= 0 && num2 != acting)
+				if (num2 >= 0 && num2 != viewer)
 				{
 					return 3;
 				}

@@ -113,6 +113,10 @@ internal partial class LauncherWindow : Window
 		Add("about", About, NavAbout);
 		Friends.InviteRequested = Play.InviteFriend;
 		Friends.CloseRequested += CloseFriends;
+		SavePick.Picked += SavePicked;
+		SavePick.Cancelled += CloseSavePicker;
+		Ctx.RoleChanged += ApplyRole;
+		ApplyRole();
 		_pump.Tick += Pump_Tick;
 		_friendsRefresh.Tick += delegate
 		{
@@ -463,6 +467,11 @@ internal partial class LauncherWindow : Window
 
 	public void Navigate(string key)
 	{
+		// the host chooses the game: a client has no Game setup
+		if (key == "game" && Ctx.IsClient)
+		{
+			return;
+		}
 		if (_nav.TryGetValue(key, out RadioButton rb))
 		{
 			if (rb.IsChecked == true)
@@ -472,6 +481,22 @@ internal partial class LauncherWindow : Window
 			else
 			{
 				rb.IsChecked = true;
+			}
+		}
+	}
+
+	/// <summary>The role changed: a client can't open Game setup or the save picker (the host chooses the game).</summary>
+	private void ApplyRole()
+	{
+		bool client = Ctx.IsClient;
+		NavGame.IsEnabled = !client;
+		NavGame.ToolTip = client ? "The host chooses the game" : null;
+		if (client)
+		{
+			CloseSavePicker();
+			if (_page == "game")
+			{
+				Navigate("play");
 			}
 		}
 	}
@@ -544,12 +569,50 @@ internal partial class LauncherWindow : Window
 			CloseDialog(0);
 			e.Handled = true;
 		}
+		else if (SaveOverlay.Visibility == Visibility.Visible)
+		{
+			CloseSavePicker();
+			e.Handled = true;
+		}
 		else if (FriendsOpen)
 		{
 			CloseFriends();
 			e.Handled = true;
 		}
 	}
+
+	// ---------------------------------------------------------------- save picker
+
+	/// <summary>The host's Load save: the saves to pick from; the save picked becomes the game to start.</summary>
+	public void PickSave()
+	{
+		if (Ctx.IsClient)
+		{
+			return;
+		}
+		Ctx.LoadGameInfo();
+		SavePick.Fill(Ctx.Info.SaveDir, Ctx.S.HostSave);
+		SaveOverlay.Visibility = Visibility.Visible;
+		SaveOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+		Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)SavePick.FocusList);
+	}
+
+	private void SavePicked(string name)
+	{
+		Ctx.S.HostGame = "load";
+		Ctx.S.HostSave = name;
+		Ctx.SaveSettings();
+		CloseSavePicker();
+		Ctx.RaiseSetupChanged();
+	}
+
+	private void CloseSavePicker()
+	{
+		SaveOverlay.BeginAnimation(OpacityProperty, null);
+		SaveOverlay.Visibility = Visibility.Collapsed;
+	}
+
+	private void SaveDim_Click(object sender, MouseButtonEventArgs e) => CloseSavePicker();
 
 	// ---------------------------------------------------------------- friends flyout
 

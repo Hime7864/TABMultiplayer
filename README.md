@@ -66,6 +66,12 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Waves for every colony:** each colony's share of a wave comes from its own side and heads for it.
 - **Network log and crash/desync dumps** for bug reports, and a **new loading screen**.
 
+### Host and join flows, sync hint (0.23.3)
+- **Clear host / join roles** in the launcher: only the host chooses the game, with **New game** and **Load save**
+  (a save picker showing who played each save).
+- **Sync hint:** a small "Waiting for <name>" / "Out of sync" / "Resyncing" plate shows only while it happens.
+- **Unit counters and "Repair all"** count only your own colony.
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.

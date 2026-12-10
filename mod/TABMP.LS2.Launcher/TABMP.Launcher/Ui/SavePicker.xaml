@@ -1,0 +1,27 @@
+<UserControl x:Class="TABMP.Launcher.Ui.SavePicker" x:ClassModifier="internal"
+	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+	<DockPanel>
+		<Grid DockPanel.Dock="Top">
+			<StackPanel>
+				<TextBlock Text="Load a save" Style="{StaticResource H2}" FontSize="20"/>
+				<TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Newest first. Multi-colony saves show who played them."/>
+			</StackPanel>
+			<Button Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"
+					Background="Transparent" BorderThickness="0" Click="Cancel_Click" ToolTip="Close" AutomationProperties.Name="Close"/>
+		</Grid>
+		<Grid DockPanel.Dock="Bottom" Margin="0,16,0,0">
+			<TextBlock x:Name="Note" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,250,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+			<StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+				<Button Content="Cancel" MinWidth="100" Margin="0,0,10,0" Click="Cancel_Click"/>
+				<Button x:Name="LoadBtn" Style="{StaticResource PrimaryButton}" MinWidth="120" Click="Load_Click" IsEnabled="False">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="&#xE838;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<TextBlock Text="Load this save" VerticalAlignment="Center"/>
+					</StackPanel>
+				</Button>
+			</StackPanel>
+		</Grid>
+		<ListBox x:Name="List" Margin="0,16,0,0" MinHeight="120" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_MouseDoubleClick"/>
+	</DockPanel>
+</UserControl>

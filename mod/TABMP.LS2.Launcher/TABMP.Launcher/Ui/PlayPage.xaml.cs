@@ -160,7 +160,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		_lobbyTimer.Tick += delegate
 		{
-			if (IsVisible && DirectPanel.IsVisible && !S.Hosting)
+			if (IsVisible && JoinPanel.IsVisible)
 			{
 				QueryLobby(userAsked: false);
 			}
@@ -212,41 +212,43 @@ internal partial class PlayPage : UserControl, IPage
 			_binding = false;
 		}
 		UpdateHostJoin();
-		UpdateSummary();
+		DirectRoleChanged();
 		UpdateInstallLine();
 	}
 
 	public void OnShown()
 	{
-		UpdateSummary();
+		UpdateGame();
 		UpdateInstallLine();
-		if (DirectPanel.IsVisible)
+		if (HostPanel.IsVisible)
 		{
-			if (S.Hosting)
-			{
-				CheckFirewall();
-			}
-			else
-			{
-				QueryLobby(userAsked: false);
-			}
+			CheckFirewall();
+		}
+		else if (JoinPanel.IsVisible)
+		{
+			QueryLobby(userAsked: false);
 		}
 	}
 
 	private void OnSetupChanged()
 	{
-		UpdateSummary();
+		UpdateGame();
 		PushHostInfo();
 	}
 
-	private void UpdateSummary()
+	/// <summary>The "The game" boxes: the host's choice (with New game / Load save), or what the party's host chose (a member).</summary>
+	private void UpdateGame()
 	{
-		HostSummary.Text = Ctx.HostGameSummary();
-		HostSummary.Foreground = Ctx.HostGameIncomplete ? Fx.Warn : Fx.Text;
-		if (SteamService.Available && SteamParty.IsHost)
+		string mine = Ctx.HostGameSummary();
+		bool warn = Ctx.HostGameIncomplete;
+		DirectGame.Show("The game", mine, warn, canChange: true);
+		if (SteamService.Available && SteamParty.InParty && !SteamParty.IsHost)
 		{
-			HostInfoText.Text = Ctx.HostGameSummary();
-			HostInfoText.Foreground = Ctx.HostGameIncomplete ? Fx.Warn : Fx.Text;
+			PartyGame.Show("The host's game", string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't chosen yet." : SteamParty.HostInfo, warn: false, canChange: false);
+		}
+		else
+		{
+			PartyGame.Show(SteamService.Available && SteamParty.IsHost ? "The game · the party sees it" : "The game", mine, warn, canChange: true);
 		}
 	}
 
@@ -390,6 +392,7 @@ internal partial class PlayPage : UserControl, IPage
 
 	private void RefreshParty()
 	{
+		Ctx.UpdateRole();
 		bool avail = SteamService.Available;
 		Fx.Show(SteamBanner, !_steamConnecting && !avail);
 		if (!_steamConnecting && !avail)
@@ -406,10 +409,11 @@ internal partial class PlayPage : UserControl, IPage
 		// the four slots: before a party (and while it's being made) you and three open slots, in it you and the others
 		bool slots = none || lobby || (!_steamConnecting && avail && phase == PartyPhase.Creating);
 		PartyNone.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
-		HostInfoBox.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
+		PartyGame.Visibility = lobby || (slots && !Ctx.IsClient) ? Visibility.Visible : Visibility.Collapsed;
 		MembersList.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		PartyLobby.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
 		PartyCountChip.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
+		PartyRoleChip.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
 		if (phase != _lastPhase)
 		{
 			_lastPhase = phase;
@@ -419,7 +423,7 @@ internal partial class PlayPage : UserControl, IPage
 			}
 			if (lobby)
 			{
-				Fx.Enter(HostInfoBox, 0, 10);
+				Fx.Enter(PartyGame, 0, 10);
 				Fx.Enter(PartyLobby, 0, 10);
 			}
 		}
@@ -431,19 +435,16 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			SyncMembers(new[] { new PartyMember { Id = SteamService.MyId, Name = SteamService.MyName, IsMe = true, VersionOk = true } }, inParty: false);
 		}
+		UpdateDirect();
+		UpdateGame();
 		if (!lobby)
 		{
-			UpdateLaunchText();
 			return;
 		}
 		bool isHost = SteamParty.IsHost;
 		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
 		PartyCount.Text = members.Count + " / " + Config.MaxPlayers;
-		// The game: the host's own summary, or what the host said it will start.
-		HostInfoTitle.Text = isHost ? "Your game (the party sees this)" : "The host's game";
-		HostInfoText.Text = isHost ? Ctx.HostGameSummary() : string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't said yet." : SteamParty.HostInfo;
-		HostInfoText.Foreground = isHost && Ctx.HostGameIncomplete ? Fx.Warn : Fx.Text;
-		ChangeGame.Visibility = isHost ? Visibility.Visible : Visibility.Collapsed;
+		PartyRole.Text = isHost ? "You host" : "You join";
 		// you in the first slot, the others in the party's order (host first)
 		SyncMembers(members.OrderByDescending(m => m.IsMe).ToList(), inParty: true);
 		// Actions
@@ -491,14 +492,14 @@ internal partial class PlayPage : UserControl, IPage
 		PartyStatus.Text = status;
 		PartyStatus.Foreground = color;
 		WaitSpinner.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
-		UpdateLaunchText();
 	}
 
-	/// <summary>The direct section's launch button: in a Steam party it starts (or waits for) the party's game.</summary>
-	private void UpdateLaunchText()
+	/// <summary>The direct connection: in a Steam party (or while making or joining one) the game starts from the party.</summary>
+	private void UpdateDirect()
 	{
-		bool party = SteamService.Available && SteamParty.InParty;
-		LaunchText.Text = party ? (SteamParty.IsHost ? "START PARTY GAME" : "PARTY: WAIT FOR HOST") : S.Hosting ? "HOST GAME" : "JOIN GAME";
+		bool party = SteamService.Available && SteamParty.Phase != PartyPhase.None;
+		DirectPartyNote.Visibility = party ? Visibility.Visible : Visibility.Collapsed;
+		DirectBody.Visibility = party ? Visibility.Collapsed : Visibility.Visible;
 	}
 
 	/// <summary>Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open slots.</summary>
@@ -580,7 +581,19 @@ internal partial class PlayPage : UserControl, IPage
 		RefreshParty();
 	}
 
-	private void ChangeGame_Click(object sender, RoutedEventArgs e) => _w.Navigate("game");
+	/// <summary>The host's New game: Game setup, on a new survival map.</summary>
+	private void NewGame_Click(object sender, RoutedEventArgs e)
+	{
+		if (S.HostGame != "new")
+		{
+			S.HostGame = "new";
+			Ctx.RaiseSetupChanged();
+		}
+		_w.Navigate("game");
+	}
+
+	/// <summary>The host's Load save: the save picker.</summary>
+	private void LoadSave_Click(object sender, RoutedEventArgs e) => _w.PickSave();
 
 	/// <summary>Invites a friend (from the flyout): straight away in a party, else after creating one.</summary>
 	public bool InviteFriend(ulong id)
@@ -703,7 +716,7 @@ internal partial class PlayPage : UserControl, IPage
 	{
 		if (Ctx.HostGameIncomplete)
 		{
-			_w.Navigate("game");
+			_w.PickSave();
 			_w.Toast("Pick the save to load first.", ToastKind.Warn);
 			return;
 		}
@@ -741,6 +754,7 @@ internal partial class PlayPage : UserControl, IPage
 	{
 		bool open = DirectToggle.IsChecked == true;
 		Fx.Show(DirectPanel, open);
+		DirectRoleChanged();
 		if (open)
 		{
 			OnShown();
@@ -750,6 +764,13 @@ internal partial class PlayPage : UserControl, IPage
 	/// <summary>Opens the direct connection section.</summary>
 	public void OpenDirect() => DirectToggle.IsChecked = true;
 
+	/// <summary>The direct connection's choice counts for the role while it's open: Join makes this player a client.</summary>
+	private void DirectRoleChanged()
+	{
+		Ctx.SetDirectJoin(DirectToggle.IsChecked == true && !S.Hosting);
+		RefreshParty();
+	}
+
 	private void Mode_Checked(object sender, RoutedEventArgs e)
 	{
 		if (_binding)
@@ -758,6 +779,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		S.Hosting = ModeHost.IsChecked == true;
 		UpdateHostJoin();
+		DirectRoleChanged();
 		if (S.Hosting)
 		{
 			CheckFirewall();
@@ -773,7 +795,7 @@ internal partial class PlayPage : UserControl, IPage
 		HostPanel.Visibility = S.Hosting ? Visibility.Visible : Visibility.Collapsed;
 		JoinPanel.Visibility = S.Hosting ? Visibility.Collapsed : Visibility.Visible;
 		Fx.Enter(S.Hosting ? (UIElement)HostPanel : JoinPanel, 0, 8, 220);
-		UpdateLaunchText();
+		LaunchText.Text = S.Hosting ? "HOST GAME" : "JOIN GAME";
 	}
 
 	private void PlayersBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -782,7 +804,7 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			S.Players = PlayersBox.SelectedIndex + 2;
 			// 0.22.0: one colony per player - the summary's colonies follow the players
-			UpdateSummary();
+			UpdateGame();
 		}
 	}
 
@@ -1192,25 +1214,9 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			return;
 		}
-		// In a Steam party the game must start through the party: a plain host would never tell the members (or open the tunnel).
-		if (SteamService.Available && SteamParty.InParty)
-		{
-			if (!SteamParty.IsHost)
-			{
-				_w.Toast(SteamParty.HostStarted ? "The host has started: press Join game in the party." : "You're in a Steam party: your game starts when the host starts it. Leave the party to use direct connect.", ToastKind.Info);
-				return;
-			}
-			if (!StartBtn.IsEnabled)
-			{
-				_w.Toast("Wait until everyone in the party is ready (and has TABMP " + ModInfo.Version + ").", ToastKind.Warn);
-				return;
-			}
-			StartPartyGame();
-			return;
-		}
 		if (S.Hosting && Ctx.HostGameIncomplete)
 		{
-			_w.Navigate("game");
+			_w.PickSave();
 			_w.Toast("Pick the save to load first.", ToastKind.Warn);
 			return;
 		}

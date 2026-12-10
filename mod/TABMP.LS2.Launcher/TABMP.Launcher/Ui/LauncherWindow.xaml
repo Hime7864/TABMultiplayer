@@ -59,7 +59,8 @@
 						</Canvas>
 						<StackPanel x:Name="NavItems">
 							<RadioButton x:Name="NavPlay" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE768;" Content="Play" Tag="play" Checked="Nav_Checked"/>
-							<RadioButton x:Name="NavGame" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE909;" Content="Game setup" Tag="game" Checked="Nav_Checked"/>
+							<RadioButton x:Name="NavGame" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE909;" Content="Game setup" Tag="game" Checked="Nav_Checked"
+									ToolTipService.ShowOnDisabled="True"/>
 							<RadioButton x:Name="NavOptions" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE713;" Content="Options" Tag="options" Checked="Nav_Checked"/>
 							<RadioButton x:Name="NavTools" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE90F;" Content="Steam &amp; tools" Tag="tools" Checked="Nav_Checked"/>
 							<RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" ui:Fx.Icon="&#xE946;" Content="About" Tag="about" Checked="Nav_Checked"/>
@@ -139,6 +140,17 @@
 						<TranslateTransform x:Name="FriendsSlide"/>
 					</Border.RenderTransform>
 					<ui:FriendsFlyout x:Name="Friends"/>
+				</Border>
+			</Grid>
+
+			<!-- ===== Save picker (the host's Load save) ===== -->
+			<Grid x:Name="SaveOverlay" Grid.ColumnSpan="2" Grid.RowSpan="2" Visibility="Collapsed" WindowChrome.IsHitTestVisibleInChrome="True">
+				<Border Background="#AA000000" MouseLeftButtonDown="SaveDim_Click"/>
+				<Border Width="640" MaxHeight="560" Margin="0,40" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Card}" Padding="26,22">
+					<Border.Effect>
+						<DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity="0.6"/>
+					</Border.Effect>
+					<ui:SavePicker x:Name="SavePick"/>
 				</Border>
 			</Grid>
 

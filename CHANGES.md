@@ -3,6 +3,20 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.23.3: host and join flows, sync hint, own unit counts
+
+- **Host or join:** the launcher works out whether you host or join (Steam party owner or member, or the direct
+  Host / Join switch). Players who join can't open Game setup or change the game; a party member sees the host's
+  game read-only.
+- **The game box:** the host has one "The game" box (party card and direct Host panel) with **New game** and
+  **Load save**. Load save opens a save picker - newest first, auto-saves marked, and the players saved in each
+  multi-colony save. Start / HOST GAME starts exactly what the box shows.
+- **Sync hint in the game:** a small plate at the top appears only while something is wrong - "Waiting for <name>"
+  when the game is held up by another player, "Out of sync", or "Resyncing" - and goes away when it's over.
+- **Unit counts per player:** the army counters at the right edge and the resource tooltips count only your own
+  colony (they added both players' together). "Repair all" repairs only your own buildings (it repaired and charged
+  for the other colony's too).
+
 ## 0.23.2: saves fixed, auto-save, waves for every colony, network log, new loading screen
 
 - **Saves made by a joining player are complete:** they used to keep the game as it was at the last start or

@@ -82,7 +82,7 @@ internal partial class GameSetupPage : UserControl, IPage
 		GSize.Minimum = SeedBook.MinMapScale * 4.0;
 		GSize.Maximum = SeedBook.MaxMapScale * 4.0;
 		Bind();
-		Ctx.SetupChanged += RefreshPreview;
+		Ctx.SetupChanged += SyncHostGame;
 		// a click on the fitted map opens it large
 		PreviewZoom.Clicked += OpenBigView;
 		// another game folder: other art
@@ -137,14 +137,32 @@ internal partial class GameSetupPage : UserControl, IPage
 		// The game may have written new themes or saves since.
 		Ctx.LoadGameInfo();
 		RefreshThemes();
-		if (S.HostGame == "load")
-		{
-			RefreshSaves();
-		}
 		LoadSeeds();
-		// the players (Play page) or the party may have changed: the colonies and so the map's size with them
-		MapSizeNote();
-		RefreshPreview();
+		// New game / Load save on the Play page may have changed the choice; the players (Play page) or the party may
+		// have changed: the colonies and so the map's size with them
+		SetHostGame();
+		ShowHostGame(animate: false);
+	}
+
+	/// <summary>The choice changed (here, or New game / Load save on the Play page): the segment and its panel follow it.</summary>
+	private void SyncHostGame()
+	{
+		if ((GLoad.IsChecked == true) != (S.HostGame == "load") || (S.HostGame == "load" && !string.Equals((Saves.SelectedItem as ListBoxItem)?.Tag as string, S.HostSave, StringComparison.OrdinalIgnoreCase)))
+		{
+			SetHostGame();
+			ShowHostGame(animate: false);
+		}
+		else
+		{
+			RefreshPreview();
+		}
+	}
+
+	private void SetHostGame()
+	{
+		_loading = true;
+		(S.HostGame == "load" ? GLoad : GNew).IsChecked = true;
+		_loading = false;
 	}
 
 	private void Changed()
@@ -686,7 +704,7 @@ internal partial class GameSetupPage : UserControl, IPage
 
 	// ---------------------------------------------------------------- saves
 
-	/// <summary>Lists the saves in the game's save folder (not the mod's own TABMP_ saves), newest first.</summary>
+	/// <summary>Lists the saves in the game's save folder (<see cref="SaveFiles"/>), newest first.</summary>
 	private void RefreshSaves()
 	{
 		_loading = true;
@@ -700,26 +718,14 @@ internal partial class GameSetupPage : UserControl, IPage
 				SavesNote.Foreground = Fx.Warn;
 				return;
 			}
-			List<FileInfo> files = new DirectoryInfo(dir).GetFiles("*.zxsav").Where(f => !f.Name.StartsWith("TABMP_", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTime).ToList();
-			SavesNote.Text = files.Count == 0 ? "No saves in " + dir : $"{files.Count} saves in {dir}";
+			List<SaveFile> saves = SaveFiles.List(dir);
+			SavesNote.Text = saves.Count == 0 ? "No saves in " + dir : $"{saves.Count} saves in {dir}";
 			SavesNote.Foreground = Fx.Sub;
-			foreach (FileInfo f in files)
+			foreach (SaveFile s in saves)
 			{
-				string name = Path.GetFileNameWithoutExtension(f.Name);
-				Grid row = new Grid();
-				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-				row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-				row.Children.Add(new TextBlock { Text = "\uE74E", FontFamily = (FontFamily)FindResource("IconFont"), Foreground = Fx.Accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) });
-				TextBlock n = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-				TextBlock d = new TextBlock { Text = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), Foreground = Fx.Sub, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-				Grid.SetColumn(n, 1);
-				Grid.SetColumn(d, 2);
-				row.Children.Add(n);
-				row.Children.Add(d);
-				ListBoxItem item = new ListBoxItem { Content = row, Tag = name };
+				ListBoxItem item = SaveFiles.Row(s, this);
 				Saves.Items.Add(item);
-				if (string.Equals(name, S.HostSave, StringComparison.OrdinalIgnoreCase))
+				if (string.Equals(s.Name, S.HostSave, StringComparison.OrdinalIgnoreCase))
 				{
 					item.IsSelected = true;
 				}

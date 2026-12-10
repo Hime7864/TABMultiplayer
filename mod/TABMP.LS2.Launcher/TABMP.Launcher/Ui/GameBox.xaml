@@ -1,0 +1,33 @@
+<UserControl x:Class="TABMP.Launcher.Ui.GameBox" x:ClassModifier="internal"
+	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+	<!-- "The game": the host's choice in one line with New game / Load save, or (a client) the host's game read-only -->
+	<Border Style="{StaticResource SubCard}">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="Auto"/>
+				<ColumnDefinition Width="*"/>
+				<ColumnDefinition Width="Auto"/>
+			</Grid.ColumnDefinitions>
+			<TextBlock Style="{StaticResource Icon}" Text="&#xE909;" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
+			<StackPanel Grid.Column="1" VerticalAlignment="Center">
+				<TextBlock x:Name="CaptionText" Text="The game" Style="{StaticResource Caption}" Margin="0"/>
+				<TextBlock x:Name="Summary" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+			</StackPanel>
+			<StackPanel x:Name="Actions" Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+				<Button x:Name="NewBtn" Margin="0,0,8,0" Click="New_Click" ToolTip="Set up a new survival map (Game setup).">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<TextBlock Text="New game" VerticalAlignment="Center"/>
+					</StackPanel>
+				</Button>
+				<Button x:Name="LoadBtn" Click="Load_Click" ToolTip="Continue a saved game.">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="&#xE838;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<TextBlock Text="Load save" VerticalAlignment="Center"/>
+					</StackPanel>
+				</Button>
+			</StackPanel>
+		</Grid>
+	</Border>
+</UserControl>

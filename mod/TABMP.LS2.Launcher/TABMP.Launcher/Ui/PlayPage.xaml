@@ -205,6 +205,9 @@
 					<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
 						<TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
 						<TextBlock Text="Steam party" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+						<Border x:Name="PartyRoleChip" Margin="12,0,0,0" CornerRadius="4" Padding="9,2" Background="#26E8C060" VerticalAlignment="Center" Visibility="Collapsed">
+							<TextBlock x:Name="PartyRole" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+						</Border>
 						<Border x:Name="PartyCountChip" Margin="12,0,0,0" CornerRadius="4" Padding="9,2" Background="#FF252A19" VerticalAlignment="Center" Visibility="Collapsed">
 							<TextBlock x:Name="PartyCount" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
 						</Border>
@@ -234,23 +237,6 @@
 						</Button>
 					</Grid>
 
-					<!-- The game (in a party) -->
-					<Border x:Name="HostInfoBox" Margin="0,16,0,0" Style="{StaticResource SubCard}" Visibility="Collapsed">
-						<Grid>
-							<Grid.ColumnDefinitions>
-								<ColumnDefinition Width="Auto"/>
-								<ColumnDefinition Width="*"/>
-								<ColumnDefinition Width="Auto"/>
-							</Grid.ColumnDefinitions>
-							<TextBlock Style="{StaticResource Icon}" Text="&#xE909;" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
-							<StackPanel Grid.Column="1">
-								<TextBlock x:Name="HostInfoTitle" Text="The game" Style="{StaticResource Caption}" Margin="0"/>
-								<TextBlock x:Name="HostInfoText" TextWrapping="Wrap" Margin="0,2,0,0"/>
-							</StackPanel>
-							<Button x:Name="ChangeGame" Grid.Column="2" Content="Change..." Margin="12,0,0,0" VerticalAlignment="Center" Click="ChangeGame_Click"/>
-						</Grid>
-					</Border>
-
 					<!-- The four slots: you, then the others; an open slot invites a friend -->
 					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
 						<ItemsControl.ItemsPanel>
@@ -260,9 +246,12 @@
 						</ItemsControl.ItemsPanel>
 					</ItemsControl>
 
+					<!-- The game: the host's choice (New game / Load save), or what the host chose (a member) -->
+					<ui:GameBox x:Name="PartyGame" Margin="0,4,0,0" Visibility="Collapsed" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>
+
 					<!-- In a party -->
 					<StackPanel x:Name="PartyLobby" Visibility="Collapsed">
-						<Grid Margin="0,6,0,0">
+						<Grid Margin="0,14,0,0">
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="*"/>
 								<ColumnDefinition Width="Auto"/>
@@ -316,185 +305,179 @@
 					</ToggleButton>
 
 					<StackPanel x:Name="DirectPanel" Visibility="Collapsed" Margin="0,18,0,0">
-						<Border Style="{StaticResource SegmentTrack}">
-							<StackPanel Orientation="Horizontal">
-								<RadioButton x:Name="ModeHost" Style="{StaticResource Segment}" GroupName="directmode" Content="Host a game" Checked="Mode_Checked"/>
-								<RadioButton x:Name="ModeJoin" Style="{StaticResource Segment}" GroupName="directmode" Content="Join a game" Checked="Mode_Checked"/>
-							</StackPanel>
-						</Border>
+						<!-- In a Steam party the game starts from the party -->
+						<TextBlock x:Name="DirectPartyNote" Style="{StaticResource Hint}" FontSize="13" Visibility="Collapsed"
+								Text="You're in a Steam party: the game starts from the party. Leave it to host or join directly."/>
+						<StackPanel x:Name="DirectBody">
+							<Border Style="{StaticResource SegmentTrack}">
+								<StackPanel Orientation="Horizontal">
+									<RadioButton x:Name="ModeHost" Style="{StaticResource Segment}" GroupName="directmode" Content="Host" Checked="Mode_Checked"
+											ToolTip="You choose the game and the others join you."/>
+									<RadioButton x:Name="ModeJoin" Style="{StaticResource Segment}" GroupName="directmode" Content="Join" Checked="Mode_Checked"
+											ToolTip="Join a host's game: the host chooses the game."/>
+								</StackPanel>
+							</Border>
 
-						<!-- Host -->
-						<StackPanel x:Name="HostPanel" Margin="0,18,0,0">
-							<Grid>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="220"/>
-									<ColumnDefinition Width="16"/>
-									<ColumnDefinition Width="120"/>
-									<ColumnDefinition Width="16"/>
-									<ColumnDefinition Width="*"/>
-								</Grid.ColumnDefinitions>
-								<StackPanel>
-									<TextBlock Text="Players" Style="{StaticResource Caption}"/>
-									<ComboBox x:Name="PlayersBox" SelectionChanged="PlayersBox_SelectionChanged"
-											ToolTip="2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace."/>
-								</StackPanel>
-								<StackPanel Grid.Column="2">
-									<TextBlock Text="Port" Style="{StaticResource Caption}"/>
-									<TextBox x:Name="HostPort" MaxLength="5" TextChanged="HostPort_TextChanged" LostFocus="Port_LostFocus"
-											ToolTip="The port the other players connect to - the only one to forward on your router (TCP)."/>
-								</StackPanel>
-								<StackPanel Grid.Column="4">
-									<TextBlock Text="Game password (optional)" Style="{StaticResource Caption}"/>
-									<TextBox x:Name="HostPw" MaxLength="64" Tag="Anyone with your address can join" TextChanged="HostPw_TextChanged"
-											ToolTip="Only players who type the same password can join. It never goes over the network (each side proves it knows it). Empty = anyone with TABMP who knows your address can join."/>
-								</StackPanel>
-							</Grid>
-							<Border Style="{StaticResource SubCard}" Margin="0,16,0,0">
+							<!-- Host -->
+							<StackPanel x:Name="HostPanel" Margin="0,18,0,0">
+								<Grid>
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="220"/>
+										<ColumnDefinition Width="16"/>
+										<ColumnDefinition Width="120"/>
+										<ColumnDefinition Width="16"/>
+										<ColumnDefinition Width="*"/>
+									</Grid.ColumnDefinitions>
+									<StackPanel>
+										<TextBlock Text="Players" Style="{StaticResource Caption}"/>
+										<ComboBox x:Name="PlayersBox" SelectionChanged="PlayersBox_SelectionChanged"
+												ToolTip="2 players: the proven 2-player mode. 3 or 4 players: orders go through the host, and the game runs at the slowest PC's pace."/>
+									</StackPanel>
+									<StackPanel Grid.Column="2">
+										<TextBlock Text="Port" Style="{StaticResource Caption}"/>
+										<TextBox x:Name="HostPort" MaxLength="5" TextChanged="HostPort_TextChanged" LostFocus="Port_LostFocus"
+												ToolTip="The port the other players connect to - the only one to forward on your router (TCP)."/>
+									</StackPanel>
+									<StackPanel Grid.Column="4">
+										<TextBlock Text="Game password (optional)" Style="{StaticResource Caption}"/>
+										<TextBox x:Name="HostPw" MaxLength="64" Tag="Anyone with your address can join" TextChanged="HostPw_TextChanged"
+												ToolTip="Only players who type the same password can join. It never goes over the network (each side proves it knows it). Empty = anyone with TABMP who knows your address can join."/>
+									</StackPanel>
+								</Grid>
+								<ui:GameBox x:Name="DirectGame" Margin="0,16,0,0" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>
+								<Grid Margin="0,16,0,0">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="16"/>
+										<ColumnDefinition Width="*"/>
+									</Grid.ColumnDefinitions>
+									<!-- Addresses -->
+									<Border Style="{StaticResource SubCard}">
+										<StackPanel>
+											<TextBlock Text="Your address" Style="{StaticResource Caption}"/>
+											<Grid Margin="0,2,0,0">
+												<Grid.ColumnDefinitions>
+													<ColumnDefinition Width="70"/>
+													<ColumnDefinition Width="*"/>
+													<ColumnDefinition Width="Auto"/>
+												</Grid.ColumnDefinitions>
+												<TextBlock Text="Internet" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
+												<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+													<Control x:Name="PublicSpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0"/>
+													<TextBlock x:Name="PublicIp" Text="finding out..." FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+												</StackPanel>
+												<Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE8C8;" Width="32" Height="32" MinHeight="0" Click="CopyPublic_Click"
+														ToolTip="Copy the internet address. Players outside your home network use it (the port must be open: UPnP or forwarding)."/>
+											</Grid>
+											<Grid Margin="0,6,0,0">
+												<Grid.ColumnDefinitions>
+													<ColumnDefinition Width="70"/>
+													<ColumnDefinition Width="*"/>
+													<ColumnDefinition Width="Auto"/>
+												</Grid.ColumnDefinitions>
+												<TextBlock Text="LAN" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
+												<TextBlock x:Name="LanIp" Grid.Column="1" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+												<Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE8C8;" Width="32" Height="32" MinHeight="0" Click="CopyLan_Click"
+														ToolTip="Copy the local address. Players on the same network (home, LAN party) use it."/>
+											</Grid>
+											<Button Margin="0,12,0,0" HorizontalAlignment="Stretch" Click="CopyInvite_Click"
+													ToolTip="Copies an invite link with your addresses, the port and the game password. Your friend pastes it into the launcher (or clicks it) and everything is filled in. Whoever has the link can join.">
+												<StackPanel Orientation="Horizontal">
+													<TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+													<TextBlock x:Name="CopyInviteText" Text="Copy invite link" VerticalAlignment="Center"/>
+												</StackPanel>
+											</Button>
+										</StackPanel>
+									</Border>
+									<!-- Router and firewall -->
+									<Border Grid.Column="2" Style="{StaticResource SubCard}">
+										<StackPanel>
+											<TextBlock Text="Router" Style="{StaticResource Caption}"/>
+											<CheckBox x:Name="UpnpBox" Content="Open the port with UPnP" Checked="Upnp_Changed" Unchecked="Upnp_Changed"
+													ToolTip="Open the port on the router automatically (UPnP): the router forwards the port to this PC while you host, and the forwarding is removed when the game ends. Needs UPnP turned on in the router; the game says whether it worked."/>
+											<TextBlock Text="Windows firewall" Style="{StaticResource Caption}" Margin="0,12,0,6"/>
+											<Grid>
+												<Grid.ColumnDefinitions>
+													<ColumnDefinition Width="Auto"/>
+													<ColumnDefinition Width="*"/>
+												</Grid.ColumnDefinitions>
+												<Ellipse x:Name="FwDot" Width="9" Height="9" Fill="{StaticResource DimBrush}" VerticalAlignment="Top" Margin="0,5,9,0"/>
+												<TextBlock x:Name="FwStatus" Grid.Column="1" Text="Checking..." Style="{StaticResource Hint}" MaxHeight="52" TextTrimming="CharacterEllipsis"/>
+											</Grid>
+											<StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+												<Button x:Name="FwAdd" Content="Add rule" Margin="0,0,8,0" Click="FwAdd_Click" Visibility="Collapsed"
+														ToolTip="Adds a Windows firewall rule that lets the other players connect to the port (TCP). Asks for admin rights."/>
+												<Button x:Name="FwRemove" Content="Remove rule" Click="FwRemove_Click" Visibility="Collapsed"
+														ToolTip="Removes the firewall rule this launcher added. Asks for admin rights."/>
+											</StackPanel>
+										</StackPanel>
+									</Border>
+								</Grid>
+							</StackPanel>
+
+							<!-- Join -->
+							<StackPanel x:Name="JoinPanel" Margin="0,18,0,0" Visibility="Collapsed">
 								<Grid>
 									<Grid.ColumnDefinitions>
 										<ColumnDefinition Width="*"/>
-										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="16"/>
+										<ColumnDefinition Width="110"/>
+										<ColumnDefinition Width="16"/>
+										<ColumnDefinition Width="190"/>
 									</Grid.ColumnDefinitions>
 									<StackPanel>
-										<TextBlock Text="Game" Style="{StaticResource Caption}" Margin="0"/>
-										<TextBlock x:Name="HostSummary" TextWrapping="Wrap" Margin="0,2,0,0"/>
+										<TextBlock Text="Host address" Style="{StaticResource Caption}"/>
+										<ComboBox x:Name="JoinAddr" IsEditable="True" ToolTip="The host's address - or paste the host's invite link here."/>
 									</StackPanel>
-									<Button Grid.Column="1" Content="Change..." Margin="12,0,0,0" VerticalAlignment="Center" Click="ChangeGame_Click"
-											ToolTip="Choose the map and settings, or a save (Game setup)."/>
+									<StackPanel Grid.Column="2">
+										<TextBlock Text="Port" Style="{StaticResource Caption}"/>
+										<TextBox x:Name="JoinPort" MaxLength="5" TextChanged="JoinPort_TextChanged" LostFocus="Port_LostFocus"/>
+									</StackPanel>
+									<StackPanel Grid.Column="4">
+										<TextBlock Text="Game password" Style="{StaticResource Caption}"/>
+										<TextBox x:Name="JoinPw" MaxLength="64" Tag="If the host set one" TextChanged="JoinPw_TextChanged" ToolTip="The host's game password, if it set one."/>
+									</StackPanel>
 								</Grid>
-							</Border>
-							<Grid Margin="0,16,0,0">
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="*"/>
-									<ColumnDefinition Width="16"/>
-									<ColumnDefinition Width="*"/>
-								</Grid.ColumnDefinitions>
-								<!-- Addresses -->
-								<Border Style="{StaticResource SubCard}">
-									<StackPanel>
-										<TextBlock Text="Your address" Style="{StaticResource Caption}"/>
-										<Grid Margin="0,2,0,0">
-											<Grid.ColumnDefinitions>
-												<ColumnDefinition Width="70"/>
-												<ColumnDefinition Width="*"/>
-												<ColumnDefinition Width="Auto"/>
-											</Grid.ColumnDefinitions>
-											<TextBlock Text="Internet" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
-											<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-												<Control x:Name="PublicSpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0"/>
-												<TextBlock x:Name="PublicIp" Text="finding out..." FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-											</StackPanel>
-											<Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE8C8;" Width="32" Height="32" MinHeight="0" Click="CopyPublic_Click"
-													ToolTip="Copy the internet address. Players outside your home network use it (the port must be open: UPnP or forwarding)."/>
-										</Grid>
-										<Grid Margin="0,6,0,0">
-											<Grid.ColumnDefinitions>
-												<ColumnDefinition Width="70"/>
-												<ColumnDefinition Width="*"/>
-												<ColumnDefinition Width="Auto"/>
-											</Grid.ColumnDefinitions>
-											<TextBlock Text="LAN" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
-											<TextBlock x:Name="LanIp" Grid.Column="1" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-											<Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE8C8;" Width="32" Height="32" MinHeight="0" Click="CopyLan_Click"
-													ToolTip="Copy the local address. Players on the same network (home, LAN party) use it."/>
-										</Grid>
-										<Button Margin="0,12,0,0" HorizontalAlignment="Stretch" Click="CopyInvite_Click"
-												ToolTip="Copies an invite link with your addresses, the port and the game password. Your friend pastes it into the launcher (or clicks it) and everything is filled in. Whoever has the link can join.">
-											<StackPanel Orientation="Horizontal">
-												<TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-												<TextBlock x:Name="CopyInviteText" Text="Copy invite link" VerticalAlignment="Center"/>
-											</StackPanel>
-										</Button>
-									</StackPanel>
-								</Border>
-								<!-- Router and firewall -->
-								<Border Grid.Column="2" Style="{StaticResource SubCard}">
-									<StackPanel>
-										<TextBlock Text="Router" Style="{StaticResource Caption}"/>
-										<CheckBox x:Name="UpnpBox" Content="Open the port with UPnP" Checked="Upnp_Changed" Unchecked="Upnp_Changed"
-												ToolTip="Open the port on the router automatically (UPnP): the router forwards the port to this PC while you host, and the forwarding is removed when the game ends. Needs UPnP turned on in the router; the game says whether it worked."/>
-										<TextBlock Text="Windows firewall" Style="{StaticResource Caption}" Margin="0,12,0,6"/>
-										<Grid>
-											<Grid.ColumnDefinitions>
-												<ColumnDefinition Width="Auto"/>
-												<ColumnDefinition Width="*"/>
-											</Grid.ColumnDefinitions>
-											<Ellipse x:Name="FwDot" Width="9" Height="9" Fill="{StaticResource DimBrush}" VerticalAlignment="Top" Margin="0,5,9,0"/>
-											<TextBlock x:Name="FwStatus" Grid.Column="1" Text="Checking..." Style="{StaticResource Hint}" MaxHeight="52" TextTrimming="CharacterEllipsis"/>
-										</Grid>
-										<StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-											<Button x:Name="FwAdd" Content="Add rule" Margin="0,0,8,0" Click="FwAdd_Click" Visibility="Collapsed"
-													ToolTip="Adds a Windows firewall rule that lets the other players connect to the port (TCP). Asks for admin rights."/>
-											<Button x:Name="FwRemove" Content="Remove rule" Click="FwRemove_Click" Visibility="Collapsed"
-													ToolTip="Removes the firewall rule this launcher added. Asks for admin rights."/>
+								<StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+									<Button Margin="0,0,10,0" Click="PasteInvite_Click" ToolTip="Fills in the host's address, port and game password from an invite link you copied.">
+										<StackPanel Orientation="Horizontal">
+											<TextBlock Text="&#xE77F;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+											<TextBlock Text="Paste invite link" VerticalAlignment="Center"/>
 										</StackPanel>
+									</Button>
+									<Button Click="CheckHost_Click" ToolTip="Asks the host's game who is connected (the lobby also refreshes every 3 seconds).">
+										<StackPanel Orientation="Horizontal">
+											<TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+											<TextBlock Text="Check host" VerticalAlignment="Center"/>
+										</StackPanel>
+									</Button>
+								</StackPanel>
+								<Border Style="{StaticResource SubCard}" Margin="0,14,0,0">
+									<StackPanel>
+										<StackPanel Orientation="Horizontal">
+											<Control x:Name="LobbySpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0" Visibility="Collapsed"/>
+											<TextBlock Text="Lobby" Style="{StaticResource Caption}" Margin="0"/>
+										</StackPanel>
+										<TextBlock x:Name="LobbyHead" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}"
+												Text="Type the host's address - the lobby shows once the host's game is running."/>
+										<StackPanel x:Name="LobbyRows" Margin="0,8,0,0"/>
 									</StackPanel>
 								</Border>
-							</Grid>
-						</StackPanel>
+							</StackPanel>
 
-						<!-- Join -->
-						<StackPanel x:Name="JoinPanel" Margin="0,18,0,0" Visibility="Collapsed">
-							<Grid>
+							<Grid Margin="0,20,0,0">
 								<Grid.ColumnDefinitions>
 									<ColumnDefinition Width="*"/>
-									<ColumnDefinition Width="16"/>
-									<ColumnDefinition Width="110"/>
-									<ColumnDefinition Width="16"/>
-									<ColumnDefinition Width="190"/>
+									<ColumnDefinition Width="Auto"/>
 								</Grid.ColumnDefinitions>
-								<StackPanel>
-									<TextBlock Text="Host address" Style="{StaticResource Caption}"/>
-									<ComboBox x:Name="JoinAddr" IsEditable="True" ToolTip="The host's address - or paste the host's invite link here."/>
-								</StackPanel>
-								<StackPanel Grid.Column="2">
-									<TextBlock Text="Port" Style="{StaticResource Caption}"/>
-									<TextBox x:Name="JoinPort" MaxLength="5" TextChanged="JoinPort_TextChanged" LostFocus="Port_LostFocus"/>
-								</StackPanel>
-								<StackPanel Grid.Column="4">
-									<TextBlock Text="Game password" Style="{StaticResource Caption}"/>
-									<TextBox x:Name="JoinPw" MaxLength="64" Tag="If the host set one" TextChanged="JoinPw_TextChanged" ToolTip="The host's game password, if it set one."/>
-								</StackPanel>
+								<Button x:Name="LaunchBtn" Grid.Column="1" Style="{StaticResource PrimaryButton}" MinHeight="46" MinWidth="210" Padding="26,0" FontSize="14" Click="Launch_Click">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,10,0"/>
+										<TextBlock x:Name="LaunchText" Text="HOST GAME" VerticalAlignment="Center"/>
+									</StackPanel>
+								</Button>
 							</Grid>
-							<StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-								<Button Margin="0,0,10,0" Click="PasteInvite_Click" ToolTip="Fills in the host's address, port and game password from an invite link you copied.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock Text="&#xE77F;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-										<TextBlock Text="Paste invite link" VerticalAlignment="Center"/>
-									</StackPanel>
-								</Button>
-								<Button Click="CheckHost_Click" ToolTip="Asks the host's game who is connected (the lobby also refreshes every 3 seconds).">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-										<TextBlock Text="Check host" VerticalAlignment="Center"/>
-									</StackPanel>
-								</Button>
-							</StackPanel>
-							<Border Style="{StaticResource SubCard}" Margin="0,14,0,0">
-								<StackPanel>
-									<StackPanel Orientation="Horizontal">
-										<Control x:Name="LobbySpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0" Visibility="Collapsed"/>
-										<TextBlock Text="Lobby" Style="{StaticResource Caption}" Margin="0"/>
-									</StackPanel>
-									<TextBlock x:Name="LobbyHead" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}"
-											Text="Type the host's address - the lobby shows once the host's game is running."/>
-									<StackPanel x:Name="LobbyRows" Margin="0,8,0,0"/>
-								</StackPanel>
-							</Border>
 						</StackPanel>
-
-						<Grid Margin="0,20,0,0">
-							<Grid.ColumnDefinitions>
-								<ColumnDefinition Width="*"/>
-								<ColumnDefinition Width="Auto"/>
-							</Grid.ColumnDefinitions>
-							<Button x:Name="LaunchBtn" Grid.Column="1" Style="{StaticResource PrimaryButton}" MinHeight="46" MinWidth="210" Padding="26,0" FontSize="14" Click="Launch_Click">
-								<StackPanel Orientation="Horizontal">
-									<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,10,0"/>
-									<TextBlock x:Name="LaunchText" Text="HOST GAME" VerticalAlignment="Center"/>
-								</StackPanel>
-							</Button>
-						</Grid>
 					</StackPanel>
 				</StackPanel>
 			</Border>

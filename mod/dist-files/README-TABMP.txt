@@ -9,6 +9,15 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.23.3 (community build). Every player needs 0.23.3.
+- The launcher tells host and join apart: players who join can't open Game setup or change the game (a party member
+  sees the host's game read-only).
+- The host's "The game" box has New game and Load save; Load save opens a save picker (newest first, auto-saves
+  marked, the players saved in each multi-colony save).
+- In the game, a small hint appears only while something is wrong: "Waiting for <name>", "Out of sync" or
+  "Resyncing".
+- The army counters and resource tooltips count only your own colony; "Repair all" repairs only your own buildings.
+
 TABMP 0.23.2 (community build). Every player needs 0.23.2.
 - Saves made by a joining player are complete again (they used to miss newer buildings and zombies and bring back
   "dead" units that could never be killed). Loading an older broken save leaves those units out.

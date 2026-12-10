@@ -10,6 +10,13 @@ using TABMP.Launcher.Steam;
 
 namespace TABMP.Launcher.Ui;
 
+/// <summary>What the player is in the launcher: the host (chooses and starts the game) or a client (joins the host's).</summary>
+internal enum Role
+{
+	Host,
+	Client
+}
+
 /// <summary>
 /// What the launcher window's pages share: the config to start with, the settings (TABMP_launcher.ini), the folders,
 /// and the logic ported from <see cref="MainForm"/> (game info, the host's game summary, the configs to start with).
@@ -62,6 +69,19 @@ internal sealed class UiContext
 	/// <summary>A setting that changes what the host starts changed (the party's host info is updated).</summary>
 	public event Action SetupChanged;
 
+	/// <summary>
+	/// The player's role: in a Steam party the lobby owner hosts and the others are clients (joining one is too);
+	/// otherwise a client only with the direct connection open on Join (<see cref="SetDirectJoin"/>).
+	/// </summary>
+	public Role Role { get; private set; } = Role.Host;
+
+	public bool IsClient => Role == Role.Client;
+
+	/// <summary><see cref="Role"/> changed.</summary>
+	public event Action RoleChanged;
+
+	private bool _directJoin;
+
 	public UiContext(Config cfg, string modDir, string gameDir)
 	{
 		Cfg = cfg;
@@ -91,6 +111,28 @@ internal sealed class UiContext
 	}
 
 	public void RaiseSetupChanged() => SetupChanged?.Invoke();
+
+	/// <summary>The Play page's direct connection: open on Join (true) or not.</summary>
+	public void SetDirectJoin(bool join)
+	{
+		_directJoin = join;
+		UpdateRole();
+	}
+
+	/// <summary>Works out <see cref="Role"/> again (the party or the direct connection changed); raises <see cref="RoleChanged"/>.</summary>
+	public void UpdateRole()
+	{
+		PartyPhase phase = SteamService.Available ? SteamParty.Phase : PartyPhase.None;
+		Role role = phase == PartyPhase.Lobby ? (SteamParty.IsHost ? Role.Host : Role.Client)
+			: phase == PartyPhase.Joining ? Role.Client
+			: phase == PartyPhase.Creating ? Role.Host
+			: _directJoin ? Role.Client : Role.Host;
+		if (role != Role)
+		{
+			Role = role;
+			RoleChanged?.Invoke();
+		}
+	}
 
 	/// <summary>The game info the mod wrote (TABMP_gameinfo.txt), with the known themes and the usual save folder as defaults.</summary>
 	public GameInfo LoadGameInfo()
@@ -132,21 +174,33 @@ internal sealed class UiContext
 		return i >= 0 ? new[] { "none", "half", "normal", "1.5x", "double", "triple" }[i] : "x" + S.BandDensity.ToString("0.##", CultureInfo.InvariantCulture);
 	}
 
-	/// <summary>What the host will start, in one line (the Play page and the Steam party's host info).</summary>
+	/// <summary>
+	/// What the host will start, in one line, the main choice first (the "The game" boxes, and the Steam party's
+	/// lobby data "info" that the members see).
+	/// </summary>
 	public string HostGameSummary()
 	{
 		LauncherSettings s = S;
 		if (s.HostGame == "new")
 		{
 			string size = s.MapScale > 1.0
-				? ", map x" + s.MapScale.ToString("0.##", CultureInfo.InvariantCulture) + " (zombies: " + new[] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, s.ZombieSpread))]
+				? " · map x" + s.MapScale.ToString("0.##", CultureInfo.InvariantCulture) + " (zombies: " + new[] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, s.ZombieSpread))]
 					+ (s.ZombieTypes == 0 ? ", types stretched" : ", normal type distances") + (s.ZombieExtras == 0 ? ", more villages/giants" : "") + ")"
 				: "";
-			string colonies = s.MultiColony ? ", " + s.ColoniesText(PlannedPlayers()) + " (zombies between: " + BandText() + (s.EvenStarts ? ", even starts" : "") + (s.ColonyExtras ? "" : ", no villages/giants") + ")" : "";
+			string colonies = s.MultiColony ? " · " + s.ColoniesText(PlannedPlayers()) + " (zombies between: " + BandText() + (s.EvenStarts ? ", even starts" : "") + (s.ColonyExtras ? "" : ", no villages/giants") + ")" : "";
 			return "New survival: " + ThemeLabel(s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[s.NewDur]) + ", " + SeedBook.PopulationNames[s.NewPop]
-				+ size + colonies + ", " + (s.SeedRandom || s.NewSeed == "" ? "random seed" : "seed " + s.NewSeed);
+				+ ", " + (s.SeedRandom || s.NewSeed == "" ? "random seed" : "seed " + s.NewSeed) + size + colonies;
 		}
-		return string.IsNullOrEmpty(s.HostSave) ? "Load a save - none picked yet" : "Load the save \"" + s.HostSave + "\"";
+		if (string.IsNullOrEmpty(s.HostSave))
+		{
+			return "Load save: none picked yet";
+		}
+		SaveFile save = SaveFiles.Find(Info.SaveDir, s.HostSave);
+		if (save == null)
+		{
+			return "Load save \"" + s.HostSave + "\" - not found";
+		}
+		return "Load save \"" + s.HostSave + "\"" + (save.Players != null ? " · " + save.PlayersText : "");
 	}
 
 	/// <summary>0.22.0: the players the host's game is for - the Steam party's members while in one, else Players.</summary>
@@ -214,8 +268,8 @@ internal sealed class UiContext
 		return string.Join(" ", a.Select(x => x.Length > 0 && x.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? x : "\"" + x.Replace("\"", "\\\"") + "\""));
 	}
 
-	/// <summary>True if the host's choice can't start yet (a save to load isn't picked).</summary>
-	public bool HostGameIncomplete => S.HostGame == "load" && string.IsNullOrEmpty(S.HostSave);
+	/// <summary>True if the host's choice can't start yet (a save to load isn't picked, or it's gone).</summary>
+	public bool HostGameIncomplete => S.HostGame == "load" && (string.IsNullOrEmpty(S.HostSave) || SaveFiles.Find(Info.SaveDir, S.HostSave) == null);
 
 	/// <summary>The player name with the characters the protocol uses taken out.</summary>
 	public static string CleanName(string name)
