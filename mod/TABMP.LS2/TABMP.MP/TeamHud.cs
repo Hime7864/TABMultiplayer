@@ -839,29 +839,86 @@ public static class TeamHud
 		_renderers[KNote] = Sized(src, LabelPx * k, solid: true);
 	}
 
-	/// <summary>A game image by its id in the game's project, or by name, or the HUD object's.</summary>
-	private static DXImage GameImage(ulong id, string name, string hudObject)
+	/// <summary>
+	/// A game image as the game draws it: the texture, the image's rectangle in it (null: the whole texture) and where
+	/// that rectangle sits in the image's original frame (null: all of it). Shipped images are packed in atlases: the
+	/// texture is the whole atlas page and the sprite is trimmed of its transparent edges.
+	/// </summary>
+	private sealed class Art
 	{
-		DXImage dXImage = null;
+		public DXImage Image;
+
+		public RectangleF? Area;
+
+		public RectangleF? Factor;
+	}
+
+	/// <summary>A game image by its id in the game's project, or by name, or the HUD object's.</summary>
+	private static Art GameImage(ulong id, string name, string hudObject)
+	{
 		try
 		{
 			DXProject current = DXProject.Current;
-			dXImage = current?.ImageFromID(id) ?? current?.ImageFromName(name);
+			DXProjectImage dXProjectImage = current?.ImageGalleryFromID(id) ?? current?.ProjectImageFromName(name);
+			DXImage dXImage = dXProjectImage?.Image;
+			if (dXImage != null)
+			{
+				return new Art
+				{
+					Image = dXImage,
+					Area = dXProjectImage.ImageArea,
+					Factor = dXProjectImage.ImageAreaFactor
+				};
+			}
 		}
 		catch
 		{
 		}
-		if (dXImage == null && hudObject != null)
+		if (hudObject != null)
 		{
 			try
 			{
-				dXImage = _root?.GetObjectFromID(hudObject, throwException: false)?.Image;
+				DXObject dXObject = _root?.GetObjectFromID(hudObject, throwException: false);
+				if (dXObject?.Image != null)
+				{
+					return new Art
+					{
+						Image = dXObject.Image,
+						Area = dXObject.ImageArea,
+						Factor = dXObject.ImageAreaFactor
+					};
+				}
 			}
 			catch
 			{
 			}
 		}
-		return dXImage;
+		return null;
+	}
+
+	/// <summary>
+	/// A rectangle of an image's original frame (in art pixels of an <paramref name="artW"/> x <paramref name="artH"/>
+	/// image) as a rectangle of its texture; empty if the atlas trimmed any of it away.
+	/// </summary>
+	private static RectangleF Source(Art art, float artW, float artH, RectangleF r)
+	{
+		Size size = art.Image.Size;
+		RectangleF rectangleF = art.Area ?? new RectangleF(0f, 0f, size.Width, size.Height);
+		RectangleF rectangleF2 = art.Factor ?? new RectangleF(0f, 0f, 1f, 1f);
+		if (rectangleF.Width <= 0f || rectangleF.Height <= 0f || rectangleF2.Width <= 0f || rectangleF2.Height <= 0f)
+		{
+			return RectangleF.Empty;
+		}
+		float num = (r.X / artW - rectangleF2.X) / rectangleF2.Width;
+		float num2 = (r.Y / artH - rectangleF2.Y) / rectangleF2.Height;
+		float num3 = r.Width / artW / rectangleF2.Width;
+		float num4 = r.Height / artH / rectangleF2.Height;
+		// 1/1000 of slack for the float round trip
+		if (num < -0.001f || num2 < -0.001f || num + num3 > 1.001f || num2 + num4 > 1.001f)
+		{
+			return RectangleF.Empty;
+		}
+		return new RectangleF(rectangleF.X + num * rectangleF.Width, rectangleF.Y + num2 * rectangleF.Height, num3 * rectangleF.Width, num4 * rectangleF.Height);
 	}
 
 	/// <summary>A screen object in pixels showing an image; never takes the mouse.</summary>
@@ -883,6 +940,19 @@ public static class TeamHud
 		return dXObject;
 	}
 
+	/// <summary>A screen object showing a whole game image (its atlas sprite where it sits in its frame).</summary>
+	private static DXObject NewImage(string id, Art art, bool additive)
+	{
+		if (art == null)
+		{
+			return null;
+		}
+		DXObject dXObject = NewImage(id, art.Image, additive);
+		dXObject.ImageArea = art.Area;
+		dXObject.ImageAreaFactor = art.Factor;
+		return dXObject;
+	}
+
 	/// <summary>
 	/// The resource panel's frame, cut from the bottom bar's art in nine pieces (fixed corners, edges stretched along, the
 	/// screen lines in the middle); without the art, a plain dark panel. The HUD's icons; the light behind this PC's row.
@@ -891,24 +961,28 @@ public static class TeamHud
 	{
 		if (_frame[4] == null)
 		{
-			DXImage dXImage = GameImage(ImgHudBar, "GUIBackgroundControls", "@GUIBackgroundControls");
-			if (dXImage != null)
+			Art art = GameImage(ImgHudBar, "GUIBackgroundControls", "@GUIBackgroundControls");
+			RectangleF[] array = new RectangleF[9];
+			bool flag = art != null;
+			for (int i = 0; i < 3 && flag; i++)
 			{
-				Size size = dXImage.Size;
-				float num = ((size.Width > 0) ? ((float)size.Width / ArtW) : 1f);
-				float num2 = ((size.Height > 0) ? ((float)size.Height / ArtH) : 1f);
-				for (int i = 0; i < 3; i++)
+				float num = ((i == 1) ? MidTop : BandTop);
+				float num2 = ((i == 1) ? MidBottom : BandBottom);
+				for (int j = 0; j < 3 && flag; j++)
 				{
-					float num3 = ((i == 1) ? MidTop : BandTop);
-					float num4 = ((i == 1) ? MidBottom : BandBottom);
-					for (int j = 0; j < 3; j++)
-					{
-						DXObject dXObject = NewImage("_TABMPTeamFrame" + (i * 3 + j), dXImage, additive: false);
-						dXObject.ImageArea = new RectangleF(SliceX[j] * num, num3 * num2, (SliceX[j + 1] - SliceX[j]) * num, (num4 - num3) * num2);
-						// the top band is the bottom one upside down
-						dXObject.FlipY = i == 0;
-						_frame[i * 3 + j] = dXObject;
-					}
+					array[i * 3 + j] = Source(art, ArtW, ArtH, new RectangleF(SliceX[j], num, SliceX[j + 1] - SliceX[j], num2 - num));
+					flag = array[i * 3 + j].Width > 0f && array[i * 3 + j].Height > 0f;
+				}
+			}
+			if (flag)
+			{
+				for (int k = 0; k < 9; k++)
+				{
+					DXObject dXObject = NewImage("_TABMPTeamFrame" + k, art.Image, additive: false);
+					dXObject.ImageArea = array[k];
+					// the top band is the bottom one upside down
+					dXObject.FlipY = k < 3;
+					_frame[k] = dXObject;
 				}
 			}
 			else
@@ -918,12 +992,9 @@ public static class TeamHud
 		}
 		if (_iconCiv == null && _iconArmy == null && _iconScore == null)
 		{
-			DXImage dXImage2 = GameImage(ImgColonist, "IconFColonist", "@ColonistsLabel");
-			DXImage dXImage3 = GameImage(ImgMilitary, "IconMilitary", null);
-			DXImage dXImage4 = GameImage(ImgVictory, "IconFVictoryPoints", null);
-			_iconCiv = ((dXImage2 != null) ? NewImage("_TABMPTeamCiv", dXImage2, additive: true) : null);
-			_iconArmy = ((dXImage3 != null) ? NewImage("_TABMPTeamArmy", dXImage3, additive: true) : null);
-			_iconScore = ((dXImage4 != null) ? NewImage("_TABMPTeamScore", dXImage4, additive: true) : null);
+			_iconCiv = NewImage("_TABMPTeamCiv", GameImage(ImgColonist, "IconFColonist", "@ColonistsLabel"), additive: true);
+			_iconArmy = NewImage("_TABMPTeamArmy", GameImage(ImgMilitary, "IconMilitary", null), additive: true);
+			_iconScore = NewImage("_TABMPTeamScore", GameImage(ImgVictory, "IconFVictoryPoints", null), additive: true);
 		}
 		if (_mine == null)
 		{

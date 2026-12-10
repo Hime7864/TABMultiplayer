@@ -9,6 +9,9 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.22.2 (community build). Every player needs 0.22.2.
+- The team panel's frame and icons show the right art (they showed pieces of other images).
+
 TABMP 0.22.1 (community build). Every player needs 0.22.1.
 - With Steam, your in-game name is your Steam name (the name box is gone); only players without Steam (GOG) type one.
 - The team panel is part of the game's HUD now. Your command center label no longer says "(you)".

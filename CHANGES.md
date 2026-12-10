@@ -3,6 +3,11 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.22.2
+
+- **Team panel art:** its frame and icons are drawn from the right part of the game's packed images (they showed
+  pieces of other art).
+
 ## 0.22.1
 
 - **Steam names:** with Steam, your in-game name is your Steam name and can't be changed. Only players without Steam
