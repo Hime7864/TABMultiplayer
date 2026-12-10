@@ -83,6 +83,12 @@ RECORDING NAMES
   --no-save-filter           A co-op client loads the host's save without the type allow-list (A/B, not advised).
   --no-auto-resync           Don't resync by itself after a desync (Ctrl+Shift+R still works).
   --no-order-markers         Don't show the other players' order and building markers.
+  --autosave N               Host: save the game every N minutes of play (1-30; default 10; 0 = off). Paused time
+                             doesn't count. Two save slots in turn: "<game> (autosave 1)" and "<game> (autosave 2)".
+  --net-log                  Detailed network log: every co-op message sent and received and every command run is
+                             also written to logs\rpc_<role>.log (cursors, ghosts and pings as a count every 10 s).
+                             Either way the last few thousand are kept and written to logs\rpc-dump_*.txt on a
+                             desync, a lost connection, a freeze (10 s without a frame), a crash or a failed command.
   --end-test                 Ctrl+Shift+F11 wins / Ctrl+Shift+F12 loses the game at once (tests the end screens).
                              Multi-colony, with --end-test or a quick start: Ctrl+Shift+M opens your colony's mayor
                              window now (the next mayor, up to the 4th), to try the mayors' bonuses.

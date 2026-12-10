@@ -59,6 +59,13 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Party slots:** four slots in the Steam party; click a + to invite a friend.
 - **Smaller command center medallions** on the minimap and in the map previews.
 
+### Saves, auto-save and waves (0.23.2)
+- **Saves fixed:** a joining player's saves are complete, everyone gets their own colony back when a save is
+  loaded, and no more frozen, unkillable units after loading.
+- **Auto-save** every 1-30 minutes (Options).
+- **Waves for every colony:** each colony's share of a wave comes from its own side and heads for it.
+- **Network log and crash/desync dumps** for bug reports, and a **new loading screen**.
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.

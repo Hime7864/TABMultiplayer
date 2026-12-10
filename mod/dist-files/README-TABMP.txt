@@ -9,6 +9,18 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.23.2 (community build). Every player needs 0.23.2.
+- Saves made by a joining player are complete again (they used to miss newer buildings and zombies and bring back
+  "dead" units that could never be killed). Loading an older broken save leaves those units out.
+- A loaded save gives every player their own colony back (by player name), whoever hosts.
+- A destroyed command center while another colony stands puts only its player out.
+- Waves: each colony gets its share of every wave, spawned near it on the wave's side and heading for its own
+  command center (also after loading a save).
+- Auto-save: the host saves every 1-30 minutes of play (Options; default 10) into "<game> (autosave 1)" / "(2)".
+- Network log: a dump with the game's state and the last messages is written to the logs folder on a desync, a
+  lost connection, a freeze or a crash; Options > "Detailed network log" writes every message to rpc_*.log.
+- New loading screen with the mod's logo and a progress bar that follows the real loading steps.
+
 TABMP 0.23.1 (community build). Every player needs 0.23.1.
 - Trade slider: the Trade page picks the amount with a slider, from nothing to all you have of the resource. The
   part beyond what your teammate's storage can take (after the tax) is red; a slider in the red sends only what

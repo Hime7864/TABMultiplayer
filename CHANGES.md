@@ -3,6 +3,28 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.23.2: saves fixed, auto-save, waves for every colony, network log, new loading screen
+
+- **Saves made by a joining player are complete:** they used to keep the game as it was at the last start or
+  resync - newer buildings missing, no zombies, and old units that came back "dead" (they couldn't be selected,
+  moved, hurt or killed, so a game could never be lost). Loading an older broken save now leaves those dead units
+  out.
+- **Everyone gets their own colony back:** a loaded save gives every player the colony they had (matched by player
+  name), whoever hosts the load. Buildings and units keep their owners; saves whose names contain a dot find their
+  colony file again.
+- **A destroyed command center** while another colony stands now puts only its player out (this was broken by a
+  patch that never installed).
+- **Waves for every colony:** each colony gets its share of every wave, spawned out of sight on the wave's side
+  near that colony and heading for its own command center - also after loading a save (where every share used to
+  go for the same colony).
+- **Auto-save:** the host saves the game every 1 to 30 minutes of play (Options; default every 10 minutes) into two
+  alternating slots, "<game> (autosave 1)" and "(autosave 2)".
+- **Network log for bug reports:** every message between the players and every order is kept in memory; on a
+  desync, a lost connection, a freeze or a crash a dump file with the game's state and the last messages is written
+  to the logs folder. Options > "Detailed network log" also writes them all to rpc_*.log.
+- **New loading screen:** the mod's logo over the game's own scenery, a launcher-style card, and a progress bar that
+  follows the real loading steps (with a pip per step) instead of a few fixed jumps.
+
 ## 0.23.1: trade slider, update button, launcher clean-up
 
 - **Trade slider:** the Trade page picks the amount with a slider, from nothing to all you have of the resource.

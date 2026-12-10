@@ -65,6 +65,14 @@ internal sealed class LauncherSettings
 
 	public int PingSeconds = 5;
 
+	/// <summary>The host saves the co-op game every <see cref="AutoSaveMinutes"/> minutes of play (1-30).</summary>
+	public bool AutoSave = true;
+
+	public int AutoSaveMinutes = 10;
+
+	/// <summary>The detailed network log: every co-op message and command is written to logs\rpc_*.log (for bug reports).</summary>
+	public bool NetLog;
+
 	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug).</summary>
 	public bool CoopDiagnostics;
 
@@ -260,6 +268,15 @@ internal sealed class LauncherSettings
 				case "pingseconds":
 					launcherSettings.PingSeconds = Math.Max(1, Math.Min(30, I(5)));
 					break;
+				case "autosave":
+					launcherSettings.AutoSave = B();
+					break;
+				case "autosaveminutes":
+					launcherSettings.AutoSaveMinutes = Math.Max(1, Math.Min(30, I(10)));
+					break;
+				case "netlog":
+					launcherSettings.NetLog = B();
+					break;
 				case "coopdiagnostics":
 					launcherSettings.CoopDiagnostics = B();
 					break;
@@ -394,6 +411,9 @@ internal sealed class LauncherSettings
 			"showteamhud=" + b(ShowTeamHud),
 			"pingsound=" + b(PingSound),
 			"pingseconds=" + PingSeconds,
+			"autosave=" + b(AutoSave),
+			"autosaveminutes=" + AutoSaveMinutes,
+			"netlog=" + b(NetLog),
 			"coopdiagnostics=" + b(CoopDiagnostics),
 			"endtestkeys=" + b(EndTestKeys),
 			"cleanruns=" + b(AutoClean),

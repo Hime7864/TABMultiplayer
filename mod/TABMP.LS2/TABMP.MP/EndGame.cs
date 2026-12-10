@@ -51,7 +51,7 @@ public static class EndGame
 	/// <summary>The game is ending (<paramref name="__0"/> = won): marks the session as ended and tells the co-op partner.</summary>
 	private static bool EndPrefix(bool __0)
 	{
-		// mc37: a command center overrun while another colony stands puts only its player out
+		// mc37: a command center overrun or destroyed while another colony stands puts only its player out
 		if (Session.LockstepRunning && Fallen.SuppressLoss(__0))
 		{
 			return false;

@@ -70,6 +70,18 @@ public static class Colonies
 	/// <summary>Player 1's carried state from before a save (or from start.bin), applied at the next start.</summary>
 	private static byte[] _carry;
 
+	/// <summary>
+	/// A loaded save's seats in this game (ColonySaves; [the save's seat] = the seat now), for the next start: the carried
+	/// states go to their players' seats, and the game's own state (the save's player 0) to that player's. Null: the same.
+	/// </summary>
+	private static int[] _seats;
+
+	/// <summary>ColonySaves (every PC before <see cref="Begin"/>): the carried colonies' seats in this game.</summary>
+	public static void Reseat(int[] map)
+	{
+		_seats = map;
+	}
+
 	private static Func<object, int> _team;
 
 	public static int Players => _states.Length;
@@ -458,6 +470,8 @@ public static class Colonies
 		ColonyPower.Reset();
 		byte[] carry = _carry;
 		_carry = null;
+		int[] seats = _seats;
+		_seats = null;
 		if (!Ownership.On)
 		{
 			return;
@@ -478,6 +492,10 @@ public static class Colonies
 			{
 				num = Math.Max(num, BitConverter.ToInt32(carry, 0));
 			}
+			if (seats != null)
+			{
+				num = Math.Max(num, seats.Max() + 1);
+			}
 			object[] array = new object[num];
 			array[0] = obj;
 			for (int i = 1; i < num; i++)
@@ -493,24 +511,24 @@ public static class Colonies
 				{
 					cc.SetValue(array[j], dXEntity);
 					ccCell?.SetValue(array[j], dXEntity.Cell);
-					// mc36: where the infected head (DefaultCellInfectedDestiny): this colony's command center
-					if (carry == null)
-					{
-						G.F("ZX.ZXLevelState::point_0")?.SetValue(array[j], dXEntity.Cell);
-					}
+					// mc36: where the infected head (DefaultCellInfectedDestiny): this colony's command center. Also after a
+					// reload: state 0 is the game's own, whose destiny the game set at load to the first command center (any
+					// player's), so every colony's wave walked to that one colony.
+					G.F("ZX.ZXLevelState::point_0")?.SetValue(array[j], dXEntity.Cell);
 				}
 			}
 			string text = "";
 			if (carry != null)
 			{
-				text = ApplyCarry(carry, array);
+				text = ApplyCarry(carry, array, seats);
 			}
 			_sharedLast = _shared.Select((FieldInfo f) => f.GetValue(obj)).ToArray();
 			_states = array;
 			RefreshCCs();
 			On = true;
 			Log.Info("Colonies: entities nobody owns (zombies, giants, mutants) face the nearest command center's colony; infected head for: " + string.Join(", ", Enumerable.Range(0, num).Select((int p) => $"player {p} {G.F("ZX.ZXLevelState::point_0")?.GetValue(array[p])}")));
-			ColonyParams.Begin(array);
+			// a loaded save's player 0 (whose mayors the game applied at the load) may sit at another seat now
+			ColonyParams.Begin(array, (seats != null && seats.Length > 0) ? seats[0] : 0);
 			ColonyPower.Begin(num);
 			PointHudAtMyColony();
 			Log.Info($"Colonies on: {num} colony states" + text + "; " + string.Join("; ", Enumerable.Range(0, num).Select((int p) => $"player {p}: " + Describe(array[p]))));
@@ -1135,7 +1153,8 @@ public static class Colonies
 		}
 	}
 
-	private static string ApplyCarry(byte[] carry, object[] states)
+	/// <summary>The carried states of the save's players 1, 2, ... into <paramref name="states"/> (at their seats now, with <paramref name="seats"/>).</summary>
+	private static string ApplyCarry(byte[] carry, object[] states, int[] seats)
 	{
 		int num = 0;
 		using (BinaryReader binaryReader = new BinaryReader(new MemoryStream(carry)))
@@ -1153,9 +1172,10 @@ public static class Colonies
 						continue;
 					}
 					byte[] b = binaryReader.ReadBytes(binaryReader.ReadInt32());
-					if (i < states.Length && dictionary.TryGetValue(key, out var value))
+					int num4 = (seats != null && i < seats.Length) ? seats[i] : i;
+					if (num4 < states.Length && dictionary.TryGetValue(key, out var value))
 					{
-						value.SetValue(states[i], Deser(value.FieldType, b));
+						value.SetValue(states[num4], Deser(value.FieldType, b));
 						num++;
 					}
 				}
@@ -1329,6 +1349,7 @@ public static class Colonies
 		On = false;
 		_states = new object[0];
 		_carry = null;
+		_seats = null;
 		_out = new bool[0];
 		_ccs = new DXEntity[0];
 	}

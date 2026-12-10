@@ -21,6 +21,11 @@ namespace TABMP;
 /// (on this PC only): "units exist on one PC only" after a reload, and once the four horde generators (N, S, E, W) had
 /// been left out, the save had none and no hordes came ("Scanning Events Generator: Generator not found").
 /// </para>
+/// <para>
+/// DXEntity.Flags is saved with every unit, so a unit that was disposed or being freed when the game was saved came back
+/// after a load as one the game never updates or removes (no damage taken, no moves, no death, not selectable), and a
+/// dead one stayed dead for good: <see cref="DropDeadUnits"/> keeps both out of a save and out of a load.
+/// </para>
 /// </summary>
 public static class SavedUnits
 {
@@ -29,7 +34,7 @@ public static class SavedUnits
 
 	private static readonly Dictionary<Type, PropertyInfo> _tupleA = new Dictionary<Type, PropertyInfo>();
 
-	/// <summary>Before the level is set up: this PC's id counter moves past every saved id (see SimContext.ReserveSavedIds).</summary>
+	/// <summary>Before the level is set up: dead or removed units are dropped, then this PC's id counter moves past every saved id (see SimContext.ReserveSavedIds).</summary>
 	public static void BeforeSetup(DXLevel level)
 	{
 		TABMP.Sim.BehaviourTable.Prepare("as a level was set up (the main menu's call didn't come)");
@@ -54,6 +59,7 @@ public static class SavedUnits
 		{
 			if (Prop(obj, "LevelEntities") is IDictionary dictionary)
 			{
+				DropDeadUnits(dictionary, "Level load");
 				foreach (object key in dictionary.Keys)
 				{
 					if (key is ulong item)
@@ -262,7 +268,10 @@ public static class SavedUnits
 		}
 	}
 
-	/// <summary>Diagnostics: after the game gathers a save's units (ZXLevelState.vmethod_0), how many there are and which generators.</summary>
+	/// <summary>
+	/// After the game gathers a save's units (ZXLevelState.vmethod_0): dead or removed ones are dropped
+	/// (<see cref="DropDeadUnits"/>); then how many there are and which generators (diagnostics).
+	/// </summary>
 	public static void AfterSaveGather(object levelState)
 	{
 		try
@@ -271,6 +280,7 @@ public static class SavedUnits
 			{
 				return;
 			}
+			DropDeadUnits(dictionary, "Save");
 			Type type = G.T("ZX.Components.CUnitGenerator");
 			MethodInfo getComponent = typeof(DXEntity).GetMethods().First((MethodInfo m) => m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0).MakeGenericMethod(type);
 			List<string> list = new List<string>();
@@ -291,6 +301,77 @@ public static class SavedUnits
 		{
 			Log.Warn("Save: checking the kept units failed: " + ex.Message);
 		}
+	}
+
+	/// <summary>
+	/// Takes out of a save's units (ZXLevelState.LevelEntities, by id) the ones the game's own gather never means to keep:
+	/// <list type="bullet">
+	/// <item>flagged disposed or being freed to the pool: removed in the tick before the save, still in the game's lists
+	/// until the next frame - saved with those flags (DXEntity.Flags is a saved property), such a unit came back as one
+	/// the game never updates or removes;</item>
+	/// <item>dead: the death step has run (CLife.DeathProccessed), or no life is left - unless it is a structure still
+	/// being built, which the gather keeps too.</item>
+	/// </list>
+	/// A save made on a player above 0's PC used to hold the units the level had been loaded with, in their state at the
+	/// save (see ColonySaves), the destroyed buildings and dead units among them; at a load these are dropped, which mends
+	/// such a save. The same on every PC: only the save's own data, before any of it is made.
+	/// </summary>
+	private static void DropDeadUnits(IDictionary units, string where)
+	{
+		if (units == null || units.Count == 0)
+		{
+			return;
+		}
+		Type lifeType = G.T("ZX.Components.CLife");
+		PropertyInfo life = lifeType.GetProperty("Life", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		PropertyInfo deathDone = lifeType.GetProperty("DeathProccessed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		Type structure = G.T("ZX.Entities.Structure");
+		PropertyInfo beingBuilt = structure.GetProperty("IsBeingBuilt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		List<(ulong id, object key, string text)> dropped = null;
+		foreach (DictionaryEntry item in units)
+		{
+			if (!(item.Value is DXEntity dXEntity))
+			{
+				continue;
+			}
+			string why = null;
+			if (dXEntity.Disposed)
+			{
+				why = "disposed";
+			}
+			else if ((dXEntity.Flags & DXEntity.DXEntityFlags.FreeingToPool) != 0)
+			{
+				why = "being freed";
+			}
+			else
+			{
+				DXComponent dXComponent = dXEntity.Components?.FirstOrDefault((DXComponent c) => lifeType.IsInstanceOfType(c));
+				if (dXComponent != null)
+				{
+					if ((bool)deathDone.GetValue(dXComponent))
+					{
+						why = "dead";
+					}
+					else if ((int)life.GetValue(dXComponent) <= 0 && !(structure.IsInstanceOfType(dXEntity) && (bool)beingBuilt.GetValue(dXEntity)))
+					{
+						why = "no life left";
+					}
+				}
+			}
+			if (why != null)
+			{
+				(dropped ?? (dropped = new List<(ulong, object, string)>())).Add((dXEntity.ID, item.Key, $"{G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name} #{dXEntity.ID:X} at ({dXEntity.CellX}, {dXEntity.CellY}) {why}"));
+			}
+		}
+		if (dropped == null)
+		{
+			return;
+		}
+		foreach (var d in dropped)
+		{
+			units.Remove(d.key);
+		}
+		Log.Warn($"{where}: {dropped.Count} of the saved units were dead or already removed and are left out (kept, they would come back as units nothing can select, damage, move or kill): " + string.Join("; ", from d in dropped.OrderBy((d) => d.id).Take(16) select d.text) + ((dropped.Count > 16) ? $"; and {dropped.Count - 16} more" : ""));
 	}
 
 	/// <summary>

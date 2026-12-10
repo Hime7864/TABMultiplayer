@@ -39,6 +39,31 @@
 				</StackPanel>
 			</Border>
 
+			<Border Style="{StaticResource Card}">
+				<StackPanel>
+					<TextBlock Text="Saves and logs" Style="{StaticResource H2}" Margin="0,0,0,10"/>
+					<CheckBox x:Name="OAutoSave" Content="Auto-save" Checked="Changed" Unchecked="Changed"
+							ToolTip="When you host, the game is saved every few minutes of play (not while paused), in two save slots in turn: &quot;&lt;game&gt; (autosave 1)&quot; and &quot;(autosave 2)&quot;. Load one like any save to go on after a crash."/>
+					<StackPanel x:Name="AutoSaveOptions" Margin="54,4,0,0">
+						<Grid Margin="0,4,0,0">
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="Auto"/>
+								<ColumnDefinition Width="280"/>
+								<ColumnDefinition Width="Auto"/>
+							</Grid.ColumnDefinitions>
+							<TextBlock Text="Save every" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+							<Slider x:Name="OAutoSaveMin" Grid.Column="1" Minimum="1" Maximum="30" SmallChange="1" LargeChange="5" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="OAutoSaveMin_ValueChanged"/>
+							<Border Grid.Column="2" Margin="14,0,0,0" CornerRadius="4" Background="#26E8C060" Padding="10,4" MinWidth="80">
+								<TextBlock x:Name="OAutoSaveText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+							</Border>
+						</Grid>
+					</StackPanel>
+					<Border Height="1" Background="{StaticResource LineBrush}" Margin="0,12"/>
+					<CheckBox x:Name="ONetLog" Content="Detailed network log (for bug reports)" Checked="Changed" Unchecked="Changed"
+							ToolTip="Every co-op message and command is also written to logs\rpc_*.log in the mod folder. The last few thousand are always kept and written to logs\rpc-dump_*.txt when a game goes out of sync, loses the connection, freezes or crashes."/>
+				</StackPanel>
+			</Border>
+
 			<Grid>
 				<Grid.ColumnDefinitions>
 					<ColumnDefinition Width="*"/>

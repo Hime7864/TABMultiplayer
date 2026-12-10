@@ -30,5 +30,6 @@
     <EmbeddedResource Include="TABMP.namemap.steam.tsv" LogicalName="TABMP.namemap.steam.tsv" />
     <EmbeddedResource Include="TABMP.watch.tsv" LogicalName="TABMP.watch.tsv" />
     <EmbeddedResource Include="TABMP.SimShim.dll" LogicalName="TABMP.SimShim.dll" />
+    <EmbeddedResource Include="../TABMP.LS2.Launcher/TABMP.Launcher.logo.png" Link="TABMP.logo.png" LogicalName="TABMP.logo.png" />
   </ItemGroup>
 </Project>

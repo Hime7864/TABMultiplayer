@@ -2160,6 +2160,8 @@ internal sealed class MainForm : Form
 		c.ShowTeamHud = _s.ShowTeamHud;
 		c.PingSound = _s.PingSound;
 		c.PingSeconds = _s.PingSeconds;
+		c.AutoSaveMinutes = _s.AutoSave ? Math.Max(1, Math.Min(30, _s.AutoSaveMinutes)) : 0;
+		c.NetLogVerbose = _s.NetLog;
 		c.OrderMarkers = true;
 		c.Window = _s.Window;
 		c.Monitor = _s.Monitor;

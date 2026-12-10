@@ -565,6 +565,13 @@ internal static class Program
 			case "--no-order-markers":
 				config.OrderMarkers = false;
 				break;
+			case "--autosave":
+				int.TryParse(next(), out config.AutoSaveMinutes);
+				config.AutoSaveMinutes = Math.Max(0, Math.Min(30, config.AutoSaveMinutes));
+				break;
+			case "--net-log":
+				config.NetLogVerbose = true;
+				break;
 			case "--players":
 				int.TryParse(next(), out config.Players);
 				config.Players = Math.Max(2, Math.Min(Config.MaxPlayers, config.Players));

@@ -52,6 +52,8 @@ public sealed class Boot : MarshalByRefObject
 		string text = ((config.Mode == Mode.Off) ? "" : (config.Mode.ToString().ToLowerInvariant() + "_")) + config.Engine + (string.IsNullOrEmpty(config.Instance) ? "" : ("_" + config.Instance));
 		Log.Init(LogDir.File(modDir, "TABMP_" + text + ".log"));
 		Log.Info(("TABMP " + TABMP.ModInfo.Version + ": ") + config.Describe() + ((config.Mode == Mode.Replay) ? (" of " + config.Recording) : ""));
+		// The RPC log (co-op messages and commands): its dumps, and with --net-log its file, are named after the role.
+		NetLog.Start(modDir, ((config.Mode == Mode.Off) ? "game" : config.Mode.ToString().ToLowerInvariant()) + (string.IsNullOrEmpty(config.Instance) ? "" : ("_" + config.Instance)), config.NetLogVerbose);
 		if (flag)
 		{
 			Log.Info("DXVision.Rebuilt.dll isn't in the mod folder - using the woven engine");
@@ -125,6 +127,9 @@ public sealed class Boot : MarshalByRefObject
 		AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
 		{
 			Log.Error("Unhandled exception: " + e.ExceptionObject);
+			// the process is going down: the dump and the rest of the RPC log are written now
+			NetLog.Dump("crash", "Unhandled exception" + (e.IsTerminating ? " (the game closes)" : "") + ":\r\n" + e.ExceptionObject, sync: true);
+			NetLog.Flush();
 			Diag.Shutdown("unhandled exception");
 		};
 		Log.Info("Starting the game");

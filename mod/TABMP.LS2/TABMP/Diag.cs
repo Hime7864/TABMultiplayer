@@ -98,6 +98,9 @@ public static class Diag
 
 	private static bool _hangReported;
 
+	/// <summary>The RPC dump of the current freeze (10 s without a frame) is written.</summary>
+	private static bool _freezeDumped;
+
 	public static string Md5(byte[] b)
 	{
 		using MD5 mD = MD5.Create();
@@ -442,9 +445,13 @@ public static class Diag
 		}
 		Interlocked.Exchange(ref _beat, Stopwatch.GetTimestamp());
 		_hangReported = false;
+		_freezeDumped = false;
 	}
 
-	/// <summary>If the main thread hasn't run a frame for 30 s, logs where it is (once per hang).</summary>
+	/// <summary>
+	/// If the main thread hasn't run a frame for 10 s, writes an RPC dump (TABMP.Net.NetLog) with its stack; at 30 s it
+	/// logs where it is. Each once per hang.
+	/// </summary>
 	private static void CheckHang()
 	{
 		Thread main = _main;
@@ -454,30 +461,45 @@ public static class Diag
 			return;
 		}
 		double num2 = (double)(Stopwatch.GetTimestamp() - num) / (double)Stopwatch.Frequency;
+		if (num2 < 10.0)
+		{
+			return;
+		}
+		if (!_freezeDumped)
+		{
+			_freezeDumped = true;
+			TABMP.Net.NetLog.Dump("freeze", $"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{MainStack(main).TrimEnd()}", sync: true);
+		}
 		if (num2 < 30.0)
 		{
 			return;
 		}
 		_hangReported = true;
-		string text = "?";
+		Log.Warn($"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{MainStack(main).TrimEnd()}");
+	}
+
+	/// <summary>The main thread's stack, taken while it is suspended for a moment.</summary>
+	private static string MainStack(Thread main)
+	{
 		try
 		{
 			// Thread.Suspend is obsolete but the only way in .NET Framework to take another thread's stack.
+#pragma warning disable CS0618
 			main.Suspend();
 			try
 			{
-				text = new StackTrace(main, needFileInfo: false).ToString();
+				return new StackTrace(main, needFileInfo: false).ToString();
 			}
 			finally
 			{
 				main.Resume();
 			}
+#pragma warning restore CS0618
 		}
 		catch (Exception ex)
 		{
-			text = "(stack unavailable: " + ex.Message + ")";
+			return "(stack unavailable: " + ex.Message + ")";
 		}
-		Log.Warn($"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{text.TrimEnd()}");
 	}
 
 	/// <summary>Two loaded copies of DXVision would mean the mod's hooks and the game use different engines: the run is invalid.</summary>
@@ -553,6 +575,7 @@ public static class Diag
 			return;
 		}
 		_stop = true;
+		TABMP.Net.NetLog.Shutdown();
 		try
 		{
 			CheckEngineCopies();

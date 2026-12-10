@@ -63,6 +63,9 @@ internal partial class OptionsPage : UserControl, IPage
 			OPings.IsChecked = S.ShowPings;
 			OSound.IsChecked = S.PingSound;
 			OSecs.Value = Math.Max(1, Math.Min(30, S.PingSeconds));
+			OAutoSave.IsChecked = S.AutoSave;
+			OAutoSaveMin.Value = Math.Max(1, Math.Min(30, S.AutoSaveMinutes));
+			ONetLog.IsChecked = S.NetLog;
 			OWindow.SelectedIndex = Math.Max(0, Array.IndexOf(UiContext.Windows, S.Window));
 			OMonitor.SelectedIndex = Math.Max(0, Math.Min(8, S.Monitor));
 			ODelay.SelectedIndex = S.Delay > 0 ? (S.Delay >= 9 ? 3 : S.Delay < 6 ? 1 : 2) : 0;
@@ -83,6 +86,8 @@ internal partial class OptionsPage : UserControl, IPage
 	{
 		PingOptions.IsEnabled = OPings.IsChecked == true;
 		OSecsText.Text = (int)OSecs.Value + (OSecs.Value == 1 ? " second" : " seconds");
+		AutoSaveOptions.IsEnabled = OAutoSave.IsChecked == true;
+		OAutoSaveText.Text = (int)OAutoSaveMin.Value + (OAutoSaveMin.Value == 1 ? " minute" : " minutes");
 	}
 
 	private void Changed(object sender, RoutedEventArgs e)
@@ -99,6 +104,9 @@ internal partial class OptionsPage : UserControl, IPage
 		S.ShowPings = OPings.IsChecked == true;
 		S.PingSound = OSound.IsChecked == true;
 		S.PingSeconds = (int)OSecs.Value;
+		S.AutoSave = OAutoSave.IsChecked == true;
+		S.AutoSaveMinutes = (int)OAutoSaveMin.Value;
+		S.NetLog = ONetLog.IsChecked == true;
 		S.Window = UiContext.Windows[Math.Max(0, OWindow.SelectedIndex)];
 		S.Monitor = Math.Max(0, OMonitor.SelectedIndex);
 		S.Delay = ODelay.SelectedIndex switch
@@ -115,6 +123,15 @@ internal partial class OptionsPage : UserControl, IPage
 	private void OSecs_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
 	{
 		if (OSecsText != null)
+		{
+			Changed(sender, e);
+			Update();
+		}
+	}
+
+	private void OAutoSaveMin_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+	{
+		if (OAutoSaveText != null)
 		{
 			Changed(sender, e);
 			Update();

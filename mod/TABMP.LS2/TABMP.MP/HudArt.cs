@@ -636,4 +636,162 @@ public static class HudArt
 		body.CloseFigure();
 		g.FillPath(brush, body);
 	}
+
+	// ------------------------------------------------------------------ the loading screen (the launcher's look)
+
+	/// <summary>The launcher's palette (Styles.xaml): window, card, brass rim, gold, HUD green.</summary>
+	public static readonly Color LBg = Color.FromArgb(18, 20, 12);
+
+	public static readonly Color LText = Color.FromArgb(242, 235, 211);
+
+	public static readonly Color LSub = Color.FromArgb(189, 180, 145);
+
+	public static readonly Color LDim = Color.FromArgb(133, 128, 102);
+
+	public static readonly Color LAccent = Color.FromArgb(232, 192, 96);
+
+	public static readonly Color LLine = Color.FromArgb(58, 52, 36);
+
+	public static readonly Color LHud = Color.FromArgb(205, 230, 120);
+
+	public static readonly Color LHudLo = Color.FromArgb(110, 154, 44);
+
+	/// <summary>The mod's logo (the launcher's, embedded in this dll), or null.</summary>
+	public static Bitmap Logo()
+	{
+		using System.IO.Stream s = typeof(HudArt).Assembly.GetManifestResourceStream("TABMP.logo.png");
+		if (s == null)
+		{
+			return null;
+		}
+		using Bitmap file = new Bitmap(s);
+		Bitmap bitmap = new Bitmap(file.Width, file.Height, PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		g.DrawImage(file, 0, 0, file.Width, file.Height);
+		return bitmap;
+	}
+
+	/// <summary>
+	/// The loading screen's backdrop, <paramref name="width"/> x <paramref name="height"/>: the main menu's own
+	/// landscape (sky, three rows of hills and trees, the ground, the game's Backgrounds), darkened towards the launcher's
+	/// window colour with a vignette, so the card and the logo over it read. Without the game's art: the plain gradient.
+	/// </summary>
+	public static Bitmap LoadBackdrop(int width, int height)
+	{
+		width = Math.Max(8, width);
+		height = Math.Max(8, height);
+		Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+		g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+		g.SmoothingMode = SmoothingMode.AntiAlias;
+		using (LinearGradientBrush plain = new LinearGradientBrush(new Point(0, 0), new Point(width, height), Color.FromArgb(23, 27, 16), Color.FromArgb(21, 18, 11)))
+		{
+			g.FillRectangle(plain, 0, 0, width, height);
+		}
+		// back to front; each layer spans the width, its foot on the bottom edge (the sky fills the picture)
+		string[] layers = new string[5] { "Background_Sky", "Background_Row3", "Background_Row2", "Background_Row1", "Background_Ground" };
+		for (int i = 0; i < layers.Length; i++)
+		{
+			Bitmap layer = GameArt.Texture("Backgrounds", layers[i]);
+			if (layer == null)
+			{
+				continue;
+			}
+			float lw = width;
+			float lh = lw * layer.Height / Math.Max(1, layer.Width);
+			if (i == 0 && lh < height)
+			{
+				lh = height;
+				lw = lh * layer.Width / Math.Max(1, layer.Height);
+			}
+			g.DrawImage(layer, (width - lw) / 2f, (i == 0) ? 0f : (height - lh), lw, lh);
+		}
+		using (SolidBrush shade = new SolidBrush(Color.FromArgb(115, LBg)))
+		{
+			g.FillRectangle(shade, 0, 0, width, height);
+		}
+		using (GraphicsPath edge = new GraphicsPath())
+		{
+			edge.AddEllipse(-width * 0.2f, -height * 0.25f, width * 1.4f, height * 1.5f);
+			using PathGradientBrush vignette = new PathGradientBrush(edge)
+			{
+				CenterColor = Color.FromArgb(0, LBg),
+				SurroundColors = new Color[1] { Color.FromArgb(230, 8, 9, 5) }
+			};
+			g.FillRectangle(vignette, 0, 0, width, height);
+		}
+		using (LinearGradientBrush bottom = new LinearGradientBrush(new PointF(0f, height * 0.7f), new PointF(0f, height + 1f), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(170, 8, 9, 5)))
+		{
+			g.FillRectangle(bottom, 0f, height * 0.7f, width, height * 0.3f + 1f);
+		}
+		return bitmap;
+	}
+
+	/// <summary>
+	/// A launcher card, <paramref name="w"/> x <paramref name="h"/> at <paramref name="u"/> pixels per 1080p pixel: the
+	/// dark olive panel with its brass rim (lighter at the top), a dark inner line and a faint gold sheen along the top.
+	/// </summary>
+	public static Bitmap LauncherCard(int w, int h, float u)
+	{
+		w = Math.Max(8, w);
+		h = Math.Max(8, h);
+		Bitmap bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		g.SmoothingMode = SmoothingMode.AntiAlias;
+		g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+		float rim = Math.Max(1.5f, 2.5f * u);
+		float r = Math.Max(3f, 8f * u);
+		RectangleF outer = new RectangleF(rim / 2f, rim / 2f, w - rim, h - rim);
+		using (GraphicsPath body = Rounded(outer, r))
+		{
+			// every brush spans the whole card (a gradient brush repeats past its ends)
+			using (LinearGradientBrush fill = new LinearGradientBrush(new PointF(-1f, -1f), new PointF(w + 1f, h + 1f), Color.FromArgb(242, 31, 36, 22), Color.FromArgb(242, 24, 28, 17)))
+			{
+				g.FillPath(fill, body);
+			}
+			// a faint gold sheen under the top edge
+			g.SetClip(body);
+			using (LinearGradientBrush sheen = new LinearGradientBrush(new PointF(0f, -1f), new PointF(0f, h * 0.35f + 1f), Color.FromArgb(30, LAccent), Color.FromArgb(0, LAccent)))
+			{
+				g.FillRectangle(sheen, 0f, 0f, w, h * 0.35f);
+			}
+			g.ResetClip();
+			using (LinearGradientBrush brass = new LinearGradientBrush(new PointF(0f, -1f), new PointF(0f, h + 1f), Color.FromArgb(154, 122, 64), Color.FromArgb(94, 72, 38)))
+			{
+				using Pen pen = new Pen(brass, rim);
+				g.DrawPath(pen, body);
+			}
+		}
+		float inset = rim * 1.5f;
+		using (GraphicsPath inner = Rounded(new RectangleF(inset, inset, w - 2f * inset, h - 2f * inset), Math.Max(2f, r - rim)))
+		{
+			using Pen line = new Pen(Color.FromArgb(160, 10, 11, 6), Math.Max(1f, u));
+			g.DrawPath(line, inner);
+		}
+		return bitmap;
+	}
+
+	/// <summary>The launcher's HUD-green gradient (left dark, right light) for progress fills, stretched by the caller.</summary>
+	public static Bitmap HudGradient()
+	{
+		Bitmap bitmap = new Bitmap(256, 4, PixelFormat.Format32bppArgb);
+		using Graphics g = Graphics.FromImage(bitmap);
+		using LinearGradientBrush b = new LinearGradientBrush(new Point(-1, 0), new Point(257, 0), LHudLo, LHud);
+		g.FillRectangle(b, 0, 0, 256, 4);
+		return bitmap;
+	}
+
+	/// <summary>A rounded rectangle path.</summary>
+	private static GraphicsPath Rounded(RectangleF r, float radius)
+	{
+		float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+		GraphicsPath p = new GraphicsPath();
+		p.AddArc(r.X, r.Y, d, d, 180f, 90f);
+		p.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+		p.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+		p.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
+		p.CloseFigure();
+		return p;
+	}
 }

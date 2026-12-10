@@ -177,6 +177,14 @@ public sealed class Config
 	/// <summary>How long a ping stays on the map (1-30 s).</summary>
 	public int PingSeconds = 5;
 
+	/// <summary>The detailed network log (--net-log): every co-op message and command also goes to logs\rpc_&lt;role&gt;.log
+	/// (TABMP.Net.NetLog). The last few thousand are kept in memory and dumped on a desync, a crash or a freeze either way.</summary>
+	public bool NetLogVerbose;
+
+	/// <summary>Host: saves the co-op game every this many minutes of play (1-30; 0 = off, --autosave), into two save
+	/// slots in turn ("&lt;game&gt; (autosave 1)" and "(autosave 2)").</summary>
+	public int AutoSaveMinutes = 10;
+
 	/// <summary>Send this player's order markers to the others (--no-order-markers turns it off).</summary>
 	public bool OrderMarkers = true;
 
@@ -484,6 +492,8 @@ public sealed class Config
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
 		if (k == "launcheraftergame") { LauncherAfterGame = v == "1"; return; }
+		if (k == "netlog") { NetLogVerbose = v == "1"; return; }
+		if (k == "autosave") { int.TryParse(v, out AutoSaveMinutes); AutoSaveMinutes = Math.Max(0, Math.Min(30, AutoSaveMinutes)); return; }
 		if (k == null)
 		{
 			return;
@@ -1183,6 +1193,8 @@ public sealed class Config
 		A("smallquietzones", SmallQuietZones ? 1 : 0);
 		A("pingsound", PingSound ? 1 : 0);
 		A("pingseconds", PingSeconds);
+		A("netlog", NetLogVerbose ? 1 : 0);
+		A("autosave", AutoSaveMinutes);
 		A("fastpaths", FastPaths ? 1 : 0);
 		A("reference", Reference);
 		A("twoprocess", TwoProcess ? 1 : 0);
@@ -1310,6 +1322,14 @@ public sealed class Config
 		if (EndTest)
 		{
 			stringBuilder.Append(" end-test");
+		}
+		if (NetLogVerbose)
+		{
+			stringBuilder.Append(" net-log");
+		}
+		if (Mode == Mode.Host)
+		{
+			stringBuilder.Append((AutoSaveMinutes > 0) ? $" autosave={AutoSaveMinutes}min" : " autosave=off");
 		}
 		if (!FastPaths)
 		{

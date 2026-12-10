@@ -16,7 +16,7 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// Multi-colony waves: every horde is shared between the standing colonies.
+/// Multi-colony waves: every horde is shared between the standing colonies, and each colony's share comes at that colony.
 /// <para>A wave (ZXLevelEvent.method_10) hands its generators (N, S, E, W at the map's edges) one generation request
 /// per zombie type; each generator (CUnitGenerator.method_0) makes the request's zombies over the next frames with
 /// AttackCommandCenter set, and such a zombie walks to ZXLevelState.DefaultCellInfectedDestiny of the colony state the
@@ -27,6 +27,12 @@ namespace TABMP.MP;
 /// wave's number and the request's place in the wave, so every colony gets the same share of every type and the odd
 /// ones alternate. The wave's size is the game's (not multiplied). The zombie then faces its colony in all its
 /// updates (<see cref="TargetOf"/>); if that colony falls, the nearest standing one again.</para>
+/// <para>All the shares used to come out of the same edge generator and walk the same road, so the colony on that
+/// side met the whole horde. Each share is now moved, as it is made (before it enters the scene), to a spot on the
+/// wave's side of its own colony (<see cref="WaveSpawn"/>), worked out when the wave fires.</para>
+/// <para>The game's generator.method_1 (add a request) is two lines and gets inlined into the wave's trigger, so its
+/// patch never runs for a wave: the trigger's requests are picked up from the generators after it (new since before
+/// it), in the event's generator order and each generator's request order.</para>
 /// <para>Determinism: the requests are made by the level's events and each generator's zombies in its own update, in
 /// creation order (one thread per generator); the standing players change only after a tick. The table (entity id to
 /// player) is in the checksum, and it is carried over a save and reload by entity type and position like the owners
@@ -57,6 +63,15 @@ public static class WaveSplit
 		public int Total;
 
 		public int[] PerPlayer;
+
+		/// <summary>The generators' requests before the trigger ran (its own are the new ones).</summary>
+		public HashSet<object> Before;
+
+		/// <summary>Generator entity id -> each player's share's spawn (null: the shares stay at the generators).</summary>
+		public Dictionary<ulong, WaveSpawn.Plan[]> Plans;
+
+		/// <summary>The plans in the order they were made, for the log.</summary>
+		public List<WaveSpawn.Plan> PlanList;
 	}
 
 	/// <summary>One generation request's round-robin (touched only by its generator's update).</summary>
@@ -133,6 +148,16 @@ public static class WaveSplit
 
 	private static MethodInfo _evFinal;
 
+	private static MethodInfo _evGenerators;
+
+	private static MethodInfo _genConfig;
+
+	private static MethodInfo _cfgName;
+
+	private static MethodInfo _allGenerators;
+
+	private static FieldInfo _destiny;
+
 	private static int _errors;
 
 	/// <summary>The table's order-free hash (for the checksum).</summary>
@@ -151,10 +176,15 @@ public static class WaveSplit
 			_evTimes = G.M("ZX.GameSystems.ZXLevelEvent::get_NTimesTriggered");
 			_evName = G.M("ZX.GameSystems.ZXLevelEvent::get_Name");
 			_evFinal = G.M("ZX.GameSystems.ZXLevelEvent::get_FinalSwarm");
+			_evGenerators = G.M("ZX.GameSystems.ZXLevelEvent::get_CurrentUnitGenerators");
+			_genConfig = G.M("ZX.Components.CUnitGenerator::get_Configuration");
+			_cfgName = G.M("ZX.Components.CUnitGenerator+UnitGeneratorConfiguration::get_Name");
+			_allGenerators = typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(G.T("ZX.Components.CUnitGenerator"));
+			_destiny = G.F("ZX.ZXLevelState::point_0");
 			h.Patch(G.M("ZX.GameSystems.ZXLevelEvent::method_10"), new HarmonyMethod(typeof(WaveSplit), "Trigger_Prefix"), null, null, new HarmonyMethod(typeof(WaveSplit), "Trigger_Finalizer"));
 			h.Patch(G.M("ZX.Components.CUnitGenerator::method_1"), new HarmonyMethod(typeof(WaveSplit), "AddRequest_Prefix"));
 			h.Patch(G.M("ZX.Components.CUnitGenerator::method_0"), new HarmonyMethod(typeof(WaveSplit), "Generate_Prefix"), new HarmonyMethod(typeof(WaveSplit), "Generate_Postfix"));
-			Log.Info("Wave split: with two or more standing colonies every wave's zombies are shared between them");
+			Log.Info("Wave split: with two or more standing colonies every wave's zombies are shared between them, each share coming at its own colony");
 		}
 		catch (Exception e)
 		{
@@ -253,6 +283,17 @@ public static class WaveSplit
 		try
 		{
 			__state = NewWave((int)_evTimes.Invoke(__instance, null) + 1, _evName.Invoke(__instance, null) as string, (bool)_evFinal.Invoke(__instance, null), 1);
+			__state.Before = new HashSet<object>(new RefComparer());
+			foreach (object item in (IEnumerable)_allGenerators.Invoke(DXGame.Current, null))
+			{
+				if (_requests.Invoke(item, null) is IList list)
+				{
+					foreach (object item2 in list)
+					{
+						__state.Before.Add(item2);
+					}
+				}
+			}
 			_open = __state;
 		}
 		catch (Exception e)
@@ -261,14 +302,114 @@ public static class WaveSplit
 		}
 	}
 
-	private static Exception Trigger_Finalizer(Exception __exception, Wave __state)
+	private static Exception Trigger_Finalizer(object __instance, Exception __exception, Wave __state)
 	{
 		if (__state != null)
 		{
 			_open = null;
+			if (__exception == null)
+			{
+				try
+				{
+					Register(__instance, __state);
+				}
+				catch (Exception e)
+				{
+					Fail(e);
+				}
+			}
 			Done(__state);
 		}
 		return __exception;
+	}
+
+	/// <summary>
+	/// After the trigger: its requests (new on the event's generators) join the wave, and with two or more standing
+	/// colonies each generator's share for each colony gets its spawn.
+	/// </summary>
+	private static void Register(object ev, Wave w)
+	{
+		if (!(_evGenerators.Invoke(ev, null) is IList list))
+		{
+			return;
+		}
+		int[] array = Standing();
+		WaveSpawn.Survey survey = null;
+		bool flag = array.Length >= 2;
+		foreach (object item in list)
+		{
+			if (!(item is DXComponent dXComponent) || dXComponent.Entity == null || !(_requests.Invoke(item, null) is IList list2))
+			{
+				continue;
+			}
+			bool flag2 = false;
+			foreach (object item2 in list2)
+			{
+				if (item2 == null || w.Before.Contains(item2))
+				{
+					continue;
+				}
+				if (_splits.TryGetValue(item2, out var value))
+				{
+					// registered by the request patch (where the game didn't inline it)
+					flag2 |= value.Wave == w;
+				}
+				else if ((int)_reqCount.Invoke(item2, null) > 0 && (bool)_reqAttack.Invoke(item2, null))
+				{
+					_splits[item2] = new Split
+					{
+						Wave = w,
+						Offset = w.Base + w.Splits++
+					};
+					Interlocked.Increment(ref w.Pending);
+					flag2 = true;
+				}
+			}
+			if (!flag2 || !flag)
+			{
+				continue;
+			}
+			if (survey == null)
+			{
+				survey = WaveSpawn.Survey.Take(array);
+				if (survey == null)
+				{
+					flag = false;
+					Log.Warn($"Wave {w.Number} ('{w.Name}'): fewer than two command centers found - the shares come from the generators");
+					continue;
+				}
+				w.Plans = new Dictionary<ulong, WaveSpawn.Plan[]>();
+				w.PlanList = new List<WaveSpawn.Plan>();
+			}
+			string side = _cfgName.Invoke(_genConfig.Invoke(item, null), null) as string;
+			WaveSpawn.Plan[] array2 = new WaveSpawn.Plan[w.PerPlayer.Length];
+			foreach (int p in array)
+			{
+				if (p < array2.Length)
+				{
+					array2[p] = survey.PlanFor(dXComponent.Entity, side, p);
+					w.PlanList.Add(array2[p]);
+				}
+			}
+			w.Plans[dXComponent.Entity.ID] = array2;
+		}
+		if (w.PlanList != null && w.PlanList.Count > 0)
+		{
+			Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) fires at tick {SimContext.Tick}, {w.Splits} requests: " + string.Join("; ", w.PlanList.Select((WaveSpawn.Plan pl) => $"player{pl.Player} from {pl}, heads for {HeadsFor(pl.Player)}")));
+		}
+	}
+
+	private static string HeadsFor(int p)
+	{
+		try
+		{
+			object obj = Colonies.StateOf(p);
+			return (obj != null && _destiny != null) ? _destiny.GetValue(obj).ToString() : "?";
+		}
+		catch
+		{
+			return "?";
+		}
 	}
 
 	/// <summary>CUnitGenerator.method_1: a generation request is added (by a wave, or a script outside one).</summary>
@@ -385,11 +526,13 @@ public static class WaveSplit
 					};
 					_splits[obj] = value;
 				}
+				WaveSpawn.Plan[] value2 = null;
+				value.Wave.Plans?.TryGetValue(((DXComponent)__instance).Entity.ID, out value2);
 				for (int i = 0; i < num4 && num < list.Count; i++)
 				{
 					if (list[num++] is DXEntity dXEntity && Ownership.Of(dXEntity) < 0 && _unit.IsInstanceOfType(dXEntity) && (bool)_unitAttack.Invoke(dXEntity, null))
 					{
-						Assign(dXEntity, value, array ?? (array = Standing()));
+						Assign(dXEntity, value, array ?? (array = Standing()), value2);
 					}
 				}
 				if (num3 <= 0 && _splits.TryRemove(obj, out var _))
@@ -404,13 +547,18 @@ public static class WaveSplit
 		}
 	}
 
-	private static void Assign(DXEntity e, Split s, int[] standing)
+	/// <summary>Gives a wave zombie its colony and, with a spawn planned for that colony, moves it there.</summary>
+	private static void Assign(DXEntity e, Split s, int[] standing, WaveSpawn.Plan[] plans)
 	{
 		int num;
 		if (standing.Length >= 2)
 		{
 			num = standing[(int)((uint)(s.Offset + s.Next++) % (uint)standing.Length)];
 			Set(e.ID, num);
+			if (plans != null && num < plans.Length && plans[num] != null)
+			{
+				WaveSpawn.Place(e, plans[num]);
+			}
 		}
 		else
 		{
@@ -433,7 +581,30 @@ public static class WaveSplit
 			return;
 		}
 		int[] standing = Standing();
-		Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) at tick {SimContext.Tick}: {w.Total} zombies -> " + string.Join(", ", Enumerable.Range(0, w.PerPlayer.Length).Select((int p) => $"player{p} {w.PerPlayer[p]}" + (Colonies.IsOut(p) ? " (out)" : ""))) + ((standing.Length < 2) ? " (one colony standing: the nearest)" : ""));
+		Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) at tick {SimContext.Tick}: {w.Total} zombies -> " + string.Join(", ", Enumerable.Range(0, w.PerPlayer.Length).Select((int p) => $"player{p} {w.PerPlayer[p]}" + (Colonies.IsOut(p) ? " (out)" : "") + PlansOf(w, p))) + ((standing.Length < 2) ? " (one colony standing: the nearest)" : ""));
+	}
+
+	/// <summary>A player's spawns in the wave's line: how many were moved there, and where.</summary>
+	private static string PlansOf(Wave w, int p)
+	{
+		List<WaveSpawn.Plan> planList = w.PlanList;
+		if (planList == null)
+		{
+			return "";
+		}
+		List<string> list = new List<string>();
+		foreach (WaveSpawn.Plan item in planList)
+		{
+			if (item.Player == p)
+			{
+				list.Add($"{item.Moved} from {item}");
+			}
+		}
+		if (list.Count != 0)
+		{
+			return " [" + string.Join("; ", list) + "]";
+		}
+		return "";
 	}
 
 	private static void Fail(Exception e)
@@ -530,6 +701,20 @@ public static class WaveSplit
 		Log.Info($"Wave split: {num} wave zombies' colonies received with the start state");
 	}
 
+	/// <summary>ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried colonies' seats in this game
+	/// (<paramref name="map"/>[the save's seat] = the seat now).</summary>
+	public static void Reseat(int[] map)
+	{
+		for (int i = 0; i < _carry.Count; i++)
+		{
+			var c = _carry[i];
+			if (c.player < map.Length)
+			{
+				_carry[i] = (c.type, c.x, c.y, (byte)map[c.player]);
+			}
+		}
+	}
+
 	/// <summary>The lockstep starts (after Colonies.Begin, every PC, the same loaded state): the table rebuilt from the carry.</summary>
 	public static void Begin(DXGame g)
 	{
@@ -563,9 +748,10 @@ public static class WaveSplit
 		Log.Info($"Wave split: {num} of {carry.Count} carried wave zombies matched");
 	}
 
-	/// <summary>The session ends: off.</summary>
+	/// <summary>The session ends or a new game starts: off, and nothing carried.</summary>
 	public static void Reset()
 	{
 		Clear();
+		_carry = new List<(string, int, int, byte)>();
 	}
 }

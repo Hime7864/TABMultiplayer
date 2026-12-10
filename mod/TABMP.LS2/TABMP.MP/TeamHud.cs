@@ -553,6 +553,26 @@ public static class TeamHud
 		_carry = array;
 	}
 
+	/// <summary>ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried counters move to the seats their
+	/// players have in this game (<paramref name="map"/>[the save's seat] = the seat now).</summary>
+	public static void Reseat(int[] map)
+	{
+		long[] carry = _carry;
+		if (carry == null)
+		{
+			return;
+		}
+		long[] array = new long[Max * 5];
+		for (int i = 0; i < map.Length && i < Max; i++)
+		{
+			if (map[i] >= 0 && map[i] < Max && carry.Length >= i * 5 + 5)
+			{
+				Array.Copy(carry, i * 5, array, map[i] * 5, 5);
+			}
+		}
+		_carry = array;
+	}
+
 	/// <summary>The session ends (or stops for a resync): no more counting; the final scores to the log (not for a resync).</summary>
 	public static void End(string why)
 	{

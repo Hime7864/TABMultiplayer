@@ -232,6 +232,64 @@ public static class Ownership
 	/// <summary>mc43: how many owners the last snapshot (or start.bin / a .tabmp) carries.</summary>
 	public static int CarryCount => _carry.Count;
 
+	/// <summary>The seats the carried owners use (the highest owner + 1; 0 without a carry).</summary>
+	public static int CarrySeats => (_carry.Count == 0) ? 0 : (_carry.Max(c => c.owner) + 1);
+
+	/// <summary>
+	/// ColonySaves (a loaded save, every PC before <see cref="Begin"/>): the carried owners move to the seats their players
+	/// have in this game (<paramref name="map"/>[the save's seat] = the seat now).
+	/// </summary>
+	public static void Reseat(int[] map)
+	{
+		for (int i = 0; i < _carry.Count; i++)
+		{
+			var c = _carry[i];
+			if (c.owner < map.Length)
+			{
+				_carry[i] = (c.type, c.x, c.y, (byte)map[c.owner]);
+			}
+		}
+	}
+
+	/// <summary>How many carried owners find their entity in <paramref name="all"/> (ColonySaves: is a .tabmp this save's?).</summary>
+	public static int CarryMatches(List<DXEntity> all)
+	{
+		return Match(all, _carry, null);
+	}
+
+	/// <summary>
+	/// The carried owners given to the player entities of the same type at the very same position (ids change with a save
+	/// and load, the positions don't), the entities in id order; <paramref name="set"/> null only counts. Returns how many.
+	/// </summary>
+	private static int Match(List<DXEntity> all, List<(string type, int x, int y, byte owner)> carry, Action<DXEntity, byte> set)
+	{
+		Dictionary<(string, int, int), Queue<byte>> dictionary = new Dictionary<(string, int, int), Queue<byte>>();
+		foreach (var item in carry)
+		{
+			(string, int, int) key = (item.type, item.x, item.y);
+			if (!dictionary.TryGetValue(key, out var value))
+			{
+				value = (dictionary[key] = new Queue<byte>());
+			}
+			value.Enqueue(item.owner);
+		}
+		int num = 0;
+		foreach (DXEntity item2 in all.Where((DXEntity e) => e != null && !e.Disposed).OrderBy((DXEntity e) => e.ID))
+		{
+			if (IsPlayers(item2))
+			{
+				PointF position = item2.Position;
+				if (dictionary.TryGetValue((item2.GetType().FullName, Key(position.X), Key(position.Y)), out var value2) && value2.Count > 0)
+				{
+					byte b = value2.Dequeue();
+					set?.Invoke(item2, b);
+					num++;
+				}
+			}
+		}
+		return num;
+	}
+
 	/// <summary>Before the session's save (StartRecording): the owners by entity type and position.</summary>
 	public static void SnapshotForSave()
 	{
@@ -325,28 +383,10 @@ public static class Ownership
 		int num = 0;
 		if (carry.Count > 0)
 		{
-			Dictionary<(string, int, int), Queue<byte>> dictionary = new Dictionary<(string, int, int), Queue<byte>>();
-			foreach (var item in carry)
+			num = Match(list, carry, delegate(DXEntity e, byte o)
 			{
-				(string, int, int) key = (item.Item1, item.Item2, item.Item3);
-				if (!dictionary.TryGetValue(key, out var value))
-				{
-					value = (dictionary[key] = new Queue<byte>());
-				}
-				value.Enqueue(item.Item4);
-			}
-			foreach (DXEntity item2 in list.OrderBy((DXEntity e) => e.ID))
-			{
-				if (IsPlayers(item2))
-				{
-					PointF position = item2.Position;
-					if (dictionary.TryGetValue((item2.GetType().FullName, Key(position.X), Key(position.Y)), out var value2) && value2.Count > 0)
-					{
-						Set(item2.ID, value2.Dequeue());
-						num++;
-					}
-				}
-			}
+				Set(e.ID, o);
+			});
 		}
 		else
 		{
@@ -356,11 +396,24 @@ public static class Ownership
 			}
 		}
 		int num2 = Adopt(list);
-		Log.Info($"Ownership on: {list2.Count} command centers (" + string.Join(", ", list2.Select((DXEntity c) => $"player {Of(c)} at ({c.CellX}, {c.CellY})")) + "); " + ((carry.Count > 0) ? $"{num} of {carry.Count} carried owners matched, " : "") + $"{num2} given the nearest command center's; " + string.Join(", ", from e in list
+		string text = string.Join(", ", from e in list
 			where Of(e) >= 0
 			group e by Of(e) into gr
 			orderby gr.Key
-			select $"player {gr.Key}: {gr.Count()}"));
+			select $"player {gr.Key}: {gr.Count()}");
+		string text2 = string.Join(", ", list2.Select((DXEntity c) => $"player {Of(c)} at ({c.CellX}, {c.CellY})"));
+		if (carry.Count > 0)
+		{
+			Log.Info($"Ownership on: {list2.Count} command centers ({text2}); {num} of {carry.Count} carried owners matched by type and position ({carry.Count - num} found no entity), {num2} player entities without one given the nearest command center's; {text}");
+			if (num2 > 0 && num2 * 10 > num)
+			{
+				Log.Warn($"Ownership: {num2} player entities had no carried owner (only {num} did) - they went to the nearest command center's player, which may not be who built them");
+			}
+		}
+		else
+		{
+			Log.Info($"Ownership on: {list2.Count} command centers ({text2}); no carried owners (a new game, or a save without its .tabmp): the command centers in id order are players 0, 1, ... and the other {num2} player entities go to the nearest command center's player; {text}");
+		}
 	}
 
 	/// <summary>Player entities without an owner take the nearest owned command center's. Returns how many.</summary>
@@ -444,7 +497,7 @@ public static class Ownership
 		return list;
 	}
 
-	/// <summary>The session ends or a new game starts: off.</summary>
+	/// <summary>The session ends or a new game starts: off, and nothing carried.</summary>
 	public static void Reset()
 	{
 		On = false;
@@ -453,6 +506,7 @@ public static class Ownership
 			_owner.Clear();
 			_hash = 0L;
 		}
+		_carry = new List<(string, int, int, byte)>();
 	}
 
 	private static bool _patched;

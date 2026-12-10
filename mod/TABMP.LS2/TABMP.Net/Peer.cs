@@ -63,6 +63,9 @@ public sealed class Peer : IDisposable
 
 	public string Remote { get; private set; } = "";
 
+	/// <summary>Who this connection is in the RPC log (e.g. "P1"; set by the session), or null for the address.</summary>
+	public volatile string Label;
+
 
 	public string RemoteIp { get; private set; } = "";
 
@@ -262,6 +265,7 @@ public sealed class Peer : IDisposable
 				Interlocked.Add(ref BytesReceived, num + 4);
 				Interlocked.Increment(ref MessagesReceived);
 				Volatile.Write(ref _lastRx, Environment.TickCount);
+				NetLog.Received(this, item, array, num + 4);
 				_in.Enqueue((item, array));
 			}
 		}
@@ -307,6 +311,8 @@ public sealed class Peer : IDisposable
 		BitConverter.GetBytes(payload.Length + 1).CopyTo(array, 0);
 		array[4] = (byte)type;
 		Buffer.BlockCopy(payload, 0, array, 5, payload.Length);
+		// logged before the write, so an answer can't appear before it
+		NetLog.Sent(this, type, payload, array.Length);
 		try
 		{
 			lock (_send)
@@ -318,6 +324,7 @@ public sealed class Peer : IDisposable
 		}
 		catch (Exception ex)
 		{
+			NetLog.SendFailed(this, type, array.Length, ex.Message);
 			Error = "send failed: " + ex.Message;
 			if (Connected)
 			{

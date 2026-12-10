@@ -786,6 +786,7 @@ public sealed partial class Session
 				_peer = Peer.Connect(Cfg.JoinAddress, Cfg.Port);
 				Status = $"Co-op client: connecting to {Cfg.JoinAddress}:{Cfg.Port}...";
 			}
+			_peer.Label = HostMode ? "P1" : "P0";
 			Log.Info("Co-op " + CoopRole + ": " + Status);
 		}
 		catch (Exception ex)
@@ -813,6 +814,7 @@ public sealed partial class Session
 		Resyncs++;
 		if (!_resyncClock.IsRunning) _resyncClock.Restart();
 		Log.Info($"Co-op: RESYNC #{Resyncs} ({why})" + ResyncT);
+		NetLog.Note($"resync #{Resyncs}: {why}");
 		CoopNote("resync (" + why + "): the host's game is sent to the other player again");
 		ShowNotice("Resyncing - sending the game to the other player...", 15000, "sync");
 		SetLocalPaused(paused: true);
@@ -1037,6 +1039,10 @@ public sealed partial class Session
 				_peer.Lost = false;
 				string text = "the connection to the other player was lost" + ((_peer.Error != null) ? (" (" + _peer.Error + ")") : "");
 				Log.Warn("Co-op: " + text);
+				if (State != SessionState.Idle)
+				{
+					NetLog.Dump("connection-lost", text);
+				}
 				ShowNotice(IsClient ? "Connection to the host lost - reconnecting..." : "Connection to the other player lost - waiting for them to reconnect...", 12000, "conn");
 				bool flag = State == SessionState.Running;
 				Log.Info($"Graphics device when the connection dropped: {GpuState()} (rendering errors so far {Diag.RenderErrors})");
@@ -1364,6 +1370,7 @@ public sealed partial class Session
 			_incomingResync = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			_coopEarly = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			_coopFilesReady = false;
+			_rxFiles.Clear();
 			_nextMenuHint = 0.0;
 			_coopRestReady = false;
 			_receivingRest = false;
@@ -1394,6 +1401,7 @@ public sealed partial class Session
 				break;
 			}
 			File.WriteAllBytes(Path.Combine(_recDir, fileName), bytes);
+			_rxFiles.Add(fileName);
 			Log.Info($"Co-op: received {fileName} ({num5 / 1024} KB)");
 			break;
 		}
@@ -1432,6 +1440,7 @@ public sealed partial class Session
 					w.Write(_cSeed);
 					w.Write(_cNextId);
 					w.Write(_cDelay);
+					ColonySaves.WriteSeats(w);
 				});
 				Status = "";
 				if (_startIsResync && Cfg.ResyncResume)
@@ -1454,6 +1463,7 @@ public sealed partial class Session
 				ulong num7 = r.ReadUInt64();
 				long num8 = r.ReadInt64();
 				int num9 = r.ReadInt32();
+				ColonySaves.ReadSeats(r);
 				if (num7 != _cSeed || num8 != _cNextId || num9 != _cDelay)
 				{
 					Log.Warn($"Co-op: Begin {num7:X}/{num8}/{num9} differs from the start state header {_cSeed:X}/{_cNextId}/{_cDelay}; using the host's");
@@ -1882,6 +1892,10 @@ public sealed partial class Session
 		CoopCompared = 0L;
 		_coopStalls = 0L;
 		_coopLog.Clear();
+		if (!_startIsResync)
+		{
+			AutoSaveReset();
+		}
 		bool flag = !Party && (IsClient ? (Get("autodelay") == "1") : Cfg.AutoDelay);
 		_auto = (flag ? new AutoDelay(_cDelay, Now) : null);
 		_waitEpisodes = 0;
@@ -2124,6 +2138,8 @@ public sealed partial class Session
 			string text = $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
 			CoopNote(text);
 			Log.Warn("Co-op: " + text);
+			NetLog.Note(text);
+			NetLog.Dump("desync", text);
 			_resyncClock.Restart();
 			DesyncDetected(tick);
 			if (HostMode && Cfg.AutoResync && StartRepair(tick))
@@ -2211,86 +2227,187 @@ public sealed partial class Session
 		CoopResetForNextGame();
 	}
 
+	/// <summary>Client: the start state files received since the last SyncStart (the receiving stage's progress).</summary>
+	private readonly HashSet<string> _rxFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>The start state files' shares of the transfer, by their usual sizes (the save is most of it).</summary>
+	private static readonly Dictionary<string, float> RxWeight = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+	{
+		{ "header.txt", 0.02f },
+		{ "session.zxsav", 0.6f },
+		{ "session.zxcheck", 0.03f },
+		{ "start.bin", 0.25f },
+		{ "grid.bin", 0.1f }
+	};
+
+	/// <summary>The client's loading stages (names and shares of the bar), in order.</summary>
+	private static readonly (string name, float weight)[] ClientStages = new(string, float)[7]
+	{
+		("Connecting", 0.04f),
+		("Checking versions", 0.03f),
+		("Waiting for the host", 0.08f),
+		("Receiving the game", 0.15f),
+		("Loading the game", 0.45f),
+		("Receiving the rest", 0.1f),
+		("Waiting for the others", 0.15f)
+	};
+
+	/// <summary>The host's loading stages (names and shares of the bar), in order.</summary>
+	private static readonly (string name, float weight)[] HostStages = new(string, float)[5]
+	{
+		("Preparing the map", 0.25f),
+		("Saving the start state", 0.1f),
+		("Reloading the game", 0.25f),
+		("Waiting for players", 0.15f),
+		("Players loading", 0.25f)
+	};
+
 	/// <summary>
-	/// A co-op player before their first game start (the loading screen): what is happening, how far along (0 to 1),
-	/// and whether starting failed (refused, wrong password, the network, saving or loading failed).
+	/// A co-op player before their first game start (the loading screen): the current stage's short name, how far along
+	/// the whole start is (0 to 1: the finished stages' shares plus the current one's measured part), the stage's number
+	/// and the number of stages, and whether starting failed (refused, wrong password, the network, saving or loading
+	/// failed; the name is then the reason).
 	/// </summary>
-	public string LoadStage(out float progress, out bool failed)
+	public string LoadStage(out float progress, out bool failed, out int stage, out int stages)
 	{
 		failed = false;
 		string status = Status ?? "";
+		(string name, float weight)[] list = HostMode ? HostStages : ClientStages;
+		stages = list.Length;
 		if (status.StartsWith("The host refused", StringComparison.Ordinal) || status.StartsWith("Can't join", StringComparison.Ordinal) || status.StartsWith("Co-op: network start failed", StringComparison.Ordinal) || status.StartsWith("Loading failed", StringComparison.Ordinal) || status.StartsWith("Loading the start state failed", StringComparison.Ordinal) || status.StartsWith("Recording failed", StringComparison.Ordinal) || status.StartsWith("Couldn't start", StringComparison.Ordinal))
 		{
 			failed = true;
 			progress = 0f;
+			stage = 0;
 			return status;
 		}
 		if (State == SessionState.Running)
 		{
 			progress = 1f;
+			stage = stages;
 			return "In the game";
 		}
+		float sub;
+		string count = null;
 		if (HostMode)
 		{
-			return HostStage(out progress);
+			stage = HostStage(out sub, out count);
 		}
-		string host = PlayerNameOf(0) ?? "the host";
+		else
+		{
+			stage = ClientStage(out sub);
+		}
+		progress = 0f;
+		for (int i = 0; i < stage; i++)
+		{
+			progress += list[i].weight;
+		}
+		progress += list[stage].weight * Math.Max(0f, Math.Min(1f, sub));
+		return (count == null) ? list[stage].name : (list[stage].name + " (" + count + ")");
+	}
+
+	/// <summary>The client's stage (see <see cref="ClientStages"/>) and how far into it.</summary>
+	private int ClientStage(out float sub)
+	{
+		sub = 0f;
 		if (_peer == null || !_peer.Connected)
 		{
-			progress = 0.05f;
-			return _helloDone ? ("Reconnecting to " + host + "...") : "Connecting to the host...";
+			return 0;
 		}
 		if (!_helloDone)
 		{
-			progress = 0.1f;
-			return "Connected - checking that you run the same game and TABMP version...";
+			return 1;
 		}
-		if (_coopWait == 2 || _beginPending)
+		if (_coopWait == 2)
 		{
-			progress = 0.9f;
-			return "Loaded - waiting for the other players to finish loading...";
+			return 6;
+		}
+		if (_beginPending)
+		{
+			// the save came early and is loaded: the rest of the start state (start.bin, grid.bin) is still coming
+			sub = (RxDone("start.bin") + RxDone("grid.bin")) / (RxWeight["start.bin"] + RxWeight["grid.bin"]);
+			return 5;
 		}
 		if (_coopFilesReady || _replayLoadStarted || State == SessionState.Loading)
 		{
-			progress = 0.65f;
-			return "Loading " + host + "'s game...";
+			sub = LoadPart();
+			return 4;
 		}
 		if (_recDir != null)
 		{
-			progress = 0.35f;
-			return "Receiving " + host + "'s game...";
+			// the save's files (and, unless it comes early, the rest too) by their shares of the transfer
+			float all = _coopEarly ? (RxWeight["header.txt"] + RxWeight["session.zxsav"] + RxWeight["session.zxcheck"]) : 1f;
+			float done = 0f;
+			foreach (string f in _rxFiles)
+			{
+				done += RxDone(f);
+			}
+			sub = done / all;
+			return 3;
 		}
-		progress = 0.2f;
-		return "Waiting for " + host + " to start the game...";
+		return 2;
 	}
 
-	/// <summary>The host's side of <see cref="LoadStage"/>: making or loading the game, then the others connecting and loading it.</summary>
-	private string HostStage(out float progress)
+	/// <summary>A received start state file's share of the transfer (0 if not received).</summary>
+	private float RxDone(string file)
 	{
+		return (_rxFiles.Contains(file) && RxWeight.TryGetValue(file, out float w)) ? w : 0f;
+	}
+
+	/// <summary>
+	/// How far a level load is (0 to 1), from the steps it goes through: waiting for the main menu to settle, the
+	/// game's load requested, the scene changing, the level shown, its setup done, then stable for 15 frames.
+	/// </summary>
+	private float LoadPart()
+	{
+		if (_levelShownPending)
+		{
+			return 0.55f + (LevelSetupDone ? 0.2f : 0f) + 0.25f * Math.Min(1f, _stableFrames / 15f);
+		}
+		if (_pendingLoad != null)
+		{
+			return 0.1f * Math.Min(1f, _menuFrames / 45f);
+		}
+		bool changing = _changingScene != null && DXGame.Current != null && (bool)_changingScene.GetValue(DXGame.Current);
+		if (changing)
+		{
+			return 0.35f;
+		}
+		return (_loadRequestedAt >= 0.0) ? 0.2f : 0.1f;
+	}
+
+	/// <summary>The host's stage (see <see cref="HostStages"/>), how far into it, and the players counted in it.</summary>
+	private int HostStage(out float sub, out string count)
+	{
+		sub = 0f;
+		count = null;
+		int others = Party ? (Cfg.Players - 1) : 1;
 		if (_coopWait == 2)
 		{
-			progress = 0.85f;
-			return "Waiting for the other players to load the game...";
+			int loaded = Party ? _pp.Count((PartyPeer p) => p.Loaded && p.P.Connected) : 0;
+			int sent = Party ? Math.Max(1, _pp.Count((PartyPeer p) => p.Sent && p.P.Connected)) : 1;
+			sub = (float)loaded / sent;
+			count = loaded + " of " + sent;
+			return 4;
 		}
 		if (_coopWait == 1)
 		{
-			progress = 0.7f;
-			string status = Status ?? "";
-			// the party's own line counts who is connected ("Waiting for players: 1 of 3 connected ...")
-			return status.StartsWith("Waiting", StringComparison.Ordinal) ? status : "Waiting for the other players to connect...";
+			int connected = Party ? _pp.Count((PartyPeer p) => p.Welcomed && p.P.Connected) : (_helloDone ? 1 : 0);
+			sub = (float)connected / others;
+			count = connected + " of " + others;
+			return 3;
 		}
-		if (State == SessionState.Saving || State == SessionState.Loading)
+		if (State == SessionState.Loading)
 		{
-			progress = 0.5f;
-			return "Preparing the game for the other players...";
+			sub = LoadPart();
+			return 2;
 		}
-		if (InLevel())
+		if (State == SessionState.Saving)
 		{
-			progress = 0.35f;
-			return "Setting up the map...";
+			return 1;
 		}
-		progress = 0.15f;
-		return "Starting the game...";
+		sub = InLevel() ? LoadPart() : LoadPart() * 0.5f;
+		return 0;
 	}
 
 	/// <summary>Forgets the desync report's state.</summary>
@@ -3298,6 +3415,7 @@ public sealed partial class Session
 			}
 			pp.Slot = slot;
 			pp.Welcomed = true;
+			pp.P.Label = "P" + slot;
 			NotePeerEngine(text2, pp.Label);
 			_names[slot] = PlayerName(text3);
 			Log.Info("Co-op: " + text3 + " welcomed as " + pp.Label + " (TABMP " + text + ", engine " + text2 + ")");
@@ -3497,6 +3615,10 @@ public sealed partial class Session
 			return;
 		}
 		Log.Info("Co-op: " + pp.Label + " " + why);
+		if (pp.InGame && why.Contains("lost"))
+		{
+			NetLog.Dump("connection-lost", pp.Label + " " + why);
+		}
 		if (pp.InGame && State == SessionState.Running && Lock is LockstepN lockstepN)
 		{
 			long t = lockstepN.Committed(pp.Slot);
@@ -3596,6 +3718,7 @@ public sealed partial class Session
 			w.Write(_cSeed);
 			w.Write(_cNextId);
 			w.Write(_cDelay);
+			ColonySaves.WriteSeats(w);
 		});
 		Status = "";
 		ShowNotice($"{roster.Length} players are in - press Space to play (anyone can pause)", 12000);
@@ -3627,6 +3750,9 @@ public sealed partial class Session
 			CoopFirstDesync = tick;
 			QuietAutoDelay();
 			PartyDesyncDetected(pp, tick);
+			string first = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick} (the first difference this game)";
+			NetLog.Note(first);
+			NetLog.Dump("desync", first);
 		}
 		string text = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
 		CoopNote(text);
@@ -3757,6 +3883,7 @@ public sealed partial class Session
 		// The host and the client hand out local (non-shared) ids from different bands, so they can never collide.
 		SimContext.SetRole(Replaying || IsClient);
 		Instance = this;
+		NetLog.Snapshot = NetLogSnapshot;
 		if (Coop)
 		{
 			CoopInit();
@@ -3886,6 +4013,7 @@ public sealed partial class Session
 			CoopHud.Frame(this);
 			Bot.Frame(this);
 		}
+		AutoSavePump();
 		if (Replaying)
 		{
 			if (DXGame.Current.Paused)
@@ -5242,6 +5370,8 @@ public sealed partial class Session
 		{
 			RecordSeed();
 		}
+		// a loaded save's colonies go back to the players who had them, whatever their seats now (the host decides)
+		ColonySaves.BeginSeats(replay ? Get("seats") : null, (Recording && !replay) ? _runDir : null);
 		Ownership.Begin(DXGame.Current);
 		Colonies.Begin(DXGame.Current);
 		WaveSplit.Begin(DXGame.Current);
@@ -5258,6 +5388,7 @@ public sealed partial class Session
 		_snapReports = 0;
 		SetLocalPaused(paused);
 		Log.Info(string.Format("Lockstep begin ({0}): seed {1:X} nextId {2} delay {3}", replay ? "replay" : "record", seed, nextId, delay));
+		NetLog.Note(string.Format("lockstep begin ({0}): seed {1:X}, next id {2}, input delay {3}, {4} players", replay ? "replay" : "record", seed, nextId, delay, PlayerCount));
 		if (Coop && !replay)
 		{
 			LoadScreen.Done();
@@ -5285,6 +5416,7 @@ public sealed partial class Session
 	/// <summary>The commands that run in tick <paramref name="n"/>: written to the recording.</summary>
 	public void OnTickCommands(long n, List<NetCommand> cmds)
 	{
+		Volatile.Write(ref NetLog.Tick, n);
 		if (Recording)
 		{
 			_w?.Commands(n, 0, cmds);
@@ -5785,6 +5917,11 @@ public sealed partial class Session
 		CoopHud.Reset();
 		TeamHud.End(why);
 		Supplies.Reset();
+		NetLog.Note("session ended: " + why);
+		if (Coop && State != SessionState.Idle && ErrorEnd(why))
+		{
+			NetLog.Dump(why.Contains("lost") ? "connection-lost" : "session-error", "The session ended: " + why);
+		}
 		if (Coop)
 		{
 			CoopEnd(why);
@@ -5875,6 +6012,7 @@ public sealed partial class Session
 		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)
 		Colonies.On = false;
 		State = (Replaying ? SessionState.Finished : SessionState.Idle);
+		Volatile.Write(ref NetLog.Tick, -1L);
 		// The co-op game is over (not for a resync, not because the game is closing): back to the launcher from the main menu.
 		if (Coop && Cfg.LauncherAfterGame && !_closing && !why.StartsWith("resync"))
 		{

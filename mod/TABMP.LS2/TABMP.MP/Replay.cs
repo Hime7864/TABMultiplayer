@@ -123,14 +123,21 @@ public static class Replay
 		}
 	}
 
-	/// <summary>Runs one command (called by the driver, in simulation scope, with the command's own random stream).</summary>
+	/// <summary>Runs one command (called by the driver, in simulation scope, with the command's own random stream). It is
+	/// logged in the RPC log; one that throws is logged with a dump and the exception goes on to the caller.</summary>
 	public static void Execute(NetCommand c, int me)
 	{
+		NetLog.Command(c);
 		// mc14: the command's player acts (what it makes is theirs)
 		int saved = Ownership.Enter(c.Player);
 		try
 		{
 			ExecuteAs(c, me);
+		}
+		catch (Exception e)
+		{
+			NetLog.CommandFailed(c, e);
+			throw;
 		}
 		finally
 		{
