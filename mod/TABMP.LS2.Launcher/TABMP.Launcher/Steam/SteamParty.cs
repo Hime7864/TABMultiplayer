@@ -52,7 +52,8 @@ public sealed class PartyLaunch
 /// The Steam party: a friends-only Steam lobby of They Are Billions players running TABMP. The lobby owner hosts.
 /// <para>Lobby data (host): "tabmp" = 1, "ver" (TABMP version), "info" (the host's game, for the members), "state"
 /// ("lobby" or "started"), once started "pw" (the game password), "session" (a new id per start) and "players", and
-/// "kick" (the Steam ids the host removed, ';' separated: their launchers leave, and refuse to join again while listed).
+/// "kick" (the Steam ids the host removed, ';' separated: their launchers leave, and refuse to join again while listed),
+/// and "saveteams" (resuming a save: its teams, <see cref="SaveTeams.Format"/>; "" for a new game or a save without them).
 /// Member data: "ready" (1/0), "ver" and "color" (teams by colour: 0..7, -1 or missing = automatic).</para>
 /// <para>Save pictures (host, while it has a save with pictures picked): "shots" = "1;&lt;id&gt;;&lt;seat&gt;,&lt;escaped
 /// name&gt;;..." and per picture "shot&lt;i&gt;" = "&lt;id&gt;:&lt;JPEG in base64&gt;" (at most 8, each under Steam's 8 KB
@@ -84,6 +85,9 @@ public static class SteamParty
 
 	/// <summary>The pictures of the bases in the host's picked save (a member: as received, null until complete or without any).</summary>
 	internal static List<SaveShot> HostShots { get; set; }
+
+	/// <summary>A member: the teams of the save the host resumes (lobby data "saveteams"), or null.</summary>
+	internal static SaveTeams SaveTeams { get; set; }
 
 	/// <summary>The most pictures the host publishes, and the largest JPEG (its base64 and id fit in one lobby value).</summary>
 	internal const int MaxShots = 8;
@@ -238,6 +242,16 @@ public static class SteamParty
 		List<SaveShot> shots = id == "" ? null : make();
 		HostShots = shots;
 		SteamPartyNative.PublishShots(id ?? "", shots);
+	}
+
+	/// <summary>Host: publishes the teams of the save it resumes ("": none, <see cref="SaveTeams.Format"/>).</summary>
+	internal static void SetSaveTeams(string teams)
+	{
+		if (IsHost && (teams ?? "") != SteamPartyNative.PublishedSaveTeams)
+		{
+			SteamPartyNative.PublishedSaveTeams = teams ?? "";
+			SteamPartyNative.SetLobbyData("saveteams", teams ?? "");
+		}
 	}
 
 	/// <summary>Host: marks the party's game as started (a new password and session) and returns what to start with.</summary>
@@ -416,8 +430,11 @@ internal static class SteamPartyNative
 		SteamParty.CurrentLaunch = null;
 		_lastSignature = "";
 		PublishedShotsId = null;
+		PublishedSaveTeams = null;
+		_saveTeams = null;
 		_shotsHeader = null;
 		SteamParty.HostShots = null;
+		SteamParty.SaveTeams = null;
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ver", ModInfo.Version);
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ready", "0");
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "color", SteamParty.MyColor.ToString());
@@ -490,9 +507,17 @@ internal static class SteamPartyNative
 		Kicked.Clear();
 		SeenSession = null;
 		PublishedShotsId = null;
+		PublishedSaveTeams = null;
+		_saveTeams = null;
 		_shotsHeader = null;
 		SteamParty.HostShots = null;
+		SteamParty.SaveTeams = null;
 	}
+
+	/// <summary>The "saveteams" this host published last (null: none yet), and (a member) the one read last.</summary>
+	internal static string PublishedSaveTeams;
+
+	private static string _saveTeams;
 
 	public static void SetMemberData(string key, string value)
 	{
@@ -656,10 +681,22 @@ internal static class SteamPartyNative
 			SteamMatchmaking.SetLobbyData(lobby, "session", "");
 			SteamParty.CurrentLaunch = null;
 			PublishedShotsId = null;
+			PublishedSaveTeams = null;
 		}
 		if (owner != SteamService.MyId)
 		{
 			ReadShots(lobby);
+			string teams = SteamMatchmaking.GetLobbyData(lobby, "saveteams") ?? "";
+			if (teams != _saveTeams)
+			{
+				_saveTeams = teams;
+				SteamParty.SaveTeams = SaveTeams.Parse(teams);
+			}
+		}
+		else
+		{
+			SteamParty.SaveTeams = null;
+			_saveTeams = null;
 		}
 		string state = SteamMatchmaking.GetLobbyData(lobby, "state");
 		string session = SteamMatchmaking.GetLobbyData(lobby, "session") ?? "";
@@ -681,7 +718,7 @@ internal static class SteamPartyNative
 		{
 			SteamParty.CurrentLaunch = null;
 		}
-		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}:{m.Color}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session + "|" + _shotsHeader + "|" + (SteamParty.HostShots?.Count ?? -1);
+		string signature = string.Join("|", members.Select((PartyMember m) => $"{m.Id}:{m.Ready}:{m.Name}:{m.ModVersion}:{m.Color}")) + "|" + owner + "|" + SteamParty.HostInfo + "|" + state + "|" + session + "|" + _shotsHeader + "|" + (SteamParty.HostShots?.Count ?? -1) + "|" + _saveTeams;
 		if (signature != _lastSignature)
 		{
 			_lastSignature = signature;

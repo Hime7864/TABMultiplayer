@@ -5,14 +5,22 @@
 		<Grid DockPanel.Dock="Top">
 			<StackPanel>
 				<TextBlock Text="Load a save" Style="{StaticResource H2}" FontSize="20"/>
-				<TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Newest first. Multi-colony saves show who played them; co-op saves show your base as it was."/>
+				<TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+						Text="Newest first. Multi-colony saves show who played them in their colours; co-op saves show your base as it was. Ctrl or Shift + click picks several to delete."/>
 			</StackPanel>
 			<Button Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"
 					Background="Transparent" BorderThickness="0" Click="Cancel_Click" ToolTip="Close" AutomationProperties.Name="Close"/>
 		</Grid>
 		<Grid DockPanel.Dock="Bottom" Margin="0,16,0,0">
-			<TextBlock x:Name="Note" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,250,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+			<TextBlock x:Name="Note" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,400,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
 			<StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+				<Button x:Name="DeleteBtn" Style="{StaticResource DangerButton}" Margin="0,0,10,0" Click="Delete_Click" IsEnabled="False"
+						ToolTip="Moves the selected saves (with their co-op files and pictures) to the Recycle Bin. Del also deletes.">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<TextBlock x:Name="DeleteText" Text="Delete" VerticalAlignment="Center"/>
+					</StackPanel>
+				</Button>
 				<Button Content="Cancel" MinWidth="100" Margin="0,0,10,0" Click="Cancel_Click"/>
 				<Button x:Name="LoadBtn" Style="{StaticResource PrimaryButton}" MinWidth="120" Click="Load_Click" IsEnabled="False">
 					<StackPanel Orientation="Horizontal">
@@ -22,6 +30,7 @@
 				</Button>
 			</StackPanel>
 		</Grid>
-		<ListBox x:Name="List" Margin="0,16,0,0" MinHeight="120" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_MouseDoubleClick"/>
+		<ListBox x:Name="List" Margin="0,16,0,0" MinHeight="120" SelectionMode="Extended" SelectionChanged="List_SelectionChanged"
+				MouseDoubleClick="List_MouseDoubleClick" KeyDown="List_KeyDown"/>
 	</DockPanel>
 </UserControl>

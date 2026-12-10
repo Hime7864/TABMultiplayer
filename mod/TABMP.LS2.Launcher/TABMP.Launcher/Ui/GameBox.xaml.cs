@@ -44,6 +44,14 @@ internal partial class GameBox : UserControl
 		GameIcon.Visibility = shot != null ? Visibility.Collapsed : Visibility.Visible;
 	}
 
+	/// <summary>A save's players under the line, each colony's in its colour (nothing for a new game or an unknown save).</summary>
+	public void ShowTeams(SaveTeams teams)
+	{
+		SaveFiles.TeamRuns(TeamsLine.Inlines, teams, Fx.Sub);
+		TeamsLine.Visibility = TeamsLine.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+		TeamsLine.ToolTip = TeamsLine.Inlines.Count > 0 ? "Players in this save: " + string.Join(", ", teams.Names) : null;
+	}
+
 	private ImageSource _shot;
 
 	private string _shotCaption;

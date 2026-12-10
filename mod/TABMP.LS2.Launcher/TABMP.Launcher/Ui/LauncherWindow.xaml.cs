@@ -115,6 +115,7 @@ internal partial class LauncherWindow : Window
 		Friends.CloseRequested += CloseFriends;
 		SavePick.Picked += SavePicked;
 		SavePick.Cancelled += CloseSavePicker;
+		SavePick.DeleteRequested += DeleteSaves;
 		Ctx.RoleChanged += ApplyRole;
 		ApplyRole();
 		_pump.Tick += Pump_Tick;
@@ -607,6 +608,29 @@ internal partial class LauncherWindow : Window
 		Ctx.SaveSettings();
 		CloseSavePicker();
 		Ctx.RaiseSetupChanged();
+	}
+
+	/// <summary>Deletes saves picked in the save picker (to the Recycle Bin, after asking), then lists the saves again.</summary>
+	private async void DeleteSaves(List<string> names)
+	{
+		string what = names.Count == 1 ? "\"" + names[0] + "\"" : names.Count + " saves";
+		if (!await Confirm("Delete " + what + "?", (names.Count == 1 ? "The save" : "They") + " and " + (names.Count == 1 ? "its" : "their") + " co-op files go to the Recycle Bin.", "Delete", "Keep", ToastKind.Warn))
+		{
+			return;
+		}
+		string dir = Ctx.Info.SaveDir;
+		List<string> failed = names.SelectMany(n => SaveFiles.Delete(dir, n)).ToList();
+		LauncherLog.Info("Save picker: deleted " + string.Join(", ", names) + (failed.Count > 0 ? " (failed: " + string.Join("; ", failed) + ")" : ""));
+		bool current = names.Any(n => string.Equals(n, Ctx.S.HostSave, StringComparison.OrdinalIgnoreCase));
+		if (current)
+		{
+			// the save to load is gone: pick another
+			Ctx.S.HostSave = "";
+			Ctx.SaveSettings();
+			Ctx.RaiseSetupChanged();
+		}
+		SavePick.Fill(dir, Ctx.S.HostSave, Ctx.MyPlayerName);
+		Toast(failed.Count > 0 ? "Some files couldn't be deleted: " + string.Join("; ", failed) : (names.Count == 1 ? "Save deleted." : names.Count + " saves deleted.") + " They're in the Recycle Bin.", failed.Count > 0 ? ToastKind.Error : ToastKind.Good);
 	}
 
 	private void CloseSavePicker()

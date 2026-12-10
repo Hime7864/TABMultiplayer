@@ -8,7 +8,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -19,6 +18,30 @@ using TABMP.Launcher.Steam;
 using TABMP.Net;
 
 namespace TABMP.Launcher.Ui;
+
+/// <summary>
+/// How a member's colour and team show (<see cref="PlayPage"/> works it out): the colour, dimmed when it isn't the
+/// member's own choice (automatic, or a newcomer to a saved game put in a team), the line under the name, its tooltip,
+/// and a resumed save's marks.
+/// </summary>
+internal sealed class SeatLook
+{
+	public int Color;
+
+	public bool Dim;
+
+	public bool Team;
+
+	public string Text;
+
+	public string Tip;
+
+	/// <summary>A resumed save: the save knows this player (their colour is the save's).</summary>
+	public bool Saved;
+
+	/// <summary>A resumed save: a player the save doesn't know (they join a team).</summary>
+	public bool New;
+}
 
 /// <summary>A party member card (or an open slot).</summary>
 public sealed class MemberVm : Notifier
@@ -54,8 +77,8 @@ public sealed class MemberVm : Notifier
 	/// <summary>The card's frame: the member's state (host, ready, not ready, another version).</summary>
 	public Brush RingBrush { get; private set; }
 
-	/// <summary>Teams by colour: the avatar's outline in the member's colour; an automatic colour (the one it most
-	/// likely gets) dimmed and dashed.</summary>
+	/// <summary>Teams by colour: the avatar's outline in the member's colour; one that isn't their own choice (automatic,
+	/// or a team on a resumed save) dimmed and dashed.</summary>
 	public Brush ColorBrush { get; private set; }
 
 	public double ColorOpacity { get; private set; }
@@ -64,10 +87,19 @@ public sealed class MemberVm : Notifier
 
 	public string ColorTip { get; private set; }
 
-	/// <summary>"Team blue" when others share the colour (and so the colony), else the colour's name.</summary>
+	/// <summary>"Team blue" when others share the colony, else the colour's name (a newcomer to a save: the team they join).</summary>
 	public string TeamText { get; private set; }
 
 	public bool IsTeam { get; private set; }
+
+	/// <summary>A resumed save knows this player: their colour is the save's (locked).</summary>
+	public bool IsSaved { get; private set; }
+
+	/// <summary>A resumed save doesn't know this player: "Not in this save".</summary>
+	public bool IsNew { get; private set; }
+
+	/// <summary>Your own slot: the colour can be chosen (not when the save sets it).</summary>
+	public bool CanPickColor { get; private set; }
 
 	private static readonly Brush PillGood = Fx.Brush(0x26A6D35E);
 	private static readonly Brush PillHost = Fx.Brush(0x26E8C060);
@@ -83,19 +115,15 @@ public sealed class MemberVm : Notifier
 
 	public static MemberVm Empty() => new MemberVm { IsEmpty = true };
 
-	public static MemberVm For(PartyMember m, bool inParty, int color, bool team)
+	internal static MemberVm For(PartyMember m, bool inParty, SeatLook look)
 	{
 		MemberVm vm = new MemberVm { Id = m.Id };
-		vm.Update(m, inParty, color, team);
+		vm.Update(m, inParty, look);
 		return vm;
 	}
 
-	/// <summary>
-	/// Shows a member; <paramref name="inParty"/> false: you, before a party exists. <paramref name="color"/>: the colour
-	/// the member plays in (theirs, or the one an automatic colour most likely becomes); <paramref name="team"/>: others
-	/// have it too.
-	/// </summary>
-	public void Update(PartyMember m, bool inParty, int color, bool team)
+	/// <summary>Shows a member; <paramref name="inParty"/> false: you, before a party exists.</summary>
+	internal void Update(PartyMember m, bool inParty, SeatLook look)
 	{
 		IsMe = m.IsMe;
 		Name = (m.Name ?? "?") + (m.IsMe ? " (you)" : "");
@@ -125,15 +153,15 @@ public sealed class MemberVm : Notifier
 		{
 			RingBrush = Fx.Bad;
 		}
-		bool auto = m.Color < 0;
-		string name = Fx.ColorName(color);
-		ColorBrush = Fx.PlayerColors[color];
-		ColorOpacity = auto ? 0.45 : 1.0;
-		ColorDash = auto ? AutoDash : null;
-		IsTeam = team;
-		TeamText = team ? "Team " + name.ToLowerInvariant() : name + (auto ? " (auto)" : "");
-		ColorTip = (auto ? "Automatic colour: most likely " + name.ToLowerInvariant() + " (the lowest colour nobody picked)" : name)
-			+ (team ? " - shares one colony with the other " + name.ToLowerInvariant() + " players" : " - a colony of its own");
+		ColorBrush = Fx.PlayerColors[look.Color];
+		ColorOpacity = look.Dim ? 0.45 : 1.0;
+		ColorDash = look.Dim ? AutoDash : null;
+		IsTeam = look.Team;
+		TeamText = look.Text;
+		ColorTip = look.Tip;
+		IsSaved = look.Saved;
+		IsNew = look.New;
+		CanPickColor = m.IsMe && !look.Saved;
 		Raise("");
 	}
 
@@ -175,8 +203,15 @@ internal partial class PlayPage : UserControl, IPage
 	/// <summary>The colonies planned last (a change updates the host's game, Game setup and the party's info).</summary>
 	private int _plannedColonies = -1;
 
-	/// <summary>Your colour's swatches: [0] automatic, [1 + i] colour i.</summary>
-	private readonly List<RadioButton> _swatches = new List<RadioButton>();
+	/// <summary>
+	/// A resumed save (two colonies or more): the plan for the players here (null otherwise), where you are in it, and
+	/// the colours of the save's colonies (a newcomer picks only among them).
+	/// </summary>
+	private TeamPlan _plan;
+
+	private int _planMe = -1;
+
+	private int[] _saveColors;
 
 	private string _publicIp;
 
@@ -201,7 +236,6 @@ internal partial class PlayPage : UserControl, IPage
 			PlayersBox.Items.Add(i + " players (3+ player mode)");
 		}
 		PlayersBox.ToolTip = "2 players: the proven 2-player mode. 3 to " + Config.MaxPlayers + " players: orders go through the host, and the game runs at the slowest PC's pace.";
-		BuildSwatches();
 		JoinAddr.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(JoinAddr_TextChanged));
 		List<string> lan = UiContext.LanAddresses();
 		LanIp.Text = lan.Count == 0 ? "none found" : lan[0];
@@ -257,7 +291,6 @@ internal partial class PlayPage : UserControl, IPage
 			JoinPort.Text = S.JoinPort.ToString(CultureInfo.InvariantCulture);
 			JoinPw.Text = S.JoinPassword;
 			(S.Hosting ? ModeHost : ModeJoin).IsChecked = true;
-			_swatches[S.Color + 1].IsChecked = true;
 			SteamParty.SetColor(S.Color);
 		}
 		finally
@@ -285,13 +318,14 @@ internal partial class PlayPage : UserControl, IPage
 
 	private void OnSetupChanged()
 	{
-		UpdateGame();
 		PushHostInfo();
+		// a save picked (or a new game): its teams set the slots' colours
+		RefreshParty();
 	}
 
 	/// <summary>
 	/// The "The game" boxes: the host's choice (with New game / Load save), or what the party's host chose (a member);
-	/// a save's picture of the player's own base with it.
+	/// a save's picture of the player's own base and its players in their colonies' colours with it.
 	/// </summary>
 	private void UpdateGame()
 	{
@@ -299,21 +333,37 @@ internal partial class PlayPage : UserControl, IPage
 		bool warn = Ctx.HostGameIncomplete;
 		SaveShot own = Ctx.HostGameShot(out string ownCaption);
 		ImageSource ownImg = SaveFiles.Picture(own?.Jpeg);
+		SaveTeams ownTeams = Ctx.HostSaveFile?.Teams;
 		DirectGame.Show("The game", mine, warn, canChange: true, ownImg, ownCaption);
+		DirectGame.ShowTeams(ownTeams);
 		if (SteamService.Available && SteamParty.InParty && !SteamParty.IsHost)
 		{
 			IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
-			int me = members.ToList().FindIndex(m => m.IsMe);
-			SaveShot shot = SaveFiles.ShotFor(SteamParty.HostShots, members.Select(m => m.Name).ToList(), me, out bool byName);
-			string caption = shot == null ? null
-				: shot.Seat < 0 ? "Your colony when the host saved"
-				: byName ? "Your base when the host saved"
-				: "Probably your base: player " + (shot.Seat + 1) + "'s" + (string.IsNullOrEmpty(shot.Name) ? "" : " (" + shot.Name + "'s)") + " colony - you aren't in this save under your name";
+			SaveShot shot;
+			string caption;
+			if (_plan != null && _planMe >= 0 && SteamParty.HostShots != null)
+			{
+				// a resumed save: the colony the game gives you
+				bool saved = _plan.Saved[_planMe];
+				shot = SteamParty.HostShots.FirstOrDefault(s => s.Seat == _plan.Colony[_planMe]);
+				caption = shot == null ? null : saved ? "Your colony when the host saved" : "The colony you join" + (string.IsNullOrEmpty(shot.Name) ? "" : " (" + shot.Name + ")");
+			}
+			else
+			{
+				int me = members.ToList().FindIndex(m => m.IsMe);
+				shot = SaveFiles.ShotFor(SteamParty.HostShots, members.Select(m => m.Name).ToList(), me, out bool byName);
+				caption = shot == null ? null
+					: shot.Seat < 0 ? "Your colony when the host saved"
+					: byName ? "Your base when the host saved"
+					: "Probably your base: player " + (shot.Seat + 1) + "'s" + (string.IsNullOrEmpty(shot.Name) ? "" : " (" + shot.Name + "'s)") + " colony - you aren't in this save under your name";
+			}
 			PartyGame.Show("The host's game", string.IsNullOrWhiteSpace(SteamParty.HostInfo) ? "The host hasn't chosen yet." : SteamParty.HostInfo, warn: false, canChange: false, SaveFiles.Picture(shot?.Jpeg), caption);
+			PartyGame.ShowTeams(SteamParty.SaveTeams);
 		}
 		else
 		{
 			PartyGame.Show(SteamService.Available && SteamParty.IsHost ? "The game · the party sees it" : "The game", mine, warn, canChange: true, ownImg, ownCaption);
+			PartyGame.ShowTeams(ownTeams);
 		}
 	}
 
@@ -459,6 +509,8 @@ internal partial class PlayPage : UserControl, IPage
 				SteamParty.SetHostInfo(summary);
 			}
 			SaveFile save = Ctx.HostSaveFile;
+			// resuming a save: its teams, so every launcher shows who keeps which colony
+			SteamParty.SetSaveTeams(save?.Teams?.Format() ?? "");
 			List<SaveShot> shots = save == null ? null : SaveFiles.Shots(save);
 			string id = shots == null ? "" : ((uint)(save.Name.ToLowerInvariant() + "|" + File.GetLastWriteTimeUtc(System.IO.Path.ChangeExtension(save.Path, SaveFiles.ShotsExtension)).Ticks).GetHashCode()).ToString("x8");
 			SteamParty.SetHostShots(id, () => shots.Take(SteamParty.MaxShots)
@@ -514,14 +566,23 @@ internal partial class PlayPage : UserControl, IPage
 				Fx.Enter(PartyLobby, 0, 10);
 			}
 		}
+		// the players the colours are worked out for: the party, or you alone before one
+		IReadOnlyList<PartyMember> party = lobby ? SteamParty.Members ?? new List<PartyMember>()
+			: new[] { new PartyMember { Id = avail ? SteamService.MyId : 0, Name = avail ? SteamService.MyName : Ctx.MyPlayerName, IsMe = true, VersionOk = true, Color = S.Color } };
+		SeatLook[] looks = Looks(party, out List<string> missing);
 		if (!slots)
 		{
 			_members.Clear();
 		}
-		else if (!lobby)
+		else
 		{
-			SyncMembers(new[] { new PartyMember { Id = SteamService.MyId, Name = SteamService.MyName, IsMe = true, VersionOk = true, Color = S.Color } }, inParty: false);
+			SyncMembers(party, lobby, looks);
 		}
+		SaveMissing.Text = "Missing from the save: " + string.Join(", ", missing);
+		SaveMissing.Visibility = slots && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+		bool mineSaved = _plan != null && _planMe >= 0 && _plan.Saved[_planMe];
+		MyColorNote.Text = _plan == null ? "" : mineSaved ? "Your colour comes from the save." : "On a saved game you join a team: pick one of its colours, or Auto.";
+		MyColorNote.Visibility = slots && _plan != null && _planMe >= 0 ? Visibility.Visible : Visibility.Collapsed;
 		UpdateDirect();
 		UpdateGame();
 		if (!lobby)
@@ -532,7 +593,6 @@ internal partial class PlayPage : UserControl, IPage
 		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
 		PartyCount.Text = members.Count + " / " + Config.MaxPlayers;
 		PartyRole.Text = isHost ? "You host" : "You join";
-		SyncMembers(members, inParty: true);
 		// Actions
 		bool started = SteamParty.HostStarted;
 		List<PartyMember> others = members.Where(m => !m.IsMe).ToList();
@@ -589,26 +649,82 @@ internal partial class PlayPage : UserControl, IPage
 	}
 
 	/// <summary>
-	/// Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open
-	/// slots: you in the first slot, the others in the party's order (host first). Teams by colour: the colours are worked
-	/// out in the party's order, as the host's game does (<see cref="UiContext.FinalColors"/>).
+	/// How each player's colour shows (in the party's order). A resumed save with two colonies or more: as the game will
+	/// decide it (<see cref="SaveTeams.Plan"/>) - a saved player in their colony's colour, a newcomer in the team they
+	/// join; else each player's colour, an automatic one the lowest nobody picked (<see cref="UiContext.FinalColors"/>).
+	/// <paramref name="missing"/>: the saved players who aren't here.
 	/// </summary>
-	private void SyncMembers(IReadOnlyList<PartyMember> party, bool inParty)
+	private SeatLook[] Looks(IReadOnlyList<PartyMember> party, out List<string> missing)
 	{
-		int[] colors = UiContext.FinalColors(party.Select(m => m.Color).ToList());
-		Dictionary<ulong, int> colorOf = new Dictionary<ulong, int>();
-		for (int c = 0; c < party.Count; c++)
+		SaveTeams teams = Ctx.ActiveSaveTeams();
+		List<string> names = party.Select(m => m.Name ?? "").ToList();
+		List<int> wants = party.Select(m => m.Color).ToList();
+		_plan = teams != null && teams.Forced ? teams.Plan(names, wants) : null;
+		_planMe = party.ToList().FindIndex(m => m.IsMe);
+		missing = _plan?.Missing ?? teams?.MissingFrom(names) ?? new List<string>();
+		SeatLook[] looks = new SeatLook[party.Count];
+		if (_plan == null)
 		{
-			colorOf[party[c].Id] = colors[c];
+			_saveColors = null;
+			int[] colors = UiContext.FinalColors(wants);
+			for (int i = 0; i < party.Count; i++)
+			{
+				bool auto = wants[i] < 0;
+				bool team = colors.Count(x => x == colors[i]) > 1;
+				string name = Fx.ColorName(colors[i]);
+				looks[i] = new SeatLook
+				{
+					Color = colors[i],
+					Dim = auto,
+					Team = team,
+					Text = team ? "Team " + name.ToLowerInvariant() : name + (auto ? " (auto)" : ""),
+					Tip = (auto ? "Automatic colour: most likely " + name.ToLowerInvariant() + " (the lowest colour nobody picked)" : name)
+						+ (team ? " - shares one colony with the other " + name.ToLowerInvariant() + " players" : " - a colony of its own")
+				};
+			}
+			return looks;
 		}
-		int i = 0;
-		foreach (PartyMember m in party.OrderByDescending(p => p.IsMe))
+		// a newcomer picks among the save's colonies' colours
+		_saveColors = teams.Colors.Where(c => c >= 0).Concat(Enumerable.Range(0, party.Count).Where(i => _plan.Saved[i]).Select(i => _plan.Color[i])).Distinct().OrderBy(c => c).ToArray();
+		for (int i = 0; i < party.Count; i++)
 		{
-			int color = colorOf[m.Id];
-			bool team = colors.Count(x => x == color) > 1;
+			int colony = _plan.Colony[i];
+			string name = Fx.ColorName(_plan.Color[i]).ToLowerInvariant();
+			List<string> mates = Enumerable.Range(0, party.Count).Where(j => j != i && _plan.Colony[j] == colony).Select(j => names[j]).ToList();
+			SeatLook look = new SeatLook { Color = _plan.Color[i], Team = mates.Count > 0, Saved = _plan.Saved[i], New = !_plan.Saved[i] };
+			if (look.Saved)
+			{
+				look.Text = look.Team ? "Team " + name : Fx.ColorName(_plan.Color[i]);
+				look.Tip = "Colour from the save" + (look.Team ? " - shares the colony with " + string.Join(", ", mates) : " - their colony in the save");
+			}
+			else
+			{
+				List<string> owners = teams.NamesOf(colony);
+				look.Dim = !_plan.ByPick[i];
+				look.Text = look.Team ? "Team " + name + " with " + string.Join(", ", mates)
+					: "Takes over " + (owners.Count > 0 ? string.Join(" and ", owners) + "'s colony" : "colony " + (colony + 1));
+				look.Tip = "Not in this save: " + look.Text + " (" + name + "). On a saved game a new player joins a team: "
+					+ (_plan.ByPick[i] ? "the one of their colour." : "the one with the fewest players here.");
+			}
+			looks[i] = look;
+		}
+		return looks;
+	}
+
+	/// <summary>
+	/// Updates the player cards in place (new ones fade in), then fills up to <see cref="Config.MaxPlayers"/> with open
+	/// slots: you in the first slot, the others in the party's order (host first).
+	/// </summary>
+	private void SyncMembers(IReadOnlyList<PartyMember> party, bool inParty, SeatLook[] looks)
+	{
+		int i = 0;
+		foreach (int p in Enumerable.Range(0, party.Count).OrderByDescending(x => party[x].IsMe))
+		{
+			PartyMember m = party[p];
+			SeatLook look = looks[p];
 			if (i < _members.Count && !_members[i].IsEmpty && _members[i].Id == m.Id)
 			{
-				_members[i].Update(m, inParty, color, team);
+				_members[i].Update(m, inParty, look);
 			}
 			else
 			{
@@ -624,11 +740,11 @@ internal partial class PlayPage : UserControl, IPage
 				if (found >= 0)
 				{
 					_members.Move(found, i);
-					_members[i].Update(m, inParty, color, team);
+					_members[i].Update(m, inParty, look);
 				}
 				else
 				{
-					_members.Insert(i, MemberVm.For(m, inParty, color, team));
+					_members.Insert(i, MemberVm.For(m, inParty, look));
 				}
 			}
 			i++;
@@ -648,36 +764,6 @@ internal partial class PlayPage : UserControl, IPage
 
 	// ---------------------------------------------------------------- teams by colour
 
-	/// <summary>Your colour's swatches (Your colour, by the in-game name): automatic, then the 8 colours.</summary>
-	private void BuildSwatches()
-	{
-		Style style = (Style)FindResource("ColorSwatch");
-		for (int c = -1; c < Fx.PlayerColors.Length; c++)
-		{
-			int color = c;
-			RadioButton rb = new RadioButton
-			{
-				Style = style,
-				GroupName = "mycolor",
-				Background = color < 0 ? AutoSwatch : Fx.PlayerColors[color],
-				Content = color < 0 ? "A" : null,
-				ToolTip = ColorChoiceTip(color)
-			};
-			AutomationProperties.SetName(rb, Fx.ColorName(color));
-			rb.Checked += delegate
-			{
-				if (!_binding)
-				{
-					SetMyColor(color);
-				}
-			};
-			_swatches.Add(rb);
-			ColorSwatches.Children.Add(rb);
-		}
-	}
-
-	private static readonly Brush AutoSwatch = Fx.Brush(0xFF2A2A1C);
-
 	private static string ColorChoiceTip(int color) => color < 0
 		? "Automatic: the host gives you the lowest colour nobody picked - a colony of your own."
 		: Fx.ColorName(color) + ": players with the same colour share one colony (command center, units and resources).";
@@ -686,26 +772,31 @@ internal partial class PlayPage : UserControl, IPage
 	private void SetMyColor(int color)
 	{
 		S.Color = color >= 0 && color < Fx.PlayerColors.Length ? color : -1;
-		_binding = true;
-		_swatches[S.Color + 1].IsChecked = true;
-		_binding = false;
 		SteamParty.SetColor(S.Color);
 		Ctx.SaveSettings();
 		RefreshParty();
 	}
 
-	/// <summary>Your slot's colour button: the colours to pick from.</summary>
+	/// <summary>
+	/// Your slot's colour button: the colours to pick from. A resumed save that doesn't know you: only its colonies'
+	/// colours (or Auto) - a new player joins a team.
+	/// </summary>
 	private void MyColor_Click(object sender, RoutedEventArgs e)
 	{
 		ContextMenu menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = PlacementMode.Bottom };
 		for (int c = -1; c < Fx.PlayerColors.Length; c++)
 		{
 			int color = c;
+			bool allowed = _saveColors == null || color < 0 || Array.IndexOf(_saveColors, color) >= 0;
 			MenuItem item = new MenuItem
 			{
 				Header = MenuHeader(color < 0 ? "\uE8B1" : null, color < 0 ? null : Fx.PlayerColors[color], Fx.ColorName(color) + (color == S.Color ? "  \u2713" : "")),
-				ToolTip = ColorChoiceTip(color)
+				ToolTip = !allowed ? "On a saved game you join a team"
+					: _saveColors != null ? (color < 0 ? "Automatic: you join the team with the fewest players here." : "You join the " + Fx.ColorName(color).ToLowerInvariant() + " team of the save.")
+					: ColorChoiceTip(color),
+				IsEnabled = allowed
 			};
+			ToolTipService.SetShowOnDisabled(item, true);
 			item.Click += delegate
 			{
 				SetMyColor(color);

@@ -86,6 +86,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
   party members see their own base when the host picks a save.
 - **Host left:** when the host leaves, the other players' games save and go back to the launcher.
 - **Game names** default to the map's name ("The Deep Forest co-op", "... co-op 2").
+- **Resumed saves keep their teams** (0.24.1): saved players get their colour back; new players join a team.
 
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's

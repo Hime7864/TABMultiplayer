@@ -24,6 +24,8 @@
     <Reference Include="System.Web.Extensions" />
     <!-- WPF's markup compiler loads every reference with its dependencies: System.Web.Extensions needs System.Web. -->
     <Reference Include="System.Web" />
+    <!-- Deleting saves to the Recycle Bin (Microsoft.VisualBasic.FileIO.FileSystem). -->
+    <Reference Include="Microsoft.VisualBasic" />
     <ProjectReference Include="..\TABMP.LS2\TABMP.LS2.csproj" />
     <!-- The game's own Steamworks.NET (made into refs\ by build.ps1): compiled against, never copied - it's loaded from the game folder at run time. -->
     <Reference Include="Steamworks.NET">

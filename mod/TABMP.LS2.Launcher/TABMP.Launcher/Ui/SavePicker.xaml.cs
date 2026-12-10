@@ -1,19 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace TABMP.Launcher.Ui;
 
-/// <summary>The host's save picker (in the launcher window): the saves newest first; picking one raises <see cref="Picked"/>.</summary>
+/// <summary>
+/// The host's save picker (in the launcher window): the saves newest first; picking one raises <see cref="Picked"/>,
+/// deleting the selected ones (Delete, or the Del key) <see cref="DeleteRequested"/>.
+/// </summary>
 internal partial class SavePicker : UserControl
 {
 	/// <summary>A save was chosen (its name, without ".zxsav").</summary>
 	public event Action<string> Picked;
 
 	public event Action Cancelled;
+
+	/// <summary>The selected saves are to be deleted (their names).</summary>
+	public event Action<List<string>> DeleteRequested;
 
 	public SavePicker()
 	{
@@ -26,6 +33,7 @@ internal partial class SavePicker : UserControl
 	{
 		List.Items.Clear();
 		LoadBtn.IsEnabled = false;
+		DeleteBtn.IsEnabled = false;
 		try
 		{
 			if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
@@ -67,7 +75,33 @@ internal partial class SavePicker : UserControl
 		Note.Foreground = warn ? Fx.Warn : Fx.Sub;
 	}
 
-	private void List_SelectionChanged(object sender, SelectionChangedEventArgs e) => LoadBtn.IsEnabled = List.SelectedItem != null;
+	private List<string> Selected() => List.SelectedItems.OfType<ListBoxItem>().Select(i => (string)i.Tag).ToList();
+
+	private void List_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		int n = List.SelectedItems.Count;
+		LoadBtn.IsEnabled = n == 1;
+		DeleteBtn.IsEnabled = n > 0;
+		DeleteText.Text = n > 1 ? "Delete " + n + " saves" : "Delete";
+	}
+
+	private void Delete_Click(object sender, RoutedEventArgs e)
+	{
+		List<string> names = Selected();
+		if (names.Count > 0)
+		{
+			DeleteRequested?.Invoke(names);
+		}
+	}
+
+	private void List_KeyDown(object sender, KeyEventArgs e)
+	{
+		if (e.Key == Key.Delete)
+		{
+			e.Handled = true;
+			Delete_Click(sender, e);
+		}
+	}
 
 	private void List_MouseDoubleClick(object sender, MouseButtonEventArgs e)
 	{
@@ -79,7 +113,7 @@ internal partial class SavePicker : UserControl
 
 	private void Load_Click(object sender, RoutedEventArgs e)
 	{
-		if (List.SelectedItem is ListBoxItem item)
+		if (List.SelectedItems.Count == 1 && List.SelectedItem is ListBoxItem item)
 		{
 			Picked?.Invoke((string)item.Tag);
 		}

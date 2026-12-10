@@ -252,7 +252,7 @@ internal sealed class UiContext
 		{
 			return "Load save \"" + s.HostSave + "\" - not found";
 		}
-		return "Load save \"" + s.HostSave + "\"" + (save.Players != null ? " · " + save.PlayersText : "");
+		return "Load save \"" + s.HostSave + "\"" + (save.Teams != null ? " · " + save.PlayersText : "");
 	}
 
 	/// <summary>0.22.0: the players the host's game is for - the Steam party's members while in one, else Players.</summary>
@@ -333,11 +333,25 @@ internal sealed class UiContext
 	/// <summary>The host's picked save (loading a save), or null.</summary>
 	public SaveFile HostSaveFile => S.HostGame == "load" && !string.IsNullOrEmpty(S.HostSave) ? SaveFiles.Find(Info.SaveDir, S.HostSave) : null;
 
+	/// <summary>
+	/// The teams of the save the game resumes, for the lobby: in a Steam party the host's picked save (the host's own, a
+	/// member's from the lobby data "saveteams"); outside one the direct host's picked save. Null for a new game, or a
+	/// save without a .tabmp.
+	/// </summary>
+	public SaveTeams ActiveSaveTeams()
+	{
+		if (SteamService.Available && SteamParty.InParty)
+		{
+			return SteamParty.IsHost ? HostSaveFile?.Teams : SteamParty.SaveTeams;
+		}
+		return CanSetUp ? HostSaveFile?.Teams : null;
+	}
+
 	/// <summary>The picture of the host's own base in the picked save, and what it shows; null without one.</summary>
 	public SaveShot HostGameShot(out string caption)
 	{
 		SaveFile save = HostSaveFile;
-		SaveShot shot = save == null ? null : SaveFiles.OwnShot(SaveFiles.Shots(save), MyPlayerName);
+		SaveShot shot = save == null ? null : SaveFiles.OwnShot(SaveFiles.Shots(save), MyPlayerName, save.Teams);
 		caption = SaveFiles.ShotCaption(shot, MyPlayerName);
 		return shot;
 	}

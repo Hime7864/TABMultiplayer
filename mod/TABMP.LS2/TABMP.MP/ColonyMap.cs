@@ -18,7 +18,8 @@ namespace TABMP.MP;
 /// <item>Colours: a picked colour is kept; an automatic one becomes the lowest colour nobody picked. Colonies: a player
 /// the level already knows (a resync, a loaded save's .tabmp: by player name) keeps their colony and its colour; the
 /// others join the colony of their colour, or else take the lowest colony nobody here plays, in the order of their slots
-/// (a new game: the colour groups in order of their first slot are colonies 0, 1, ...).</item>
+/// (a new game: the colour groups in order of their first slot are colonies 0, 1, ...). On a loaded save a player who
+/// isn't in it never gets a colony of their own: they join a team (the exact rule: <see cref="SaveNewcomers"/>).</item>
 /// <item>The level's table (each colony's colour, and every player who has played it) lasts until another level, and is
 /// kept in a save's .tabmp (<see cref="ColonySaves"/>), so a reload keeps the teams.</item>
 /// </list>
@@ -52,14 +53,8 @@ public static class ColonyMap
 
 		public List<(string name, int colony)> Known = new List<(string, int)>();
 
-		public Table Clone()
-		{
-			return new Table
-			{
-				Colors = (int[])Colors.Clone(),
-				Known = new List<(string, int)>(Known)
-			};
-		}
+		/// <summary>The teams came from a loaded save's .tabmp (kept through that level's resyncs; not saved in a file).</summary>
+		public bool Saved;
 	}
 
 	private const int WireMagic = 0x4D414554;
@@ -197,10 +192,11 @@ public static class ColonyMap
 		SetIdentity();
 	}
 
-	/// <summary>A loaded save's teams (its .tabmp), for the next decision.</summary>
+	/// <summary>A loaded save's teams (its .tabmp), for the next decision: its newcomers join teams (<see cref="SaveNewcomers"/>).</summary>
 	public static void Load(Table saved)
 	{
 		_table = saved ?? new Table();
+		_table.Saved = saved != null;
 	}
 
 	private static void SetIdentity()
@@ -242,11 +238,16 @@ public static class ColonyMap
 		}
 		else
 		{
-			a = Decide(seats, _table, colonies, out List<string> left);
+			List<string> notes = new List<string>();
+			a = Decide(seats, _table, colonies, out List<string> left, notes);
 			who = "decided here";
+			foreach (string item in notes)
+			{
+				Log.Info("Teams: " + item);
+			}
 			foreach (string item in left)
 			{
-				Log.Warn($"Teams: no colony left for {item}: the level has {Math.Max(1, colonies)} colonies, every one played by a team of another colour - they play the first colony");
+				Log.Warn($"Teams: no colony left for {item}: this new game has {Math.Max(1, colonies)} colonies, every one played by a team of another colour - they play the first colony");
 			}
 			if (headerDir != null)
 			{
@@ -289,17 +290,18 @@ public static class ColonyMap
 
 	/// <summary>
 	/// Host, NoColonyFor: the players who would get no colony if these played the level now (none: everyone fits), from
-	/// this level's table (none before a loaded save's start: <paramref name="useTable"/> false).
+	/// this level's table (none before a loaded save's start: <paramref name="useTable"/> false). Never anyone on a loaded
+	/// save: a newcomer there always joins a team.
 	/// </summary>
 	public static List<string> WithoutColony(List<Seat> seats, int colonies, bool useTable)
 	{
-		Decide(seats, useTable ? _table : new Table(), colonies, out List<string> left);
+		Decide(seats, useTable ? _table : new Table(), colonies, out List<string> left, null);
 		return left;
 	}
 
 	/// <summary>The decision (see the class summary). <paramref name="left"/>: the names of players who got no colony
-	/// (they are put in colony 0).</summary>
-	private static Applied Decide(List<Seat> seats, Table prior, int colonies, out List<string> left)
+	/// (they are put in colony 0; only in a new game). <paramref name="notes"/>: what newcomers on a save did, for the log.</summary>
+	private static Applied Decide(List<Seat> seats, Table prior, int colonies, out List<string> left, List<string> notes)
 	{
 		left = new List<string>();
 		List<Seat> list = seats.OrderBy((Seat q) => q.Player).ToList();
@@ -332,12 +334,13 @@ public static class ColonyMap
 		}
 		else
 		{
-			DecideTeams(list, k, colors, played, colony, color, prior, left);
+			DecideTeams(list, k, colors, played, colony, color, prior, left, notes);
 		}
 		Table next = new Table
 		{
 			Colors = colors,
-			Known = prior.Known.Where(((string name, int colony) e) => e.colony < k && !list.Any((Seat q) => q.Name.Length > 0 && string.Equals(q.Name, e.name, StringComparison.OrdinalIgnoreCase))).ToList()
+			Known = prior.Known.Where(((string name, int colony) e) => e.colony < k && !list.Any((Seat q) => q.Name.Length > 0 && string.Equals(q.Name, e.name, StringComparison.OrdinalIgnoreCase))).ToList(),
+			Saved = prior.Saved
 		};
 		for (int i = 0; i < n; i++)
 		{
@@ -357,7 +360,7 @@ public static class ColonyMap
 	}
 
 	/// <summary>Decide with two colonies or more: every player's colour is their colony's.</summary>
-	private static void DecideTeams(List<Seat> list, int k, int[] colors, bool[] played, int[] colony, int[] color, Table prior, List<string> left)
+	private static void DecideTeams(List<Seat> list, int k, int[] colors, bool[] played, int[] colony, int[] color, Table prior, List<string> left, List<string> notes)
 	{
 		int n = list.Count;
 		// 1. players the level knows keep their colony (by name, each entry once)
@@ -385,6 +388,113 @@ public static class ColonyMap
 				colors[c] = list[i].Want;
 			}
 		}
+		List<(int i, int c)> joined = null;
+		if (prior.Saved && colors.Any((int c) => c >= 0))
+		{
+			joined = SaveNewcomers(list, k, colors, played, colony);
+		}
+		else
+		{
+			NewGameSeats(list, k, colors, played, colony, color, left);
+		}
+		// the colours of known players and newcomers on a save: their colony's; a colony never coloured: the lowest colour
+		// nobody has
+		for (int c = 0; c < k; c++)
+		{
+			if (colors[c] < 0 && played[c])
+			{
+				HashSet<int> used = new HashSet<int>(colors.Concat(color));
+				colors[c] = Enumerable.Range(0, Max).FirstOrDefault((int q) => !used.Contains(q));
+			}
+		}
+		for (int i = 0; i < n; i++)
+		{
+			if (color[i] < 0)
+			{
+				color[i] = Math.Max(0, colors[colony[i]]);
+			}
+		}
+		if (joined == null || notes == null)
+		{
+			return;
+		}
+		foreach (var (i, c) in joined)
+		{
+			string who = (list[i].Name.Length > 0) ? list[i].Name : $"player {list[i].Player}";
+			List<string> mates = (from j in Enumerable.Range(0, n)
+				where j != i && colony[j] == c
+				select (list[j].Name.Length > 0) ? list[j].Name : $"player {list[j].Player}").ToList();
+			string saved = string.Join(", ", (from e in prior.Known
+				where e.colony == c && e.name.Length > 0
+				select e.name).Distinct());
+			notes.Add($"{who} is new on this save - joins colony {c} ({Pings.ColorNames[colors[c]]})" + ((mates.Count > 0) ? (" with " + string.Join(", ", mates)) : (" - takes it over" + ((saved.Length > 0) ? (" from " + saved + ", who isn't here") : ""))));
+		}
+	}
+
+	/// <summary>
+	/// A loaded save (its teams known): a player who isn't in it never gets a colony of their own. The exact rule (the
+	/// launcher's lobby forecast mirrors it), after the players the save knows by name kept their colonies:
+	/// <list type="number">
+	/// <item>Newcomers in slot order whose picked colour is a colony's colour (colors[c]) go to that colony c - also one
+	/// nobody here plays (its player is missing: they take it over).</item>
+	/// <item>Then the other newcomers (automatic, or a colour no colony has) in slot order: the colony with the fewest
+	/// players here at that moment (everyone placed so far counts), ties to the lowest colony, among the colonies with at
+	/// least one player here; none: among the colonies with a colour; none: all.</item>
+	/// <item>A newcomer's colour is their colony's (a colony without one gets the lowest colour no colony and no player has).</item>
+	/// </list>
+	/// Nobody is ever refused. Returns (newcomer, colony) in the order placed.
+	/// </summary>
+	private static List<(int i, int c)> SaveNewcomers(List<Seat> list, int k, int[] colors, bool[] played, int[] colony)
+	{
+		int n = list.Count;
+		int[] here = new int[k];
+		for (int i = 0; i < n; i++)
+		{
+			if (colony[i] >= 0)
+			{
+				here[colony[i]]++;
+			}
+		}
+		List<(int i, int c)> joined = new List<(int, int)>();
+		for (int i = 0; i < n; i++)
+		{
+			int c = (colony[i] < 0 && list[i].Want >= 0) ? Array.IndexOf(colors, list[i].Want) : (-1);
+			if (c >= 0)
+			{
+				Place(i, c);
+			}
+		}
+		for (int i = 0; i < n; i++)
+		{
+			if (colony[i] >= 0)
+			{
+				continue;
+			}
+			List<int> candidates = Enumerable.Range(0, k).Where((int q) => here[q] > 0).ToList();
+			if (candidates.Count == 0)
+			{
+				candidates = Enumerable.Range(0, k).Where((int q) => colors[q] >= 0).ToList();
+			}
+			if (candidates.Count == 0)
+			{
+				candidates = Enumerable.Range(0, k).ToList();
+			}
+			Place(i, candidates.OrderBy((int q) => here[q]).ThenBy((int q) => q).First());
+		}
+		return joined;
+		void Place(int i, int c)
+		{
+			colony[i] = c;
+			played[c] = true;
+			here[c]++;
+			joined.Add((i, c));
+		}
+	}
+
+	/// <summary>A new game (and its resyncs): the colours, then the colonies (see the class summary).</summary>
+	private static void NewGameSeats(List<Seat> list, int k, int[] colors, bool[] played, int[] colony, int[] color, List<string> left)
+	{
+		int n = list.Count;
 		// 2. the colours: a pick is kept; automatic: the lowest colour nobody picked and no colony played here has
 		HashSet<int> taken = new HashSet<int>(list.Where((Seat q, int i) => colony[i] < 0 && q.Want >= 0).Select((Seat q) => q.Want));
 		for (int c = 0; c < k; c++)
@@ -447,22 +557,6 @@ public static class ColonyMap
 			}
 			colony[i] = c;
 			played[c] = true;
-		}
-		// the colours of known players: their colony's; a colony never coloured: the lowest colour nobody has
-		for (int c = 0; c < k; c++)
-		{
-			if (colors[c] < 0 && played[c])
-			{
-				HashSet<int> used = new HashSet<int>(colors.Concat(color));
-				colors[c] = Enumerable.Range(0, Max).FirstOrDefault((int q) => !used.Contains(q));
-			}
-		}
-		for (int i = 0; i < n; i++)
-		{
-			if (color[i] < 0)
-			{
-				color[i] = Math.Max(0, colors[colony[i]]);
-			}
 		}
 	}
 

@@ -3,6 +3,18 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.1: resumed saves keep their teams
+
+- **Resuming a save forces the saved teams in the lobby:** players the save knows get their colony's colour
+  (locked, "Colour from the save"); players who aren't in the save are marked "Not in this save" with the team they
+  will join, and saved players who are missing are listed under the slots.
+- **New players on a save join a team:** they pick the colour of one of the save's colonies (taking over a missing
+  player's colony is allowed) or Auto, which joins the team with the fewest players. A save never gets a new colony,
+  and nobody is refused.
+- The colour is picked on your own party slot (the row in the "You" card is gone).
+- The save picker shows the players of saves made with 0.24 again (in their colours) and can delete saves
+  (Ctrl/Shift-click for several; they go to the Recycle Bin).
+
 ## 0.24.0: teams by colour, 8 players, save pictures, host left
 
 - **Teams by colour:** every player - host or not - picks a colour (or Auto) in the lobby or on the Play page; it

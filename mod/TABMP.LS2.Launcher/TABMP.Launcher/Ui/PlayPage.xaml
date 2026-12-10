@@ -69,38 +69,8 @@
 			</Setter>
 		</Style>
 
-		<!-- A colour to pick (teams by colour): a dot in the colour (Background; the automatic one shows "A"), ringed when chosen -->
-		<Style x:Key="ColorSwatch" TargetType="RadioButton">
-			<Setter Property="Cursor" Value="Hand"/>
-			<Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-			<Setter Property="Margin" Value="0,0,4,0"/>
-			<Setter Property="Template">
-				<Setter.Value>
-					<ControlTemplate TargetType="RadioButton">
-						<Grid Width="24" Height="24" Background="Transparent">
-							<Ellipse x:Name="ring" Stroke="Transparent" StrokeThickness="2"/>
-							<Ellipse Margin="4" Fill="{TemplateBinding Background}" Stroke="#60000000" StrokeThickness="1"/>
-							<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.FontSize="10" TextElement.FontWeight="Bold"
-									TextElement.Foreground="{StaticResource SubBrush}"/>
-						</Grid>
-						<ControlTemplate.Triggers>
-							<Trigger Property="IsMouseOver" Value="True">
-								<Setter TargetName="ring" Property="Stroke" Value="{StaticResource BrassDarkBrush}"/>
-							</Trigger>
-							<Trigger Property="IsChecked" Value="True">
-								<Setter TargetName="ring" Property="Stroke" Value="{StaticResource TextBrush}"/>
-							</Trigger>
-							<Trigger Property="IsEnabled" Value="False">
-								<Setter Property="Opacity" Value="0.4"/>
-							</Trigger>
-						</ControlTemplate.Triggers>
-					</ControlTemplate>
-				</Setter.Value>
-			</Setter>
-		</Style>
-
 		<DataTemplate x:Key="MemberTemplate" DataType="{x:Type ui:MemberVm}">
-			<Grid Height="190" Margin="0,0,12,12" x:Name="cell">
+			<Grid Height="200" Margin="0,0,12,12" x:Name="cell">
 				<Grid.Triggers>
 					<EventTrigger RoutedEvent="FrameworkElement.Loaded">
 						<BeginStoryboard>
@@ -142,16 +112,21 @@
 									<TextBlock Text="{Binding PillText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding PillForeground}"/>
 								</StackPanel>
 							</Border>
-							<!-- Teams by colour: the colour, or "Team <colour>" when others share it -->
+							<!-- A resumed save: a player it doesn't know joins a team -->
+							<TextBlock Text="Not in this save" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource WarnBrush}" HorizontalAlignment="Center"
+									Margin="0,5,0,-3" Visibility="{Binding IsNew, Converter={StaticResource BoolVis}}" ToolTip="{Binding ColorTip}"/>
+							<!-- Teams by colour: the colour, or "Team <colour>" when others share the colony; a lock when the save sets it -->
 							<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0" ToolTip="{Binding ColorTip}">
 								<TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{Binding ColorBrush}" VerticalAlignment="Center"
 										Margin="0,0,5,0" Visibility="{Binding IsTeam, Converter={StaticResource BoolVis}}"/>
 								<Ellipse Width="8" Height="8" Fill="{Binding ColorBrush}" Opacity="{Binding ColorOpacity}" VerticalAlignment="Center" Margin="0,0,6,0"
 										Visibility="{Binding IsTeam, Converter={StaticResource InvBoolVis}}"/>
-								<TextBlock Text="{Binding TeamText}" FontSize="11.5" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
+								<TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"
+										Margin="0,0,5,0" Visibility="{Binding IsSaved, Converter={StaticResource BoolVis}}"/>
+								<TextBlock Text="{Binding TeamText}" FontSize="11.5" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" MaxWidth="140" TextTrimming="CharacterEllipsis"/>
 								<!-- Your colour: pick it here -->
-								<Button Visibility="{Binding IsMe, Converter={StaticResource BoolVis}}" Margin="6,0,0,0" VerticalAlignment="Center" Cursor="Hand"
-										Click="MyColor_Click" ToolTip="Your colour: same colour = same colony" AutomationProperties.Name="Your colour">
+								<Button Visibility="{Binding IsMe, Converter={StaticResource BoolVis}}" IsEnabled="{Binding CanPickColor}" Margin="6,0,0,0" VerticalAlignment="Center" Cursor="Hand"
+										Click="MyColor_Click" ToolTip="Your colour: same colour = same colony" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Your colour">
 									<Button.Template>
 										<ControlTemplate TargetType="Button">
 											<Border x:Name="bd" CornerRadius="9" Width="18" Height="18" Background="#FF252A19" BorderBrush="{StaticResource BrassDarkBrush}" BorderThickness="1">
@@ -161,6 +136,9 @@
 											<ControlTemplate.Triggers>
 												<Trigger Property="IsMouseOver" Value="True">
 													<Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+												</Trigger>
+												<Trigger Property="IsEnabled" Value="False">
+													<Setter TargetName="bd" Property="Opacity" Value="0.35"/>
 												</Trigger>
 											</ControlTemplate.Triggers>
 										</ControlTemplate>
@@ -247,15 +225,10 @@
 						<TextBlock x:Name="MeName" Style="{StaticResource H2}" FontSize="20"/>
 						<TextBlock x:Name="MeSub" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
 					</StackPanel>
-					<StackPanel Grid.Column="2" VerticalAlignment="Center" Width="250">
-						<StackPanel x:Name="NamePanel" Margin="0,0,0,12">
-							<TextBlock Text="In-game name" Style="{StaticResource Caption}"/>
-							<TextBox x:Name="NameBox" MaxLength="24" Tag="The name the other players see" TextChanged="NameBox_TextChanged"
-									ToolTip="The name the other players see in the game (their lobby, pings and chat)."/>
-						</StackPanel>
-						<!-- Teams by colour -->
-						<TextBlock Text="Your colour  ·  same colour = same colony" Style="{StaticResource Caption}"/>
-						<WrapPanel x:Name="ColorSwatches" Margin="-2,0,0,0"/>
+					<StackPanel x:Name="NamePanel" Grid.Column="2" VerticalAlignment="Center" Width="250">
+						<TextBlock Text="In-game name" Style="{StaticResource Caption}"/>
+						<TextBox x:Name="NameBox" MaxLength="24" Tag="The name the other players see" TextChanged="NameBox_TextChanged"
+								ToolTip="The name the other players see in the game (their lobby, pings and chat)."/>
 					</StackPanel>
 				</Grid>
 			</Border>
@@ -307,7 +280,9 @@
 						</ItemsControl.ItemsPanel>
 					</ItemsControl>
 					<TextBlock x:Name="TeamHint" Style="{StaticResource Hint}" Margin="0,0,0,4" Visibility="Collapsed"
-							Text="Same colour = same colony: pick your colour on your slot. Right-click a player for more."/>
+							Text="Same colour = same colony: pick yours on your slot. Right-click a player for more."/>
+					<TextBlock x:Name="MyColorNote" Style="{StaticResource Hint}" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,4" Visibility="Collapsed"/>
+					<TextBlock x:Name="SaveMissing" Style="{StaticResource Hint}" Foreground="{StaticResource WarnBrush}" Margin="0,0,0,4" Visibility="Collapsed" TextWrapping="Wrap"/>
 
 					<!-- The game: the host's choice (New game / Load save), or what the host chose (a member) -->
 					<ui:GameBox x:Name="PartyGame" Margin="0,4,0,0" Visibility="Collapsed" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>

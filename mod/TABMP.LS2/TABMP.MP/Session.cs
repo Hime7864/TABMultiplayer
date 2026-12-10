@@ -4145,10 +4145,10 @@ public sealed partial class Session
 	}
 
 	/// <summary>
-	/// 0.22.0, multi-colony; teams: why this joining player can't join - the map has no colony for their colour: every
-	/// colony is played by a team of another colour - or null. In a level: by its command centers (a loaded save has its own
-	/// number); before one: the colonies a new map gets. A player of a loaded save whose teams aren't read yet (before the
-	/// session's start) is let in: the save's player names decide at the start.
+	/// 0.22.0, multi-colony; teams: why this joining player can't join a new game - its map has no colony for their colour:
+	/// every colony is played by a team of another colour - or null. Never on a loaded save: a newcomer there joins a team
+	/// (ColonyMap.SaveNewcomers), also before the save's teams are read. In a level: by its command centers; before one: the
+	/// colonies a new map gets.
 	/// </summary>
 	private string NoColonyFor(PartyPeer joiner, int slot)
 	{
@@ -4182,7 +4182,7 @@ public sealed partial class Session
 		{
 			return null;
 		}
-		return $"teams: the map has {colonies} colonies and every one is taken by a team of another colour - pick the colour of a team already here";
+		return $"teams: this new game has {colonies} colonies and every one is taken by a team of another colour - pick the colour of a team already here";
 	}
 
 	/// <summary>Host: this game's players for the teams' decision (slot, name, the colour picked in the lobby).</summary>

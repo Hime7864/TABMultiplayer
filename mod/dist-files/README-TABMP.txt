@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.1 (community build). Every player needs 0.24.1.
+- Resuming a save keeps its teams: saved players get their colony's colour in the lobby; new players join one of
+  the save's teams (by its colour, or Auto = the smallest team). Players not in the save and missing saved players
+  are shown in the lobby.
+- Pick your colour on your own party slot. The save picker can delete saves (to the Recycle Bin).
+
 TABMP 0.24.0 (community build). Every player needs 0.24.0.
 - Teams by colour: every player picks a colour (lobby or Play page). The same colour = a shared colony; your own
   colour = your own colony. Up to 8 players.
