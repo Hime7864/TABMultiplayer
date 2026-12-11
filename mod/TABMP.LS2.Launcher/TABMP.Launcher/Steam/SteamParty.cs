@@ -706,6 +706,12 @@ internal static class SteamPartyNative
 			LauncherLog.Info($"Steam party: left lobby {SteamParty.LobbyId}");
 		}
 		SteamFriends.ClearRichPresence();
+		Forget();
+	}
+
+	/// <summary>The party's state back to none, without asking Steam (it may be gone: <see cref="SteamService.Lost"/>).</summary>
+	internal static void Forget()
+	{
 		SteamParty.LobbyId = 0;
 		SteamParty.HostId = 0;
 		SteamParty.Phase = PartyPhase.None;

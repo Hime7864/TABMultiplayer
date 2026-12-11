@@ -33,6 +33,11 @@ internal static class Program
 		string text = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
 		// 0.19.7: the launcher's own log, and any unhandled error logged and shown instead of a silent exit.
 		LauncherLog.Init(text, args);
+		// the helper that changes Steam's launch options while Steam is closed (SteamLaunchOptions.StartHelper)
+		if (args.Length > 0 && args[0] == Steam.SteamLaunchOptions.HelperArg)
+		{
+			return Steam.SteamLaunchOptions.RunHelper(args);
+		}
 		// Started by Steam's Play button ("<launcher>" %command%): the game exe Steam adds and a "+connect_lobby <id>"
 		// (an accepted invite) are taken out; the game folder Steam gave is the hint when --game-dir isn't given.
 		args = Steam.SteamLaunch.Preprocess(args, out string steamGameDir);

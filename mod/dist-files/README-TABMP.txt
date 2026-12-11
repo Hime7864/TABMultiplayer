@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.13 (community build). Every player needs 0.24.13.
+- "Fix it" for Steam's launch options now sets them: Steam restarts and TABMP opens through Steam's Play button.
+- Closing Steam while the launcher is open no longer keeps Steam from signing in again (start Steam, press Retry).
+
 TABMP 0.24.12 (community build). Every player needs 0.24.12.
 - The launcher shows what's new after an update (again from About > What's new), and the release notes before
   installing one.

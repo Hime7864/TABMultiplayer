@@ -87,6 +87,10 @@ public enum LaunchOptionsState
 /// Steam\userdata\&lt;account&gt;\config\localconfig.vdf, UserLocalConfigStore/Software/Valve/Steam/apps/644930/LaunchOptions.
 /// Steam rewrites that file when it exits, so Steam is closed while it is edited and started again afterwards. The file
 /// is backed up once (localconfig.vdf.tabmp-backup).
+/// <para>With Steam running the launcher can't do it itself: closing Steam ends the "game" connected to it (the
+/// launcher), and a launcher still connected to a closed Steam keeps the new Steam from signing in. So a helper does
+/// it - this exe again with <see cref="HelperArg"/>, without the launcher's Steam game ids - once the launcher has
+/// closed: it closes Steam, edits the file, starts Steam and reopens TABMP (<see cref="RunHelper"/>).</para>
 /// </summary>
 public static class SteamLaunchOptions
 {
@@ -125,79 +129,163 @@ public static class SteamLaunchOptions
 		return current.IndexOf(Desired(launcherExe), StringComparison.OrdinalIgnoreCase) >= 0 ? LaunchOptionsState.Set : LaunchOptionsState.Other;
 	}
 
-	/// <summary>Sets (or removes) the launch option: closes Steam if it runs, edits the file, starts Steam again. Returns an error or null.</summary>
-	public static Task<string> ApplyAsync(string launcherExe, bool set)
+	/// <summary>The helper's first argument: <c>--steam-launch-options set|remove &lt;account&gt; &lt;launcher pid&gt; "&lt;launcher exe&gt;"</c>.</summary>
+	public const string HelperArg = "--steam-launch-options";
+
+	/// <summary>
+	/// Starts the helper that sets (or removes) the option with Steam running (<see cref="RunHelper"/>); the launcher
+	/// must close right after (the helper waits for it). Returns an error or null.
+	/// </summary>
+	public static string StartHelper(string launcherExe, bool set)
 	{
-		return Task.Run(delegate
+		uint account = SteamService.Available ? (uint)(SteamService.MyId & 0xFFFFFFFFu) : ActiveAccount();
+		try
 		{
-			string steamDir = SteamDir();
-			string file = ConfigFile();
-			if (steamDir == null || file == null)
+			ProcessStartInfo psi = new ProcessStartInfo(launcherExe, HelperArg + " " + (set ? "set" : "remove") + " " + account + " " + Process.GetCurrentProcess().Id + " \"" + launcherExe + "\"")
 			{
-				return "Steam's settings for this account weren't found.";
+				UseShellExecute = false,
+				WorkingDirectory = Path.GetDirectoryName(launcherExe)
+			};
+			// not "the game" to Steam: it must outlive Steam's shutdown
+			psi.EnvironmentVariables.Remove("SteamAppId");
+			psi.EnvironmentVariables.Remove("SteamGameId");
+			Process.Start(psi);
+			LauncherLog.Info("Steam launch options: the helper closes Steam, " + (set ? "sets" : "removes") + " the option and starts Steam again");
+			return null;
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Error("Steam launch options: starting the helper failed", ex);
+			return "The helper couldn't be started: " + ex.Message;
+		}
+	}
+
+	/// <summary>
+	/// The helper (no window): waits for the launcher to close, closes Steam, sets or removes the option, starts Steam
+	/// again and reopens TABMP - through Steam's Play button once the option is set, which is the option at work. A
+	/// failure is shown in a message box.
+	/// </summary>
+	public static int RunHelper(string[] args)
+	{
+		bool set = args.Length > 1 && args[1] == "set";
+		uint.TryParse(args.Length > 2 ? args[2] : "", out uint account);
+		int.TryParse(args.Length > 3 ? args[3] : "", out int launcherPid);
+		string exe = args.Length > 4 ? args[4] : System.Reflection.Assembly.GetExecutingAssembly().Location;
+		// the launcher lets go of Steam before Steam closes (else the new Steam can't sign in)
+		try
+		{
+			using Process launcher = launcherPid > 0 ? Process.GetProcessById(launcherPid) : null;
+			if (launcher != null && !launcher.WaitForExit(15000))
+			{
+				LauncherLog.Warn("Steam launch options: the launcher didn't close - ending it");
+				launcher.Kill();
+				launcher.WaitForExit(5000);
 			}
-			bool wasRunning = SteamRunning;
-			string steamExe = Path.Combine(steamDir, "steam.exe");
-			try
+		}
+		catch (ArgumentException)
+		{
+			// already closed
+		}
+		string err = Apply(exe, set, account);
+		if (err != null)
+		{
+			LauncherLog.Warn("Steam launch options: " + err);
+			System.Windows.Forms.MessageBox.Show("Steam's launch options for They Are Billions couldn't be changed:\n\n" + err + "\n\nYou can set them by hand: Steam > They Are Billions > Properties > Launch options:\n" + Desired(exe), "TABMP", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Exclamation);
+		}
+		try
+		{
+			if (set && err == null)
 			{
-				if (wasRunning)
+				// Steam takes the request once it is up again
+				Thread.Sleep(3000);
+				Process.Start(new ProcessStartInfo("steam://rungameid/" + App) { UseShellExecute = true });
+			}
+			else
+			{
+				Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+			}
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("Steam launch options: reopening TABMP failed: " + ex.Message);
+		}
+		return err == null ? 0 : 1;
+	}
+
+	/// <summary>
+	/// Sets (or removes) the launch option in the account's settings file (<paramref name="account"/> 0: the signed-in
+	/// or last one). A running Steam is closed first and started again afterwards. Returns an error or null.
+	/// </summary>
+	public static string Apply(string launcherExe, bool set, uint account)
+	{
+		string steamDir = SteamDir();
+		// found before Steam closes: a closed Steam no longer names its signed-in account
+		string file = ConfigFile(account);
+		if (steamDir == null || file == null)
+		{
+			return "Steam's settings for this account weren't found.";
+		}
+		bool wasRunning = SteamRunning;
+		string steamExe = Path.Combine(steamDir, "steam.exe");
+		try
+		{
+			if (wasRunning)
+			{
+				LauncherLog.Info("Steam launch options: closing Steam to edit its settings");
+				Process.Start(steamExe, "-shutdown");
+				Stopwatch waited = Stopwatch.StartNew();
+				while (SteamRunning)
 				{
-					LauncherLog.Info("Steam launch options: closing Steam to edit its settings");
-					Process.Start(steamExe, "-shutdown");
-					Stopwatch waited = Stopwatch.StartNew();
-					while (SteamRunning)
+					if (waited.ElapsedMilliseconds > 60000)
 					{
-						if (waited.ElapsedMilliseconds > 60000)
-						{
-							return "Steam didn't close. Close Steam yourself and try again.";
-						}
-						Thread.Sleep(500);
+						return "Steam didn't close. Close Steam yourself and try again.";
 					}
-					Thread.Sleep(1500);   // Steam writes its settings while it exits
+					Thread.Sleep(500);
 				}
-				string text = File.ReadAllText(file);
-				string backup = file + ".tabmp-backup";
-				if (!File.Exists(backup))
-				{
-					File.WriteAllText(backup, text);
-				}
-				Vdf root = Vdf.Parse(text);
-				Vdf app = AppNode(root, create: true);
-				if (app == null)
-				{
-					return "Steam's settings file has an unexpected layout - set the launch option by hand.";
-				}
-				if (set)
-				{
-					app.Set("LaunchOptions", Desired(launcherExe));
-				}
-				else if (string.Equals(app.Get("LaunchOptions")?.Value?.Trim(), Desired(launcherExe), StringComparison.OrdinalIgnoreCase))
-				{
-					app.Set("LaunchOptions", "");
-				}
-				File.WriteAllText(file, root.Write(), new UTF8Encoding(false));
-				LauncherLog.Info("Steam launch options: " + (set ? ("set to " + Desired(launcherExe)) : "removed") + " in " + file);
-				return null;
+				Thread.Sleep(1500);   // Steam writes its settings while it exits
 			}
-			catch (Exception ex)
+			string text = File.ReadAllText(file);
+			string backup = file + ".tabmp-backup";
+			if (!File.Exists(backup))
 			{
-				LauncherLog.Error("Steam launch options: editing failed", ex);
-				return "Editing Steam's settings failed: " + ex.Message;
+				File.WriteAllText(backup, text);
 			}
-			finally
+			Vdf root = Vdf.Parse(text);
+			Vdf app = AppNode(root, create: true);
+			if (app == null)
 			{
-				if (wasRunning)
+				return "Steam's settings file has an unexpected layout - set the launch option by hand.";
+			}
+			if (set)
+			{
+				app.Set("LaunchOptions", Desired(launcherExe));
+			}
+			else if (string.Equals(app.Get("LaunchOptions")?.Value?.Trim(), Desired(launcherExe), StringComparison.OrdinalIgnoreCase))
+			{
+				app.Set("LaunchOptions", "");
+			}
+			File.WriteAllText(file, root.Write(), new UTF8Encoding(false));
+			LauncherLog.Info("Steam launch options: " + (set ? ("set to " + Desired(launcherExe)) : "removed") + " in " + file);
+			return null;
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Error("Steam launch options: editing failed", ex);
+			return "Editing Steam's settings failed: " + ex.Message;
+		}
+		finally
+		{
+			if (wasRunning)
+			{
+				try
 				{
-					try
-					{
-						Process.Start(steamExe);
-					}
-					catch
-					{
-					}
+					Process.Start(steamExe);
+				}
+				catch
+				{
 				}
 			}
-		});
+		}
 	}
 
 	private static Vdf AppNode(Vdf root, bool create)
@@ -245,8 +333,25 @@ public static class SteamLaunchOptions
 		return null;
 	}
 
-	/// <summary>The signed-in (or last) Steam account's localconfig.vdf.</summary>
-	private static string ConfigFile()
+	/// <summary>The account Steam is signed in with (from the registry while Steam runs), or 0.</summary>
+	private static uint ActiveAccount()
+	{
+		try
+		{
+			using RegistryKey k = Registry.CurrentUser.OpenSubKey("Software\\Valve\\Steam\\ActiveProcess");
+			if (k?.GetValue("ActiveUser") is int i)
+			{
+				return (uint)i;
+			}
+		}
+		catch
+		{
+		}
+		return 0;
+	}
+
+	/// <summary>The given (else the signed-in, else the last) Steam account's localconfig.vdf.</summary>
+	private static string ConfigFile(uint account = 0)
 	{
 		string steam = SteamDir();
 		if (steam == null)
@@ -258,25 +363,9 @@ public static class SteamLaunchOptions
 		{
 			return null;
 		}
-		uint account = 0;
-		if (SteamService.Available)
+		if (account == 0)
 		{
-			account = (uint)(SteamService.MyId & 0xFFFFFFFFu);
-		}
-		else
-		{
-			try
-			{
-				using RegistryKey k = Registry.CurrentUser.OpenSubKey("Software\\Valve\\Steam\\ActiveProcess");
-				object v = k?.GetValue("ActiveUser");
-				if (v is int i)
-				{
-					account = (uint)i;
-				}
-			}
-			catch
-			{
-			}
+			account = SteamService.Available ? (uint)(SteamService.MyId & 0xFFFFFFFFu) : ActiveAccount();
 		}
 		if (account != 0)
 		{

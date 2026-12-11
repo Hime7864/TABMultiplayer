@@ -140,7 +140,11 @@ public static class SteamService
 				return Fail("Steam parties need the Steam version of the game (this is the " + build.Name + " build). Use direct connect.");
 			}
 			ModInfo.Build = build;
-			AppDomain.CurrentDomain.AssemblyResolve += ResolveSteamworks;
+			if (!_resolverAdded)
+			{
+				_resolverAdded = true;
+				AppDomain.CurrentDomain.AssemblyResolve += ResolveSteamworks;
+			}
 			// the game's native Steam libraries, loaded by full path so Steamworks.NET's DllImport("CSteamworks") finds them
 			if (LoadLibrary(steamApi) == IntPtr.Zero || LoadLibrary(cSteamworks) == IntPtr.Zero)
 			{
@@ -172,6 +176,31 @@ public static class SteamService
 		Available = false;
 		LauncherLog.Info("Steam: not available - " + why);
 		return false;
+	}
+
+	private static bool _resolverAdded;
+
+	/// <summary>Steam still runs (true without a connection: nothing to check).</summary>
+	public static bool SteamAlive() => !Available || !_pumping || SteamNative.IsSteamRunning();
+
+	/// <summary>
+	/// Steam was closed (or ended) under the launcher: lets go of it (SteamAPI_Shutdown) - a process still connected
+	/// to the old Steam keeps a new one from signing in - and forgets the party. <see cref="TryInit"/> connects again.
+	/// </summary>
+	public static void Lost()
+	{
+		if (!Available)
+		{
+			return;
+		}
+		LauncherLog.Warn("Steam: Steam was closed - letting go of it");
+		StopPumping();
+		SteamPartyNative.Forget();
+		SteamNative.Shutdown();
+		Available = false;
+		_tried = false;
+		UnavailableReason = "Steam was closed. Start Steam again (and sign in), then press Retry.";
+		SteamParty.RaiseChanged();
 	}
 
 	private static Assembly ResolveSteamworks(object sender, ResolveEventArgs args)
@@ -387,6 +416,46 @@ internal static class SteamNative
 		catch (Exception ex)
 		{
 			LauncherLog.Warn("Steam: running callbacks failed: " + ex.Message);
+		}
+	}
+
+	public static bool IsSteamRunning()
+	{
+		try
+		{
+			return SteamAPI.IsSteamRunning();
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>Drops the callbacks and the connection (<see cref="SteamService.Lost"/>); <see cref="Init"/> can start again.</summary>
+	public static void Shutdown()
+	{
+		foreach (IDisposable d in _keep)
+		{
+			try
+			{
+				d.Dispose();
+			}
+			catch
+			{
+			}
+		}
+		_keep.Clear();
+		lock (_avatars)
+		{
+			_avatars.Clear();
+		}
+		try
+		{
+			SteamAPI.Shutdown();
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("Steam: letting go failed: " + ex.Message);
 		}
 	}
 

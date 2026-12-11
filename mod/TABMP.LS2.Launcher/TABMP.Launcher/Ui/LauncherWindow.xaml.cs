@@ -332,6 +332,12 @@ internal partial class LauncherWindow : Window
 	{
 		try
 		{
+			// every 2 seconds: Steam closed under the launcher is let go of at once (else it can't sign in again)
+			if (++_pumpTicks % 60 == 0 && !SteamService.SteamAlive())
+			{
+				SteamLost();
+				return;
+			}
 			SteamService.Pump();
 		}
 		catch (Exception ex)
@@ -342,6 +348,18 @@ internal partial class LauncherWindow : Window
 				LauncherLog.Error("Steam callbacks failed", ex);
 			}
 		}
+	}
+
+	private int _pumpTicks;
+
+	/// <summary>Steam was closed while the launcher ran: its connection is dropped, the party forgotten; Retry connects again.</summary>
+	private void SteamLost()
+	{
+		_pump.Stop();
+		SteamService.Lost();
+		UpdateRail();
+		Play.SteamReady();
+		Toast("Steam was closed. Start it again, then press Retry.", ToastKind.Warn);
 	}
 
 	private void Steam_AvatarLoaded(ulong id)
@@ -1000,9 +1018,10 @@ internal partial class LauncherWindow : Window
 
 	/// <summary>
 	/// Sets (or removes) TABMP as the game's Steam launch option - for the Steam &amp; tools page and the Play page's
-	/// banner. Steam only reads it when it starts, so a running Steam is closed and started again (asked first). This
-	/// launcher's Steam connection ends with the old Steam, so it then reopens: through Steam's Play button once the
-	/// option is set (which is the option at work), or by itself once it is removed.
+	/// banner. Steam only reads it when it starts, so a running Steam is closed and started again (asked first). That
+	/// is the helper's work (<see cref="SteamLaunchOptions.StartHelper"/>): Steam closes the launcher along with
+	/// itself, and a launcher still connected to it would keep the new Steam from signing in - so the launcher closes
+	/// first, and the helper reopens TABMP through Steam's Play button (the option at work), or as it was once removed.
 	/// </summary>
 	public async void ApplyLaunchOptions(bool set)
 	{
@@ -1010,18 +1029,30 @@ internal partial class LauncherWindow : Window
 		{
 			return;
 		}
-		bool restart = SteamLaunchOptions.SteamRunning;
-		if (restart && !await Confirm("Restart Steam?", "Steam only reads its launch options when it starts, so the launcher closes Steam, " + (set ? "sets" : "removes") + " TABMP in the game's launch options and starts Steam again; then the launcher reopens.\n\nAnything running in Steam (other games, downloads) stops for a moment" + (SteamService.Available && SteamParty.Phase != PartyPhase.None ? ", and you leave your party." : "."), set ? "Restart Steam and set up" : "Restart Steam and remove", "Cancel", ToastKind.Warn))
+		if (SteamLaunchOptions.SteamRunning)
 		{
+			if (!await Confirm("Restart Steam?", "Steam only reads its launch options when it starts. The launcher closes, Steam closes, TABMP is " + (set ? "set in" : "removed from") + " the game's launch options, Steam starts again and TABMP reopens" + (set ? " through Steam's Play button" : "") + ".\n\nAnything running in Steam (other games, downloads) stops for a moment" + (SteamService.Available && SteamParty.Phase != PartyPhase.None ? ", and you leave your party." : "."), set ? "Restart Steam and set up" : "Restart Steam and remove", "Cancel", ToastKind.Warn))
+			{
+				return;
+			}
+			string why = SteamLaunchOptions.StartHelper(Ctx.Exe, set);
+			if (why != null)
+			{
+				await Alert("Steam launch options", "That didn't work: " + why + "\n\nYou can set it by hand: copy the text on the Steam & tools page into Steam > They Are Billions > Properties > Launch options.", ToastKind.Error);
+				return;
+			}
+			Close();
 			return;
 		}
+		// Steam isn't running: its settings file can be edited right away
 		LaunchOptionsBusy = true;
 		LaunchOptionsSetting = set;
 		LaunchOptionsChanged?.Invoke();
+		string exe = Ctx.Exe;
 		string err;
 		try
 		{
-			err = await SteamLaunchOptions.ApplyAsync(Ctx.Exe, set);
+			err = await Task.Run(() => SteamLaunchOptions.Apply(exe, set, 0));
 		}
 		catch (Exception ex)
 		{
@@ -1035,24 +1066,7 @@ internal partial class LauncherWindow : Window
 			await Alert("Steam launch options", "That didn't work: " + err + "\n\nYou can set it by hand: copy the text on the Steam & tools page into Steam > They Are Billions > Properties > Launch options.", ToastKind.Error);
 			return;
 		}
-		if (!restart)
-		{
-			Toast(set ? "Steam's Play button now starts TABMP." : "Steam's Play button starts the plain game again.", ToastKind.Good);
-			return;
-		}
-		Toast(set ? "Done - TABMP reopens through Steam's Play button." : "Done - the launcher reopens.", ToastKind.Good);
-		Ctx.SaveSettings();
-		await Task.Delay(1500);
-		try
-		{
-			Process.Start(set ? new ProcessStartInfo("steam://rungameid/644930") { UseShellExecute = true } : new ProcessStartInfo(Ctx.Exe) { UseShellExecute = true, WorkingDirectory = Ctx.ModDir });
-		}
-		catch (Exception ex)
-		{
-			LauncherLog.Warn("Steam launch options: reopening the launcher failed: " + ex.Message);
-			return;
-		}
-		Close();
+		Toast(set ? "Steam's Play button now starts TABMP." : "Steam's Play button starts the plain game again.", ToastKind.Good);
 	}
 
 	/// <summary>Asks for a line of text; null if cancelled.</summary>

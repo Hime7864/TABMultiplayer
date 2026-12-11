@@ -3,6 +3,15 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.13: "Fix it" for Steam's launch options works, and a closed Steam is let go
+
+- **"Fix it" (and Steam & tools > Set up) really sets the launch options now.** Closing Steam also closed the
+  launcher - Steam ends the game connected to it - before it could edit Steam's settings, so nothing was set and Steam
+  stayed closed. A small helper now does it after the launcher has closed: it closes Steam, sets the option, starts
+  Steam again and opens TABMP through Steam's Play button.
+- **Closing Steam while the launcher is open no longer keeps Steam from signing in again.** The launcher notices
+  within 2 seconds, lets go of its Steam connection and forgets the party; start Steam again and press Retry.
+
 ## 0.24.12: what's new after an update, a banner for Steam's launch options
 
 - **What's new**: the first start after an update shows what changed since the version you had (from the release
