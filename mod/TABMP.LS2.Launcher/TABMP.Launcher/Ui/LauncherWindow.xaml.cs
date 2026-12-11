@@ -1110,7 +1110,7 @@ internal partial class LauncherWindow : Window
 		try
 		{
 			// The update can rename the launcher: start whichever is now in the mod folder.
-			Process.Start(new ProcessStartInfo(ModInfo.LauncherPath(Ctx.ModDir)) { UseShellExecute = false, WorkingDirectory = Ctx.ModDir });
+			Process.Start(new ProcessStartInfo(ModInfo.LauncherPath(Ctx.ModDir)) { UseShellExecute = true, WorkingDirectory = Ctx.ModDir });
 		}
 		catch
 		{

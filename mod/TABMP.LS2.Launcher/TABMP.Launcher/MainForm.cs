@@ -1088,7 +1088,7 @@ internal sealed class MainForm : Form
 						// The update can rename the launcher: start whichever is now in the mod folder.
 						Process.Start(new ProcessStartInfo(TABMP.ModInfo.LauncherPath(_modDir))
 						{
-							UseShellExecute = false,
+							UseShellExecute = true,
 							WorkingDirectory = _modDir
 						});
 					}

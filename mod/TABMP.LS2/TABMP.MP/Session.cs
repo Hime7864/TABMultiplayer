@@ -4679,7 +4679,7 @@ public sealed partial class Session
 		{
 			Process.Start(new ProcessStartInfo(text, text2)
 			{
-				UseShellExecute = false,
+				UseShellExecute = true,
 				WorkingDirectory = cfg.ModDir
 			});
 		}

@@ -3,6 +3,17 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.8: the game port is freed for good
+
+- **The game port no longer stays open after the game closes.** The game started the next launcher with its own
+  handles, so the launcher (and the next game in it) inherited the old game's listening socket and kept the port
+  open. The launcher is now started through the shell with none of the game's handles, and the listener can't be
+  inherited any more.
+- **Hosting frees a port that's still taken:** a listener left by an old TABMP launcher or game process is closed (the
+  process is ended), a socket this launcher inherited from an older version is closed, and the port is opened again.
+  Only a port held by another program is refused, with that program's name.
+- The router's UPnP port mappings are removed before the game closes, also on the quick exit after a game.
+
 ## 0.24.7: quick restart, a horde per colony, colonists stay home, Space unpauses
 
 - **Quick restart after a game:** Continue on the end screen closes the game at once and opens the launcher back in

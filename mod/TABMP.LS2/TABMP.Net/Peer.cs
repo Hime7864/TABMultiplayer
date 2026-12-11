@@ -81,9 +81,11 @@ public sealed class Peer : IDisposable
 	}
 
 	/// <summary>
-	/// Binds the game port. The previous game's tunnel connections leave the port in TIME_WAIT for a minute or two, so a
-	/// plain bind fails then; a listener that answers on the loopback port is another running game (refused with the
-	/// reason), otherwise the port is bound again with SO_REUSEADDR (TIME_WAIT sockets can't accept connections).
+	/// Binds the game port (not inheritable: processes this one starts don't keep it open). If it's taken, a listener
+	/// left over by TABMP (an old game or launcher process, or a socket this process inherited) is closed and the port
+	/// bound again (<see cref="PortFree"/>); another program's listener is refused with its name. The previous game's
+	/// tunnel connections leave the port in TIME_WAIT for a minute or two: then it is bound again with SO_REUSEADDR
+	/// (TIME_WAIT sockets can't accept connections).
 	/// </summary>
 	internal static TcpListener Bind(int port)
 	{
@@ -91,11 +93,28 @@ public sealed class Peer : IDisposable
 		try
 		{
 			first.Start();
+			PortFree.NoInherit(first.Server);
 			return first;
 		}
 		catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
 		{
 			first.Stop();
+			if (PortFree.Free(port))
+			{
+				TcpListener again = new TcpListener(IPAddress.Any, port);
+				try
+				{
+					again.Start();
+					PortFree.NoInherit(again.Server);
+					Log.Warn($"Co-op: port {port} freed from the old listener and bound again");
+					return again;
+				}
+				catch (SocketException)
+				{
+					// its connections are in TIME_WAIT now: bound below
+					again.Stop();
+				}
+			}
 			if (LiveListener(port))
 			{
 				throw new InvalidOperationException($"port {port} is already used by another running game - close it (or host on another port)", ex);
@@ -108,6 +127,7 @@ public sealed class Peer : IDisposable
 			try
 			{
 				second.Start();
+				PortFree.NoInherit(second.Server);
 			}
 			catch
 			{

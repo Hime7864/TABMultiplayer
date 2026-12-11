@@ -8,6 +8,7 @@ using DXVision;
 using DXVision.GUI;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -197,7 +198,20 @@ public static class MainMenu
 		catch
 		{
 		}
+		ClosePorts();
 		Environment.Exit(0);
+	}
+
+	/// <summary>The router's port mappings this game made are removed (the game listener is closed by the session's end).</summary>
+	private static void ClosePorts()
+	{
+		try
+		{
+			Upnp.Close();
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>
@@ -219,6 +233,8 @@ public static class MainMenu
 		catch
 		{
 		}
+		// a killed process runs no exit handlers: the router's mappings go now
+		ClosePorts();
 		try
 		{
 			Blackbox.Close(why);
@@ -252,9 +268,11 @@ public static class MainMenu
 		Log.Info("Main menu: starting the launcher - \"" + text + "\" " + text2);
 		try
 		{
+			// through the shell: the launcher inherits none of this game's handles (it inherited the listening socket,
+			// which kept the game port open after the game had closed)
 			Process.Start(new ProcessStartInfo(text, text2)
 			{
-				UseShellExecute = false,
+				UseShellExecute = true,
 				WorkingDirectory = Config.Current.ModDir
 			});
 			return true;
