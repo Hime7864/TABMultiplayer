@@ -2345,26 +2345,36 @@ public sealed partial class Session
 		{ "grid.bin", 0.1f }
 	};
 
-	/// <summary>The client's loading stages (names and shares of the bar), in order.</summary>
+	/// <summary>
+	/// The client's loading stages (names and shares of the bar), in order. The shares follow the time each stage
+	/// takes (the median of 10 co-op starts, 0.24.6-0.24.10: waiting for the host 26 s - the host prepares and reloads
+	/// the map meanwhile -, receiving 3 s, loading 15 s, receiving the rest 12 s, waiting for the others 4 s, of 62 s),
+	/// with a sliver at least for the quick ones so each still shows. "Receiving the rest" is skipped when it arrived
+	/// before the save was loaded.
+	/// </summary>
 	private static readonly (string name, float weight)[] ClientStages = new(string, float)[7]
 	{
-		("Connecting", 0.04f),
-		("Checking versions", 0.03f),
-		("Waiting for the host", 0.08f),
-		("Receiving the game", 0.15f),
-		("Loading the game", 0.45f),
-		("Receiving the rest", 0.1f),
-		("Waiting for the others", 0.15f)
+		("Connecting", 0.02f),
+		("Checking versions", 0.02f),
+		("Waiting for the host", 0.38f),
+		("Receiving the game", 0.06f),
+		("Loading the game", 0.25f),
+		("Receiving the rest", 0.17f),
+		("Waiting for the others", 0.1f)
 	};
 
-	/// <summary>The host's loading stages (names and shares of the bar), in order.</summary>
+	/// <summary>
+	/// The host's loading stages (names and shares of the bar), in order, by the time each takes (the median of 10
+	/// co-op starts: preparing the map 25 s, saving 0.7 s, reloading 25 s, waiting for players a moment when they're in
+	/// the party already, the players loading 9 s, of 60 s), with a sliver at least for the quick ones.
+	/// </summary>
 	private static readonly (string name, float weight)[] HostStages = new(string, float)[5]
 	{
-		("Preparing the map", 0.25f),
-		("Saving the start state", 0.1f),
-		("Reloading the game", 0.25f),
-		("Waiting for players", 0.15f),
-		("Players loading", 0.25f)
+		("Preparing the map", 0.4f),
+		("Saving the start state", 0.03f),
+		("Reloading the game", 0.4f),
+		("Waiting for players", 0.02f),
+		("Players loading", 0.15f)
 	};
 
 	/// <summary>The loading stages' shares of the bar (the order of <see cref="LoadStage"/>'s stages; they add up to 1).</summary>

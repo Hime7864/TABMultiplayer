@@ -38,8 +38,8 @@ public static class LoadScreen
 	/// <summary>The most stages shown as segments of the bar.</summary>
 	private const int MaxSegs = 8;
 
-	/// <summary>About how long a co-op start takes from the launcher to the game (seconds): the bar's glide pace.</summary>
-	private const float LoadSeconds = 70f;
+	/// <summary>About how long a co-op start takes from the launcher to the game (seconds, the median of 10 starts): the bar's glide pace.</summary>
+	private const float LoadSeconds = 60f;
 
 	private static readonly Color WarnColor = Color.FromArgb(240, 160, 64);
 

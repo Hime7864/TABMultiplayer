@@ -6,8 +6,16 @@ Games. "They Are Billions" is a trademark of Numantian Games.
 You need your own copy of They Are Billions (GOG V1.1.4 or the Steam version), and so does every other player.
 The mod contains none of the game's code or files: it uses the game installed on your PC.
 
-Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
-https://github.com/Tanaille/TABMultiplayer
+Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
+https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
+
+TABMP 0.24.14 (community build). Every player needs 0.24.14.
+- The launcher's screens and cards no longer show the same pattern over and over: the screen is one big texture made
+  from the game's, each card shows its own part of it with its own shade and pipe joints, and the copper buttons
+  come in a few shades.
+- The loading bar's pieces follow how long each step really takes (measured over 10 co-op starts), so it moves
+  evenly: preparing and reloading the map are most of the host's bar, waiting for the host most of a joining
+  player's.
 
 TABMP 0.24.13 (community build). Every player needs 0.24.13.
 - "Fix it" for Steam's launch options now sets them: Steam restarts and TABMP opens through Steam's Play button.

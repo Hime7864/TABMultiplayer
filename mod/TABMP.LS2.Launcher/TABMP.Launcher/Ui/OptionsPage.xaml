@@ -17,7 +17,7 @@
 							ToolTip="While another player has a building on their cursor, you see the game's green placement cells where they're about to put it (red where a cell is blocked), the same as your own."/>
 					<CheckBox x:Name="OCursors" Content="Show the other players' mouse cursors (in their colour, with their name)" Checked="Changed" Unchecked="Changed"
 							ToolTip="Each other player's mouse pointer on the map is shown as an arrow in their colour with their name, and as a dot on the minimap."/>
-					<CheckBox x:Name="OTeamHud" Content="Show the team panel (each player's colonists, army and score)" Checked="Changed" Unchecked="Changed"
+					<CheckBox x:Name="OTeamHud" Content="Show the team panel (each colony's colonists, army, kills and score)" Checked="Changed" Unchecked="Changed"
 							ToolTip="A small panel in the game's own style above the bottom right resource panel, with one line per player in their colour: colonists, army units, buildings and units lost, and a score (buildings and army by their cost, colonists, minus what was lost). Ctrl + Shift + S shows or hides it during the game. The final scores are written to the log."/>
 					<Border Height="1" Background="{StaticResource LineBrush}" Margin="0,12"/>
 					<CheckBox x:Name="OPings" Content="Show pings (yours and the other players')" Checked="Changed" Unchecked="Changed"/>

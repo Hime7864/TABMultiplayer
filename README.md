@@ -32,16 +32,18 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **No port forwarding with Steam:** the mod's connection is carried over Steam's relayed peer-to-peer network.
   Direct IP and invite links still work, for GOG players and anyone without Steam.
 - **Steam Play button:** one click sets the game's Steam launch option, so Steam's Play button and accepted invites
-  open the mod. The game's own files are not changed.
-- **New launcher:** a modern animated window with Play, Game setup, Options, Steam & tools and About pages. The
-  original window is still there as the Classic launcher, for diagnostics, bug reports and replays.
+  open the mod (**Steam & tools > Steam integration**, or **Fix it** on the Play page's banner when it isn't set).
+  The game's own files are not changed.
+- **New launcher:** a window in the game's own art with Play, Game setup, Options, Steam & tools and About pages.
+  The original window is still there as the Classic launcher (**Steam & tools > Classic launcher**), for
+  diagnostics, bug reports and replays.
 - **Steam names:** with Steam, your in-game name is your Steam name.
 
 ### Co-op panel, trading, launcher-only setup and map previews (0.23)
 - **Co-op panel** in the game's own HUD art, with Team and Trade buttons: send supplies to a teammate with the
   mouse.
 - **Game-style markers:** command centers on the minimap and the other players' cursors use the game's own art in
-  each player's colour.
+  their team's colour.
 - **The launcher starts everything:** the game's main menu is gone for co-op. Every player sees a loading screen with
   the progress until everyone is in sync, and the launcher opens again after the game.
 - **No log text in the game:** notices and diagnostics go to the log only.
@@ -56,7 +58,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Trade slider** from nothing to all you have; the part beyond your teammate's free storage is red and only what
   fills it is sent. The trade tax is now **25%**.
 - **Update button** in the launcher: gets the newest release from this fork, installs it and restarts.
-- **Party slots:** four slots in the Steam party; click a + to invite a friend.
+- **Party slots:** eight slots in the Steam party (0.24); click a + to invite a friend.
 - **Smaller command center medallions** on the minimap and in the map previews.
 
 ### Saves, auto-save and waves (0.23.2)
@@ -97,21 +99,32 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Fewer desyncs** (0.24.4): a right click on the minimap and saving the game (a player's save, the game's own
   20-minute backup) no longer put the games out of sync.
 
+### Back to the party, a horde per colony, kills, single player (0.24.5 - 0.24.14)
+- **Continue** after a game takes everyone back to the same Steam party, ready; a **Make host** there sticks.
+- **Space** pauses and unpauses in co-op too.
+- **A full horde per colony** for every wave and swarm, each from its own side with its own minimap icon.
+- **Kills** in the team panel: each colony's zombie kills, 1 point of the score each.
+- **Play single player** from the launcher, without a party.
+- **A starting window** until the game shows, and a loading screen with a turning gear, the steps scrolling in its
+  card and a bar whose pieces follow how long each step takes.
+- **What's new** after an update (again from **About > What's new**), and the release notes before installing one.
+- **Fixes:** the game port is freed when the game closes, a joining player's pause no longer desyncs, and closing
+  Steam under the launcher no longer keeps Steam from signing in again.
+
 ### In the game (0.22)
-- **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
-  buildings show on the minimap in their colour, and command centers carry their owner's name.
-- **Team panel** in the game's HUD (**Ctrl+Shift+S**): each player's colonists, army, losses and a score.
-  - The score adds buildings and population.
+- **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every colony's
+  buildings show on the minimap in its team's colour, and command centers carry the team's names.
+- **Team panel** in the game's HUD (**Ctrl+Shift+S**): each colony's colonists, army, kills, losses and a score.
+  - The score adds buildings, population and zombies killed.
   - It subtracts destroyed buildings and killed units.
   - It is the same on every PC.
 - **Sending supplies** (**Ctrl+Shift+T**, multi-colony): give gold, wood, stone, iron or oil to a teammate, with a
-  flat 10% tax.
+  25% tax (0.23.1).
 - **Up to 8 colonies** (0.24: one per colour team), and the map grows to fit.
-- **Fair waves:** each zombie wave is split evenly between the colonies still standing.
+- **Waves for every colony:** each colony gets a full horde from its own side (0.24.7; the swarms too, 0.24.9).
 - **Fallen colonies:** a colony that loses its command center ends the game for every player (0.24.2).
 - **Quieter co-op:** your teammates' unit deaths, alarms and actions no longer play sounds on your PC.
-- **Cleaner screen:** at most a few short notices that fade out. Diagnostic details go to the log, or to an
-  optional readout (**Ctrl+Shift+I**).
+- **Cleaner screen:** at most a few short notices that fade out; diagnostic details go to the log.
 
 ### Desync fixes (0.20.1.1)
 - **Multi-colony start:** the second command center got the host's extra food and energy on one PC only.
@@ -123,14 +136,14 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 
 - **Co-op for 2+ players.** Players either share one colony or each have their own (multi-colony). The original
   allows 3 to 8 players as an experimental mode; this fork supports 2 to 8, in teams by colour.
-- **Hosting and joining:** invite links, automatic UPnP port forwarding, a firewall check, and hosting or joining
-  from the launcher or the game's own main menu.
-- **Staying in sync:** if the games ever drift apart, the host repairs the difference in place within a few seconds.
-  If that fails, it saves the game state and sends it to the others again.
+- **Hosting and joining:** invite links, automatic UPnP port forwarding and a firewall check, from the launcher.
+- **Staying in sync:** if the games ever drift apart, the host repairs the difference in place. If that fails, it
+  saves the game state and sends it to the others again.
 - **Seeing your partner:** their order markers, building placements ("ghosts") and map pings in their colour.
 - **Larger maps:** options for map size, how many zombies the map gets and which types (see
   [docs/map-size-and-zombies.md](docs/map-size-and-zombies.md)).
-- **The launcher:** it remembers your settings, keeps a list of the maps you've played and builds bug reports.
+- **The launcher:** it remembers your settings and keeps a list of the maps you've played; the Classic launcher
+  builds bug reports.
 
 ## Installing and playing
 
@@ -139,15 +152,17 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time, it finds the game by itself or asks
    where it is installed.
 3. **With Steam:** on the Play page, create a party and invite your friends. Once everyone is ready, the host
-   presses **Start game**. Optionally, use **Steam & tools > Steam launch option** so Steam's Play button opens the
-   mod.
-4. **Without Steam (or by IP):** open **Direct connect**.
+   presses **Start game**. If the Play page says Steam's launch options don't start TABMP, press **Fix it** so
+   Steam's Play button and invites open the mod.
+4. **Alone:** press **Play single player** next to Create party for the plain game.
+5. **Without Steam (or by IP):** open **Advanced / direct IP**.
    - **Host:** pick Host and set up the map in **Game setup**, then send the invite link.
    - **Join:** paste the invite link, or type the host's address, port and password.
 
-Every player needs the same TABMP version. GOG and Steam players can play together over Direct connect. For a direct
-host, the launcher must be allowed through the Windows firewall and the router port must be open. UPnP usually opens
-it automatically; otherwise forward the port by hand. Steam parties need neither.
+Every player needs the same TABMP version; the launcher's **Update** button installs the newest. GOG and Steam
+players can play together over Advanced / direct IP. For a direct host, the launcher must be allowed through the
+Windows firewall and the router port must be open. UPnP usually opens it automatically; otherwise forward the port
+by hand. Steam parties need neither.
 
 `README-TABMP.txt` in the release has the version history, and `COMMAND-LINE.txt` lists the command-line options.
 
@@ -207,16 +222,17 @@ docs/                     player-facing write-ups (larger maps and zombie scalin
 
 ## Bug reports
 
-- **Problems with this fork's features** (Steam parties, the new launcher, the 0.21–0.22 additions): open an
+- **Problems with this fork's features** (Steam parties, the launcher, the co-op features above): open an
   [issue here](https://github.com/Hime7864/TABMultiplayer/issues).
 - **Everything else:** see the [original project](https://github.com/Tanaille/TABMultiplayer/issues).
-- **Making a report:** the Classic launcher's **Diagnostics > Create bug report** makes a zip on your desktop with
-  the logs and the latest recordings. By default it removes your user name, PC name and public IP address.
+- **Making a report:** **Steam & tools > Copy the last game's logs** puts every player's logs of the last game in
+  the clipboard as a zip, or the Classic launcher's **Diagnostics > Create bug report** makes a zip on your desktop
+  with the logs and the latest recordings. By default they remove your user name, PC name and public IP address.
 
 ## Credits
 
 - **[Tanaille](https://github.com/Tanaille)**: TABMP itself, the original
   [TABMultiplayer](https://github.com/Tanaille/TABMultiplayer).
-- **This fork:** desync fixes, Steam integration, the new launcher and the 0.22 co-op features listed above.
+- **This fork:** desync fixes, Steam integration, the new launcher and the co-op features listed above.
 - **Libraries:** [Harmony](https://github.com/pardeike/Harmony) and [Mono.Cecil](https://github.com/jbevain/cecil).
 - **They Are Billions:** © Numantian Games.

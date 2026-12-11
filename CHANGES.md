@@ -3,6 +3,22 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.14: a launcher look without repeats, an even loading bar
+
+- **No more repeating pattern in the launcher.** The screen behind the pages and in the cards was a small piece of
+  the game's HUD screen tiled over and over, so the same smudges showed everywhere. It is now one big texture made
+  from that piece: its grime laid out again in random, flipped, softly blended patches, shaded with slow clouds and
+  faint streaks, and the screen lines put back unbroken. Each card shows its own part of it, a little darker or
+  greener, darker towards its pipes, with the pipe joints in its own places; the copper buttons come in three
+  shades.
+- **The loading bar moves evenly.** Its pieces had fixed shares that didn't match the steps: the host's "Preparing
+  the map" and "Reloading the game" take about 25 s each but had a quarter of the bar, "Waiting for players" takes a
+  moment but had 15%; a joining player's "Waiting for the host" takes 26 s but had 8%. The shares now follow the
+  median of 10 co-op starts (host: 40/3/40/2/15%; joining player: 2/2/38/6/25/17/10%), and the bar's pace assumes a
+  60 s start.
+- The README is up to date again (eight party slots, team colours, the 25% trade tax, a horde per colony, kills,
+  single player, Fix it, Advanced / direct IP), with new pictures of the launcher.
+
 ## 0.24.13: "Fix it" for Steam's launch options works, and a closed Steam is let go
 
 - **"Fix it" (and Steam & tools > Set up) really sets the launch options now.** Closing Steam also closed the
