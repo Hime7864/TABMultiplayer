@@ -3,6 +3,14 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.9: the swarms come at every colony
+
+- **A horde (and its icon) per colony for the swarms too** (the day-13 raid and the ones after it). A swarm comes from
+  one side picked at random, and the game picks the side of its next swarm as soon as one is sent: the mod read the
+  sides after that pick, so it found the swarm only one time in four - it then came whole out of one generator with a
+  single icon, shared between the colonies. The sides are now read before the swarm is sent. The roaming waves
+  (from every side) weren't affected.
+
 ## 0.24.8: the game port is freed for good
 
 - **The game port no longer stays open after the game closes.** The game started the next launcher with its own

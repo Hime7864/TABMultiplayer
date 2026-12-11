@@ -69,6 +69,13 @@ public static class WaveSplit
 		/// <summary>The generators' requests before the trigger ran (its own are the new ones).</summary>
 		public HashSet<object> Before;
 
+		/// <summary>
+		/// The generators the trigger uses (ZXLevelEvent.CurrentUnitGenerators, taken before it runs): at its end the
+		/// trigger picks the generators of its next time, so reading them afterwards found a wave from a random side
+		/// (N | S | E | W: the swarms) only one time in four, and its zombies went unsplit from the one generator.
+		/// </summary>
+		public IList Generators;
+
 		/// <summary>Generator entity id -> each player's share's spawn (null: the shares stay at the generators).</summary>
 		public Dictionary<ulong, WaveSpawn.Plan[]> Plans;
 
@@ -322,6 +329,8 @@ public static class WaveSplit
 		try
 		{
 			__state = NewWave((int)_evTimes.Invoke(__instance, null) + 1, _evName.Invoke(__instance, null) as string, (bool)_evFinal.Invoke(__instance, null), 1);
+			// the getter makes the pick the trigger would make first (same draw, same order): the trigger then uses it
+			__state.Generators = _evGenerators.Invoke(__instance, null) as IList;
 			__state.Before = new HashSet<object>(new RefComparer());
 			foreach (object item in (IEnumerable)_allGenerators.Invoke(DXGame.Current, null))
 			{
@@ -368,7 +377,7 @@ public static class WaveSplit
 	/// </summary>
 	private static void Register(object ev, Wave w)
 	{
-		if (!(_evGenerators.Invoke(ev, null) is IList list))
+		if (!((w.Generators ?? _evGenerators.Invoke(ev, null)) is IList list))
 		{
 			return;
 		}
