@@ -71,7 +71,8 @@ public sealed class PeerListener : IDisposable
 		return pl;
 	}
 
-	public void Dispose()
+	/// <summary>Stops accepting and closes the listening socket now (the accepted connections stay open for the goodbye).</summary>
+	public void StopListening()
 	{
 		_disposed = true;
 		try
@@ -81,5 +82,11 @@ public sealed class PeerListener : IDisposable
 		catch
 		{
 		}
+		_l = null;
+	}
+
+	public void Dispose()
+	{
+		StopListening();
 	}
 }

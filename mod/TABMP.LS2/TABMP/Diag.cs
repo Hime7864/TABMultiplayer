@@ -530,6 +530,14 @@ public static class Diag
 			return;
 		}
 		_stop = true;
+		// 0.24.6: the listening socket goes first, so a shutdown that blocks later still leaves the port free.
+		try
+		{
+			TABMP.MP.Session.Instance?.ReleaseListener();
+		}
+		catch
+		{
+		}
 		Watchdog.Stop();
 		TABMP.Net.NetLog.Shutdown();
 		try

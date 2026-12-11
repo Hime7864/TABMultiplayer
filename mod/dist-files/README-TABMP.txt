@@ -9,6 +9,12 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.6 (community build). Every player needs 0.24.6.
+- Returning to the launcher releases the game port immediately and no longer hangs the old process, so hosting again
+  right after a game works.
+- A host that can't open the port still reports it clearly and retries; the joining player is told when the host's
+  game doesn't answer.
+
 TABMP 0.24.5 (community build). Every player needs 0.24.5.
 - Hosting again right after a game no longer fails to open the port (the previous session's port in TIME_WAIT is
   reused); a port held by another game is reported clearly instead of hosting with no listener.

@@ -3,6 +3,14 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.6: the host exits cleanly and frees the port
+
+- **A host that returns to the launcher releases port 27077 before the process exits.** The listener is closed at the
+  start of the shutdown, so the next host can bind even if the old process takes its time to finish exiting.
+- **The exit no longer hangs.** Returning to the launcher after a game that had already ended ran the session's end
+  sequence a second time from the process-exit handler, where waiting for the game's logic loop deadlocked the exit.
+  The shutdown is now one-shot, skips the logic wait while closing, and runs from the menu's exit path instead.
+
 ## 0.24.5: the host port and a clearer handshake failure
 
 - **A host that starts a game right after the last one** no longer fails to open its port. The previous session's

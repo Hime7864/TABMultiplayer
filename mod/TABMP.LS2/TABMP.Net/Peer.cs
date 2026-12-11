@@ -425,6 +425,22 @@ public sealed class Peer : IDisposable
 		Send(type, memoryStream.ToArray());
 	}
 
+	/// <summary>
+	/// Stops accepting new connections and closes the listening socket now, leaving the current connection alone. The
+	/// process is closing: this frees the port before the rest of the shutdown (which may block) runs.
+	/// </summary>
+	public void StopListening()
+	{
+		try
+		{
+			_listener?.Stop();
+		}
+		catch
+		{
+		}
+		_listener = null;
+	}
+
 	/// <summary>Closes the connection on purpose; the reason shows as its error.</summary>
 	public void Drop(string why)
 	{

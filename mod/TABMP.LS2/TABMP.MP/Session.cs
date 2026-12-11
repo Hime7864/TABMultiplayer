@@ -213,6 +213,9 @@ public sealed partial class Session
 	/// <summary>0.20.0: the game is closing (<see cref="Shutdown"/>).</summary>
 	private bool _closing;
 
+	/// <summary>The shutdown already ran (the launcher path and the process-exit handler both call it).</summary>
+	private bool _shutdownDone;
+
 	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
 
@@ -6140,7 +6143,8 @@ public sealed partial class Session
 			}
 		}
 		WriteTypes();
-		if (DXGame.Current != null)
+		// During a process exit the game's logic loop may never run again; waiting for it here deadlocks the exit.
+		if (!_closing && DXGame.Current != null)
 		{
 			try
 			{
@@ -6218,9 +6222,39 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// Closes the listening socket now (the current connection stays for the final flush and the goodbye). Called at
+	/// the start of the shutdown so the port is free even if the rest of the process exit blocks.
+	/// </summary>
+	public void ReleaseListener()
+	{
+		try
+		{
+			_peer?.StopListening();
+		}
+		catch
+		{
+		}
+		try
+		{
+			_pl?.StopListening();
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>The game is closing: finishes a running replay (writing its report) or ends the game.</summary>
 	public void Shutdown(string reason)
 	{
+		if (_shutdownDone)
+		{
+			return;
+		}
+		_shutdownDone = true;
+		// 0.24.6: release the port before anything that can block; a session that already ended (the usual
+		// "back to the main menu" path) must not run End a second time (that hung the process on exit).
+		ReleaseListener();
 		// 0.20.0: the last of this PC's game logs go to the other players before the goodbye
 		_closing = true;
 		if (Coop && !Replaying)
@@ -6237,7 +6271,7 @@ public sealed partial class Session
 		{
 			FinishReplayNoExit(reason);
 		}
-		else
+		else if (State != SessionState.Idle && State != SessionState.Finished)
 		{
 			End(reason);
 		}

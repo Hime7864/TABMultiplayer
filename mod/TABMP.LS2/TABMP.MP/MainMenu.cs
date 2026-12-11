@@ -195,6 +195,15 @@ public static class MainMenu
 			Log.Error("Main menu: starting the launcher failed", e);
 			return;
 		}
+		// 0.24.6: finish the session (final logs, goodbye, listener closed) on this thread, not in the
+		// process-exit handler, where waiting for the game's logic loop deadlocked the exit.
+		try
+		{
+			Session.Instance?.Shutdown("closing for the launcher (" + action + ")");
+		}
+		catch
+		{
+		}
 		try
 		{
 			Diag.Shutdown("closing for the launcher (" + action + ")");
