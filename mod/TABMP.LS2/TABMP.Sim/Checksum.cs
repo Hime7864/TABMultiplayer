@@ -391,6 +391,46 @@ public static class Checksum
 		}
 	}
 
+	/// <summary>Words in the names of the level state's properties about the real clock or the platform (not hashed).</summary>
+	private static readonly string[] WallClockWords = new string[5] { "Paused", "Steam", "Time", "Seconds", "GameSpeed" };
+
+	private static HashSet<string> _wallClock;
+
+	/// <summary>
+	/// The level state's fields behind its wall-clock and platform properties (<see cref="WallClockWords"/>), found from
+	/// each getter's IL (ldarg.0; ldfld). Not hashed - in no colony's state: TotalTimePausedSeconds is added to by the
+	/// PC whose player pauses and unpauses, so in another colony's copy (Colonies.ExtraHash) every client's pause was a desync.
+	/// </summary>
+	public static HashSet<string> WallClockFields(Type levelState)
+	{
+		HashSet<string> set = _wallClock;
+		if (set != null)
+		{
+			return set;
+		}
+		set = new HashSet<string>();
+		foreach (PropertyInfo item in levelState.GetProperties(BindingFlags.Instance | BindingFlags.Public).Where((PropertyInfo p) => WallClockWords.Any((string k) => p.Name.Contains(k))))
+		{
+			try
+			{
+				byte[] array = item.GetGetMethod(nonPublic: true)?.GetMethodBody()?.GetILAsByteArray();
+				if (array != null && array.Length >= 7 && array[0] == 2 && array[1] == 123)
+				{
+					FieldInfo fieldInfo = item.GetGetMethod(nonPublic: true).Module.ResolveField(BitConverter.ToInt32(array, 2));
+					if (fieldInfo != null && set.Add(fieldInfo.Name))
+					{
+						Log.Info("Checksum: " + item.Name + " (field " + G.ReadableFieldName("ZX.ZXLevelState", fieldInfo.Name) + ") is wall-clock bookkeeping, not hashed");
+					}
+				}
+			}
+			catch
+			{
+			}
+		}
+		_wallClock = set;
+		return set;
+	}
+
 	/// <summary>
 	/// The globals, in a fixed order: next id, the level state's public numeric properties by name, its private numeric
 	/// fields by name, then the noise grid's hash. Floats are taken as bits.
@@ -411,32 +451,11 @@ public static class Checksum
 					// getter's IL (ldarg.0; ldfld) and left out of the private fields too. GameSpeed is the speed at this PC's
 					// last save (the game copies it there when it saves - its own 20-minute backup, a player's Save - and reads
 					// it only at a load): hashed, every save on one PC was a desync.
-					string[] skip = new string[5] { "Paused", "Steam", "Time", "Seconds", "GameSpeed" };
 					_resourceProps = (from p in obj.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
-						where p.GetIndexParameters().Length == 0 && p.CanRead && (p.PropertyType == typeof(int) || p.PropertyType == typeof(long) || p.PropertyType == typeof(float) || p.PropertyType == typeof(double) || p.PropertyType == typeof(bool)) && !skip.Any((string k) => p.Name.Contains(k)) && !p.Name.StartsWith("#")
+						where p.GetIndexParameters().Length == 0 && p.CanRead && (p.PropertyType == typeof(int) || p.PropertyType == typeof(long) || p.PropertyType == typeof(float) || p.PropertyType == typeof(double) || p.PropertyType == typeof(bool)) && !WallClockWords.Any((string k) => p.Name.Contains(k)) && !p.Name.StartsWith("#")
 						select p).OrderBy((PropertyInfo p) => p.Name, StringComparer.Ordinal).ToArray();
 					HashSet<string> backing = new HashSet<string>(_resourceProps.Select((PropertyInfo p) => "<" + p.Name + ">k__BackingField"));
-					foreach (PropertyInfo item in from p in obj.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
-						where skip.Any((string k) => p.Name.Contains(k))
-						select p)
-					{
-						try
-						{
-							byte[] array = item.GetGetMethod(nonPublic: true)?.GetMethodBody()?.GetILAsByteArray();
-							if (array != null && array.Length >= 7 && array[0] == 2 && array[1] == 123)
-							{
-								FieldInfo fieldInfo = item.GetGetMethod(nonPublic: true).Module.ResolveField(BitConverter.ToInt32(array, 2));
-								if (fieldInfo != null)
-								{
-									backing.Add(fieldInfo.Name);
-									Log.Info("Checksum: " + item.Name + " (field " + G.ReadableFieldName("ZX.ZXLevelState", fieldInfo.Name) + ") is wall-clock bookkeeping, not hashed");
-								}
-							}
-						}
-						catch
-						{
-						}
-					}
+					backing.UnionWith(WallClockFields(obj.GetType()));
 					_privateFields = (from f in obj.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
 						where (f.FieldType == typeof(int) || f.FieldType == typeof(long) || f.FieldType == typeof(float) || f.FieldType == typeof(double) || f.FieldType == typeof(bool)) && !backing.Contains(f.Name)
 						select f).OrderBy((FieldInfo f) => G.NeutralTypeName(f.DeclaringType) + "::" + G.NeutralFieldName(f), StringComparer.Ordinal).ToArray();   // 0.14.0: build-neutral order (was the obfuscated name)

@@ -9,6 +9,9 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.10 (community build). Every player needs 0.24.10.
+- A joining player pausing or unpausing (Space) no longer desyncs the game.
+
 TABMP 0.24.9 (community build). Every player needs 0.24.9.
 - The swarms (the day-13 raid and later) now send a horde with its own minimap icon at each colony too; most of them
   were missed and came as one horde with one icon.

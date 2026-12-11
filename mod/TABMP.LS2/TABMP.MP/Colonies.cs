@@ -1149,11 +1149,14 @@ public static class Colonies
 				}
 			}
 		}
+		// the other players' colony values; not the wall-clock bookkeeping (TotalTimePausedSeconds: added to by the PC
+		// whose player pauses, so a client's pause changed its colony's copy on that PC only)
+		HashSet<string> wallClock = Checksum.WallClockFields(_lsType);
 		for (int i = 1; i < states.Length; i++)
 		{
 			foreach (FieldInfo item in _perPlayer)
 			{
-				if (item.FieldType.IsValueType)
+				if (item.FieldType.IsValueType && !wallClock.Contains(item.Name))
 				{
 					num = (num ^ (ulong)ValueBits(item.GetValue(states[i]))) * 1099511628211L;
 				}

@@ -3,6 +3,13 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.10: a joining player's pause no longer desyncs
+
+- **Pausing as a joining player desynced the game** (since 0.24.7 made Space work again). The game adds the paused
+  time to the colony of the player who pauses, on that player's PC only; the checksum left that clock bookkeeping out
+  for the host's colony but counted it in the other colonies, so a client's pause or unpause was an instant desync.
+  It is left out for every colony now.
+
 ## 0.24.9: the swarms come at every colony
 
 - **A horde (and its icon) per colony for the swarms too** (the day-13 raid and the ones after it). A swarm comes from
