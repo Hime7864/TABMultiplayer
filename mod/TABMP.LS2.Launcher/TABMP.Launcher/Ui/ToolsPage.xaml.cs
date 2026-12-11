@@ -21,14 +21,13 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private bool _loading;
 
-	private bool _applying;
-
 	private LaunchOptionsState _state;
 
 	public ToolsPage(LauncherWindow w)
 	{
 		_w = w;
 		InitializeComponent();
+		_w.LaunchOptionsChanged += OnLaunchOptionsChanged;
 		Bind();
 	}
 
@@ -47,7 +46,7 @@ internal partial class ToolsPage : UserControl, IPage
 
 	public void OnShown()
 	{
-		if (!_applying)
+		if (!_w.LaunchOptionsBusy)
 		{
 			ReadLaunchOptions();
 		}
@@ -90,50 +89,25 @@ internal partial class ToolsPage : UserControl, IPage
 		LaunchRemove.Visibility = _state == LaunchOptionsState.Set ? Visibility.Visible : Visibility.Collapsed;
 	}
 
-	private void LaunchSet_Click(object sender, RoutedEventArgs e) => ApplyLaunchOptions(set: true);
+	private void LaunchSet_Click(object sender, RoutedEventArgs e) => _w.ApplyLaunchOptions(set: true);
 
-	private void LaunchRemove_Click(object sender, RoutedEventArgs e) => ApplyLaunchOptions(set: false);
+	private void LaunchRemove_Click(object sender, RoutedEventArgs e) => _w.ApplyLaunchOptions(set: false);
 
-	private async void ApplyLaunchOptions(bool set)
+	/// <summary>The window started or finished changing the launch options: the busy look, or the new state.</summary>
+	private void OnLaunchOptionsChanged()
 	{
-		if (_applying)
+		bool busy = _w.LaunchOptionsBusy;
+		LaunchSet.IsEnabled = LaunchRemove.IsEnabled = !busy;
+		LaunchSpinner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+		LaunchIcon.Visibility = LaunchDotBg.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+		if (!busy)
 		{
+			ReadLaunchOptions();
 			return;
 		}
-		if (SteamLaunchOptions.SteamRunning && !await _w.Confirm("Restart Steam?", "Steam only reads its launch options when it starts, so the launcher closes Steam, " + (set ? "sets" : "removes") + " TABMP in the game's launch options and starts Steam again.\n\nAnything running in Steam (other games, downloads) stops for a moment.", set ? "Restart Steam and set up" : "Restart Steam and remove", "Cancel", ToastKind.Warn))
-		{
-			return;
-		}
-		_applying = true;
-		LaunchSet.IsEnabled = LaunchRemove.IsEnabled = false;
-		LaunchSpinner.Visibility = Visibility.Visible;
-		LaunchIcon.Visibility = LaunchDotBg.Visibility = Visibility.Collapsed;
-		LaunchState.Text = set ? "Setting up Steam's launch options..." : "Removing TABMP from Steam's launch options...";
+		LaunchState.Text = _w.LaunchOptionsSetting ? "Setting up Steam's launch options..." : "Removing TABMP from Steam's launch options...";
 		LaunchState.Foreground = Fx.Text;
 		LaunchCurrent.Text = SteamLaunchOptions.SteamRunning ? "Steam is restarting - this takes a few seconds." : "";
-		string err;
-		try
-		{
-			err = await SteamLaunchOptions.ApplyAsync(Ctx.Exe, set);
-		}
-		catch (Exception ex)
-		{
-			err = ex.Message;
-		}
-		_applying = false;
-		LaunchSet.IsEnabled = LaunchRemove.IsEnabled = true;
-		LaunchSpinner.Visibility = Visibility.Collapsed;
-		LaunchIcon.Visibility = LaunchDotBg.Visibility = Visibility.Visible;
-		ReadLaunchOptions();
-		if (err != null)
-		{
-			LauncherLog.Warn("Steam launch options: " + err);
-			await _w.Alert("Steam launch options", "That didn't work: " + err + "\n\nYou can set it by hand: copy the text on this page into Steam > They Are Billions > Properties > Launch options.", ToastKind.Error);
-		}
-		else
-		{
-			_w.Toast(set ? "Steam's Play button now starts TABMP." : "Steam's Play button starts the plain game again.", ToastKind.Good);
-		}
 	}
 
 	private void CopyLaunch_Click(object sender, RoutedEventArgs e)

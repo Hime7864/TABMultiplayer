@@ -121,7 +121,8 @@ public static class SteamLaunchOptions
 		{
 			return LaunchOptionsState.NotSet;
 		}
-		return string.Equals(current.Trim(), Desired(launcherExe), StringComparison.OrdinalIgnoreCase) ? LaunchOptionsState.Set : LaunchOptionsState.Other;
+		// ours, also with the player's own options added before or after it
+		return current.IndexOf(Desired(launcherExe), StringComparison.OrdinalIgnoreCase) >= 0 ? LaunchOptionsState.Set : LaunchOptionsState.Other;
 	}
 
 	/// <summary>Sets (or removes) the launch option: closes Steam if it runs, edits the file, starts Steam again. Returns an error or null.</summary>

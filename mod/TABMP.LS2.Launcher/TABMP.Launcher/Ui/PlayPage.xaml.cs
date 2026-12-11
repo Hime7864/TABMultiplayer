@@ -340,10 +340,12 @@ internal partial class PlayPage : UserControl, IPage
 			CheckFirewall();
 		};
 		Ctx.SetupChanged += OnSetupChanged;
+		_w.LaunchOptionsChanged += CheckLaunchOptions;
 		Bind();
 		FetchPublicIp();
 		UpdateMe();
 		RefreshParty();
+		CheckLaunchOptions();
 	}
 
 	public void Detach()
@@ -352,6 +354,7 @@ internal partial class PlayPage : UserControl, IPage
 		_friendPartiesTimer.Stop();
 		_fwTimer.Stop();
 		Ctx.SetupChanged -= OnSetupChanged;
+		_w.LaunchOptionsChanged -= CheckLaunchOptions;
 	}
 
 	// ---------------------------------------------------------------- binding
@@ -391,6 +394,7 @@ internal partial class PlayPage : UserControl, IPage
 		UpdateGame();
 		UpdateInstallLine();
 		SteamParty.ScanFriendParties();
+		CheckLaunchOptions();
 		if (HostPanel.IsVisible)
 		{
 			CheckFirewall();
@@ -1039,6 +1043,75 @@ internal partial class PlayPage : UserControl, IPage
 			return;
 		}
 		_w.Finish(Ctx.SinglePlayerConfig(), steamParty: false);
+	}
+
+	// ---------------------------------------------------------------- Steam's launch options banner
+
+	/// <summary>The banner was closed with "Not now": it stays away until the launcher starts again.</summary>
+	private bool _launchBannerHidden;
+
+	private int _launchReadGen;
+
+	/// <summary>
+	/// Reads the game's Steam launch options (in the background: Steam's settings file is large) and shows the banner
+	/// when they don't start this launcher - none, another program's, or a TABMP in another folder: Steam's Play
+	/// button and accepted invites would then start something else. Nothing is shown without Steam.
+	/// </summary>
+	private void CheckLaunchOptions()
+	{
+		int gen = ++_launchReadGen;
+		if (_launchBannerHidden || _w.LaunchOptionsBusy)
+		{
+			Fx.Show(LaunchBanner, false);
+			return;
+		}
+		string exe = Ctx.Exe;
+		// the result goes back through the dispatcher: the first check runs while the window is being made, before
+		// its synchronisation context exists, so an await would come back on a pool thread
+		Task.Run(delegate
+		{
+			string current = null;
+			LaunchOptionsState state;
+			try
+			{
+				state = SteamLaunchOptions.Read(exe, out current);
+			}
+			catch (Exception ex)
+			{
+				LauncherLog.Warn("Steam launch options: couldn't read them: " + ex.Message);
+				state = LaunchOptionsState.SteamNotFound;
+			}
+			Dispatcher.BeginInvoke((Action)delegate
+			{
+				ShowLaunchBanner(gen, state, current);
+			});
+		});
+	}
+
+	private void ShowLaunchBanner(int gen, LaunchOptionsState state, string current)
+	{
+		if (gen != _launchReadGen)
+		{
+			return;
+		}
+		bool show = !_launchBannerHidden && !_w.LaunchOptionsBusy && (state == LaunchOptionsState.NotSet || state == LaunchOptionsState.Other);
+		if (show)
+		{
+			string now = current == null ? "" : current.Trim();
+			LaunchBannerText.Text = state == LaunchOptionsState.NotSet
+				? "Steam's Play button and accepted invites start the plain game. Fix it to have them open TABMP (Steam restarts)."
+				: (now.IndexOf("Multiplayer Mod", StringComparison.OrdinalIgnoreCase) >= 0 ? "They start a TABMP in another folder" : "They are set to something else")
+					+ ": " + (now.Length > 90 ? now.Substring(0, 90) + "..." : now) + ". Fix it to have Play and invites open this TABMP (Steam restarts).";
+		}
+		Fx.Show(LaunchBanner, show);
+	}
+
+	private void LaunchBannerFix_Click(object sender, RoutedEventArgs e) => _w.ApplyLaunchOptions(set: true);
+
+	private void LaunchBannerHide_Click(object sender, RoutedEventArgs e)
+	{
+		_launchBannerHidden = true;
+		Fx.Show(LaunchBanner, false);
 	}
 
 	/// <summary>An open slot's "+": opens the invite list.</summary>

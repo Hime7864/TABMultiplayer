@@ -198,6 +198,55 @@ internal partial class LauncherWindow : Window
 			CheckForUpdate(userAsked: false);
 		}
 		InitSteam();
+		ShowWhatsNewOnUpdate();
+	}
+
+	/// <summary>
+	/// The first start of a new version (after an update, or a new copy over the old settings): what changed since the
+	/// version that last saved the settings (that version's own notes when the settings are older than 0.24.12, which
+	/// didn't keep it). A first install, or an older copy started again, shows nothing.
+	/// </summary>
+	private void ShowWhatsNewOnUpdate()
+	{
+		string last = Ctx.S.LastVersion;
+		if (string.Equals(last, ModInfo.Version, StringComparison.Ordinal))
+		{
+			return;
+		}
+		bool fresh = !Ctx.S.Existed;
+		Ctx.S.LastVersion = ModInfo.Version;
+		Ctx.SaveSettings();
+		Version current = Updater.Parse(ModInfo.Version);
+		Version since = Updater.Parse(last);
+		if (!fresh && current != null && (since == null || since < current))
+		{
+			ShowWhatsNew(since, "What's new in TABMP " + ModInfo.Version);
+		}
+	}
+
+	/// <summary>
+	/// The notes of the versions after <paramref name="since"/> (null: this version's only) up to this one, from the
+	/// README's release blocks (<see cref="ReleaseNotes.Since"/>, at most 6 versions); a toast if there are none.
+	/// </summary>
+	public async void ShowWhatsNew(Version since, string title)
+	{
+		Version current = Updater.Parse(ModInfo.Version);
+		string notes;
+		try
+		{
+			notes = current == null ? null : ReleaseNotes.Since(Ctx.ModDir, since, current);
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("What's new: couldn't read the release notes: " + ex.Message);
+			notes = null;
+		}
+		if (notes == null)
+		{
+			Toast("No release notes found in " + System.IO.Path.Combine(Ctx.ModDir, "README-TABMP.txt") + ".", ToastKind.Warn);
+			return;
+		}
+		await Alert(title, notes + "\n\nThe About page shows this again (What's new).", ToastKind.Good);
 	}
 
 	/// <summary>Starts Steam (after the window has painted: it takes a moment), then pumps it ~30 times a second.</summary>
@@ -938,6 +987,74 @@ internal partial class LauncherWindow : Window
 
 	public Task Alert(string title, string text, ToastKind kind = ToastKind.Info) => ShowDialogAsync(title, text, kind, null, "OK");
 
+	// ---------------------------------------------------------------- Steam's launch options
+
+	/// <summary>Steam's launch options are being changed (the pages show it and keep their buttons off).</summary>
+	public bool LaunchOptionsBusy { get; private set; }
+
+	/// <summary>While <see cref="LaunchOptionsBusy"/>: true when TABMP is being set, false when removed.</summary>
+	public bool LaunchOptionsSetting { get; private set; }
+
+	/// <summary>The launch options started or finished changing: the pages read them again.</summary>
+	public event Action LaunchOptionsChanged;
+
+	/// <summary>
+	/// Sets (or removes) TABMP as the game's Steam launch option - for the Steam &amp; tools page and the Play page's
+	/// banner. Steam only reads it when it starts, so a running Steam is closed and started again (asked first). This
+	/// launcher's Steam connection ends with the old Steam, so it then reopens: through Steam's Play button once the
+	/// option is set (which is the option at work), or by itself once it is removed.
+	/// </summary>
+	public async void ApplyLaunchOptions(bool set)
+	{
+		if (LaunchOptionsBusy)
+		{
+			return;
+		}
+		bool restart = SteamLaunchOptions.SteamRunning;
+		if (restart && !await Confirm("Restart Steam?", "Steam only reads its launch options when it starts, so the launcher closes Steam, " + (set ? "sets" : "removes") + " TABMP in the game's launch options and starts Steam again; then the launcher reopens.\n\nAnything running in Steam (other games, downloads) stops for a moment" + (SteamService.Available && SteamParty.Phase != PartyPhase.None ? ", and you leave your party." : "."), set ? "Restart Steam and set up" : "Restart Steam and remove", "Cancel", ToastKind.Warn))
+		{
+			return;
+		}
+		LaunchOptionsBusy = true;
+		LaunchOptionsSetting = set;
+		LaunchOptionsChanged?.Invoke();
+		string err;
+		try
+		{
+			err = await SteamLaunchOptions.ApplyAsync(Ctx.Exe, set);
+		}
+		catch (Exception ex)
+		{
+			err = ex.Message;
+		}
+		LaunchOptionsBusy = false;
+		LaunchOptionsChanged?.Invoke();
+		if (err != null)
+		{
+			LauncherLog.Warn("Steam launch options: " + err);
+			await Alert("Steam launch options", "That didn't work: " + err + "\n\nYou can set it by hand: copy the text on the Steam & tools page into Steam > They Are Billions > Properties > Launch options.", ToastKind.Error);
+			return;
+		}
+		if (!restart)
+		{
+			Toast(set ? "Steam's Play button now starts TABMP." : "Steam's Play button starts the plain game again.", ToastKind.Good);
+			return;
+		}
+		Toast(set ? "Done - TABMP reopens through Steam's Play button." : "Done - the launcher reopens.", ToastKind.Good);
+		Ctx.SaveSettings();
+		await Task.Delay(1500);
+		try
+		{
+			Process.Start(set ? new ProcessStartInfo("steam://rungameid/644930") { UseShellExecute = true } : new ProcessStartInfo(Ctx.Exe) { UseShellExecute = true, WorkingDirectory = Ctx.ModDir });
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("Steam launch options: reopening the launcher failed: " + ex.Message);
+			return;
+		}
+		Close();
+	}
+
 	/// <summary>Asks for a line of text; null if cancelled.</summary>
 	public async Task<string> Prompt(string title, string text, string value)
 	{
@@ -963,6 +1080,9 @@ internal partial class LauncherWindow : Window
 		_dialog = tcs.Task;
 		DialogTitle.Text = title;
 		DialogText.Text = text;
+		// a long text (what's new, release notes) gets a wider card; it scrolls past 400 pixels
+		DialogCard.Width = text.Length > 500 ? 640 : 480;
+		DialogScroll.ScrollToTop();
 		(Brush color, string glyph, uint bg) = kind switch
 		{
 			ToastKind.Warn => ((Brush)Fx.Warn, "\uE7BA", 0x26F0A040u),
@@ -1074,7 +1194,8 @@ internal partial class LauncherWindow : Window
 	public async void InstallUpdate()
 	{
 		Updater.Release r = _update;
-		if (r == null || !await Confirm("Install TABMP " + r.Version.ToString(3) + "?", "The launcher downloads it from GitHub, checks it, replaces its files (your settings, logs, recordings and maps stay) and restarts. Every player needs the same version.\n\nRelease page: " + r.Page, "Install", "Not now"))
+		string notes = r == null ? "" : ReleaseNotes.Plain(r.Notes);
+		if (r == null || !await Confirm("Install TABMP " + r.Version.ToString(3) + "?", (notes.Length > 0 ? "What changed:\n" + notes + "\n\n" : "") + "The launcher downloads it from GitHub, checks it, replaces its files (your settings, logs, recordings and maps stay) and restarts. Every player needs the same version.\n\nRelease page: " + r.Page, "Install", "Not now"))
 		{
 			return;
 		}

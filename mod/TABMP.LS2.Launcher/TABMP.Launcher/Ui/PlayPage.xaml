@@ -210,6 +210,26 @@
 				</Grid>
 			</Border>
 
+			<!-- Steam's launch options don't start TABMP: Play and accepted invites would open the plain game -->
+			<Border x:Name="LaunchBanner" Style="{StaticResource Banner}" Visibility="Collapsed">
+				<Grid>
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="Auto"/>
+						<ColumnDefinition Width="*"/>
+						<ColumnDefinition Width="Auto"/>
+					</Grid.ColumnDefinitions>
+					<TextBlock Style="{StaticResource Icon}" Text="&#xE7BA;" FontSize="20" Foreground="{StaticResource WarnBrush}" Margin="0,0,14,0" VerticalAlignment="Top"/>
+					<StackPanel Grid.Column="1">
+						<TextBlock Text="Steam's launch options don't start TABMP" FontWeight="SemiBold" FontSize="14"/>
+						<TextBlock x:Name="LaunchBannerText" Style="{StaticResource Hint}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+					</StackPanel>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+						<Button Content="Not now" Style="{StaticResource GhostButton}" Click="LaunchBannerHide_Click"/>
+						<Button Content="Fix it" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="LaunchBannerFix_Click" ToolTip="Sets the game's launch options in Steam to start TABMP (Steam restarts)"/>
+					</StackPanel>
+				</Grid>
+			</Border>
+
 			<!-- You -->
 			<Border Style="{StaticResource Card}" Background="{StaticResource HeroBrush}" Padding="22,18">
 				<Grid>

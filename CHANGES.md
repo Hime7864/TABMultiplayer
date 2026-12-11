@@ -3,6 +3,16 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.12: what's new after an update, a banner for Steam's launch options
+
+- **What's new**: the first start after an update shows what changed since the version you had (from the release
+  notes that come with the mod); the About page's "What's new" button shows the last releases' notes again. The
+  update question also shows the new release's notes before it installs.
+- **Steam's launch options banner**: the Play page tells you when the game's launch options in Steam don't start this
+  TABMP (none set, something else, or a TABMP in another folder), with a "Fix it" button that sets them - Steam is
+  closed and started again for it, and the launcher reopens through Steam's Play button. Launch options with your own
+  extra options around TABMP's count as set.
+
 ## 0.24.11: a starting window, single player from the launcher, kills on the team panel
 
 - **"Make host" after a game sticks.** Back from a game the party handed the host role back to the player who hosted

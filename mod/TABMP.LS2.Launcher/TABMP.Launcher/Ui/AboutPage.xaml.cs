@@ -82,4 +82,7 @@ internal partial class AboutPage : UserControl, IPage
 	private void GitHub_Click(object sender, RoutedEventArgs e) => Open(GitHubUrl);
 
 	private void Releases_Click(object sender, RoutedEventArgs e) => Open(GitHubUrl + "/releases");
+
+	/// <summary>The last releases' notes again (the "What's new" after an update closes for good).</summary>
+	private void WhatsNew_Click(object sender, RoutedEventArgs e) => _w.ShowWhatsNew(new Version(0, 0), "What's new in TABMP");
 }

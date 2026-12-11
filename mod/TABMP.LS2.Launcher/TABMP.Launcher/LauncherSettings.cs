@@ -167,6 +167,12 @@ internal sealed class LauncherSettings
 	/// <summary>Check GitHub for a newer release at start.</summary>
 	public bool CheckUpdates = true;
 
+	/// <summary>The version that last saved this file ("" before 0.24.12): a newer one shows what changed since.</summary>
+	public string LastVersion = "";
+
+	/// <summary>The file was there when loaded (false: a first start, with the defaults).</summary>
+	public bool Existed { get; private set; }
+
 	/// <summary>Not used any more: a host always runs the multi-core simulation (kept so the file keeps its key).</summary>
 	public bool MultiCore;
 
@@ -198,6 +204,7 @@ internal sealed class LauncherSettings
 			return launcherSettings;
 		}
 		launcherSettings._defaultsRev = 0;
+		launcherSettings.Existed = true;
 		string[] array = File.ReadAllLines(path);
 		foreach (string text in array)
 		{
@@ -379,6 +386,9 @@ internal sealed class LauncherSettings
 				case "checkupdates":
 					launcherSettings.CheckUpdates = B();
 					break;
+				case "lastversion":
+					launcherSettings.LastVersion = v;
+					break;
 				}
 			}
 			bool B()
@@ -472,7 +482,8 @@ internal sealed class LauncherSettings
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,
 			"upnp=" + b(Upnp),
-			"checkupdates=" + b(CheckUpdates)
+			"checkupdates=" + b(CheckUpdates),
+			"lastversion=" + LastVersion
 		});
 		static string b(bool x)
 		{

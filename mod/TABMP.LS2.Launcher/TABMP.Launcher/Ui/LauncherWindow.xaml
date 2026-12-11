@@ -172,7 +172,10 @@
 							</Border>
 							<TextBlock x:Name="DialogTitle" Style="{StaticResource H2}" FontSize="18" Margin="14,0,0,0" VerticalAlignment="Center"/>
 						</StackPanel>
-						<TextBlock x:Name="DialogText" Margin="0,16,0,0" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}" LineHeight="20"/>
+						<!-- long texts (what's new, release notes) scroll inside the card -->
+						<ScrollViewer x:Name="DialogScroll" MaxHeight="400" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+							<TextBlock x:Name="DialogText" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}" LineHeight="20"/>
+						</ScrollViewer>
 						<TextBox x:Name="DialogInput" Margin="0,16,0,0" Visibility="Collapsed"/>
 						<StackPanel x:Name="DialogButtons" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0"/>
 					</StackPanel>
