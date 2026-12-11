@@ -154,6 +154,108 @@ public static class SteamParty
 		LaunchRequested?.Invoke(l);
 	}
 
+	/// <summary>
+	/// Back from a finished co-op game ("--party-return &lt;lobby&gt; &lt;host&gt;", the game's Continue at its end): the
+	/// party it was played in and its host (0: none). <see cref="BeginReturn"/> joins it again.
+	/// </summary>
+	public static ulong ReturnLobby { get; private set; }
+
+	public static ulong ReturnHost { get; private set; }
+
+	public static bool Returning => ReturnLobby != 0 && ReturnHost != 0;
+
+	/// <summary>While looking for the host's new party (the old one was gone): until when, and the next friends scan.</summary>
+	private static bool _lookingForHost;
+
+	private static int _lookUntil;
+
+	private static int _nextLook;
+
+	/// <summary>How long a member looks for the host's new party when the old one is gone (ms).</summary>
+	private const int LookForHostMs = 120000;
+
+	public static void SetReturn(ulong lobby, ulong host)
+	{
+		ReturnLobby = lobby;
+		ReturnHost = host;
+	}
+
+	internal static void EndReturn()
+	{
+		ReturnLobby = 0;
+		ReturnHost = 0;
+		_lookingForHost = false;
+	}
+
+	/// <summary>
+	/// Back into the party of the game that just ended: joins it again (members come back ready; the party's host gets
+	/// it back, see "home" in <see cref="SteamPartyNative.Refresh"/>). If Steam has closed it (everyone left at once),
+	/// its host makes a new party and the others join that one as soon as their friends list shows it.
+	/// </summary>
+	public static void BeginReturn()
+	{
+		if (!Returning || !SteamService.Available)
+		{
+			EndReturn();
+			return;
+		}
+		LauncherLog.Info($"Steam party: back from the game - joining party {ReturnLobby} again (host {ReturnHost}, {SteamService.NameOf(ReturnHost)})");
+		_lookUntil = Environment.TickCount + LookForHostMs;
+		SteamPartyNative.Join(ReturnLobby);
+	}
+
+	/// <summary>Joining the returned-to party failed: the host makes a new one, the others look for it. True when handled.</summary>
+	internal static bool ReturnJoinFailed(ulong lobby)
+	{
+		if (!Returning || lobby != ReturnLobby)
+		{
+			return false;
+		}
+		if (ReturnHost == SteamService.MyId)
+		{
+			LauncherLog.Info($"Steam party: party {lobby} is gone - making a new one for the same players");
+			EndReturn();
+			Create();
+		}
+		else
+		{
+			LauncherLog.Info($"Steam party: party {lobby} is gone - looking for {SteamService.NameOf(ReturnHost)}'s new party");
+			_lookingForHost = true;
+			_nextLook = Environment.TickCount;
+		}
+		return true;
+	}
+
+	/// <summary>A member looking for the host's new party: a friends scan every 2 s until it shows up, then joins it.</summary>
+	private static void LookForHost()
+	{
+		if (!_lookingForHost || Phase != PartyPhase.None)
+		{
+			return;
+		}
+		FriendParty p = FriendParties.FirstOrDefault((FriendParty f) => f.FriendId == ReturnHost && f.LobbyId != ReturnLobby && WhyNotJoin(f) == null);
+		if (p != null)
+		{
+			LauncherLog.Info($"Steam party: {SteamService.NameOf(ReturnHost)}'s new party {p.LobbyId} found - joining it");
+			_lookingForHost = false;
+			ReturnLobby = p.LobbyId;
+			SteamPartyNative.Join(p.LobbyId);
+			return;
+		}
+		if (Environment.TickCount - _lookUntil > 0)
+		{
+			string host = SteamService.NameOf(ReturnHost);
+			EndReturn();
+			RaiseError("Couldn't find " + host + "'s party again - join it from Friends playing when it shows up.");
+			return;
+		}
+		if (Environment.TickCount - _nextLook >= 0)
+		{
+			_nextLook = Environment.TickCount + 2000;
+			ScanFriendParties();
+		}
+	}
+
 	/// <summary>Creates the party: room for <see cref="Config.MaxPlayers"/> (you included).</summary>
 	public static void Create()
 	{
@@ -356,6 +458,7 @@ public static class SteamParty
 		{
 			SteamPartyNative.Refresh();
 		}
+		LookForHost();
 	}
 
 	private static string Random(int bytes)
@@ -382,6 +485,9 @@ internal static class SteamPartyNative
 	internal static string SeenSession;
 
 	private static string _lastSignature = "";
+
+	/// <summary>When this owner last handed the party back to its own host (TickCount).</summary>
+	private static int _handBackAt = Environment.TickCount - 10000;
 
 	public static void Install(List<IDisposable> keep)
 	{
@@ -440,6 +546,8 @@ internal static class SteamPartyNative
 		SteamMatchmaking.SetLobbyData(lobby, "ver", ModInfo.Version);
 		SteamMatchmaking.SetLobbyData(lobby, "state", "lobby");
 		SteamMatchmaking.SetLobbyData(lobby, "info", SteamParty.HostInfo ?? "");
+		// the party's own host: whoever owns the party while the host is away (back from a game) hands it back
+		SteamMatchmaking.SetLobbyData(lobby, "home", SteamService.MyId.ToString());
 		SteamMatchmaking.SetLobbyJoinable(lobby, true);
 		LauncherLog.Info($"Steam party: lobby {r.m_ulSteamIDLobby} created");
 		Entered(r.m_ulSteamIDLobby);
@@ -460,6 +568,10 @@ internal static class SteamPartyNative
 		{
 			SteamParty.Phase = PartyPhase.None;
 			SteamParty.RaiseChanged();
+			if (SteamParty.ReturnJoinFailed(r.m_ulSteamIDLobby))
+			{
+				return;
+			}
 			string why = ioFailure ? "Steam didn't answer." : ((EChatRoomEnterResponse)r.m_EChatRoomEnterResponse) switch
 			{
 				EChatRoomEnterResponse.k_EChatRoomEnterResponseDoesntExist => "the party doesn't exist any more.",
@@ -511,9 +623,17 @@ internal static class SteamPartyNative
 		SteamParty.HostShots = null;
 		SteamParty.SaveTeams = null;
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ver", ModInfo.Version);
-		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ready", "0");
+		// back from a game: a member is ready for the next run at once (the host starts it)
+		bool ready = SteamParty.Returning && SteamParty.ReturnHost != SteamService.MyId;
+		SteamParty.MyReady = ready;
+		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ready", ready ? "1" : "0");
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "color", SteamParty.MyColor.ToString());
 		SteamFriends.SetRichPresence("connect", "+connect_lobby " + lobbyId);
+		if (SteamParty.Returning)
+		{
+			LauncherLog.Info($"Steam party: back in party {lobbyId}" + (ready ? " (ready)" : ""));
+			SteamParty.EndReturn();
+		}
 		Refresh();
 	}
 
@@ -548,7 +668,10 @@ internal static class SteamPartyNative
 
 	public static bool MakeHost(ulong member)
 	{
-		bool ok = SteamMatchmaking.SetLobbyOwner(new CSteamID(SteamParty.LobbyId), new CSteamID(member));
+		CSteamID lobby = new CSteamID(SteamParty.LobbyId);
+		// the new host is the party's own from now on (see "home" in Refresh)
+		SteamMatchmaking.SetLobbyData(lobby, "home", member.ToString());
+		bool ok = SteamMatchmaking.SetLobbyOwner(lobby, new CSteamID(member));
 		LauncherLog.Info($"Steam party: making {member} ({SteamService.NameOf(member)}) the host ({(ok ? "done" : "Steam refused")})");
 		return ok;
 	}
@@ -826,6 +949,16 @@ internal static class SteamPartyNative
 		SteamParty.HostId = owner;
 		SteamParty.Members = members;
 		SteamParty.HostInfo = SteamMatchmaking.GetLobbyData(lobby, "info") ?? "";
+		if (owner == SteamService.MyId && ulong.TryParse(SteamMatchmaking.GetLobbyData(lobby, "home"), out ulong home) && home != 0 && home != owner && members.Any((PartyMember m) => m.Id == home))
+		{
+			// the party's own host is back (it left for a moment, e.g. its game closed after the game's end): it hosts again
+			if (Environment.TickCount - _handBackAt > 3000)
+			{
+				_handBackAt = Environment.TickCount;
+				bool ok = SteamMatchmaking.SetLobbyOwner(lobby, new CSteamID(home));
+				LauncherLog.Info($"Steam party: {SteamService.NameOf(home)} hosts this party and is back - handing it back ({(ok ? "done" : "Steam refused")})");
+			}
+		}
 		if (hostChanged && owner == SteamService.MyId)
 		{
 			// the host left (or handed the party over) and Steam made us the owner: our lobby data now counts

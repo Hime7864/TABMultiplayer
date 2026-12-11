@@ -9,6 +9,14 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.7 (community build). Every player needs 0.24.7.
+- Continue on the end screen closes the game and opens the launcher back in the same Steam party, with the same
+  settings and the members ready: start the next run right away.
+- With several colonies, every wave sends a full horde at each colony, each with its own icon on the minimap.
+- Colonists carry goods to their own colony only (they walked to another player's town center).
+- Space unpauses the game again in co-op.
+- When the host's game can't start (e.g. a locked map), the joining players see why instead of waiting forever.
+
 TABMP 0.24.6 (community build). Every player needs 0.24.6.
 - Returning to the launcher releases the game port immediately and no longer hangs the old process, so hosting again
   right after a game works.

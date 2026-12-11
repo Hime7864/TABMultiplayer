@@ -248,6 +248,14 @@ internal static class Program
 			case "--from-menu":
 				next();
 				break;
+			// The end of a co-op game (EndGame.ContinueToLauncher): back into the Steam party it was played in.
+			case "--party-return":
+			{
+				ulong.TryParse(next(), out var returnLobby);
+				ulong.TryParse(next(), out var returnHost);
+				Steam.SteamParty.SetReturn(returnLobby, returnHost);
+				break;
+			}
 			case "--game-dir":
 				next();
 				break;
@@ -1445,6 +1453,11 @@ internal static class Program
 			};
 			AppDomain appDomain = AppDomain.CreateDomain("TheyAreBillions", null, info);
 			Steam.SteamService.GameDomain = appDomain;
+			// the Steam party the game is played in (lobby|host): at the game's end its Continue opens the launcher back in it
+			if (Steam.SteamService.Available && Steam.SteamParty.InParty)
+			{
+				appDomain.SetData("TABMP.SteamParty", Steam.SteamParty.LobbyId + "|" + Steam.SteamParty.HostId);
+			}
 			step = "loading the mod into it (" + typeof(Boot).Assembly.Location + ")";
 			LauncherLog.Info("Step: " + step);
 			Boot boot = (Boot)appDomain.CreateInstanceFromAndUnwrap(typeof(Boot).Assembly.Location, typeof(Boot).FullName);

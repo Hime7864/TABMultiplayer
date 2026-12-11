@@ -123,6 +123,68 @@ public static class Colonies
 		{
 			Log.Error("Colonies: patching the colonists' wandering failed", e2);
 		}
+		PatchColonistStorage(h);
+	}
+
+	/// <summary>
+	/// A citizen that visited a resource building carries its goods to the nearest command center, warehouse or market
+	/// (a ZXBehaviour node: DXGame.EntitiesOfType&lt;CommandCenter / WareHouse / Market&gt;, then the nearest) - any
+	/// colony's, so citizens walked to the other players' town centers. In that node the lists go through
+	/// <see cref="OwnOrUnowned{T}"/>: the colonist's own colony's (its owner acts in its update), the same on every PC.
+	/// </summary>
+	private static void PatchColonistStorage(Harmony h)
+	{
+		try
+		{
+			Type market = G.T("ZX.Entities.Market");
+			Type cc = G.T("ZX.Entities.CommandCenter");
+			Type zb = G.T("ZX.Behaviours.ZXBehaviour");
+			List<Type> types = new List<Type> { zb };
+			for (int i = 0; i < types.Count; i++)
+			{
+				types.AddRange(types[i].GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
+			}
+			int patched = 0;
+			foreach (MethodInfo m in types.SelectMany((Type t) => t.GetMethods(G.All)))
+			{
+				if (m.IsAbstract || m.ContainsGenericParameters)
+				{
+					continue;
+				}
+				List<Type> listed = PatchProcessor.ReadMethodBody(m).Select((KeyValuePair<OpCode, object> i) => i.Value).OfType<MethodInfo>().Where(IsEntitiesOfTypeT).Select((MethodInfo mi) => mi.GetGenericArguments()[0]).ToList();
+				if (listed.Contains(market) && listed.Contains(cc))
+				{
+					h.Patch(m, null, null, new HarmonyMethod(typeof(Colonies), "Storage_Transpiler"));
+					patched++;
+				}
+			}
+			if (patched == 0)
+			{
+				Log.Warn("Colonies: the citizens' nearest storage wasn't found - they may carry goods to another colony");
+			}
+			else
+			{
+				Log.Info($"Colonies: citizens carry goods to their own colony's command center, warehouses and markets ({patched} methods)");
+			}
+		}
+		catch (Exception e)
+		{
+			Log.Error("Colonies: patching the citizens' storage failed", e);
+		}
+	}
+
+	private static IEnumerable<CodeInstruction> Storage_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo own = AccessTools.Method(typeof(Colonies), "OwnOrUnowned");
+		foreach (CodeInstruction instruction in instructions)
+		{
+			if (instruction.operand is MethodInfo mi && IsEntitiesOfTypeT(mi))
+			{
+				instruction.opcode = OpCodes.Call;
+				instruction.operand = own.MakeGenericMethod(mi.GetGenericArguments());
+			}
+			yield return instruction;
+		}
 	}
 
 	private static FieldInfo _scList;

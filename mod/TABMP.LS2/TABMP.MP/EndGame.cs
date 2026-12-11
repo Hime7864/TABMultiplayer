@@ -48,6 +48,10 @@ public static class EndGame
 	/// <summary>The colony whose command center fell (-1: none, or not multi-colony).</summary>
 	public static int Colony = -1;
 
+	/// <summary>The mod itself leaves the level for a load (not the end screen's Continue).</summary>
+	[ThreadStatic]
+	public static bool LeavingForLoad;
+
 	/// <summary>How long a PC told of another player's end may take to reach that tick before it ends where it is.</summary>
 	private const int RemoteWaitMs = 5000;
 
@@ -234,6 +238,25 @@ public static class EndGame
 			Declare((Session.Instance?.Lock?.NextTick ?? 0L) - 1, __0 ? GameOverReason.Won : GameOverReason.Lost, -1, "the game's own end");
 		}
 		Log.Info("End of the game: the game's " + (__0 ? "WON" : "LOST") + " screen (delays run on real time from now on; the end pause stays on this machine)");
+	}
+
+	/// <summary>
+	/// The game goes back to the main menu (Class39.method_41) after a co-op game started from the launcher has ended:
+	/// the end screen's Continue. Nothing is unloaded or saved: the launcher starts in the same Steam party (it rejoins
+	/// it, with its saved settings) and this process is killed, so the party can start the next run right away. True
+	/// never comes back (the process is gone); false: not the case, or the launcher couldn't be started - the game's
+	/// own way to the main menu then.
+	/// </summary>
+	public static bool ContinueToLauncher()
+	{
+		Session s = Session.Instance;
+		if (!Active || LeavingForLoad || s == null || !s.Coop || s.Replaying || !s.Cfg.LauncherAfterGame)
+		{
+			return false;
+		}
+		Log.Info("Game over: Continue - the launcher opens (back in the Steam party, if the game was played in one) and this game closes now");
+		MainMenu.KillToLauncher("Continue at the end of the game");
+		return false;
 	}
 
 	/// <summary>

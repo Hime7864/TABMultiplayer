@@ -71,6 +71,8 @@ RECORDING NAMES
                              Without it (and in the launcher's "Automatic"), the host's co-op games adjust it.
   --from-menu launcher       Internal: the game closes and opens the launcher window again with this (the game's
                              TABMP launcher entry, after a co-op game started from the launcher, a Steam invite).
+  --party-return LOBBY HOST  Internal: with --from-menu, after Continue at a co-op game's end: the launcher joins that
+                             Steam party again (its host gets it back; if it closed, the host makes a new one).
   --auto-delay               Automatic input delay (the default since 0.10.21; after --delay N it starts at N ticks):
                              each PC sets its own from the measured round trip, in 1-tick (33 ms) steps, 2..12 ticks.
   --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else, building, training

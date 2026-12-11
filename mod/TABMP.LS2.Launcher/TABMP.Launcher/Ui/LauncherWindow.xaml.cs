@@ -229,7 +229,19 @@ internal partial class LauncherWindow : Window
 		{
 			ulong lobby = SteamService.StartupLobby;
 			SteamService.StartupLobby = 0;
+			SteamParty.EndReturn();
 			Play.JoinLobby(lobby);
+		}
+		else if (ok && SteamParty.Returning)
+		{
+			// back from a finished co-op game: into the same party
+			Navigate("play");
+			Toast("Back to your party...", ToastKind.Info);
+			SteamParty.BeginReturn();
+		}
+		else
+		{
+			SteamParty.EndReturn();
 		}
 	}
 

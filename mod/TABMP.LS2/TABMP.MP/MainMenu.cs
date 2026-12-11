@@ -177,22 +177,8 @@ public static class MainMenu
 	/// </summary>
 	internal static void Restart(string action, params string[] extra)
 	{
-		string text = TABMP.ModInfo.LauncherPath(Config.Current.ModDir);
-		List<string> list = new List<string> { "--from-menu", action };
-		list.AddRange(extra);
-		string text2 = string.Join(" ", list.Select(Quote));
-		Log.Info("Main menu: starting the launcher - \"" + text + "\" " + text2);
-		try
+		if (!StartLauncher(action, extra))
 		{
-			Process.Start(new ProcessStartInfo(text, text2)
-			{
-				UseShellExecute = false,
-				WorkingDirectory = Config.Current.ModDir
-			});
-		}
-		catch (Exception e)
-		{
-			Log.Error("Main menu: starting the launcher failed", e);
 			return;
 		}
 		// 0.24.6: finish the session (final logs, goodbye, listener closed) on this thread, not in the
@@ -212,6 +198,72 @@ public static class MainMenu
 		{
 		}
 		Environment.Exit(0);
+	}
+
+	/// <summary>
+	/// Starts the launcher like <see cref="Restart"/>, then kills this process at once: no session end, no game shutdown
+	/// (the port is released and the run is marked as a clean exit first). For the end of a co-op game, where nothing is
+	/// left to save or send.
+	/// </summary>
+	internal static void KillToLauncher(string why)
+	{
+		if (!StartLauncher("launcher", new string[0]))
+		{
+			return;
+		}
+		Log.Info("Closing the game at once (" + why + ")");
+		try
+		{
+			Session.Instance?.ReleaseListener();
+		}
+		catch
+		{
+		}
+		try
+		{
+			Blackbox.Close(why);
+		}
+		catch
+		{
+		}
+		Process.GetCurrentProcess().Kill();
+	}
+
+	/// <summary>
+	/// Starts the launcher exe with <c>--from-menu &lt;action&gt;</c> and the given arguments; false if it couldn't be
+	/// started. Back to the launcher from a game played in a Steam party, it rejoins that party
+	/// (<c>--party-return &lt;lobby&gt; &lt;host&gt;</c>), unless it is asked to join another one (<c>+connect_lobby</c>).
+	/// </summary>
+	private static bool StartLauncher(string action, string[] extra)
+	{
+		string text = TABMP.ModInfo.LauncherPath(Config.Current.ModDir);
+		List<string> list = new List<string> { "--from-menu", action };
+		list.AddRange(extra);
+		// the launcher's Steam party (lobby|host), passed into this game's AppDomain when it started
+		if (action == "launcher" && !extra.Contains("+connect_lobby") && AppDomain.CurrentDomain.GetData("TABMP.SteamParty") is string party)
+		{
+			string[] p = party.Split('|');
+			if (p.Length == 2)
+			{
+				list.AddRange(new string[3] { "--party-return", p[0], p[1] });
+			}
+		}
+		string text2 = string.Join(" ", list.Select(Quote));
+		Log.Info("Main menu: starting the launcher - \"" + text + "\" " + text2);
+		try
+		{
+			Process.Start(new ProcessStartInfo(text, text2)
+			{
+				UseShellExecute = false,
+				WorkingDirectory = Config.Current.ModDir
+			});
+			return true;
+		}
+		catch (Exception e)
+		{
+			Log.Error("Main menu: starting the launcher failed", e);
+			return false;
+		}
 	}
 
 	/// <summary>Quotes a command-line argument if it is empty or contains a space, quote or ampersand.</summary>

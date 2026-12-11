@@ -1681,6 +1681,19 @@ public sealed partial class Session
 				OnHostLeft(text5);
 				break;
 			}
+			// the host's game couldn't start: the loading screen says why (instead of waiting for the host for good)
+			if (IsClient && text5.StartsWith(StartFailedBye, StringComparison.Ordinal) && State != SessionState.Running)
+			{
+				// the host's own advice ("choose another in the launcher") is for the host; Esc twice is shown at the bottom
+				string reason = text5.Substring(StartFailedBye.Length).Replace(" - choose another in the launcher", "").Replace("on this account", "on the host's account");
+				string failed = "The host couldn't start the game: " + reason;
+				if (Status != failed)
+				{
+					Status = failed;
+					Log.Warn("Co-op: " + failed);
+				}
+				break;
+			}
 			ShowNotice("The other player left (" + text5 + ")", 12000);
 			Log.Info("Co-op: the other player left: " + text5);
 			if (State == SessionState.Running)
@@ -2373,7 +2386,7 @@ public sealed partial class Session
 		string status = Status ?? "";
 		(string name, float weight)[] list = HostMode ? HostStages : ClientStages;
 		stages = list.Length;
-		if (status.StartsWith("The host refused", StringComparison.Ordinal) || status.StartsWith("Can't join", StringComparison.Ordinal) || status.StartsWith("Co-op: network start failed", StringComparison.Ordinal) || status.StartsWith("Loading failed", StringComparison.Ordinal) || status.StartsWith("Loading the start state failed", StringComparison.Ordinal) || status.StartsWith("Recording failed", StringComparison.Ordinal) || status.StartsWith("Couldn't start", StringComparison.Ordinal))
+		if (status.StartsWith("The host refused", StringComparison.Ordinal) || status.StartsWith("The host couldn't start", StringComparison.Ordinal) || status.StartsWith("Can't join", StringComparison.Ordinal) || status.StartsWith("Co-op: network start failed", StringComparison.Ordinal) || status.StartsWith("Loading failed", StringComparison.Ordinal) || status.StartsWith("Loading the start state failed", StringComparison.Ordinal) || status.StartsWith("Recording failed", StringComparison.Ordinal) || status.StartsWith("Couldn't start", StringComparison.Ordinal))
 		{
 			failed = true;
 			progress = 0f;
@@ -2858,6 +2871,39 @@ public sealed partial class Session
 		return "map " + type;
 	}
 
+	/// <summary>Host: the start of the goodbye that tells the joining players this game couldn't start (the reason follows).</summary>
+	private const string StartFailedBye = "the host couldn't start the game: ";
+
+	/// <summary>Host: when the joining players were last told that the game couldn't start (Now).</summary>
+	private double _startFailedToldAt = -1.0;
+
+	/// <summary>
+	/// Host whose game couldn't start (a locked map, a save that won't load...): every 2 s, the players connected so far
+	/// (and those who connect later) are told why, so their loading screen shows it instead of waiting for the host.
+	/// </summary>
+	private void TellStartFailed()
+	{
+		string status = Status ?? "";
+		if (!HostMode || !status.StartsWith("Couldn't start", StringComparison.Ordinal) || Now < _startFailedToldAt)
+		{
+			return;
+		}
+		_startFailedToldAt = Now + 2000.0;
+		string why = StartFailedBye + status.Substring("Couldn't start".Length).TrimStart(':', ' ');
+		Action<BinaryWriter> write = delegate(BinaryWriter w)
+		{
+			w.Write(why);
+		};
+		if (Party)
+		{
+			PartyBroadcast(MsgType.Bye, write, null, welcomedToo: true);
+		}
+		else if (_peer != null && _peer.Connected && _helloDone)
+		{
+			_peer.Send(MsgType.Bye, write);
+		}
+	}
+
 	/// <summary>
 	/// Every frame in the menu: writes the game info for the launcher once (save folder, map themes), and on a host
 	/// started with a game to host (--host-game new/load) starts it once the main menu has settled for 60 frames.
@@ -2896,6 +2942,7 @@ public sealed partial class Session
 				Log.Warn("Writing the game info for the launcher failed: " + (ex.InnerException ?? ex).Message);
 			}
 		}
+		TellStartFailed();
 		if (_coopNetFailed && HostMode)
 		{
 			if (Now >= _coopNetRetryAt)
@@ -5334,7 +5381,16 @@ public sealed partial class Session
 			_gpuWaitSince = -1.0;
 			try
 			{
-				G.M("Class39::method_41").Invoke(DXGame.Current, new object[2] { null, true });
+				// a load is coming: not the end screen's Continue (EndGame.ContinueToLauncher)
+				EndGame.LeavingForLoad = true;
+				try
+				{
+					G.M("Class39::method_41").Invoke(DXGame.Current, new object[2] { null, true });
+				}
+				finally
+				{
+					EndGame.LeavingForLoad = false;
+				}
 				return;
 			}
 			catch (Exception ex)

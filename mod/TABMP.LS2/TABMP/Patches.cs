@@ -1348,17 +1348,23 @@ public static class Patches
 		TABMP.Sim.BehaviourTable.Prepare("at the main menu");
 	}
 
-	/// <summary>The game goes back to the main menu (Class39.method_41): the session notes it (<see cref="Session.OnReturnToMenu"/>).</summary>
-	private static void ReturnToMenu_Prefix()
+	/// <summary>The game goes back to the main menu (Class39.method_41): after a co-op game's end the launcher opens
+	/// in the party instead (<see cref="EndGame.ContinueToLauncher"/>); otherwise the session notes it (<see cref="Session.OnReturnToMenu"/>).</summary>
+	private static bool ReturnToMenu_Prefix()
 	{
 		try
 		{
+			if (EndGame.ContinueToLauncher())
+			{
+				return false;
+			}
 			Session.Instance?.OnReturnToMenu();
 		}
 		catch (Exception e)
 		{
 			Log.Error("OnReturnToMenu", e);
 		}
+		return true;
 	}
 
 	private static void LevelSetup_Prefix()

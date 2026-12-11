@@ -103,6 +103,12 @@ public static class LoadScreen
 
 	private static HudKit.Cell _status;
 
+	/// <summary>The second line of a long failure reason (hidden otherwise).</summary>
+	private static HudKit.Cell _status2;
+
+	/// <summary>A failure reason longer than this (characters) is split over two lines so it stays inside the card.</summary>
+	private const int WrapChars = 80;
+
 	private static HudKit.Cell _hint;
 
 	private static HudKit.Cell _version;
@@ -418,7 +424,29 @@ public static class LoadScreen
 		string host = s.PlayerNameOf(0);
 		string title = _ended ? "Game over" : (s.HostMode ? "Starting your game" : (string.IsNullOrEmpty(host) ? "Joining a game" : ("Joining " + host + "'s game")));
 		Text(scene, ref _title, HudKit.KTitle, title, HudArt.LAccent, tx, ref y, 46f * u, opacity);
+		string line2 = null;
+		if (failed && stageName.Length > WrapChars)
+		{
+			// at the space nearest the middle
+			int mid = stageName.Length / 2;
+			int left = stageName.LastIndexOf(' ', mid);
+			int right = stageName.IndexOf(' ', mid);
+			int cut = (left < 0) ? right : ((right < 0 || mid - left <= right - mid) ? left : right);
+			if (cut > 0)
+			{
+				line2 = stageName.Substring(cut + 1);
+				stageName = stageName.Substring(0, cut);
+			}
+		}
 		Text(scene, ref _status, HudKit.KText, stageName, failed ? FailColor : HudArt.LText, tx, ref y, 36f * u, opacity);
+		if (line2 != null)
+		{
+			Text(scene, ref _status2, HudKit.KText, line2, FailColor, tx, ref y, 36f * u, opacity);
+		}
+		else if (_status2 != null)
+		{
+			HudKit.Hide(_status2);
+		}
 		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress, in one piece per stage
 		float barH = (float)Math.Round(52f * u);
 		float barY = (float)Math.Round(y + 6f * u);
@@ -564,6 +592,7 @@ public static class LoadScreen
 		_trackSize = Size.Empty;
 		HudKit.Remove(ref _title);
 		HudKit.Remove(ref _status);
+		HudKit.Remove(ref _status2);
 		HudKit.Remove(ref _hint);
 		HudKit.Remove(ref _version);
 		for (int i = 0; i < ShownSteps; i++)

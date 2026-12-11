@@ -3,6 +3,22 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.7: quick restart, a horde per colony, colonists stay home, Space unpauses
+
+- **Quick restart after a game:** Continue on the end screen closes the game at once and opens the launcher back in
+  the same Steam party with the same settings; members come back ready, so the host can start the next run right
+  away. The party's host gets the party back when it returns; if Steam closed the party (everyone left at the same
+  moment), the host makes a new one and the others join it by themselves. Esc twice on the loading screen also goes
+  back to the party.
+- **One horde per command center:** with two or more colonies every wave (the day-13 raid and later ones) sends a
+  full-size horde at each colony, each with its own horde icon on the minimap, instead of one horde (and one icon)
+  shared between them.
+- **Colonists stay with their own colony:** citizens carry goods only to their own colony's command center,
+  warehouses and markets; they walked to another player's town center when it was closer.
+- **Space unpauses again** in co-op (the pause key was taken for one of the game's own windows and skipped).
+- **A host whose game can't start** (a locked map, a save that won't load) tells the joining players: their loading
+  screen shows why instead of "Waiting for the host" for good. Long reasons wrap inside the card.
+
 ## 0.24.6: the host exits cleanly and frees the port
 
 - **A host that returns to the launcher releases port 27077 before the process exits.** The listener is closed at the

@@ -16,20 +16,22 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// Multi-colony waves: every horde is shared between the standing colonies, and each colony's share comes at that colony.
+/// Multi-colony waves: every colony gets a horde of its own from every wave, coming at that colony, with its own
+/// horde icon on the minimap.
 /// <para>A wave (ZXLevelEvent.method_10) hands its generators (N, S, E, W at the map's edges) one generation request
 /// per zombie type; each generator (CUnitGenerator.method_0) makes the request's zombies over the next frames with
 /// AttackCommandCenter set, and such a zombie walks to ZXLevelState.DefaultCellInfectedDestiny of the colony state the
 /// accessor answers with. For a zombie nobody owns that was the nearest command center's colony (mc36,
 /// <see cref="Ownership.EnterEntity"/>), so a wave from one side of the map went whole to the colony on that side.</para>
-/// <para>Now, with two or more standing colonies, each wave zombie is given a colony as it is made: per request (one
-/// zombie type from one generator) round-robin over the standing players in player order, the start shifted by the
-/// wave's number and the request's place in the wave, so every colony gets the same share of every type and the odd
-/// ones alternate. The wave's size is the game's (not multiplied). The zombie then faces its colony in all its
-/// updates (<see cref="TargetOf"/>); if that colony falls, the nearest standing one again.</para>
-/// <para>All the shares used to come out of the same edge generator and walk the same road, so the colony on that
-/// side met the whole horde. Each share is now moved, as it is made (before it enters the scene), to a spot on the
-/// wave's side of its own colony (<see cref="WaveSpawn"/>), worked out when the wave fires.</para>
+/// <para>With two or more standing colonies, the first standing colony keeps the game's requests and every other
+/// standing colony gets a copy of each (the same zombies, a new event id): one horde per command center, each the
+/// game's full size, as every colony would meet alone. A copy's event id gets a horde icon of its own (the game's
+/// ZXMiniMapIndicatorInfectedSwarn follows the zombies of its request's event id), so the minimap shows one icon per
+/// colony instead of one icon midway between them. Every zombie of a request goes to that request's colony and faces
+/// it in all its updates (<see cref="TargetOf"/>); if that colony falls, the nearest standing one again. Requests
+/// the waves didn't make (a script's generation) are shared round-robin over the standing players.</para>
+/// <para>Each colony's horde is moved, as it is made (before it enters the scene), to a spot on the wave's side of its
+/// own colony (<see cref="WaveSpawn"/>), worked out when the wave fires.</para>
 /// <para>The game's generator.method_1 (add a request) is two lines and gets inlined into the wave's trigger, so its
 /// patch never runs for a wave: the trigger's requests are picked up from the generators after it (new since before
 /// it), in the event's generator order and each generator's request order.</para>
@@ -74,7 +76,7 @@ public static class WaveSplit
 		public List<WaveSpawn.Plan> PlanList;
 	}
 
-	/// <summary>One generation request's round-robin (touched only by its generator's update).</summary>
+	/// <summary>One generation request's colony (touched only by its generator's update).</summary>
 	private sealed class Split
 	{
 		public Wave Wave;
@@ -82,6 +84,9 @@ public static class WaveSplit
 		public int Offset;
 
 		public int Next;
+
+		/// <summary>The colony all of the request's zombies go to (-1: round-robin over the standing colonies).</summary>
+		public int Player = -1;
 	}
 
 	/// <summary>The requests at the start of a generator's update.</summary>
@@ -158,6 +163,28 @@ public static class WaveSplit
 
 	private static FieldInfo _destiny;
 
+	private static MethodInfo _reqEvent;
+
+	private static MethodInfo _reqEventSet;
+
+	private static MethodInfo _memberwiseClone;
+
+	private static Type _iconType;
+
+	private static MethodInfo _iconOf;
+
+	private static MethodInfo _addIcon;
+
+	private static PropertyInfo _iconText;
+
+	private static PropertyInfo _iconTitle;
+
+	private static PropertyInfo _iconCell;
+
+	private static PropertyInfo _iconLevelEvent;
+
+	private static PropertyInfo _iconRequestEvent;
+
 	private static int _errors;
 
 	/// <summary>The table's order-free hash (for the checksum).</summary>
@@ -181,10 +208,22 @@ public static class WaveSplit
 			_cfgName = G.M("ZX.Components.CUnitGenerator+UnitGeneratorConfiguration::get_Name");
 			_allGenerators = typeof(DXGame).GetMethod("ComponentsOfType", Type.EmptyTypes).MakeGenericMethod(G.T("ZX.Components.CUnitGenerator"));
 			_destiny = G.F("ZX.ZXLevelState::point_0");
+			_reqEvent = G.M("ZX.Components.CUnitGenerator+GenerationRequest::get_IDEvent");
+			_reqEventSet = G.M("ZX.Components.CUnitGenerator+GenerationRequest::set_IDEvent");
+			_memberwiseClone = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic);
+			_iconType = G.T("ZX.ZXMiniMapIndicatorInfectedSwarn");
+			_iconOf = G.M("ZX.ZXMiniMapIndicatorInfectedSwarn::smethod_0");
+			_addIcon = G.M("ZX.ZXLevelState::method_82");
+			const BindingFlags pub = BindingFlags.Instance | BindingFlags.Public;
+			_iconText = _iconType.GetProperty("Text", pub);
+			_iconTitle = _iconType.GetProperty("Title", pub);
+			_iconCell = _iconType.GetProperty("Cell", pub);
+			_iconLevelEvent = _iconType.GetProperty("IDLevelEvent", pub);
+			_iconRequestEvent = _iconType.GetProperty("IDRequestEvent", pub);
 			h.Patch(G.M("ZX.GameSystems.ZXLevelEvent::method_10"), new HarmonyMethod(typeof(WaveSplit), "Trigger_Prefix"), null, null, new HarmonyMethod(typeof(WaveSplit), "Trigger_Finalizer"));
 			h.Patch(G.M("ZX.Components.CUnitGenerator::method_1"), new HarmonyMethod(typeof(WaveSplit), "AddRequest_Prefix"));
 			h.Patch(G.M("ZX.Components.CUnitGenerator::method_0"), new HarmonyMethod(typeof(WaveSplit), "Generate_Prefix"), new HarmonyMethod(typeof(WaveSplit), "Generate_Postfix"));
-			Log.Info("Wave split: with two or more standing colonies every wave's zombies are shared between them, each share coming at its own colony");
+			Log.Info("Wave split: with two or more standing colonies every wave sends a horde (and a horde icon) at each colony");
 		}
 		catch (Exception e)
 		{
@@ -325,7 +364,7 @@ public static class WaveSplit
 
 	/// <summary>
 	/// After the trigger: its requests (new on the event's generators) join the wave, and with two or more standing
-	/// colonies each generator's share for each colony gets its spawn.
+	/// colonies each generator's horde is made once per colony (<see cref="OneHordePerColony"/>), each with its spawn.
 	/// </summary>
 	private static void Register(object ev, Wave w)
 	{
@@ -336,13 +375,14 @@ public static class WaveSplit
 		int[] array = Standing();
 		WaveSpawn.Survey survey = null;
 		bool flag = array.Length >= 2;
+		int copies = 0;
 		foreach (object item in list)
 		{
 			if (!(item is DXComponent dXComponent) || dXComponent.Entity == null || !(_requests.Invoke(item, null) is IList list2))
 			{
 				continue;
 			}
-			bool flag2 = false;
+			List<object> mine = new List<object>();
 			foreach (object item2 in list2)
 			{
 				if (item2 == null || w.Before.Contains(item2))
@@ -352,7 +392,10 @@ public static class WaveSplit
 				if (_splits.TryGetValue(item2, out var value))
 				{
 					// registered by the request patch (where the game didn't inline it)
-					flag2 |= value.Wave == w;
+					if (value.Wave == w)
+					{
+						mine.Add(item2);
+					}
 				}
 				else if ((int)_reqCount.Invoke(item2, null) > 0 && (bool)_reqAttack.Invoke(item2, null))
 				{
@@ -362,10 +405,10 @@ public static class WaveSplit
 						Offset = w.Base + w.Splits++
 					};
 					Interlocked.Increment(ref w.Pending);
-					flag2 = true;
+					mine.Add(item2);
 				}
 			}
-			if (!flag2 || !flag)
+			if (mine.Count == 0 || !flag)
 			{
 				continue;
 			}
@@ -375,7 +418,7 @@ public static class WaveSplit
 				if (survey == null)
 				{
 					flag = false;
-					Log.Warn($"Wave {w.Number} ('{w.Name}'): fewer than two command centers found - the shares come from the generators");
+					Log.Warn($"Wave {w.Number} ('{w.Name}'): fewer than two command centers found - the zombies are shared from the generators");
 					continue;
 				}
 				w.Plans = new Dictionary<ulong, WaveSpawn.Plan[]>();
@@ -392,11 +435,73 @@ public static class WaveSplit
 				}
 			}
 			w.Plans[dXComponent.Entity.ID] = array2;
+			copies += OneHordePerColony(list2, mine, array, array2, w);
 		}
 		if (w.PlanList != null && w.PlanList.Count > 0)
 		{
-			Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) fires at tick {SimContext.Tick}, {w.Splits} requests: " + string.Join("; ", w.PlanList.Select((WaveSpawn.Plan pl) => $"player{pl.Player} from {pl}, heads for {HeadsFor(pl.Player)}")));
+			Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) fires at tick {SimContext.Tick}, {w.Splits} requests, {copies} copies (one horde per colony): " + string.Join("; ", w.PlanList.Select((WaveSpawn.Plan pl) => $"player{pl.Player} from {pl}, heads for {HeadsFor(pl.Player)}")));
 		}
+	}
+
+	/// <summary>
+	/// One generator's new requests of a wave: the first standing colony keeps them; every other standing colony gets a
+	/// copy of each (added to the generator, with an event id per colony and, where the game shows the horde on the
+	/// minimap, a horde icon of its own at that colony's spawn). Returns how many copies were made.
+	/// </summary>
+	private static int OneHordePerColony(IList requests, List<object> mine, int[] standing, WaveSpawn.Plan[] plans, Wave w)
+	{
+		Dictionary<ulong, ulong[]> ids = new Dictionary<ulong, ulong[]>();
+		int made = 0;
+		foreach (object r in mine)
+		{
+			_splits[r].Player = standing[0];
+			ulong id = (ulong)_reqEvent.Invoke(r, null);
+			if (!ids.TryGetValue(id, out var perColony))
+			{
+				perColony = new ulong[standing.Length];
+				perColony[0] = id;
+				object icon = _iconOf.Invoke(null, new object[1] { r });
+				for (int k = 1; k < standing.Length; k++)
+				{
+					perColony[k] = DXGuid.New();
+					if (icon != null)
+					{
+						AddIcon(icon, perColony[k], (standing[k] < plans.Length) ? plans[standing[k]] : null);
+					}
+				}
+				ids[id] = perColony;
+			}
+			for (int k = 1; k < standing.Length; k++)
+			{
+				object copy = _memberwiseClone.Invoke(r, null);
+				_reqEventSet.Invoke(copy, new object[1] { perColony[k] });
+				_splits[copy] = new Split
+				{
+					Wave = w,
+					Player = standing[k]
+				};
+				Interlocked.Increment(ref w.Pending);
+				requests.Add(copy);
+				made++;
+			}
+		}
+		return made;
+	}
+
+	/// <summary>A horde icon like the game's <paramref name="like"/> for the requests of event <paramref name="id"/>, at the colony's spawn until its zombies are out.</summary>
+	private static void AddIcon(object like, ulong id, WaveSpawn.Plan plan)
+	{
+		object icon = Activator.CreateInstance(_iconType, nonPublic: true);
+		_iconText.SetValue(icon, _iconText.GetValue(like));
+		_iconTitle.SetValue(icon, _iconTitle.GetValue(like));
+		_iconLevelEvent.SetValue(icon, _iconLevelEvent.GetValue(like));
+		_iconRequestEvent.SetValue(icon, id);
+		if (plan != null)
+		{
+			_iconCell.SetValue(icon, (plan.Cells != null) ? plan.Centre : plan.Gen);
+		}
+		// the same colony state the game's own icon went to (the trigger's)
+		_addIcon.Invoke(Hud.LevelStateCurrent.Invoke(null, null), new object[1] { icon });
 	}
 
 	private static string HeadsFor(int p)
@@ -553,7 +658,7 @@ public static class WaveSplit
 		int num;
 		if (standing.Length >= 2)
 		{
-			num = standing[(int)((uint)(s.Offset + s.Next++) % (uint)standing.Length)];
+			num = (s.Player >= 0 && Array.IndexOf(standing, s.Player) >= 0) ? s.Player : standing[(int)((uint)(s.Offset + s.Next++) % (uint)standing.Length)];
 			Set(e.ID, num);
 			if (plans != null && num < plans.Length && plans[num] != null)
 			{

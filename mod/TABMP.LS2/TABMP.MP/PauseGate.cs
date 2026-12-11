@@ -68,7 +68,7 @@ public static class PauseGate
 	private static bool FromPauseKey()
 	{
 		StackTrace trace = new StackTrace(1, false);
-		for (int i = 0; i < Math.Min(trace.FrameCount, 4); i++)
+		for (int i = 0; i < Math.Min(trace.FrameCount, 6); i++)
 		{
 			MethodBase m = Harmony.GetOriginalMethodFromStackframe(trace.GetFrame(i));
 			if (m == null)
@@ -76,12 +76,13 @@ public static class PauseGate
 				// can't tell: a player's pause key must never be lost
 				return true;
 			}
-			if (m.DeclaringType == typeof(DXGame))
+			// this gate's own prefix (the first frame: it was taken for the setter's caller, so the pause key was
+			// always refused) and the patched setter itself
+			if (m.DeclaringType == typeof(PauseGate) || m.DeclaringType == typeof(DXGame))
 			{
-				// the patched setter itself
 				continue;
 			}
-			return m == _keyHandler;
+			return m.DeclaringType == _keyHandler.DeclaringType && m.Name == _keyHandler.Name;
 		}
 		return false;
 	}
