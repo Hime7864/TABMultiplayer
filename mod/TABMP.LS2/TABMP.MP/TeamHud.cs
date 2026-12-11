@@ -223,8 +223,6 @@ public static class TeamHud
 
 	private static readonly Color LostColor = Color.FromArgb(225, 140, 100);
 
-	private static readonly Color FallenColor = Color.FromArgb(220, 70, 50);
-
 	public static void Patch(Harmony h)
 	{
 		_structure = G.T("ZX.Entities.Structure");
@@ -572,10 +570,6 @@ public static class TeamHud
 				{
 					stringBuilder.Append($", infected buildings -{item.InfectedPts}");
 				}
-				if (snap.PerPlayer && Colonies.IsOut(item.Player))
-				{
-					stringBuilder.Append(" - colony fallen");
-				}
 			}
 			Log.Info(stringBuilder.ToString());
 		}
@@ -633,11 +627,6 @@ public static class TeamHud
 			_mine = HudKit.NewImage("_TABMPTeamMine", _mineImg, additive: false);
 			_mine.Opacity = 0.13f;
 		}
-	}
-
-	private static Color Dim(Color c)
-	{
-		return Color.FromArgb((c.R + 110) / 2, (c.G + 110) / 2, (c.B + 110) / 2);
 	}
 
 	/// <summary>A player's name for the panel (at most 14 characters).</summary>
@@ -702,16 +691,10 @@ public static class TeamHud
 		{
 			Row row = snap.Rows[i];
 			bool perPlayer = snap.PerPlayer;
-			bool fallen = perPlayer && Colonies.IsOut(row.Player);
-			Color color = perPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : ColonyColor;
-			if (fallen)
-			{
-				color = Dim(color);
-			}
-			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? TeamName(row.Player) : "Colony", color).W);
+			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? TeamName(row.Player) : "Colony", perPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : ColonyColor).W);
 			wCiv = Math.Max(wCiv, HudKit.Put(ref _cells[i, 1], HudKit.KNum, row.Colonists.ToString(), Color.Empty).W);
 			wArmy = Math.Max(wArmy, HudKit.Put(ref _cells[i, 2], HudKit.KNum, row.Army.ToString(), Color.Empty).W);
-			HudKit.Cell lost = fallen ? HudKit.Put(ref _cells[i, 3], HudKit.KNote, "fallen", FallenColor) : HudKit.Put(ref _cells[i, 3], HudKit.KNote, row.LostBuildings + "/" + row.LostUnits, LostColor);
+			HudKit.Cell lost = HudKit.Put(ref _cells[i, 3], HudKit.KNote, row.LostBuildings + "/" + row.LostUnits, LostColor);
 			wLost = Math.Max(wLost, lost.W);
 			wScore = Math.Max(wScore, HudKit.Put(ref _cells[i, 4], HudKit.KNum, row.Score.ToString(), Color.Empty).W);
 			if (perPlayer && row.Player == s.MyColony)

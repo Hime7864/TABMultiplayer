@@ -1,34 +1,79 @@
-using System.Reflection.Emit;
-using System.Collections.Generic;
 using System;
 using System.Reflection;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 using TABMP.Sim;
 
 namespace TABMP.MP;
 
+/// <summary>Why a game ended (the <see cref="MsgType.GameOver"/> message's reason byte: never renumber).</summary>
+public enum GameOverReason : byte
+{
+	/// <summary>A command center was overrun (infected).</summary>
+	Overrun = 1,
+	/// <summary>A command center was destroyed.</summary>
+	Destroyed = 2,
+	/// <summary>A colony had no standing command center left after a tick.</summary>
+	NoCommandCenter = 3,
+	/// <summary>The game's own loss (a level event, an end test).</summary>
+	Lost = 4,
+	/// <summary>The game's own win.</summary>
+	Won = 5
+}
+
 /// <summary>
-/// The end of a game (won or lost). Once the game has ended the session stops doing session work (repairs, resyncs,
-/// pause handling), since each PC shows its own end screen; and an end test (Ctrl+Shift+F11 win, Ctrl+Shift+F12
-/// loss, when enabled in the config) ends the game on every PC through a lockstep command.
+/// The end of a game (won or lost), the same on every player's PC (0.24.2).
+/// - A command center that falls (<see cref="Fallen"/>) ends the game in the simulation, at its tick on every PC
+///   (<see cref="Fell"/>); the game's own end (a win, a level's loss) at the frame it comes; an end test (Ctrl+Shift+F11
+///   win, Ctrl+Shift+F12 loss, when enabled in the config) through a lockstep command, at its tick.
+/// - From then on no tick runs (<see cref="Stops"/>), checksums aren't compared, nothing is repaired or resynced, and
+///   a player leaving writes no dump; delays run on real time and the end pause stays on this machine.
+/// - At the next frame every PC shows the game's own end screen (Class54.method_75) and sends a GameOver message (the
+///   tick, the reason, the colony): the host to every player, a player to the host. A PC whose game hasn't ended when
+///   it arrives runs on to that tick and ends there (at once if it is past it; after <see cref="RemoteWaitMs"/> if it
+///   can't get there); one that ended otherwise logs both ends.
 /// </summary>
 public static class EndGame
 {
 	/// <summary>True once the game has ended in a running session; reset with <see cref="Reset"/> at a new session.</summary>
-	public static bool Active;
+	public static volatile bool Active;
+
+	/// <summary>The last tick that ran (-1: not ended).</summary>
+	public static long Tick = -1L;
+
+	public static GameOverReason Reason;
+
+	/// <summary>The colony whose command center fell (-1: none, or not multi-colony).</summary>
+	public static int Colony = -1;
+
+	/// <summary>How long a PC told of another player's end may take to reach that tick before it ends where it is.</summary>
+	private const int RemoteWaitMs = 5000;
+
+	private static readonly object _lock = new object();
 
 	/// <summary>Class54::method_75(bool won): the HUD's end-of-game method.</summary>
 	private static MethodInfo _end;
+
+	/// <summary>The game's end screen has been called (by the game or by <see cref="Finish"/>).</summary>
+	private static bool _screen;
+
+	/// <summary>Another player's end not reached here yet (-1: none): its tick, reason, colony, sender and arrival.</summary>
+	private static long _remoteTick = -1L;
+
+	private static GameOverReason _remoteReason;
+
+	private static int _remoteColony = -1;
+
+	private static string _remoteFrom;
+
+	private static int _remoteAt;
 
 	/// <summary>The keys' state in the previous frame, to react to key presses rather than held keys.</summary>
 	private static bool _f11;
 
 	private static bool _f12;
-
-	/// <summary>True after an end test ran, so the save deletion that follows is skipped.</summary>
-	private static bool _test;
 
 	/// <summary>Hooks the end-of-game method.</summary>
 	public static void Patch(Harmony h)
@@ -44,85 +89,214 @@ public static class EndGame
 	/// <summary>Clears the end state (at the start of a session).</summary>
 	public static void Reset()
 	{
-		Active = false;
-		_f11 = (_f12 = (_test = false));
+		lock (_lock)
+		{
+			Active = false;
+			Tick = -1L;
+			Reason = 0;
+			Colony = -1;
+			_screen = false;
+			_remoteTick = -1L;
+			_remoteColony = -1;
+			_remoteFrom = null;
+		}
+		_f11 = (_f12 = false);
 	}
 
-	/// <summary>The game is ending (<paramref name="__0"/> = won): marks the session as ended and tells the co-op partner.</summary>
-	private static bool EndPrefix(bool __0)
+	/// <summary>Driver: tick <paramref name="i"/> must not run - the game is over, or another player's game ended before it.</summary>
+	public static bool Stops(long i)
 	{
-		// mc37: a command center overrun or destroyed while another colony stands puts only its player out
-		if (Session.LockstepRunning && Fallen.SuppressLoss(__0))
+		if (!Active)
 		{
-			return false;
-		}
-		if (Session.LockstepRunning && !Active)
-		{
-			Active = true;
-			Session instance = Session.Instance;
-			string arg = (__0 ? "WON" : "LOST");
-			Log.Info($"End of the game: {arg}, before tick {instance.Lock?.NextTick} (delays run on real time from now on; the end pause stays on this machine)");
-			if (instance.Coop)
-			{
-				instance.CoopNote($"game {arg} before tick {instance.Lock?.NextTick}");
-			}
+			long remote = _remoteTick;
+			return remote >= 0 && i > remote;
 		}
 		return true;
 	}
 
-	/// <summary>
-	/// Keeps the saves that the game would delete at the end of a game, on a co-op client or after an end test.
-	/// Not hooked at present (see <see cref="Patch"/>): the game's methods can't be patched.
-	/// </summary>
-	private static bool DeleteSavePrefix(string __0)
+	/// <summary>What ended the game, for the logs and the players.</summary>
+	public static string Describe(GameOverReason reason, int colony)
 	{
-		Session instance = Session.Instance;
-		if (instance == null || (!instance.IsClient && (!_test || !Session.LockstepRunning)))
+		string who = (colony >= 0) ? (ColonyMap.Label(colony) + "'s") : "the";
+		switch (reason)
 		{
-			return true;
+		case GameOverReason.Overrun:
+			return who + " command center was overrun";
+		case GameOverReason.Destroyed:
+			return who + " command center was destroyed";
+		case GameOverReason.NoCommandCenter:
+			return ((colony >= 0) ? (ColonyMap.Label(colony) + "'s colony") : "a colony") + " has no command center left";
+		case GameOverReason.Won:
+			return "the game was won";
+		default:
+			return "the game was lost";
 		}
-		Log.Info("End of the game: " + (instance.IsClient ? "the co-op client" : "an end test") + " keeps the saves (the game would delete '" + __0 + "' from this PC's save folder)");
-		return false;
 	}
 
-	/// <summary>Checks the end-test keys once per frame (host or client); a new press queues the test command.</summary>
-	public static void Frame()
+	/// <summary>In the simulation (every PC, the same tick): a command center that ends the game was overrun or destroyed.</summary>
+	public static void Fell(DXEntity cc, GameOverReason reason)
 	{
-		Session instance = Session.Instance;
-		if (instance == null || !instance.Cfg.EndTest || Active || instance.Replaying || !Session.LockstepRunning)
+		Declare(SimContext.Tick, reason, Colonies.On ? Ownership.Of(cc) : (-1), $"command center #{cc.ID:X} at ({cc.CellX}, {cc.CellY}), in the simulation");
+	}
+
+	/// <summary>After a tick (every PC, the same tick): a colony's command center that stood doesn't any more.</summary>
+	public static void ColonyFell(int colony)
+	{
+		Declare(SimContext.Tick, GameOverReason.NoCommandCenter, colony, "seen after the tick");
+	}
+
+	/// <summary>Ends the game after tick <paramref name="tick"/> (once); the end screen and the message follow at the next frame.</summary>
+	private static void Declare(long tick, GameOverReason reason, int colony, string how)
+	{
+		lock (_lock)
+		{
+			if (Active)
+			{
+				return;
+			}
+			Tick = tick;
+			Reason = reason;
+			Colony = colony;
+			Active = true;
+		}
+		Log.Info($"GAME OVER after tick {tick}: {Describe(reason, colony)} ({how}) - the game ends for every player; no more ticks run here");
+		DXGame current = DXGame.Current;
+		if (current == null)
+		{
+			Log.Warn("Game over: no game to end");
+			return;
+		}
+		current.InvokeOnStartFrame(Finish);
+	}
+
+	/// <summary>The frame after the end: tells the other players and shows the game's end screen.</summary>
+	private static void Finish()
+	{
+		Session s = Session.Instance;
+		string what = Describe(Reason, Colony);
+		NetLog.Note($"game over after t{Tick}: {what}");
+		if (s != null && s.Coop && !s.Replaying)
+		{
+			s.CoopNote($"game over after tick {Tick}: {what}");
+			s.SendGameOver(Tick, Reason, Colony);
+		}
+		if (Reason != GameOverReason.Won && Reason != GameOverReason.Lost)
+		{
+			bool mine = s != null && Colony >= 0 && Colony == s.MyColony;
+			s?.ShowNotice((mine ? "Your command center has fallen" : ((Colony >= 0) ? (ColonyMap.Label(Colony) + "'s command center has fallen") : "The command center has fallen")) + " - the game is over.", 15000);
+		}
+		if (_screen)
 		{
 			return;
 		}
-		int num;
-		int num2;
-		if (Replay.IsRealKeyDown(DXKeys.ControlKey))
+		object hud = Hud.Current();
+		if (hud == null || _end == null)
 		{
-			num = (Replay.IsRealKeyDown(DXKeys.ShiftKey) ? 1 : 0);
-			if (num != 0)
+			Log.Warn("Game over: no HUD - the end screen can't be shown");
+			return;
+		}
+		try
+		{
+			_end.Invoke(hud, new object[1] { Reason == GameOverReason.Won });
+		}
+		catch (Exception ex)
+		{
+			Log.Error("Game over: showing the end screen failed", ex.InnerException ?? ex);
+		}
+	}
+
+	/// <summary>The game's end (<paramref name="__0"/> = won), at the start of a frame: its screen; a game not ended yet ends here.</summary>
+	private static void EndPrefix(bool __0)
+	{
+		if (!Session.LockstepRunning || _screen)
+		{
+			return;
+		}
+		_screen = true;
+		if (!Active)
+		{
+			Declare((Session.Instance?.Lock?.NextTick ?? 0L) - 1, __0 ? GameOverReason.Won : GameOverReason.Lost, -1, "the game's own end");
+		}
+		Log.Info("End of the game: the game's " + (__0 ? "WON" : "LOST") + " screen (delays run on real time from now on; the end pause stays on this machine)");
+	}
+
+	/// <summary>
+	/// Another player's GameOver message (main thread): <paramref name="tick"/> is the last tick that ran there. A game
+	/// that has ended compares; one that hasn't ends now if it is at or past that tick, else runs on to it (<see cref="Frame"/>).
+	/// </summary>
+	public static void OnRemote(long tick, GameOverReason reason, int colony, string from)
+	{
+		string what = Describe(reason, colony);
+		if (Active)
+		{
+			if (tick == Tick && reason == Reason && colony == Colony)
 			{
-				num2 = (Replay.IsRealKeyDown(DXKeys.F11) ? 1 : 0);
-				goto IL_004d;
+				Log.Info($"Game over: {from} ended after the same tick {tick} ({what})");
+			}
+			else
+			{
+				Log.Warn($"Game over: {from} ended after tick {tick} ({what}); this game ended after tick {Tick} ({Describe(Reason, Colony)})");
+			}
+			return;
+		}
+		long last = (Session.Instance?.Lock?.NextTick ?? 0L) - 1;
+		if (last >= tick)
+		{
+			Log.Warn($"Game over: {from} ended after tick {tick} ({what}); this game is at tick {last} and hadn't ended - it ends now");
+			Declare(last, reason, colony, from + "'s GameOver message");
+			return;
+		}
+		if (_remoteTick >= 0)
+		{
+			return;
+		}
+		_remoteReason = reason;
+		_remoteColony = colony;
+		_remoteFrom = from;
+		_remoteAt = Environment.TickCount;
+		_remoteTick = tick;
+		Log.Info($"Game over: {from} ended after tick {tick} ({what}); this game is at tick {last} - it runs on to tick {tick} and ends there");
+	}
+
+	/// <summary>Every frame (host or client): another player's end reached, then the end-test keys (a new press queues the test command).</summary>
+	public static void Frame()
+	{
+		Session instance = Session.Instance;
+		if (instance == null)
+		{
+			return;
+		}
+		if (_remoteTick >= 0 && !Active)
+		{
+			long last = (instance.Lock?.NextTick ?? 0L) - 1;
+			if (last >= _remoteTick)
+			{
+				Log.Warn($"Game over: this game reached tick {_remoteTick} without ending by itself - it ends as {_remoteFrom}'s did");
+				Declare(last, _remoteReason, _remoteColony, _remoteFrom + "'s GameOver message");
+			}
+			else if (Environment.TickCount - _remoteAt > RemoteWaitMs)
+			{
+				Log.Warn($"Game over: this game is stuck at tick {last}, before tick {_remoteTick} where {_remoteFrom}'s ended - it ends here");
+				Declare(last, _remoteReason, _remoteColony, _remoteFrom + "'s GameOver message");
 			}
 		}
-		else
+		if (!instance.Cfg.EndTest || Active || instance.Replaying || !Session.LockstepRunning)
 		{
-			num = 0;
+			return;
 		}
-		num2 = 0;
-		goto IL_004d;
-		IL_004d:
-		bool flag = (byte)num2 != 0;
-		bool num3 = num != 0 && Replay.IsRealKeyDown(DXKeys.F12);
-		if (flag && !_f11)
+		bool ctrlShift = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey);
+		bool f11 = ctrlShift && Replay.IsRealKeyDown(DXKeys.F11);
+		bool f12 = ctrlShift && Replay.IsRealKeyDown(DXKeys.F12);
+		if (f11 && !_f11)
 		{
 			Issue(instance, won: true);
 		}
-		if (num3 && !_f12)
+		if (f12 && !_f12)
 		{
 			Issue(instance, won: false);
 		}
-		_f11 = flag;
-		_f12 = num3;
+		_f11 = f11;
+		_f12 = f12;
 	}
 
 	/// <summary>Queues an end test as a <see cref="CmdKind.TestEnd"/> command and tells the player.</summary>
@@ -133,28 +307,10 @@ public static class EndGame
 		s.QueueCommand(CmdKind.TestEnd, new byte[1] { won ? ((byte)1) : ((byte)0) });
 	}
 
-	/// <summary>Runs an end test on every PC: calls the game's end method at the start of the next frame (outside the tick).</summary>
+	/// <summary>Runs an end test on every PC (a command, in the simulation): the game ends at this tick.</summary>
 	public static void Execute(byte[] data)
 	{
 		bool won = data != null && data.Length != 0 && data[0] == 1;
-		object hud = Hud.Current();
-		if (hud == null)
-		{
-			Log.Warn("End test: no HUD");
-			return;
-		}
-		Log.Info(string.Format("End test: game {0} at tick {1}", won ? "won" : "lost", SimContext.Tick));
-		_test = true;
-		DXGame.Current.InvokeOnStartFrame(delegate
-		{
-			try
-			{
-				_end.Invoke(hud, new object[1] { won });
-			}
-			catch (Exception ex)
-			{
-				Log.Error("End test failed", ex.InnerException ?? ex);
-			}
-		});
+		Declare(SimContext.Tick, won ? GameOverReason.Won : GameOverReason.Lost, -1, "end test");
 	}
 }

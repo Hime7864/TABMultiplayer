@@ -9,8 +9,9 @@ namespace TABMP.Launcher;
 
 /// <summary>
 /// Packs logs into zips: the bug report (classic launcher) and "Copy the last game's logs" (Tools page), which zips the
-/// last game's logs - every player's logs of the newest game folder, this PC's game and launcher logs and the network
-/// dumps written since - into %TEMP%\TABMP for pasting into a chat or an email.
+/// last game's logs - every player's logs of the newest game folder, this PC's game and launcher logs, its black box
+/// (the last log lines and player actions, kept even when the game froze or died) and the network dumps and freeze
+/// reports written since - into %TEMP%\TABMP for pasting into a chat or an email.
 /// </summary>
 internal static class LogPack
 {
@@ -66,19 +67,27 @@ internal static class LogPack
 				}
 			}
 			List<string> files = new List<string>();
+			string box = null;
 			if (log != null)
 			{
 				files.Add(log.FullName);
-				// TABMP_host_<name>.log goes with ZXLog_host_<name>.txt
-				files.Add(Path.Combine(logs.FullName, "ZXLog_" + log.Name.Substring("TABMP_".Length, log.Name.Length - "TABMP_".Length - ".log".Length) + ".txt"));
+				// TABMP_host_<name>.log goes with ZXLog_host_<name>.txt and blackbox_host_<name>.txt
+				string tag = log.Name.Substring("TABMP_".Length, log.Name.Length - "TABMP_".Length - ".log".Length);
+				files.Add(Path.Combine(logs.FullName, "ZXLog_" + tag + ".txt"));
+				box = Path.Combine(logs.FullName, "blackbox_" + tag + ".txt");
 			}
 			files.Add(Path.Combine(logs.FullName, "TABMP_launcher.log"));
+			// rpc-dump_*: the network dumps, the freeze reports (_freeze) and the reports of runs that died (_lastrun)
 			files.AddRange(from f in logs.GetFiles("rpc-dump_*.txt").Concat(logs.GetFiles("rpc_*.log"))
 				where f.LastWriteTimeUtc >= since
 				select f.FullName);
 			foreach (string file2 in files.Where(File.Exists))
 			{
 				Add(z, file2, "logs/" + Path.GetFileName(file2), scrub);
+			}
+			if (box != null && File.Exists(box))
+			{
+				AddBlackbox(z, box, "logs/" + Path.GetFileName(box), scrub);
 			}
 			using StreamWriter about = new StreamWriter(z.CreateEntry("about.txt").Open());
 			about.Write($"TABMP {ModInfo.Version}\r\nThe last game's logs: {name}\r\nCreated {DateTime.Now}\r\n" + (scrub ? "Privacy: user name, PC name, user folder and public addresses hidden\r\n" : ""));
@@ -95,6 +104,52 @@ internal static class LogPack
 			sb.Append((char.IsLetterOrDigit(c) || " _()+-".IndexOf(c) >= 0) ? c : '_');
 		}
 		return sb.ToString();
+	}
+
+	/// <summary>
+	/// Adds a game's black box (TABMP.Blackbox: fixed-width lines, each part a ring in slot order) with every part's
+	/// lines put in their order (by the number each starts with) and the empty slots left out.
+	/// </summary>
+	private static void AddBlackbox(ZipArchive z, string path, string name, bool scrub)
+	{
+		try
+		{
+			string t;
+			using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+			{
+				using StreamReader reader = new StreamReader(stream);
+				t = reader.ReadToEnd();
+			}
+			StringBuilder sb = new StringBuilder();
+			List<string> part = new List<string>();
+			void EndPart()
+			{
+				foreach (string l in part.OrderBy((string x) => x.Substring(0, 8), StringComparer.Ordinal))
+				{
+					sb.Append(l).Append("\r\n");
+				}
+				part.Clear();
+			}
+			foreach (string raw in t.Split(new string[1] { "\r\n" }, StringSplitOptions.None))
+			{
+				string line = raw.TrimEnd();
+				if (line.Length > 9 && line.Take(8).All(char.IsDigit))
+				{
+					part.Add(line);
+				}
+				else if (line.Length > 0)
+				{
+					EndPart();
+					sb.Append(line).Append("\r\n");
+				}
+			}
+			EndPart();
+			using StreamWriter writer = new StreamWriter(z.CreateEntry(name, CompressionLevel.Optimal).Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+			writer.Write(scrub ? Privacy.Scrub(sb.ToString()) : sb.ToString());
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>Adds a file to a zip (text files anonymized when <paramref name="scrub"/> is set, settings always without

@@ -3,6 +3,28 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.2: game over for everyone, joining friends' parties, freeze reports
+
+- **A fallen command center ends the game for every player** at the same tick: the colony's loss is decided in the
+  simulation, and a GameOver message tells everyone (a game that hasn't ended by itself ends there). This replaces
+  the "fallen colony, the others play on" rule, after which the clients desynced. No checksums, repairs or resyncs
+  run after the game is over. Protocol 12.
+- **Join a friend's party without an invite:** "Friends playing" lists your friends' TABMP parties with a Join
+  button (disabled with the reason: another version, full, started, removed, or you're already in a party).
+- **Invites:** the same friend can be invited again 3 seconds after the last invite (it stayed "Invited" for good).
+- **Party card:** without a party it shows only Create party and the friends' parties; in a party every slot shows
+  Ready / Not ready (your own pulses until you're ready), and "Waiting for: ..." sits above the buttons. The
+  explanatory sentences are gone.
+- **Loading screen:** one bar in a piece per loading step (done in green, the current one gold and breathing), paced
+  for a start of about 70 s; the gear always turns.
+- **Defaults while co-op is still unstable:** auto-save every 5 minutes, the detailed network log and full co-op
+  diagnostics on (applied once to existing settings).
+- **Freeze reports:** a black box (logs\blackbox_<role>.txt) keeps the last log lines and the player's last actions
+  even if the game is killed; a watchdog writes logs\rpc-dump_<role>_<time>_freeze.txt after 5 s without a frame
+  (every thread's stack and CPU use, the last actions and messages), and the next start reports how the last run
+  ended (rpc-dump_..._lastrun.txt). "Copy the last game's logs" includes them.
+- **Save pictures** install again (a patch of the game's save deletion broke them on the woven engine).
+
 ## 0.24.1: resumed saves keep their teams
 
 - **Resuming a save forces the saved teams in the lobby:** players the save knows get their colony's colour

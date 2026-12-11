@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
@@ -11,7 +10,8 @@ using TABMP.Sim;
 namespace TABMP.MP;
 
 /// <summary>
-/// mc37 (step 6): a fallen command center puts only that player out.
+/// 0.24.2: a fallen command center ends the game for every player (0.22's "only that colony is out, the others play
+/// on" is gone).
 ///
 /// The game ends a colony game when its command center is overrun or destroyed:
 /// - overrun: a zombie's hit that gets past the building's defences adds CInfected to it (ZXCommand.method_24), and
@@ -19,21 +19,14 @@ namespace TABMP.MP;
 ///   frame;
 /// - destroyed: its life reaches 0 and CLife.method_2's death step queues the same end for an EndGameIfDestroyed
 ///   entity, right after its "an entity died" call (ZXLevelState.method_41).
-/// With several colonies:
-/// - an overrun CC while another command center still stands runs CInfected.method_1 with EndGameIfInfected off for
-///   that call, so the fallen CC becomes an ordinary infected building and the game goes on;
-/// - a destroyed CC is noted in ZXLevelState.method_41 (CLife.method_2 itself has a "catch when" filter, which Harmony
-///   can't patch: "Incorrect code generation for exception block"), and the end its death step queued is decided in
-///   <see cref="SuppressLoss"/> once the tick is over: dropped while another command center stands;
-/// - when the last one falls the game ends as usual (lost for everyone); should the game's own end not come (a map
-///   whose command center doesn't end the game), <see cref="AfterRefresh"/> ends it a second later on every PC;
-/// - a loss from a CC's infection that runs while another CC stands (a CC infected in a loaded game is set up again as
-///   the level loads, maybe before the other CC is listed) is dropped in <see cref="SuppressLoss"/>.
+/// Both run in the simulation, at the same tick on every PC, but the end itself comes at the start of a frame, and each
+/// PC has run its own number of ticks by then. So the fall is caught where it happens - CInfected.method_1 and
+/// ZXLevelState.method_41 (CLife.method_2 itself has a "catch when" filter, which Harmony can't patch: "Incorrect code
+/// generation for exception block") - and <see cref="EndGame.Fell"/> ends the game at that tick on every PC. With
+/// several colonies, <see cref="Colonies"/> also checks after every tick that each colony's command center still
+/// stands (<see cref="AfterRefresh"/>), for a fall those two calls didn't see.
 /// At the first tick of every session (after every load) each colony's command center and buildings are logged, with
 /// anything the simulation can't reach any more (<see cref="LogHealth"/>).
-/// Colonies marks a player who owns no standing command center as out (<see cref="Colonies.IsOut"/>): their orders
-/// are dropped on every PC, no more mayors, and the zombies' "nearest command center" skips them. They keep watching;
-/// every PC shows the fallen colonies on the info line and in the player list (<see cref="StatusText"/>).
 ///
 /// Test keys (multi-colony, quick start or --end-test): Ctrl+Shift+K infects the selected command center as a zombie's
 /// hit would, Ctrl+Shift+Alt+K destroys it (lockstep commands, so on every PC at the same tick).
@@ -60,20 +53,10 @@ public static class Fallen
 
 	private static MethodInfo _alive;
 
-	/// <summary>Command centers destroyed whose death step queued the game's end, not yet decided (<see cref="SuppressLoss"/>).</summary>
-	private static int _ccDestroyed;
-
 	/// <summary>The colonies' health has been logged for this session (at its first tick).</summary>
 	private static bool _healthLogged;
 
-	private static bool _lossPending;
-
 	private static bool _key;
-
-	/// <summary>The tick at which every colony had fallen (-1: not yet), and whether the end was called for it.</summary>
-	private static long _allFellTick = -1L;
-
-	private static bool _allFellEnded;
 
 	/// <summary>The command center type (ZX.Entities.CommandCenter).</summary>
 	public static Type CommandCenterType => _cc ?? (_cc = G.T("ZX.Entities.CommandCenter"));
@@ -86,12 +69,12 @@ public static class Fallen
 			_cinfected = G.T("ZX.Components.CInfected");
 			_params = G.M("ZX.Entities.ZXEntity::method_22");
 			_infected = G.T("ZX.Entities.Building").GetProperty("Infected", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-			h.Patch(G.M("ZX.Components.CInfected::method_1"), new HarmonyMethod(typeof(Fallen), "Infect_Prefix"), null, null, new HarmonyMethod(typeof(Fallen), "Infect_Finalizer"));
-			Log.Info("Fallen colonies: a command center overrun while another stands puts only its player out");
+			h.Patch(G.M("ZX.Components.CInfected::method_1"), new HarmonyMethod(typeof(Fallen), "Infect_Prefix"));
+			Log.Info("Fallen command center: an overrun command center ends the game at its tick on every PC");
 		}
 		catch (Exception e)
 		{
-			Log.Error("Fallen colonies: patching failed - a fallen command center ends the game for everyone", e);
+			Log.Error("Fallen command center: patching the overrun failed - the game ends at the next frame (its tick may differ per PC)", e);
 		}
 		try
 		{
@@ -107,11 +90,11 @@ public static class Fallen
 			// CLife.method_2 (the life's update with the death step) has a "catch when" filter, which Harmony can't patch;
 			// its "an entity died" call is made only there, just before the step queues the end of the game
 			h.Patch(G.M("ZX.ZXLevelState::method_41"), new HarmonyMethod(typeof(Fallen), "Died_Prefix"));
-			Log.Info("Fallen colonies: a command center destroyed while another stands puts only its player out");
+			Log.Info("Fallen command center: a destroyed command center ends the game at its tick on every PC");
 		}
 		catch (Exception e2)
 		{
-			Log.Error("Fallen colonies: patching the command center's destruction failed - a destroyed command center ends the game for everyone", e2);
+			Log.Error("Fallen command center: patching the destruction failed - the game ends at the next frame (its tick may differ per PC)", e2);
 		}
 	}
 
@@ -127,150 +110,56 @@ public static class Fallen
 		}
 	}
 
-	/// <summary>A command center other than <paramref name="except"/> that isn't infected or gone.</summary>
-	private static bool AnotherStanding(DXEntity except)
+	/// <summary>The command center's parameter <paramref name="name"/> (EndGameIfInfected / EndGameIfDestroyed) is on.</summary>
+	private static bool EndsGame(DXEntity cc, ref PropertyInfo flag, string name)
 	{
-		DXGame current = DXGame.Current;
-		if (current == null || _cc == null)
-		{
-			return false;
-		}
-		if (current.EntitiesOfType(_cc).Any((DXEntity c) => c != except && c != null && !c.Disposed && !IsInfected(c)))
-		{
-			return true;
-		}
-		// a loading level: the other command center may not be in the game's lists yet
-		try
-		{
-			return DXLevel.Current?.Entities?.Any((DXEntity c) => c != except && c != null && _cc.IsInstanceOfType(c) && !c.Disposed && !IsInfected(c) && !c.Components.Any((DXComponent k) => _cinfected.IsInstanceOfType(k))) ?? false;
-		}
-		catch
-		{
-			return false;
-		}
+		object obj = _params.Invoke(cc, null);
+		flag = flag ?? obj?.GetType().GetProperty(name);
+		return obj != null && flag != null && (bool)flag.GetValue(obj);
 	}
 
-	/// <summary>CInfected.method_1 (a building becomes infected): a command center while another stands doesn't end the game.</summary>
-	private static void Infect_Prefix(object __instance, out object __state)
+	/// <summary>CInfected.method_1 (a building becomes infected, in the simulation): an EndGameIfInfected command center ends the game.</summary>
+	private static void Infect_Prefix(object __instance)
 	{
-		__state = null;
 		try
 		{
-			if (!(__instance is DXComponent { Entity: var entity }) || entity == null || _cc == null || !_cc.IsInstanceOfType(entity))
+			if (Session.LockstepRunning && SimContext.InSim && __instance is DXComponent { Entity: var entity } && entity != null && _cc != null && _cc.IsInstanceOfType(entity) && EndsGame(entity, ref _endIfInfected, "EndGameIfInfected"))
 			{
-				return;
-			}
-			object obj = _params.Invoke(entity, null);
-			_endIfInfected = _endIfInfected ?? obj?.GetType().GetProperty("EndGameIfInfected");
-			if (obj == null || _endIfInfected == null || !(bool)_endIfInfected.GetValue(obj))
-			{
-				return;
-			}
-			if (AnotherStanding(entity))
-			{
-				_endIfInfected.SetValue(obj, false);
-				__state = obj;
-				int num = Ownership.Of(entity);
-				Log.Info($"Fallen colonies: colony {num}'s command center #{entity.ID:X} at ({entity.CellX}, {entity.CellY}) is overrun at tick {SimContext.Tick} - only that colony (its team) is out, the game goes on");
-			}
-			else
-			{
-				_lossPending = true;
-				Log.Info($"Fallen colonies: the last command center #{entity.ID:X} is overrun - the game is lost");
+				EndGame.Fell(entity, GameOverReason.Overrun);
 			}
 		}
 		catch (Exception ex)
 		{
-			Log.Warn("Fallen colonies: " + (ex.InnerException ?? ex).Message);
+			Log.Warn("Fallen command center: " + (ex.InnerException ?? ex).Message);
 		}
-	}
-
-	private static Exception Infect_Finalizer(Exception __exception, object __state)
-	{
-		if (__state != null)
-		{
-			try
-			{
-				_endIfInfected.SetValue(__state, true);
-			}
-			catch
-			{
-			}
-		}
-		return __exception;
-	}
-
-	/// <summary>
-	/// EndGame's prefix on the HUD's end (at the start of a frame, after the tick that queued it): true drops a loss that
-	/// came from a command center destroyed or overrun while another command center stands.
-	/// </summary>
-	public static bool SuppressLoss(bool won)
-	{
-		if (won)
-		{
-			return false;
-		}
-		// a destroyed command center's death step queued this end: decided now that every death of its tick is done
-		if (Volatile.Read(ref _ccDestroyed) > 0)
-		{
-			Interlocked.Decrement(ref _ccDestroyed);
-			if (AnotherStanding(null))
-			{
-				Log.Info("Fallen colonies: a loss from a destroyed command center while another command center stands - dropped");
-				return true;
-			}
-			Log.Info("Fallen colonies: a command center was destroyed and no other stands - the game is lost");
-			return false;
-		}
-		if (!_lossPending)
-		{
-			return false;
-		}
-		_lossPending = false;
-		if (AnotherStanding(null))
-		{
-			Log.Info("Fallen colonies: a loss from a command center's infection while another command center stands - dropped");
-			return true;
-		}
-		return false;
-	}
-
-	public static void Reset()
-	{
-		_lossPending = false;
-		Volatile.Write(ref _ccDestroyed, 0);
-		_healthLogged = false;
-		_allFellTick = -1L;
-		_allFellEnded = false;
 	}
 
 	/// <summary>
 	/// ZXLevelState.method_41(entity), the death step's "an entity died" (CLife.method_2, in the simulation; every death
-	/// passes here, so it is cheap for everything but command centers): a command center with EndGameIfDestroyed dies,
-	/// and the step queues the game's end right after this. <see cref="SuppressLoss"/> decides that end.
+	/// passes here, so it is cheap for everything but command centers): an EndGameIfDestroyed command center ends the game.
 	/// </summary>
 	private static void Died_Prefix(DXEntity __0)
 	{
-		// only multi-colony has per-colony losses: any other game with two command centers ends as the game decides
-		if (!Colonies.On || __0 == null || _cc == null || !_cc.IsInstanceOfType(__0))
+		if (__0 == null || _cc == null || !_cc.IsInstanceOfType(__0) || !Session.LockstepRunning || !SimContext.InSim)
 		{
 			return;
 		}
 		try
 		{
-			object obj = _params.Invoke(__0, null);
-			_endIfDestroyed = _endIfDestroyed ?? obj?.GetType().GetProperty("EndGameIfDestroyed");
-			if (obj == null || _endIfDestroyed == null || !(bool)_endIfDestroyed.GetValue(obj))
+			if (EndsGame(__0, ref _endIfDestroyed, "EndGameIfDestroyed"))
 			{
-				return;
+				EndGame.Fell(__0, GameOverReason.Destroyed);
 			}
-			Interlocked.Increment(ref _ccDestroyed);
-			Log.Info($"Fallen colonies: colony {Ownership.Of(__0)}'s command center #{__0.ID:X} at ({__0.CellX}, {__0.CellY}) is destroyed at tick {SimContext.Tick} - the game is lost only if no other command center stands");
 		}
 		catch (Exception ex)
 		{
-			Log.Warn("Fallen colonies: " + (ex.InnerException ?? ex).Message);
+			Log.Warn("Fallen command center: " + (ex.InnerException ?? ex).Message);
 		}
+	}
+
+	public static void Reset()
+	{
+		_healthLogged = false;
 	}
 
 	/// <summary>
@@ -399,67 +288,20 @@ public static class Fallen
 	}
 
 	/// <summary>
-	/// Colonies, after every tick on every PC (sim state only): <paramref name="fell"/> lists the colonies that fell in
-	/// this tick (teams: the whole team is out), <paramref name="standing"/> how many still stand. Tells everyone once
-	/// (presentation), and when none stands and the game's own end hasn't come 30 ticks later, ends the game as lost.
+	/// Colonies, at the load and after every tick on every PC (sim state only): <paramref name="fell"/> lists the colonies
+	/// whose command center stood after the previous tick and doesn't any more (in colony order; null: none). Inside a
+	/// tick that ends the game at that tick, if the fall itself hasn't already.
 	/// </summary>
-	public static void AfterRefresh(List<int> fell, int standing)
+	public static void AfterRefresh(List<int> fell)
 	{
 		if (!_healthLogged)
 		{
 			_healthLogged = true;
 			LogHealth();
 		}
-		if (fell != null)
+		if (fell != null && Session.LockstepRunning && Driver.InTick)
 		{
-			int num = Session.Instance?.MyColony ?? (-1);
-			foreach (int item in fell)
-			{
-				bool team = ColonyMap.PlayersOf(item).Count() > 1;
-				Log.Info($"Colonies: {ColonyMap.Label(item)} (colony {item}): colony fallen at tick {SimContext.Tick} - out (their orders are dropped; zombies go for the other colonies)");
-				if (standing > 0)
-				{
-					Session.Instance?.ShowNotice((item == num) ? (team ? "Your command center has fallen - your team's colony is out. You can keep watching." : "Your command center has fallen - your colony is out. You can keep watching.") : (ColonyMap.Label(item) + "'s command center has fallen - " + (team ? "their team is out." : "their colony is out.")), 10000);
-				}
-			}
-		}
-		if (standing > 0)
-		{
-			_allFellTick = -1L;
-			return;
-		}
-		if (_allFellTick < 0)
-		{
-			_allFellTick = SimContext.Tick;
-			Log.Info($"Fallen colonies: every colony has fallen at tick {SimContext.Tick} - the game is lost");
-			Session.Instance?.ShowNotice("Every colony has fallen - the game is lost.", 10000);
-		}
-		else if (!_allFellEnded && SimContext.Tick - _allFellTick >= 30 && !EndGame.Active)
-		{
-			// the game's own end (EndGameIfInfected / EndGameIfDestroyed) didn't come: end it as it would
-			_allFellEnded = true;
-			MethodInfo end = G.M("Class54::method_75");
-			object hud = Hud.Current();
-			if (end == null || hud == null)
-			{
-				Log.Warn("Fallen colonies: every colony has fallen but the game can't be ended (no HUD)");
-				return;
-			}
-			Log.Info($"Fallen colonies: every colony has fallen and the game hasn't ended - ending it as lost at tick {SimContext.Tick}");
-			DXGame.Current?.InvokeOnStartFrame(delegate
-			{
-				try
-				{
-					if (!EndGame.Active)
-					{
-						end.Invoke(hud, new object[1] { false });
-					}
-				}
-				catch (Exception ex)
-				{
-					Log.Error("Fallen colonies: ending the game failed", ex.InnerException ?? ex);
-				}
-			});
+			EndGame.ColonyFell(fell[0]);
 		}
 	}
 

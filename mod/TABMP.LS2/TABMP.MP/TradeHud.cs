@@ -203,12 +203,12 @@ internal static class TradeHud
 			return size;
 		}
 		HudKit.Off(_reason);
-		// the other colonies that stand (teams: named by their players, in the team's colour)
+		// the other colonies (teams: named by their players, in the team's colour)
 		HudKit.Put(ref _toLabel, HudKit.KLabel, "Send to", Color.Empty);
 		_teamCount = 0;
 		for (int p = 0; p < Colonies.Players && _teamCount < MaxTeam; p++)
 		{
-			if (p == s.MyColony || Colonies.IsOut(p))
+			if (p == s.MyColony)
 			{
 				continue;
 			}

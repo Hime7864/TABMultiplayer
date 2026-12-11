@@ -198,7 +198,7 @@ public static class WaveSplit
 	/// </summary>
 	public static int TargetOf(DXEntity e)
 	{
-		if (_any && _assigned.TryGetValue(e.ID, out var value) && value < Colonies.Players && !Colonies.IsOut(value))
+		if (_any && _assigned.TryGetValue(e.ID, out var value) && value < Colonies.Players && Colonies.StandingCC(value) != null)
 		{
 			return value;
 		}
@@ -244,14 +244,14 @@ public static class WaveSplit
 		_scriptWaves = 0;
 	}
 
-	/// <summary>The standing players, in player order.</summary>
+	/// <summary>The players whose command center stands, in player order.</summary>
 	private static int[] Standing()
 	{
 		int players = Colonies.Players;
 		List<int> list = new List<int>(players);
 		for (int i = 0; i < players; i++)
 		{
-			if (!Colonies.IsOut(i))
+			if (Colonies.StandingCC(i) != null)
 			{
 				list.Add(i);
 			}
@@ -581,7 +581,7 @@ public static class WaveSplit
 			return;
 		}
 		int[] standing = Standing();
-		Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) at tick {SimContext.Tick}: {w.Total} zombies -> " + string.Join(", ", Enumerable.Range(0, w.PerPlayer.Length).Select((int p) => $"player{p} {w.PerPlayer[p]}" + (Colonies.IsOut(p) ? " (out)" : "") + PlansOf(w, p))) + ((standing.Length < 2) ? " (one colony standing: the nearest)" : ""));
+		Log.Info($"Wave {w.Number} ('{w.Name}'{(w.Final ? ", final" : "")}) at tick {SimContext.Tick}: {w.Total} zombies -> " + string.Join(", ", Enumerable.Range(0, w.PerPlayer.Length).Select((int p) => $"player{p} {w.PerPlayer[p]}" + ((Colonies.StandingCC(p) == null) ? " (no command center)" : "") + PlansOf(w, p))) + ((standing.Length < 2) ? " (one colony standing: the nearest)" : ""));
 	}
 
 	/// <summary>A player's spawns in the wave's line: how many were moved there, and where.</summary>

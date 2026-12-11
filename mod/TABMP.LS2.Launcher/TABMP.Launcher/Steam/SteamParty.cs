@@ -48,9 +48,32 @@ public sealed class PartyLaunch
 	public string Session;
 }
 
+/// <summary>A friend's TABMP party, seen from outside (its lobby data): <see cref="SteamParty.FriendParties"/>.</summary>
+public sealed class FriendParty
+{
+	public ulong FriendId;
+
+	public ulong LobbyId;
+
+	/// <summary>The host's TABMP version.</summary>
+	public string Version;
+
+	/// <summary>How many are in the party (0: the host doesn't publish it), and its room.</summary>
+	public int Members;
+
+	public int Max;
+
+	/// <summary>The host started the party's game.</summary>
+	public bool Started;
+
+	/// <summary>The host removed this player (lobby data "kick").</summary>
+	public bool Removed;
+}
+
 /// <summary>
 /// The Steam party: a friends-only Steam lobby of They Are Billions players running TABMP. The lobby owner hosts.
-/// <para>Lobby data (host): "tabmp" = 1, "ver" (TABMP version), "info" (the host's game, for the members), "state"
+/// <para>Lobby data (host): "tabmp" = 1, "ver" (TABMP version), "members" (how many are in it, for friends looking from
+/// outside), "info" (the host's game, for the members), "state"
 /// ("lobby" or "started"), once started "pw" (the game password), "session" (a new id per start) and "players", and
 /// "kick" (the Steam ids the host removed, ';' separated: their launchers leave, and refuse to join again while listed),
 /// and "saveteams" (resuming a save: its teams, <see cref="SaveTeams.Format"/>; "" for a new game or a save without them).
@@ -104,6 +127,16 @@ public static class SteamParty
 
 	public static event Action<PartyLaunch> LaunchRequested;
 
+	/// <summary>The friends in a TABMP party other than this player's (by name), as read at the last <see cref="ScanFriendParties"/>.</summary>
+	public static IReadOnlyList<FriendParty> FriendParties { get; internal set; } = new List<FriendParty>();
+
+	public static event Action FriendPartiesChanged;
+
+	internal static void RaiseFriendPartiesChanged()
+	{
+		FriendPartiesChanged?.Invoke();
+	}
+
 	internal static void RaiseChanged()
 	{
 		Changed?.Invoke();
@@ -138,6 +171,44 @@ public static class SteamParty
 			return;
 		}
 		SteamPartyNative.Join(lobbyId);
+	}
+
+	/// <summary>
+	/// Looks for friends in a TABMP party (the lobby Steam reports for their game, else their rich presence "connect")
+	/// and asks Steam for those lobbies' data; <see cref="FriendPartiesChanged"/> follows when what's known changes.
+	/// </summary>
+	public static void ScanFriendParties()
+	{
+		if (SteamService.Available && SteamService.Pumping)
+		{
+			SteamPartyNative.ScanFriends();
+		}
+	}
+
+	/// <summary>Why this player can't join a friend's party right now (null: they can).</summary>
+	public static string WhyNotJoin(FriendParty p)
+	{
+		if (Phase != PartyPhase.None)
+		{
+			return "Leave your party to join";
+		}
+		if (p.Version != ModInfo.Version)
+		{
+			return string.IsNullOrEmpty(p.Version) ? "Another TABMP version" : "Runs TABMP " + p.Version + " (you: " + ModInfo.Version + ")";
+		}
+		if (p.Removed)
+		{
+			return "The host removed you";
+		}
+		if (p.Started)
+		{
+			return "Game in progress";
+		}
+		if (p.Members >= p.Max)
+		{
+			return "Full";
+		}
+		return null;
 	}
 
 	public static void Leave()
@@ -337,6 +408,10 @@ internal static class SteamPartyNative
 				if (lobby == SteamParty.LobbyId)
 				{
 					Refresh();
+				}
+				else if (_friendLobbies.Any(f => f.lobby == lobby))
+				{
+					BuildFriendParties();
 				}
 			});
 		}));
@@ -617,6 +692,74 @@ internal static class SteamPartyNative
 		return ok;
 	}
 
+	/// <summary>The friends in a lobby of this game, as found by the last <see cref="ScanFriends"/>.</summary>
+	private static List<(ulong friend, ulong lobby)> _friendLobbies = new List<(ulong friend, ulong lobby)>();
+
+	private static string _friendPartiesSignature = "";
+
+	public static void ScanFriends()
+	{
+		List<(ulong friend, ulong lobby)> found = new List<(ulong friend, ulong lobby)>();
+		int n = SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate);
+		for (int i = 0; i < n; i++)
+		{
+			CSteamID id = SteamFriends.GetFriendByIndex(i, EFriendFlags.k_EFriendFlagImmediate);
+			if (!SteamFriends.GetFriendGamePlayed(id, out FriendGameInfo_t game) || game.m_gameID.AppID().m_AppId != SteamService.AppId)
+			{
+				continue;
+			}
+			// Steam shows a friend's joinable lobby with their game; the rich presence every party member sets says it too
+			ulong lobby = game.m_steamIDLobby.IsValid() && game.m_steamIDLobby.IsLobby() ? game.m_steamIDLobby.m_SteamID : SteamLaunch.LobbyFromConnect(SteamFriends.GetFriendRichPresence(id, "connect"));
+			if (lobby != 0)
+			{
+				found.Add((id.m_SteamID, lobby));
+			}
+		}
+		_friendLobbies = found;
+		foreach (ulong lobby in found.Select(f => f.lobby).Distinct())
+		{
+			SteamMatchmaking.RequestLobbyData(new CSteamID(lobby));
+		}
+		BuildFriendParties();
+	}
+
+	/// <summary>
+	/// The friends' parties from the lobby data Steam has, without this player's own (a lobby whose data hasn't come yet,
+	/// or no TABMP party, is left out). Also after joining or leaving a party (<see cref="SteamParty.ScanFriendParties"/>).
+	/// </summary>
+	private static void BuildFriendParties()
+	{
+		List<FriendParty> list = new List<FriendParty>();
+		foreach ((ulong friend, ulong lobbyId) in _friendLobbies)
+		{
+			CSteamID lobby = new CSteamID(lobbyId);
+			if (lobbyId == SteamParty.LobbyId || SteamMatchmaking.GetLobbyData(lobby, "tabmp") != "1")
+			{
+				continue;
+			}
+			int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "members"), out int members);
+			int max = SteamMatchmaking.GetLobbyMemberLimit(lobby);
+			list.Add(new FriendParty
+			{
+				FriendId = friend,
+				LobbyId = lobbyId,
+				Version = SteamMatchmaking.GetLobbyData(lobby, "ver") ?? "",
+				Members = members,
+				Max = max > 0 ? max : Config.MaxPlayers,
+				Started = SteamMatchmaking.GetLobbyData(lobby, "state") == "started",
+				Removed = ReadKicked(lobby).Contains(SteamService.MyId)
+			});
+		}
+		list = list.OrderBy(p => SteamService.NameOf(p.FriendId), StringComparer.CurrentCultureIgnoreCase).ToList();
+		string signature = string.Join("|", list.Select(p => $"{p.FriendId}:{p.LobbyId}:{p.Version}:{p.Members}/{p.Max}:{p.Started}:{p.Removed}"));
+		if (signature != _friendPartiesSignature)
+		{
+			_friendPartiesSignature = signature;
+			SteamParty.FriendParties = list;
+			SteamParty.RaiseFriendPartiesChanged();
+		}
+	}
+
 	/// <summary>Reads the lobby (members, ready flags, versions, host data); raises Changed and LaunchRequested as needed.</summary>
 	public static void Refresh()
 	{
@@ -669,6 +812,11 @@ internal static class SteamPartyNative
 			});
 		}
 		members = members.OrderByDescending((PartyMember m) => m.IsHost).ThenBy((PartyMember m) => m.Id).ToList();
+		if (owner == SteamService.MyId && SteamMatchmaking.GetLobbyData(lobby, "members") != n.ToString())
+		{
+			// friends looking at the party from outside can't count its members
+			SteamMatchmaking.SetLobbyData(lobby, "members", n.ToString());
+		}
 		bool hostChanged = owner != SteamParty.HostId;
 		SteamParty.HostId = owner;
 		SteamParty.Members = members;

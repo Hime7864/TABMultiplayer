@@ -357,6 +357,11 @@ public static class Patches
 				SaveFilter.Patch(_h);
 			});
 		}
+		// The player's clicks, keys, selections, buttons and windows, for freeze reports (the black box).
+		P("Breadcrumbs", delegate
+		{
+			Breadcrumbs.Patch(_h);
+		});
 		// Shift + middle button is the ping; the HUD mustn't also treat it as its own middle-button action.
 		P("Ping keeps flat mode", delegate
 		{
@@ -1455,6 +1460,17 @@ public static class Patches
 	/// <param name="__0">True on the first call (the game may still ask for confirmation).</param>
 	private static bool HudExecute_Prefix(object __instance, bool __0)
 	{
+		if (!Replay.Active)
+		{
+			try
+			{
+				object cmd = Hud.F_Command.GetValue(__instance);
+				Blackbox.Crumb("command " + cmd?.GetType().Name, "HUD command " + ((cmd == null) ? "(none)" : (cmd.GetType().Name + SlotText(cmd))));
+			}
+			catch
+			{
+			}
+		}
 		if (Session.OrdersOnHold)
 		{
 			Session.OrderHeld("command");
@@ -1508,6 +1524,7 @@ public static class Patches
 				array = hudSnapshot.Serialize();
 			}
 			Session.Instance.QueueCommand(CmdKind.HudExecute, array);
+			Blackbox.Crumb($"captured {value.GetType().Name}{SlotText(value)} for {list.Count} ({Breadcrumbs.Describe(list[0])}{((list.Count > 1) ? ", ..." : "")}) -> {hudSnapshot.Target.Pos}");
 			Log.Debug("Captured HudExecute " + hudSnapshot);
 			if (Colonies.On)
 			{
@@ -1666,6 +1683,7 @@ public static class Patches
 				hudSnapshot.Extra |= 256;
 			}
 			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
+			Blackbox.Crumb($"captured an order (right click) -> {hudSnapshot.Target.Pos}, target {hudSnapshot.Target.Entity:X}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured HudRightClick " + hudSnapshot);
 			(AccessTools.Field(Hud.HudType, G.OrigFieldName("Class54", "dxselectorByArea_0")).GetValue(__instance) as DXSelectorByArea)?.Hide();
 		}

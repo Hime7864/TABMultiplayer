@@ -231,6 +231,21 @@ public static class NetLog
 		}
 	}
 
+	/// <summary>The last <paramref name="count"/> entries as text, newest last (the watchdog's freeze report).</summary>
+	public static string Recent(int count)
+	{
+		long first = Copy(Math.Max(0L, Volatile.Read(ref _count) - count), out Entry[] copy);
+		StringBuilder sb = new StringBuilder(64 + copy.Length * 96);
+		sb.Append($"(entries {first} to {first + copy.Length - 1}; lockstep tick now {Volatile.Read(ref Tick)})\r\n");
+		sb.Append("time         +ms        tick     dir  who        message        bytes  summary\r\n");
+		foreach (Entry e in copy)
+		{
+			Format(sb, e);
+			sb.Append("\r\n");
+		}
+		return sb.ToString();
+	}
+
 	private static void WriterLoop()
 	{
 		while (!_stop)
@@ -557,6 +572,12 @@ public static class NetLog
 				return $"P{r.U8()} at ({r.F32():0},{r.F32():0})";
 			case MsgType.Drop:
 				return $"P{r.U8()} dropped after t{r.I64()}";
+			case MsgType.GameOver:
+			{
+				long tick = r.I64();
+				GameOverReason reason = (GameOverReason)r.U8();
+				return $"after t{tick}: {reason}, colony {(sbyte)r.U8()}";
+			}
 			case MsgType.Roster:
 			{
 				int n = r.I32();

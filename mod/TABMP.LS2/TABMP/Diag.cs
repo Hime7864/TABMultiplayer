@@ -18,9 +18,10 @@ namespace TABMP;
 
 /// <summary>
 /// Diagnostics that run alongside the game: a background thread logs performance every 10 s ("stats" and "stats+"
-/// lines), copies the game's own log to logs\ZXLog_*.txt, reports a main thread that stopped running frames (with its
-/// stack) and checks that only one engine was loaded. It also counts every first-chance exception by kind, so the
-/// log shows what the game throws (and how often) without failing on it.
+/// lines), copies the game's own log to logs\ZXLog_*.txt and checks that only one engine was loaded. It also counts
+/// every first-chance exception by kind, so the log shows what the game throws (and how often) without failing on it.
+/// A main thread that stops running frames is the <see cref="Watchdog"/>'s (its own thread: the stats sampling here
+/// can't hold it up).
 /// </summary>
 public static class Diag
 {
@@ -93,13 +94,26 @@ public static class Diag
 
 	private static volatile Thread _main;
 
+	/// <summary>The main thread's Windows thread id (for the CPU times in a freeze report).</summary>
+	private static int _mainOs;
+
 	/// <summary>The Stopwatch timestamp of the main thread's last frame (<see cref="Heartbeat"/>).</summary>
 	private static long _beat;
 
-	private static bool _hangReported;
+	/// <summary>The game's main thread (null until its first frame).</summary>
+	internal static Thread MainThread => _main;
 
-	/// <summary>The RPC dump of the current freeze (10 s without a frame) is written.</summary>
-	private static bool _freezeDumped;
+	internal static int MainOsThread => _mainOs;
+
+	/// <summary>The Stopwatch timestamp of the main thread's last frame; 0: none yet.</summary>
+	internal static long LastBeat => Interlocked.Read(ref _beat);
+
+	internal static Thread StatsThread => _thread;
+
+	internal static TimeSpan Uptime => _clock.Elapsed;
+
+	[DllImport("kernel32.dll")]
+	private static extern int GetCurrentThreadId();
 
 	public static string Md5(byte[] b)
 	{
@@ -309,12 +323,13 @@ public static class Diag
 		}
 	}
 
-	/// <summary>Starts the exception counting and the diagnostics thread.</summary>
+	/// <summary>Starts the exception counting, the diagnostics thread and the watchdog.</summary>
 	public static void Start(Config cfg, string modDir, string tag)
 	{
 		_cfg = cfg;
 		_modDir = modDir;
 		_tag = tag;
+		Blackbox.LogLastRun();
 		AppDomain.CurrentDomain.FirstChanceException += OnFirstChance;
 		_thread = new Thread(Loop)
 		{
@@ -323,9 +338,10 @@ public static class Diag
 			Priority = ThreadPriority.BelowNormal
 		};
 		_thread.Start();
+		Watchdog.Start(LogDir.Of(modDir), tag);
 	}
 
-	/// <summary>The diagnostics thread: hang check and title every second, engine check after 20 s, stats every 10 s, game log copy every 30 s.</summary>
+	/// <summary>The diagnostics thread: title every second, engine check after 20 s, stats every 10 s, game log copy every 30 s.</summary>
 	private static void Loop()
 	{
 		Sample sample = default(Sample);
@@ -346,13 +362,6 @@ public static class Diag
 		{
 			Thread.Sleep(1000);
 			num2++;
-			try
-			{
-				CheckHang();
-			}
-			catch
-			{
-			}
 			TagWindow();
 			if (!flag2 && num2 >= 20)
 			{
@@ -441,65 +450,11 @@ public static class Diag
 	{
 		if (_main == null)
 		{
+			_mainOs = GetCurrentThreadId();
 			_main = Thread.CurrentThread;
 		}
 		Interlocked.Exchange(ref _beat, Stopwatch.GetTimestamp());
-		_hangReported = false;
-		_freezeDumped = false;
-	}
-
-	/// <summary>
-	/// If the main thread hasn't run a frame for 10 s, writes an RPC dump (TABMP.Net.NetLog) with its stack; at 30 s it
-	/// logs where it is. Each once per hang.
-	/// </summary>
-	private static void CheckHang()
-	{
-		Thread main = _main;
-		long num = Interlocked.Read(ref _beat);
-		if (main == null || num == 0L || _hangReported)
-		{
-			return;
-		}
-		double num2 = (double)(Stopwatch.GetTimestamp() - num) / (double)Stopwatch.Frequency;
-		if (num2 < 10.0)
-		{
-			return;
-		}
-		if (!_freezeDumped)
-		{
-			_freezeDumped = true;
-			TABMP.Net.NetLog.Dump("freeze", $"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{MainStack(main).TrimEnd()}", sync: true);
-		}
-		if (num2 < 30.0)
-		{
-			return;
-		}
-		_hangReported = true;
-		Log.Warn($"The game's main thread has not run a frame for {num2:0} s. It is at:\r\n{MainStack(main).TrimEnd()}");
-	}
-
-	/// <summary>The main thread's stack, taken while it is suspended for a moment.</summary>
-	private static string MainStack(Thread main)
-	{
-		try
-		{
-			// Thread.Suspend is obsolete but the only way in .NET Framework to take another thread's stack.
-#pragma warning disable CS0618
-			main.Suspend();
-			try
-			{
-				return new StackTrace(main, needFileInfo: false).ToString();
-			}
-			finally
-			{
-				main.Resume();
-			}
-#pragma warning restore CS0618
-		}
-		catch (Exception ex)
-		{
-			return "(stack unavailable: " + ex.Message + ")";
-		}
+		Blackbox.Frame();
 	}
 
 	/// <summary>Two loaded copies of DXVision would mean the mod's hooks and the game use different engines: the run is invalid.</summary>
@@ -575,6 +530,7 @@ public static class Diag
 			return;
 		}
 		_stop = true;
+		Watchdog.Stop();
 		TABMP.Net.NetLog.Shutdown();
 		try
 		{
@@ -590,5 +546,7 @@ public static class Diag
 		catch
 		{
 		}
+		// last: a clean exit, so the next start doesn't report this run
+		Blackbox.Close(why);
 	}
 }

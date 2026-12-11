@@ -50,6 +50,11 @@ public sealed class Boot : MarshalByRefObject
 		}
 		// The log name tells the role apart: e.g. "host_woven", "join_woven_live".
 		string text = ((config.Mode == Mode.Off) ? "" : (config.Mode.ToString().ToLowerInvariant() + "_")) + config.Engine + (string.IsNullOrEmpty(config.Instance) ? "" : ("_" + config.Instance));
+		// The black box first, so it holds every log line (a map preview, killed when the player picks another, has none).
+		if (string.IsNullOrEmpty(config.MapPreview))
+		{
+			Blackbox.Open(LogDir.Of(modDir), text);
+		}
 		Log.Init(LogDir.File(modDir, "TABMP_" + text + ".log"));
 		Log.Info(("TABMP " + TABMP.ModInfo.Version + ": ") + config.Describe() + ((config.Mode == Mode.Replay) ? (" of " + config.Recording) : ""));
 		// The RPC log (co-op messages and commands): its dumps, and with --net-log its file, are named after the role.

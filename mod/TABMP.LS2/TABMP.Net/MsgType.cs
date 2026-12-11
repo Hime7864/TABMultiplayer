@@ -65,5 +65,7 @@ public enum MsgType : byte
 	/// <summary>0.20.0: the game's log folder and the players' logs for it (by kind byte, see TABMP.MP.GameLogs).</summary>
 	GameLog = 42,
 	/// <summary>Another player's mouse cursor on the map (presentation only, see TABMP.MP.Cursors).</summary>
-	Cursor = 43
+	Cursor = 43,
+	/// <summary>0.24.2: the game is over after a tick (tick, reason, colony; see TABMP.MP.EndGame): host to every player, a player to the host.</summary>
+	GameOver = 44
 }

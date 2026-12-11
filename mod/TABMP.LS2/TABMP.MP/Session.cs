@@ -1058,7 +1058,7 @@ public sealed partial class Session
 				_peer.Lost = false;
 				string text = "the connection to the other player was lost" + ((_peer.Error != null) ? (" (" + _peer.Error + ")") : "");
 				Log.Warn("Co-op: " + text);
-				if (State != SessionState.Idle)
+				if (State != SessionState.Idle && !EndGame.Active)
 				{
 					NetLog.Dump("connection-lost", text);
 				}
@@ -1548,6 +1548,18 @@ public sealed partial class Session
 			long tick = r.ReadInt64();
 			List<NetCommand> cmds = NetCommand.ReadList(r);
 			Lock?.ReceiveRemote(tick, cmds);
+			break;
+		}
+		// 0.24.2: the other player's game is over (the host's end, or a player's own told to the host)
+		case MsgType.GameOver:
+		{
+			long tick = r.ReadInt64();
+			GameOverReason reason = (GameOverReason)r.ReadByte();
+			int colony = r.ReadSByte();
+			if (State == SessionState.Running)
+			{
+				EndGame.OnRemote(tick, reason, colony, HostMode ? "the other player" : "the host");
+			}
 			break;
 		}
 		case MsgType.PauseState:
@@ -2102,6 +2114,26 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>0.24.2: this game is over after <paramref name="tick"/>: the host tells every player, a player the host.</summary>
+	public void SendGameOver(long tick, GameOverReason reason, int colony)
+	{
+		Action<BinaryWriter> write = delegate(BinaryWriter w)
+		{
+			w.Write(tick);
+			w.Write((byte)reason);
+			w.Write((sbyte)colony);
+		};
+		if (Party && HostMode)
+		{
+			PartyBroadcast(MsgType.GameOver, write);
+		}
+		else
+		{
+			_peer?.Send(MsgType.GameOver, write);
+		}
+		Log.Info($"Game over: sent to {(HostMode ? "every player" : "the host")} (after tick {tick}, {reason}, colony {colony})");
+	}
+
 	/// <summary>A tick's checksum here: keeps it, sends it to the other player(s) and compares. Old ticks are dropped.</summary>
 	private void CoopChecksum(long tick, ulong hash, ulong[] buckets)
 	{
@@ -2154,7 +2186,7 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopCompare(long tick)
 	{
-		if (tick < _compareFrom || !_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
+		if (EndGame.Active || tick < _compareFrom || !_myHashes.TryGetValue(tick, out var value) || !_theirHashes.TryGetValue(tick, out var value2))
 		{
 			return;
 		}
@@ -2291,6 +2323,13 @@ public sealed partial class Session
 		("Waiting for players", 0.15f),
 		("Players loading", 0.25f)
 	};
+
+	/// <summary>The loading stages' shares of the bar (the order of <see cref="LoadStage"/>'s stages; they add up to 1).</summary>
+	public float StageWeight(int stage)
+	{
+		(string name, float weight)[] list = HostMode ? HostStages : ClientStages;
+		return (stage >= 0 && stage < list.Length) ? list[stage].weight : 0f;
+	}
 
 	/// <summary>
 	/// A co-op player before their first game start (the loading screen): the current stage's short name, how far along
@@ -3483,6 +3522,18 @@ public sealed partial class Session
 			}
 			break;
 		}
+		// 0.24.2: a player's game is over: ends here too if it hasn't (this host's own end goes to every player)
+		case MsgType.GameOver:
+		{
+			long tick = r.ReadInt64();
+			GameOverReason reason = (GameOverReason)r.ReadByte();
+			int colony = r.ReadSByte();
+			if (State == SessionState.Running)
+			{
+				EndGame.OnRemote(tick, reason, colony, pp.Label);
+			}
+			break;
+		}
 		case MsgType.PauseState:
 		{
 			bool paused = r.ReadBoolean();
@@ -3648,7 +3699,7 @@ public sealed partial class Session
 			return;
 		}
 		Log.Info("Co-op: " + pp.Label + " " + why);
-		if (pp.InGame && why.Contains("lost"))
+		if (pp.InGame && why.Contains("lost") && !EndGame.Active)
 		{
 			NetLog.Dump("connection-lost", pp.Label + " " + why);
 		}
@@ -3761,7 +3812,7 @@ public sealed partial class Session
 	/// <summary>Compares a player's checksum with the host's; a difference plans a full resync in 3 s (no repair with 3+ players).</summary>
 	private void PartyCompare(PartyPeer pp, long tick)
 	{
-		if (!_myHashes.TryGetValue(tick, out var value) || !pp.Hashes.TryGetValue(tick, out var value2))
+		if (EndGame.Active || !_myHashes.TryGetValue(tick, out var value) || !pp.Hashes.TryGetValue(tick, out var value2))
 		{
 			return;
 		}
@@ -3860,11 +3911,6 @@ public sealed partial class Session
 			else
 			{
 				list.Add(Link(item));
-			}
-			// mc37: every PC shows whose colony has fallen (from the sim's own out-state)
-			if (Colonies.On && State == SessionState.Running)
-			{
-				list.Add(Colonies.IsOut(ColonyMap.ColonyOf(item)) ? "COLONY FALLEN" : "colony standing");
 			}
 			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
 		}
@@ -5996,7 +6042,8 @@ public sealed partial class Session
 		TeamHud.End(why);
 		Supplies.Reset();
 		NetLog.Note("session ended: " + why);
-		if (Coop && State != SessionState.Idle && ErrorEnd(why))
+		// 0.24.2: after the game over the players leave as they please: no dump
+		if (Coop && State != SessionState.Idle && !EndGame.Active && ErrorEnd(why))
 		{
 			NetLog.Dump(why.Contains("lost") ? "connection-lost" : "session-error", "The session ended: " + why);
 		}

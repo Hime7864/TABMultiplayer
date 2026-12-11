@@ -167,20 +167,6 @@ public static class Supplies
 				return;
 			}
 			string name = Names[res];
-			if (Colonies.IsOut(colony))
-			{
-				Log.Info($"Supplies: player {sender}'s colony {colony} has fallen - their transfer is dropped");
-				return;
-			}
-			if (Colonies.IsOut(to))
-			{
-				Log.Info($"Supplies: colony {to} has fallen - transfer from player {sender} dropped");
-				if (own)
-				{
-					Session.Instance?.ShowNotice("Supplies not sent: " + ColonyMap.Label(to) + "'s colony has fallen", 5000);
-				}
-				return;
-			}
 			object from = Colonies.StateOf(colony);
 			object dest = Colonies.StateOf(to);
 			if (from == null || dest == null || from == dest)
@@ -324,10 +310,6 @@ public static class Supplies
 		{
 			return "Trading is unavailable";
 		}
-		if (Colonies.IsOut(s.MyColony))
-		{
-			return "Your colony has fallen";
-		}
 		if (NextRecipient(s.MyColony, -1) < 0)
 		{
 			return "No other colony left";
@@ -335,33 +317,33 @@ public static class Supplies
 		return null;
 	}
 
-	/// <summary>The chosen colony, or the next one that stands if the choice isn't valid any more (-1: none).</summary>
+	/// <summary>The chosen colony, or the next one if the choice isn't valid any more (-1: none).</summary>
 	internal static int Recipient(Session s)
 	{
-		if (_to < 0 || _to == s.MyColony || _to >= Colonies.Players || Colonies.IsOut(_to))
+		if (_to < 0 || _to == s.MyColony || _to >= Colonies.Players)
 		{
 			_to = NextRecipient(s.MyColony, -1);
 		}
 		return _to;
 	}
 
-	/// <summary>Chooses another colony (one that stands).</summary>
+	/// <summary>Chooses another colony.</summary>
 	internal static void SetRecipient(Session s, int p)
 	{
-		if (p >= 0 && p != s.MyColony && p < Colonies.Players && !Colonies.IsOut(p))
+		if (p >= 0 && p != s.MyColony && p < Colonies.Players)
 		{
 			_to = p;
 		}
 	}
 
-	/// <summary>The next colony after <paramref name="after"/> that stands, other than <paramref name="me"/> (-1: none).</summary>
+	/// <summary>The next colony after <paramref name="after"/>, other than <paramref name="me"/> (-1: none).</summary>
 	internal static int NextRecipient(int me, int after)
 	{
 		int players = Colonies.Players;
 		for (int i = 1; i <= players; i++)
 		{
 			int p = ((after < 0 ? me : after) + i) % players;
-			if (p != me && !Colonies.IsOut(p))
+			if (p != me)
 			{
 				return p;
 			}

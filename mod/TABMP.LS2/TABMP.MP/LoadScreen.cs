@@ -38,8 +38,11 @@ public static class LoadScreen
 
 	private const float LogoGap = 20f;
 
-	/// <summary>The most stages shown as pips.</summary>
-	private const int MaxPips = 8;
+	/// <summary>The most stages shown as segments of the bar.</summary>
+	private const int MaxSegs = 8;
+
+	/// <summary>About how long a co-op start takes from the launcher to the game (seconds): the bar's glide pace.</summary>
+	private const float LoadSeconds = 70f;
 
 	private static readonly Color WarnColor = Color.FromArgb(240, 160, 64);
 
@@ -87,16 +90,14 @@ public static class LoadScreen
 	/// <summary>The bar's glass in its picture's pixels.</summary>
 	private static RectangleF _glass;
 
-	private static DXObject _fill;
+	/// <summary>The bar's fill, one piece per stage (its share of the bar): done in HUD green, the current one gold and
+	/// breathing, filled as far as the progress; the gaps between them show the stages.</summary>
+	private static readonly DXObject[] _segs = new DXObject[MaxSegs];
 
-	/// <summary>The stages as pips under the bar: done, current, to come.</summary>
-	private static readonly DXObject[] _pips = new DXObject[MaxPips];
+	private static DXImage _segNow;
 
-	private static DXImage _pipDone;
-
-	private static DXImage _pipNow;
-
-	private static DXImage _pipNext;
+	/// <summary>The gear's angle: it always turns (the screen is alive while waiting) and faster as the bar fills.</summary>
+	private static float _gearAngle;
 
 	private static HudKit.Cell _title;
 
@@ -300,13 +301,10 @@ public static class LoadScreen
 			}
 			// the progress: the launcher's HUD-green gradient under the glass bar's see-through glass
 			_fillImg = DXImageBitmap.From(HudArt.HudGradient(), "TABMPJoinFill");
-			_fill = HudKit.NewImage("_TABMPJoinFill", _fillImg, additive: false);
-			_pipDone = DXImage.FromColor(Color.FromArgb(255, HudArt.LHud));
-			_pipNow = DXImage.FromColor(Color.FromArgb(255, HudArt.LAccent));
-			_pipNext = DXImage.FromColor(Color.FromArgb(255, HudArt.LLine));
-			for (int i = 0; i < MaxPips; i++)
+			_segNow = DXImage.FromColor(Color.FromArgb(255, HudArt.LAccent));
+			for (int i = 0; i < MaxSegs; i++)
 			{
-				_pips[i] = HudKit.NewImage("_TABMPJoinPip" + i, _pipNext, additive: false);
+				_segs[i] = HudKit.NewImage("_TABMPJoinSeg" + i, _fillImg, additive: false);
 			}
 		}
 		HudKit.Place(scene, _back, 0f, 0f, screen.Width, screen.Height, TopZ);
@@ -379,16 +377,31 @@ public static class LoadScreen
 		}
 		// only forward: a stage that goes back (a reconnect, a retried load) holds the bar where it was
 		_target = failed ? 0f : Math.Max(_target, progress);
-		// eased slowly towards the target, and never faster than a fifth of the bar a second: a steady glide
-		float step = (_target - _shown) * Math.Min(1f, dt * 0.8f);
-		float maxStep = dt * 0.2f;
-		_shown += Math.Max(-maxStep, Math.Min(maxStep, step));
+		// A start takes about 70 s, so the bar glides at a seventieth of its length a second. While a stage reports no
+		// progress (a long load blocks the game), the bar keeps creeping at that pace up to just short of the stage's
+		// end; when the real progress is ahead it catches up, at most four times the glide's pace.
+		float stageEnd = 0f;
+		for (int i = 0; i <= stage && i < stages; i++)
+		{
+			stageEnd += s.StageWeight(i);
+		}
+		float goal = (stage >= stages) ? _target : Math.Max(_target, Math.Min(stageEnd - 0.01f, _shown + dt / LoadSeconds));
+		float behind = goal - _shown;
+		float rate = Math.Min(4f / LoadSeconds, Math.Max(1f / LoadSeconds, behind * 0.5f));
+		float before = _shown;
+		_shown += Math.Max(0f, Math.Min(behind, dt * rate));
+		if (_ended || stage >= stages)
+		{
+			// the end (in the game, back to the launcher): fill the rest quickly
+			_shown = Math.Min(1f, _shown + dt * 0.5f);
+		}
 		if (failed)
 		{
 			_shown = 0f;
 		}
-		// the gear drives the bar: it turns as the bar fills (two turns from empty to full), so it moves when the
-		// loading moves and rests while waiting
+		// the gear turns all the time (45 degrees a second) and two more turns as the bar fills: it speeds up when the
+		// loading moves
+		_gearAngle = (_gearAngle + dt * 45f + Math.Max(0f, _shown - before) * 720f) % 360f;
 		float pad = 36f * u;
 		float gearSize = (float)Math.Round(120f * u);
 		float gx = cx + pad;
@@ -396,7 +409,7 @@ public static class LoadScreen
 		if (_gear != null)
 		{
 			HudKit.Place(scene, _gear, gx, gy, gearSize, gearSize, TopZ + 4);
-			_gear.Angle = (_shown * 720f) % 360f;
+			_gear.Angle = _gearAngle;
 			_gear.Opacity = opacity;
 		}
 		float tx = gx + gearSize + 32f * u;
@@ -406,12 +419,10 @@ public static class LoadScreen
 		string title = _ended ? "Game over" : (s.HostMode ? "Starting your game" : (string.IsNullOrEmpty(host) ? "Joining a game" : ("Joining " + host + "'s game")));
 		Text(scene, ref _title, HudKit.KTitle, title, HudArt.LAccent, tx, ref y, 46f * u, opacity);
 		Text(scene, ref _status, HudKit.KText, stageName, failed ? FailColor : HudArt.LText, tx, ref y, 36f * u, opacity);
-		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress
+		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress, in one piece per stage
 		float barH = (float)Math.Round(52f * u);
 		float barY = (float)Math.Round(y + 6f * u);
-		float pipY = (float)Math.Round(barY + barH + 8f * u);
-		float pipH = Math.Max(2f, (float)Math.Round(6f * u));
-		int pips = Math.Min(MaxPips, stages);
+		int segs = Math.Min(MaxSegs, stages);
 		if (!failed)
 		{
 			Size barSize = new Size((int)Math.Round(tw), (int)barH);
@@ -437,39 +448,51 @@ public static class LoadScreen
 			}
 			HudKit.Place(scene, _track, tx, barY, barSize.Width, barSize.Height, TopZ + 4);
 			_track.Opacity = opacity;
-			float frac = Math.Max(0.02f, Math.Min(1f, _shown));
-			HudKit.Place(scene, _fill, tx + _glass.X, barY + _glass.Y, _glass.Width * frac, _glass.Height, TopZ + 3);
-			_fill.Opacity = opacity;
-			// the stages as pips: done in HUD green, the current one gold (breathing), the rest dark
-			float gap = Math.Max(2f, (float)Math.Round(6f * u));
-			float pw = (tw - gap * (pips - 1)) / Math.Max(1, pips);
-			float breathe = 0.65f + 0.35f * (float)Math.Sin(now * 2.0 * Math.PI / 1400.0);
-			for (int i = 0; i < MaxPips; i++)
+			float gap = Math.Max(2f, (float)Math.Round(4f * u));
+			float breathe = 0.6f + 0.4f * (float)Math.Sin(now * 2.0 * Math.PI / 1400.0);
+			float gx0 = tx + _glass.X;
+			float edge = 0f;
+			for (int i = 0; i < MaxSegs; i++)
 			{
-				if (i >= pips)
+				float w = (i < segs) ? s.StageWeight(i) : 0f;
+				if (w <= 0f)
 				{
-					HudKit.Hide(_pips[i]);
+					HudKit.Hide(_segs[i]);
 					continue;
 				}
-				DXImage img = (i < stage) ? _pipDone : ((i == stage) ? _pipNow : _pipNext);
-				if (_pips[i].Image != img)
+				// the piece's share of the glass, less a gap after it (not after the last)
+				float x0 = gx0 + _glass.Width * edge;
+				float full = _glass.Width * w - ((i < segs - 1) ? gap : 0f);
+				float lit = Math.Max(0f, Math.Min(1f, (_shown - edge) / w));
+				// by the bar as shown (it glides behind the stages): full pieces are done, the one it is in breathes
+				bool done = lit >= 1f;
+				bool current = !done && _shown >= edge && stage < stages;
+				// the current piece shows a sliver even before it moves, so the breathing tells where the loading is
+				float fw = full * (current ? Math.Max(0.06f, lit) : lit);
+				edge += w;
+				if (fw < 1f)
 				{
-					_pips[i].Image = img;
+					HudKit.Hide(_segs[i]);
+					continue;
 				}
-				HudKit.Place(scene, _pips[i], (float)Math.Round(tx + i * (pw + gap)), pipY, (float)Math.Round(pw), pipH, TopZ + 4);
-				_pips[i].Opacity = opacity * ((i == stage) ? breathe : 1f);
+				DXImage img = current ? _segNow : _fillImg;
+				if (_segs[i].Image != img)
+				{
+					_segs[i].Image = img;
+				}
+				HudKit.Place(scene, _segs[i], (float)Math.Round(x0), barY + _glass.Y, (float)Math.Round(fw), _glass.Height, TopZ + 3);
+				_segs[i].Opacity = opacity * (current ? breathe : 1f);
 			}
 		}
 		else
 		{
 			HudKit.Hide(_track);
-			HudKit.Hide(_fill);
-			foreach (DXObject pip in _pips)
+			foreach (DXObject seg in _segs)
 			{
-				HudKit.Hide(pip);
+				HudKit.Hide(seg);
 			}
 		}
-		y = pipY + pipH + 12f * u;
+		y = barY + barH + 12f * u;
 		// the newest steps from the log, the newest last and brightest
 		(string text, bool warn)[] steps;
 		lock (_steps)
@@ -521,21 +544,21 @@ public static class LoadScreen
 				Log.Listener = null;
 			}
 		}
-		foreach (DXObject o in new DXObject[7] { _back, _backdrop, _logo, _card, _gear, _track, _fill })
+		foreach (DXObject o in new DXObject[6] { _back, _backdrop, _logo, _card, _gear, _track })
 		{
 			HudKit.Remove(o);
 		}
-		for (int i = 0; i < MaxPips; i++)
+		for (int i = 0; i < MaxSegs; i++)
 		{
-			HudKit.Remove(_pips[i]);
-			_pips[i] = null;
+			HudKit.Remove(_segs[i]);
+			_segs[i] = null;
 		}
-		foreach (DXImage img in new DXImage[5] { _backdropImg, _logoImg, _cardImg, _trackImg, _fillImg })
+		foreach (DXImage img in new DXImage[6] { _backdropImg, _logoImg, _cardImg, _trackImg, _fillImg, _segNow })
 		{
 			HudKit.Dispose(img);
 		}
-		_back = (_backdrop = (_logo = (_card = (_gear = (_track = (_fill = null))))));
-		_backdropImg = (_logoImg = (_cardImg = (_trackImg = (_fillImg = null))));
+		_back = (_backdrop = (_logo = (_card = (_gear = (_track = null)))));
+		_backdropImg = (_logoImg = (_cardImg = (_trackImg = (_fillImg = (_segNow = null)))));
 		_backdropSize = Size.Empty;
 		_cardSize = Size.Empty;
 		_trackSize = Size.Empty;

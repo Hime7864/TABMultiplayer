@@ -72,13 +72,21 @@ internal sealed class LauncherSettings
 	/// <summary>The host saves the co-op game every <see cref="AutoSaveMinutes"/> minutes of play (1-30).</summary>
 	public bool AutoSave = true;
 
-	public int AutoSaveMinutes = 10;
+	public int AutoSaveMinutes = 5;
 
-	/// <summary>The detailed network log: every co-op message and command is written to logs\rpc_*.log (for bug reports).</summary>
-	public bool NetLog;
+	/// <summary>The detailed network log: every co-op message and command is written to logs\rpc_*.log (for bug reports).
+	/// On by default while co-op is still unstable.</summary>
+	public bool NetLog = true;
 
-	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug).</summary>
-	public bool CoopDiagnostics;
+	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug). On by default while co-op is
+	/// still unstable.</summary>
+	public bool CoopDiagnostics = true;
+
+	/// <summary>Which defaults the file has seen: below <see cref="DefaultsRev"/>, the newer defaults are applied once
+	/// on load (0.24.2: auto-save 10 -> 5 minutes, both logs on).</summary>
+	private int _defaultsRev;
+
+	private const int DefaultsRev = 1;
 
 	/// <summary>The test keys: Ctrl+Shift+F11 / F12 end the game, D / G / O force a desync.</summary>
 	public bool EndTestKeys;
@@ -184,11 +192,12 @@ internal sealed class LauncherSettings
 	/// <summary>Reads the settings file (defaults if it doesn't exist); numbers are clamped where a range applies.</summary>
 	public static LauncherSettings Load(string path)
 	{
-		LauncherSettings launcherSettings = new LauncherSettings();
+		LauncherSettings launcherSettings = new LauncherSettings { _defaultsRev = DefaultsRev };
 		if (!File.Exists(path))
 		{
 			return launcherSettings;
 		}
+		launcherSettings._defaultsRev = 0;
 		string[] array = File.ReadAllLines(path);
 		foreach (string text in array)
 		{
@@ -276,13 +285,16 @@ internal sealed class LauncherSettings
 					launcherSettings.AutoSave = B();
 					break;
 				case "autosaveminutes":
-					launcherSettings.AutoSaveMinutes = Math.Max(1, Math.Min(30, I(10)));
+					launcherSettings.AutoSaveMinutes = Math.Max(1, Math.Min(30, I(5)));
 					break;
 				case "netlog":
 					launcherSettings.NetLog = B();
 					break;
 				case "coopdiagnostics":
 					launcherSettings.CoopDiagnostics = B();
+					break;
+				case "defaultsrev":
+					launcherSettings._defaultsRev = I(0);
 					break;
 				case "endtestkeys":
 					launcherSettings.EndTestKeys = B();
@@ -386,6 +398,17 @@ internal sealed class LauncherSettings
 				return result;
 			}
 		}
+		if (launcherSettings._defaultsRev < DefaultsRev)
+		{
+			// 0.24.2: still unstable - every player logs everything, and the old 10-minute auto-save becomes 5
+			launcherSettings.NetLog = true;
+			launcherSettings.CoopDiagnostics = true;
+			if (launcherSettings.AutoSaveMinutes == 10)
+			{
+				launcherSettings.AutoSaveMinutes = 5;
+			}
+			launcherSettings._defaultsRev = DefaultsRev;
+		}
 		return launcherSettings;
 	}
 
@@ -424,6 +447,7 @@ internal sealed class LauncherSettings
 			"autosaveminutes=" + AutoSaveMinutes,
 			"netlog=" + b(NetLog),
 			"coopdiagnostics=" + b(CoopDiagnostics),
+			"defaultsrev=" + _defaultsRev,
 			"endtestkeys=" + b(EndTestKeys),
 			"cleanruns=" + b(AutoClean),
 			"keeprecordings=" + KeepRuns,

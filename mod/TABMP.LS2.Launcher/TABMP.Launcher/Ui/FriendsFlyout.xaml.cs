@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using TABMP.Launcher.Steam;
 
 namespace TABMP.Launcher.Ui;
@@ -85,10 +86,16 @@ public sealed class FriendVm : Notifier
 /// <summary>The "Invite friends" flyout: a searchable list of Steam friends with their status and an Invite button.</summary>
 internal partial class FriendsFlyout : UserControl
 {
+	/// <summary>How long a friend shows "Invited" after an invite before they can be invited again.</summary>
+	internal const int InviteCooldownMs = 3000;
+
 	private readonly ObservableCollection<FriendVm> _items = new ObservableCollection<FriendVm>();
 
-	/// <summary>Friends invited while this window is open (they stay marked).</summary>
-	private readonly HashSet<ulong> _invited = new HashSet<ulong>();
+	/// <summary>The friends invited in the last <see cref="InviteCooldownMs"/>, with when (<see cref="Environment.TickCount"/>).</summary>
+	private readonly Dictionary<ulong, int> _invitedAt = new Dictionary<ulong, int>();
+
+	/// <summary>Ends the cooldowns (runs while there are any).</summary>
+	private readonly DispatcherTimer _cooldown = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
 
 	/// <summary>Asks to invite a friend; returns false if the invite couldn't be sent.</summary>
 	public Func<ulong, bool> InviteRequested;
@@ -99,6 +106,10 @@ internal partial class FriendsFlyout : UserControl
 	{
 		InitializeComponent();
 		List.ItemsSource = _items;
+		_cooldown.Tick += delegate
+		{
+			EndCooldowns();
+		};
 	}
 
 	/// <summary>Reloads the friend list from Steam (sorted by Steam: in this game, online / away, offline), filtered by the search.</summary>
@@ -124,18 +135,25 @@ internal partial class FriendsFlyout : UserControl
 				_items.Add(new FriendVm { Id = f.Id });
 			}
 		}
+		IReadOnlyList<FriendParty> parties = SteamParty.FriendParties;
 		for (int i = 0; i < shown.Count; i++)
 		{
 			SteamFriend f = shown[i];
 			FriendVm vm = _items[i];
 			vm.Name = f.Name;
 			(vm.StatusText, vm.StatusBrush) = FriendVm.Describe(f.Status);
+			FriendParty party = parties.FirstOrDefault(p => p.FriendId == f.Id);
+			if (party != null)
+			{
+				vm.StatusText = "In a TABMP party" + (party.Members > 0 ? $" ({party.Members}/{party.Max})" : "");
+				vm.StatusBrush = Fx.Good;
+			}
 			vm.Avatar = Avatars.Get(f.Id);
-			vm.Invited = _invited.Contains(f.Id);
+			vm.Invited = _invitedAt.ContainsKey(f.Id);
 		}
 		int playing = all.Count(f => f.Status == FriendStatus.InThisGame);
 		int online = all.Count(f => f.Status != FriendStatus.Offline);
-		Subtitle.Text = all.Count == 0 ? "Friends who own the game can join your party." : $"{online} online · {playing} playing They Are Billions";
+		Subtitle.Text = $"{online} online · {playing} playing They Are Billions";
 		Empty.Text = all.Count == 0 ? "Your Steam friends list is empty." : "No friend matches \"" + q + "\".";
 		Empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 	}
@@ -156,13 +174,22 @@ internal partial class FriendsFlyout : UserControl
 		Search.SelectAll();
 	}
 
-	/// <summary>The party was left: friends can be invited again.</summary>
-	public void ResetInvites()
+	/// <summary>The friends whose invite is <see cref="InviteCooldownMs"/> old can be invited again (whether they declined, ignored or missed it).</summary>
+	private void EndCooldowns()
 	{
-		_invited.Clear();
-		foreach (FriendVm vm in _items)
+		int now = Environment.TickCount;
+		foreach (ulong id in _invitedAt.Where(x => now - x.Value >= InviteCooldownMs).Select(x => x.Key).ToList())
 		{
-			vm.Invited = false;
+			_invitedAt.Remove(id);
+			FriendVm vm = _items.FirstOrDefault(x => x.Id == id);
+			if (vm != null)
+			{
+				vm.Invited = false;
+			}
+		}
+		if (_invitedAt.Count == 0)
+		{
+			_cooldown.Stop();
 		}
 	}
 
@@ -172,10 +199,11 @@ internal partial class FriendsFlyout : UserControl
 
 	private void Invite_Click(object sender, RoutedEventArgs e)
 	{
-		if ((sender as FrameworkElement)?.Tag is FriendVm vm && InviteRequested != null && InviteRequested(vm.Id))
+		if ((sender as FrameworkElement)?.Tag is FriendVm vm && !vm.Invited && InviteRequested != null && InviteRequested(vm.Id))
 		{
-			_invited.Add(vm.Id);
+			_invitedAt[vm.Id] = Environment.TickCount;
 			vm.Invited = true;
+			_cooldown.Start();
 		}
 	}
 }

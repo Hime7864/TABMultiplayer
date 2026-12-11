@@ -9,6 +9,13 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.2 (community build). Every player needs 0.24.2.
+- A fallen command center ends the game for every player at the same moment (the clients used to desync).
+- Join a friend's TABMP party from "Friends playing" without an invite; invite the same friend again after 3 s.
+- The party card shows Ready / Not ready on every slot and who you're waiting for.
+- Loading screen: one bar in a piece per step, paced for about 70 s; the gear always turns.
+- Auto-save every 5 minutes and all logs on by default; freeze reports and a black box for bug reports.
+
 TABMP 0.24.1 (community build). Every player needs 0.24.1.
 - Resuming a save keeps its teams: saved players get their colony's colour in the lobby; new players join one of
   the save's teams (by its colour, or Auto = the smallest team). Players not in the save and missing saved players
@@ -106,7 +113,7 @@ TABMP 0.22.0 (community build): player colours and cursors, quieter co-op, sendi
   pressed it and the party never heard of the start).
 - Sending supplies (multi-colony): Ctrl+Shift+T opens the panel; 1-5 pick gold/wood/stone/iron/oil, + / - the amount
   (50, 100, 250, 500, 1000, all), Tab the teammate (3+ players), Enter sends, Esc closes. A flat 10% tax: you pay N,
-  they get N x 0.9 rounded down. Only what fits their storage is sent; nothing is sent to or from a fallen colony.
+  they get N x 0.9 rounded down. Only what fits their storage is sent.
 - Less text on the screen: at the top centre, at most 3 short notices (newest first, fading out, no repeats) and one
   status line only while something holds the game up ("Waiting for <name>...", "Reconnecting to the host...",
   "Resyncing..."). Tick numbers, checksums, repair details and other technical notices go to the log only. The top
@@ -157,8 +164,8 @@ before joining no longer desyncs at the start. Games with 3 or more players now 
 
 TABMP 0.20.0: MULTI-COLONY. Each player can have a colony of their own: in the launcher, Game setup > Multi-colony
 (tick the box; 2 colonies). Every colony has its own command center, resources, research, buildings, power grid and
-mayors, its own safe zone like the game's, and a band of zombies between the colonies. A colony that falls leaves its
-player watching; the game goes on while one colony stands. Multi-colony saves keep the colonies.
+mayors, its own safe zone like the game's, and a band of zombies between the colonies. (0.24.2: a colony that falls
+ends the game for everyone.) Multi-colony saves keep the colonies.
 BUG REPORTS: every co-op game keeps its logs in a folder of its own (logs\<map>_<date>), with every player's logs in
 it - the players' games send their logs to each other while they play - so either player can send a complete report,
 and a game's logs survive the next games (the newest 10 are kept). In the launcher, Diagnostics > Bug report: pick the

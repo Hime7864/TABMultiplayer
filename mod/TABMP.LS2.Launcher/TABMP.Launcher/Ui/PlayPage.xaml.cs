@@ -43,6 +43,70 @@ internal sealed class SeatLook
 	public bool New;
 }
 
+/// <summary>A friend's TABMP party in the Play page's "Friends playing" list, with its Join button.</summary>
+public sealed class FriendPartyVm : Notifier
+{
+	private string _name;
+
+	private ImageSource _avatar;
+
+	private string _detail;
+
+	private Brush _detailBrush;
+
+	private bool _canJoin;
+
+	private string _tip;
+
+	public ulong FriendId { get; set; }
+
+	public ulong LobbyId { get; set; }
+
+	public string Name
+	{
+		get => _name;
+		set
+		{
+			Set(ref _name, value);
+			Initial = Avatars.Initial(value);
+			Raise(nameof(Initial));
+		}
+	}
+
+	public string Initial { get; private set; }
+
+	public ImageSource Avatar
+	{
+		get => _avatar;
+		set => Set(ref _avatar, value);
+	}
+
+	/// <summary>"In a TABMP party · 2/8 players", or why Join is off.</summary>
+	public string Detail
+	{
+		get => _detail;
+		set => Set(ref _detail, value);
+	}
+
+	public Brush DetailBrush
+	{
+		get => _detailBrush;
+		set => Set(ref _detailBrush, value);
+	}
+
+	public bool CanJoin
+	{
+		get => _canJoin;
+		set => Set(ref _canJoin, value);
+	}
+
+	public string Tip
+	{
+		get => _tip;
+		set => Set(ref _tip, value);
+	}
+}
+
 /// <summary>A party member card (or an open slot).</summary>
 public sealed class MemberVm : Notifier
 {
@@ -101,10 +165,13 @@ public sealed class MemberVm : Notifier
 	/// <summary>Your own slot: the colour can be chosen (not when the save sets it).</summary>
 	public bool CanPickColor { get; private set; }
 
+	/// <summary>Your own slot while you aren't ready: its "Not ready" pill pulses so you notice it.</summary>
+	public bool Pulse { get; private set; }
+
 	private static readonly Brush PillGood = Fx.Brush(0x26A6D35E);
 	private static readonly Brush PillHost = Fx.Brush(0x26E8C060);
-	private static readonly Brush PillIdle = Fx.Brush(0xFF252A19);
-	private static readonly Brush RingIdle = Fx.Brush(0xFF3A3424);
+	private static readonly Brush PillWarn = Fx.Brush(0x2EF0A040);
+	private static readonly Brush RingWarn = Fx.Brush(0xB4F0A040);
 	private static readonly DoubleCollection AutoDash = Frozen(new DoubleCollection { 2, 1.2 });
 
 	private static DoubleCollection Frozen(DoubleCollection d)
@@ -147,8 +214,9 @@ public sealed class MemberVm : Notifier
 		}
 		else
 		{
-			(PillText, PillGlyph, PillForeground, PillBackground, RingBrush) = ("Not ready", "\uE916", Fx.Sub, PillIdle, RingIdle);
+			(PillText, PillGlyph, PillForeground, PillBackground, RingBrush) = ("Not ready", "\uE916", Fx.Warn, PillWarn, RingWarn);
 		}
+		Pulse = inParty && m.IsMe && !m.IsHost && !m.Ready;
 		if (VersionBad)
 		{
 			RingBrush = Fx.Bad;
@@ -189,6 +257,9 @@ internal partial class PlayPage : UserControl, IPage
 	/// <summary>Friends to invite once the party being created exists.</summary>
 	private readonly List<ulong> _pendingInvites = new List<ulong>();
 
+	/// <summary>The "Friends playing" list: the friends' TABMP parties (<see cref="SteamParty.FriendParties"/>).</summary>
+	private readonly ObservableCollection<FriendPartyVm> _friendParties = new ObservableCollection<FriendPartyVm>();
+
 	private bool _steamConnecting = true;
 
 	private bool _binding;
@@ -223,6 +294,9 @@ internal partial class PlayPage : UserControl, IPage
 
 	private readonly DispatcherTimer _lobbyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
 
+	/// <summary>Looks for the friends' parties again while the page shows.</summary>
+	private readonly DispatcherTimer _friendPartiesTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+
 	private readonly DispatcherTimer _fwTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
 	public PlayPage(LauncherWindow w)
@@ -230,6 +304,7 @@ internal partial class PlayPage : UserControl, IPage
 		_w = w;
 		InitializeComponent();
 		MembersList.ItemsSource = _members;
+		FriendPartiesList.ItemsSource = _friendParties;
 		PlayersBox.Items.Add("2 players (recommended)");
 		for (int i = 3; i <= Config.MaxPlayers; i++)
 		{
@@ -251,6 +326,14 @@ internal partial class PlayPage : UserControl, IPage
 			}
 		};
 		_lobbyTimer.Start();
+		_friendPartiesTimer.Tick += delegate
+		{
+			if (IsVisible && !_steamConnecting)
+			{
+				SteamParty.ScanFriendParties();
+			}
+		};
+		_friendPartiesTimer.Start();
 		_fwTimer.Tick += delegate
 		{
 			_fwTimer.Stop();
@@ -266,6 +349,7 @@ internal partial class PlayPage : UserControl, IPage
 	public void Detach()
 	{
 		_lobbyTimer.Stop();
+		_friendPartiesTimer.Stop();
 		_fwTimer.Stop();
 		Ctx.SetupChanged -= OnSetupChanged;
 	}
@@ -306,6 +390,7 @@ internal partial class PlayPage : UserControl, IPage
 	{
 		UpdateGame();
 		UpdateInstallLine();
+		SteamParty.ScanFriendParties();
 		if (HostPanel.IsVisible)
 		{
 			CheckFirewall();
@@ -439,6 +524,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		UpdateMe();
 		RefreshParty();
+		SteamParty.ScanFriendParties();
 	}
 
 	public void AvatarArrived(ulong id)
@@ -451,6 +537,10 @@ internal partial class PlayPage : UserControl, IPage
 		{
 			vm.SetAvatar(Avatars.Get(id));
 		}
+		foreach (FriendPartyVm vm in _friendParties.Where(p => p.FriendId == id))
+		{
+			vm.Avatar = Avatars.Get(id);
+		}
 	}
 
 	public void PersonaChanged(ulong id)
@@ -462,6 +552,10 @@ internal partial class PlayPage : UserControl, IPage
 		if (_members.Any(m => m.Id == id))
 		{
 			RefreshParty();
+		}
+		else if (_friendParties.Any(p => p.FriendId == id))
+		{
+			ShowFriendParties();
 		}
 	}
 
@@ -489,6 +583,62 @@ internal partial class PlayPage : UserControl, IPage
 		UpdateMe();
 		_w.RefreshRail();
 		RefreshParty();
+		// this player's own party leaves the list (or comes back to it)
+		SteamParty.ScanFriendParties();
+	}
+
+	/// <summary>What's known about the friends' parties changed.</summary>
+	public void FriendPartiesChanged() => ShowFriendParties();
+
+	/// <summary>
+	/// The "Friends playing" list (out of a party, or in one: then Join says to leave it first), each with Join or why
+	/// it's off (another version, removed, started, full).
+	/// </summary>
+	private void ShowFriendParties()
+	{
+		PartyPhase phase = SteamService.Available ? SteamParty.Phase : PartyPhase.None;
+		IReadOnlyList<FriendParty> parties = SteamService.Available && !_steamConnecting && (phase == PartyPhase.None || phase == PartyPhase.Lobby) ? SteamParty.FriendParties : new List<FriendParty>();
+		if (!parties.Select(p => p.LobbyId).SequenceEqual(_friendParties.Select(v => v.LobbyId)) || !parties.Select(p => p.FriendId).SequenceEqual(_friendParties.Select(v => v.FriendId)))
+		{
+			_friendParties.Clear();
+			foreach (FriendParty p in parties)
+			{
+				_friendParties.Add(new FriendPartyVm { FriendId = p.FriendId, LobbyId = p.LobbyId });
+			}
+		}
+		for (int i = 0; i < parties.Count; i++)
+		{
+			FriendParty p = parties[i];
+			FriendPartyVm vm = _friendParties[i];
+			string why = SteamParty.WhyNotJoin(p);
+			string size = p.Members > 0 ? " · " + p.Members + "/" + p.Max + " players" : "";
+			vm.Name = SteamService.NameOf(p.FriendId);
+			vm.Avatar = Avatars.Get(p.FriendId);
+			vm.CanJoin = why == null;
+			vm.Detail = (why ?? "In a TABMP party") + size;
+			vm.DetailBrush = why == null ? Fx.Good : Fx.Sub;
+			vm.Tip = why ?? "Join " + vm.Name + "'s party";
+		}
+		FriendPartiesPanel.Visibility = parties.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+	}
+
+	/// <summary>A friend's party's Join: joins it the way accepting their invite does (<see cref="JoinLobby"/>).</summary>
+	private void JoinFriendParty_Click(object sender, RoutedEventArgs e)
+	{
+		if (!((sender as FrameworkElement)?.Tag is FriendPartyVm vm))
+		{
+			return;
+		}
+		FriendParty p = SteamParty.FriendParties.FirstOrDefault(x => x.LobbyId == vm.LobbyId);
+		string why = p == null ? "it's gone" : SteamParty.WhyNotJoin(p);
+		if (why != null)
+		{
+			_w.Toast("Can't join " + vm.Name + "'s party: " + why + ".", ToastKind.Warn);
+			ShowFriendParties();
+			return;
+		}
+		LauncherLog.Info($"Steam: joining {p.FriendId}'s party ({p.LobbyId}) from the friends playing list");
+		JoinLobby(p.LobbyId);
 	}
 
 	/// <summary>The host tells the party what it will start, with the pictures of the picked save's bases.</summary>
@@ -534,7 +684,7 @@ internal partial class PlayPage : UserControl, IPage
 		Fx.Show(SteamBanner, !_steamConnecting && !avail);
 		if (!_steamConnecting && !avail)
 		{
-			SteamBannerText.Text = SteamService.UnavailableReason + "  You can still host or join over a direct connection below.";
+			SteamBannerText.Text = SteamService.UnavailableReason;
 		}
 		PartyCard.Visibility = !_steamConnecting && !avail ? Visibility.Collapsed : Visibility.Visible;
 		PartyPhase phase = avail ? SteamParty.Phase : PartyPhase.None;
@@ -543,12 +693,11 @@ internal partial class PlayPage : UserControl, IPage
 		PartyBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 		bool none = !busy && avail && phase == PartyPhase.None;
 		bool lobby = !busy && avail && phase == PartyPhase.Lobby;
-		// the eight slots: before a party (and while it's being made) you and open slots, in it you and the others
-		bool slots = none || lobby || (!_steamConnecting && avail && phase == PartyPhase.Creating);
+		// the eight slots: while the party is being made you and open slots, in it you and the others (none before)
+		bool slots = lobby || (!_steamConnecting && avail && phase == PartyPhase.Creating);
 		PartyNone.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
 		// the game is chosen in a party (its host) or over the direct connection: not before a party exists
 		PartyGame.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
-		TeamHint.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		MembersList.Visibility = slots ? Visibility.Visible : Visibility.Collapsed;
 		PartyLobby.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
 		PartyCountChip.Visibility = lobby ? Visibility.Visible : Visibility.Collapsed;
@@ -566,7 +715,7 @@ internal partial class PlayPage : UserControl, IPage
 				Fx.Enter(PartyLobby, 0, 10);
 			}
 		}
-		// the players the colours are worked out for: the party, or you alone before one
+		// the players the colours are worked out for: the party, or you alone while it's being made
 		IReadOnlyList<PartyMember> party = lobby ? SteamParty.Members ?? new List<PartyMember>()
 			: new[] { new PartyMember { Id = avail ? SteamService.MyId : 0, Name = avail ? SteamService.MyName : Ctx.MyPlayerName, IsMe = true, VersionOk = true, Color = S.Color } };
 		SeatLook[] looks = Looks(party, out List<string> missing);
@@ -580,11 +729,9 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		SaveMissing.Text = "Missing from the save: " + string.Join(", ", missing);
 		SaveMissing.Visibility = slots && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-		bool mineSaved = _plan != null && _planMe >= 0 && _plan.Saved[_planMe];
-		MyColorNote.Text = _plan == null ? "" : mineSaved ? "Your colour comes from the save." : "On a saved game you join a team: pick one of its colours, or Auto.";
-		MyColorNote.Visibility = slots && _plan != null && _planMe >= 0 ? Visibility.Visible : Visibility.Collapsed;
 		UpdateDirect();
 		UpdateGame();
+		ShowFriendParties();
 		if (!lobby)
 		{
 			return;
@@ -600,12 +747,18 @@ internal partial class PlayPage : UserControl, IPage
 		List<PartyMember> badVersion = members.Where(m => !m.VersionOk).ToList();
 		ReadyBtn.Visibility = isHost ? Visibility.Collapsed : Visibility.Visible;
 		bool ready = SteamParty.MyReady;
+		// who the game waits for (the host doesn't ready up): you by your local state, the others by their member data
+		List<string> waitingFor = members.Where(m => !m.IsHost && !(m.IsMe ? ready : m.Ready)).Select(m => m.IsMe ? "you" : m.Name).ToList();
 		ReadyText.Text = ready ? "Ready" : "Get ready";
 		ReadyGlyph.Text = ready ? "\uE73E" : "\uE916";
-		ReadyBtn.Style = (Style)(ready ? FindResource("GoodButton") : FindResource(typeof(Button)));
+		// not ready: the accent, so it stands out
+		ReadyBtn.Style = (Style)FindResource(ready ? "GoodButton" : "PrimaryButton");
 		ReadyBtn.IsEnabled = !started;
 		StartBtn.Visibility = isHost && !started ? Visibility.Visible : Visibility.Collapsed;
 		StartBtn.IsEnabled = notReady.Count == 0 && badVersion.Count == 0;
+		StartBtn.ToolTip = notReady.Count > 0 ? "Waiting for " + string.Join(", ", notReady.Select(m => m.Name)) + " to get ready."
+			: badVersion.Count > 0 ? "Every player needs TABMP " + ModInfo.Version + "."
+			: null;
 		StartText.Text = others.Count == 0 ? "Start now" : "Start game";
 		JoinBtn.Visibility = !isHost && started ? Visibility.Visible : Visibility.Collapsed;
 		bool waiting = false;
@@ -616,24 +769,26 @@ internal partial class PlayPage : UserControl, IPage
 			status = "Every player needs TABMP " + ModInfo.Version + ": " + string.Join(", ", badVersion.Select(m => m.Name)) + (badVersion.Count == 1 ? " has " : " have ") + "another version.";
 			color = Fx.Bad;
 		}
-		else if (isHost)
-		{
-			status = notReady.Count > 0 ? "Waiting for " + string.Join(", ", notReady.Select(m => m.Name)) + " to get ready." : others.Count == 0 ? "Press + to invite friends, or start now: they can join the game from the party later." : "Everyone is ready.";
-			waiting = notReady.Count > 0;
-			if (notReady.Count == 0 && others.Count > 0)
-			{
-				color = Fx.Good;
-			}
-		}
-		else if (started)
+		else if (started && !isHost)
 		{
 			status = "The host has started the game - join it now.";
 			color = Fx.Accent;
 		}
+		else if (isHost && others.Count == 0)
+		{
+			status = "No one else yet";
+		}
+		else if (waitingFor.Count > 0)
+		{
+			status = "Waiting for: " + string.Join(", ", waitingFor);
+			color = Fx.Warn;
+			waiting = isHost || ready;
+		}
 		else
 		{
-			status = ready ? "Waiting for the host to start the game..." : "Get ready when you are - the game starts when the host starts it.";
-			waiting = ready;
+			status = isHost ? "Everyone is ready" : "Everyone is ready - waiting for the host to start";
+			color = Fx.Good;
+			waiting = !isHost;
 		}
 		PartyStatus.Text = status;
 		PartyStatus.Foreground = color;
@@ -876,16 +1031,8 @@ internal partial class PlayPage : UserControl, IPage
 		RefreshParty();
 	}
 
-	/// <summary>An open slot's "+": opens the invite list, creating the party first when there's none yet.</summary>
-	private void Slot_Click(object sender, RoutedEventArgs e)
-	{
-		if (SteamService.Available && SteamParty.Phase == PartyPhase.None)
-		{
-			SteamParty.Create();
-			RefreshParty();
-		}
-		_w.OpenFriends();
-	}
+	/// <summary>An open slot's "+": opens the invite list.</summary>
+	private void Slot_Click(object sender, RoutedEventArgs e) => _w.OpenFriends();
 
 	private async void Leave_Click(object sender, RoutedEventArgs e)
 	{

@@ -515,6 +515,13 @@ public static class Driver
 			s.OnTraceHash(result.Item1, result.Item2);
 		}
 		long i = ls.NextTick;
+		// 0.24.2: the game is over (on every PC after the same tick): no tick after it runs
+		if (EndGame.Stops(i))
+		{
+			_accumulatorStart = -1.0;
+			Stalled = false;
+			return false;
+		}
 		// 0.17.1: a physics step started last frame for tick i is finished by tick i's task (RunTickBody), not here.
 		long since = (Profiler.On ? Profiler.T : 0);
 		s.BetweenTicks(i, 1);

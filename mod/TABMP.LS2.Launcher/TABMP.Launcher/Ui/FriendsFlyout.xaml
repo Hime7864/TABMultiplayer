@@ -6,7 +6,7 @@
 		<Grid DockPanel.Dock="Top" Margin="0,0,8,0">
 			<StackPanel>
 				<TextBlock Text="Invite friends" Style="{StaticResource H2}" FontSize="20"/>
-				<TextBlock x:Name="Subtitle" Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Friends who own the game can join your party."/>
+				<TextBlock x:Name="Subtitle" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
 			</StackPanel>
 			<Button x:Name="CloseBtn" Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top"
 					Background="Transparent" BorderThickness="0" Click="Close_Click" ToolTip="Close"/>

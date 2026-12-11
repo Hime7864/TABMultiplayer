@@ -1336,7 +1336,7 @@ internal sealed class MainForm : Form
 			_nav[item] = button;
 			num += 46;
 		}
-		panel.Controls.Add(Theme.L(("TABMP " + TABMP.ModInfo.Version + "  ·  protocol ") + 10, 22, 712, Theme.Small, Theme.Sub));
+		panel.Controls.Add(Theme.L(("TABMP " + TABMP.ModInfo.Version + "  ·  protocol ") + Proto.Version, 22, 712, Theme.Small, Theme.Sub));
 		_updLabel = Theme.L("", 22, 616, Theme.Small, Theme.Accent, 170);
 		_updInstall = Theme.Btn("Install update", 22, 652, 120, 28);
 		_updInstall.Click += delegate
@@ -2931,7 +2931,7 @@ internal sealed class MainForm : Form
 					}
 					using StreamWriter streamWriter = new StreamWriter(zipArchive.CreateEntry("about.txt").Open());
 					bool ok;
-					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, 10, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : ((set.Dir == null) ? $"{list.Count}, text files only" : "text files only (in the players' runs folders)"));
+					string text3 = string.Format("TABMP {0}, protocol {1}\r\nLast game: {2}, player {3}\r\nLogs: {9}\r\nRecordings: {10}\r\n{4}\r\nGame folder {5} (md5 {6})\r\nTABMP folder {7}\r\nCreated {8}\r\n", TABMP.ModInfo.Version, Proto.Version, text, _s.Name, InstallSummary(out ok), _gameDir, GameMd5(), _modDir, DateTime.Now, set.Text, withRuns ? $"{list.Count} included in full" : ((set.Dir == null) ? $"{list.Count}, text files only" : "text files only (in the players' runs folders)"));
 					streamWriter.Write(scrub ? (Scrub(text3) + "Privacy: user name, PC name, user folder and public addresses hidden\r\n") : text3);
 				}
 				long kb = new FileInfo(text2).Length / 1024;
@@ -3140,7 +3140,7 @@ internal sealed class MainForm : Form
 		Row("Game version", File.Exists(text) ? text2 : "TheyAreBillions.exe not found", File.Exists(text));
 		string text3 = GameMd5();
 		Row("Game fingerprint", (text3 == null) ? "?" : (text3.Substring(0, 12) + "...  (must match the other players')"), text3 != null && good2);
-		Row("TABMP", string.Format("{0}, network protocol {1}", (TABMP.ModInfo.Version), 10), good: true);
+		Row("TABMP", string.Format("{0}, network protocol {1}", (TABMP.ModInfo.Version), Proto.Version), good: true);
 		string[] array2 = new string[3] { "TABMP.Multiplayer.dll", "0Harmony.dll", "Mono.Cecil.dll" };
 		foreach (string text4 in array2)
 		{

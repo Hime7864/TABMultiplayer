@@ -187,7 +187,7 @@ public sealed class Config
 
 	/// <summary>Host: saves the co-op game every this many minutes of play (1-30; 0 = off, --autosave), into two save
 	/// slots in turn ("&lt;game&gt; (autosave 1)" and "(autosave 2)").</summary>
-	public int AutoSaveMinutes = 10;
+	public int AutoSaveMinutes = 5;
 
 	/// <summary>Send this player's order markers to the others (--no-order-markers turns it off).</summary>
 	public bool OrderMarkers = true;

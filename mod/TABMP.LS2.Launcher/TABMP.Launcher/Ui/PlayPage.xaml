@@ -81,7 +81,7 @@
 					</EventTrigger>
 				</Grid.Triggers>
 				<!-- A member (right click: make host, remove, Steam profile) -->
-				<Border CornerRadius="6" BorderBrush="{Binding RingBrush}" BorderThickness="1" Padding="10"
+				<Border CornerRadius="6" BorderBrush="{Binding RingBrush}" BorderThickness="1" Padding="10" ToolTip="Right-click for more"
 						Visibility="{Binding IsEmpty, Converter={StaticResource InvBoolVis}}" MouseRightButtonUp="Member_RightClick">
 					<Border.Background>
 						<LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -105,7 +105,7 @@
 							</Grid>
 							<TextBlock Text="{Binding Name}" Margin="0,11,0,0" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center"
 									TextTrimming="CharacterEllipsis" MaxWidth="160"/>
-							<Border CornerRadius="10" Padding="10,3" Margin="0,7,0,0" HorizontalAlignment="Center" Background="{Binding PillBackground}">
+							<Border x:Name="pill" CornerRadius="10" Padding="10,3" Margin="0,7,0,0" HorizontalAlignment="Center" Background="{Binding PillBackground}">
 								<StackPanel Orientation="Horizontal">
 									<TextBlock Text="{Binding PillGlyph}" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="{Binding PillForeground}"
 											VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -166,18 +166,29 @@
 				<Button Style="{StaticResource SlotButton}" Click="Slot_Click"
 						Visibility="{Binding IsEmpty, Converter={StaticResource BoolVis}}"/>
 			</Grid>
+			<DataTemplate.Triggers>
+				<!-- your own "Not ready" pulses gently until you get ready -->
+				<DataTrigger Binding="{Binding Pulse}" Value="True">
+					<DataTrigger.EnterActions>
+						<BeginStoryboard x:Name="pulse">
+							<Storyboard>
+								<DoubleAnimation Storyboard.TargetName="pill" Storyboard.TargetProperty="Opacity" From="1" To="0.4" Duration="0:0:0.9"
+										AutoReverse="True" RepeatBehavior="Forever"/>
+							</Storyboard>
+						</BeginStoryboard>
+					</DataTrigger.EnterActions>
+					<DataTrigger.ExitActions>
+						<StopStoryboard BeginStoryboardName="pulse"/>
+					</DataTrigger.ExitActions>
+				</DataTrigger>
+			</DataTemplate.Triggers>
 		</DataTemplate>
 	</UserControl.Resources>
 
 	<ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
 		<StackPanel Margin="34,6,30,30">
 			<!-- Header -->
-			<Grid Margin="0,0,0,18">
-				<StackPanel>
-					<TextBlock Text="Play" Style="{StaticResource H1}"/>
-					<TextBlock Text="Party up with Steam friends, or host and join over a direct connection." Style="{StaticResource Hint}" FontSize="13.5" Margin="0,4,0,0"/>
-				</StackPanel>
-			</Grid>
+			<TextBlock Text="Play" Style="{StaticResource H1}" Margin="0,0,0,18"/>
 
 			<!-- Steam unavailable -->
 			<Border x:Name="SteamBanner" Style="{StaticResource Banner}" Visibility="Collapsed">
@@ -254,22 +265,13 @@
 					</StackPanel>
 
 					<!-- No party yet -->
-					<Grid x:Name="PartyNone" Margin="0,18,0,2" Visibility="Collapsed">
-						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="*"/>
-							<ColumnDefinition Width="Auto"/>
-						</Grid.ColumnDefinitions>
-						<StackPanel>
-							<TextBlock TextWrapping="Wrap" FontSize="14" Text="Create a party, invite your Steam friends and start together - no addresses, ports or firewall rules."/>
-							<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Press + to invite a friend. Friends can also join you from their Steam friends list."/>
+					<Button x:Name="PartyNone" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Margin="0,18,0,2" HorizontalAlignment="Left"
+							Visibility="Collapsed" Click="CreateParty_Click">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
+							<TextBlock Text="Create party" VerticalAlignment="Center"/>
 						</StackPanel>
-						<Button x:Name="CreateBtn" Grid.Column="1" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Margin="20,0,0,0" VerticalAlignment="Center" Click="CreateParty_Click">
-							<StackPanel Orientation="Horizontal">
-								<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
-								<TextBlock Text="Create party" VerticalAlignment="Center"/>
-							</StackPanel>
-						</Button>
-					</Grid>
+					</Button>
 
 					<!-- The eight slots: you, then the others; an open slot invites a friend -->
 					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
@@ -279,9 +281,6 @@
 							</ItemsPanelTemplate>
 						</ItemsControl.ItemsPanel>
 					</ItemsControl>
-					<TextBlock x:Name="TeamHint" Style="{StaticResource Hint}" Margin="0,0,0,4" Visibility="Collapsed"
-							Text="Same colour = same colony: pick yours on your slot. Right-click a player for more."/>
-					<TextBlock x:Name="MyColorNote" Style="{StaticResource Hint}" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,4" Visibility="Collapsed"/>
 					<TextBlock x:Name="SaveMissing" Style="{StaticResource Hint}" Foreground="{StaticResource WarnBrush}" Margin="0,0,0,4" Visibility="Collapsed" TextWrapping="Wrap"/>
 
 					<!-- The game: the host's choice (New game / Load save), or what the host chose (a member) -->
@@ -294,11 +293,16 @@
 								<ColumnDefinition Width="*"/>
 								<ColumnDefinition Width="Auto"/>
 							</Grid.ColumnDefinitions>
-							<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+							<Grid.RowDefinitions>
+								<RowDefinition Height="Auto"/>
+								<RowDefinition Height="Auto"/>
+							</Grid.RowDefinitions>
+							<!-- Who the game waits for (amber), or everyone is ready (green) -->
+							<StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,0,0,12">
 								<Control x:Name="WaitSpinner" Style="{StaticResource Spinner}" Width="16" Height="16" Margin="0,0,10,0" Visibility="Collapsed"/>
-								<TextBlock x:Name="PartyStatus" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" MaxWidth="380"/>
+								<TextBlock x:Name="PartyStatus" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
 							</StackPanel>
-							<StackPanel Grid.Column="1" Orientation="Horizontal">
+							<StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
 								<Button x:Name="LeaveBtn" Style="{StaticResource DangerButton}" Margin="0,0,10,0" Click="Leave_Click">
 									<StackPanel Orientation="Horizontal">
 										<TextBlock Text="&#xE89B;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -311,7 +315,7 @@
 										<TextBlock x:Name="ReadyText" VerticalAlignment="Center"/>
 									</StackPanel>
 								</Button>
-								<Button x:Name="StartBtn" Style="{StaticResource PrimaryButton}" MinHeight="42" MinWidth="170" Padding="22,0" Click="Start_Click">
+								<Button x:Name="StartBtn" Style="{StaticResource PrimaryButton}" MinHeight="42" MinWidth="170" Padding="22,0" Click="Start_Click" ToolTipService.ShowOnDisabled="True">
 									<StackPanel Orientation="Horizontal">
 										<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
 										<TextBlock x:Name="StartText" Text="Start game" VerticalAlignment="Center"/>
@@ -326,6 +330,46 @@
 							</StackPanel>
 						</Grid>
 					</StackPanel>
+
+					<!-- Friends in a TABMP party: join one without an invite -->
+					<StackPanel x:Name="FriendPartiesPanel" Margin="0,18,0,0" Visibility="Collapsed">
+						<TextBlock Text="Friends playing" Style="{StaticResource Caption}"/>
+						<ItemsControl x:Name="FriendPartiesList" Margin="0,2,0,0">
+							<ItemsControl.ItemTemplate>
+								<DataTemplate DataType="{x:Type ui:FriendPartyVm}">
+									<Border CornerRadius="6" Padding="10,8" Margin="0,6,0,0" BorderBrush="{StaticResource BrassDarkBrush}" BorderThickness="1">
+										<Grid>
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto"/>
+												<ColumnDefinition Width="*"/>
+												<ColumnDefinition Width="Auto"/>
+											</Grid.ColumnDefinitions>
+											<Grid Width="36" Height="36">
+												<Ellipse Fill="#FF2A2A1C"/>
+												<TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource SubBrush}"/>
+												<Ellipse>
+													<Ellipse.Fill>
+														<ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill"/>
+													</Ellipse.Fill>
+												</Ellipse>
+											</Grid>
+											<StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+												<TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+												<TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{Binding DetailBrush}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+											</StackPanel>
+											<Button Grid.Column="2" Style="{StaticResource PrimaryButton}" MinHeight="32" Padding="16,0" VerticalAlignment="Center" Click="JoinFriendParty_Click"
+													Tag="{Binding}" IsEnabled="{Binding CanJoin}" ToolTip="{Binding Tip}" ToolTipService.ShowOnDisabled="True">
+												<StackPanel Orientation="Horizontal">
+													<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+													<TextBlock Text="Join" VerticalAlignment="Center"/>
+												</StackPanel>
+											</Button>
+										</Grid>
+									</Border>
+								</DataTemplate>
+							</ItemsControl.ItemTemplate>
+						</ItemsControl>
+					</StackPanel>
 				</StackPanel>
 			</Border>
 
@@ -335,17 +379,13 @@
 					<ToggleButton x:Name="DirectToggle" Style="{StaticResource ExpanderHeader}" Checked="DirectToggle_Changed" Unchecked="DirectToggle_Changed">
 						<StackPanel Orientation="Horizontal">
 							<TextBlock Style="{StaticResource Icon}" Text="&#xE774;" FontSize="18" Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
-							<StackPanel>
-								<TextBlock Text="Advanced / direct IP" Style="{StaticResource H2}"/>
-								<TextBlock Text="Host on your own port, or join a host by address or invite link (also without Steam)." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
-							</StackPanel>
+							<TextBlock Text="Advanced / direct IP" Style="{StaticResource H2}" VerticalAlignment="Center"/>
 						</StackPanel>
 					</ToggleButton>
 
 					<StackPanel x:Name="DirectPanel" Visibility="Collapsed" Margin="0,18,0,0">
 						<!-- In a Steam party the game starts from the party -->
-						<TextBlock x:Name="DirectPartyNote" Style="{StaticResource Hint}" FontSize="13" Visibility="Collapsed"
-								Text="You're in a Steam party: the game starts from the party. Leave it to host or join directly."/>
+						<TextBlock x:Name="DirectPartyNote" Style="{StaticResource Hint}" FontSize="13" Visibility="Collapsed" Text="Not available in a Steam party."/>
 						<StackPanel x:Name="DirectBody">
 							<Border Style="{StaticResource SegmentTrack}">
 								<StackPanel Orientation="Horizontal">
@@ -495,8 +535,7 @@
 											<Control x:Name="LobbySpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0" Visibility="Collapsed"/>
 											<TextBlock Text="Lobby" Style="{StaticResource Caption}" Margin="0"/>
 										</StackPanel>
-										<TextBlock x:Name="LobbyHead" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}"
-												Text="Type the host's address - the lobby shows once the host's game is running."/>
+										<TextBlock x:Name="LobbyHead" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource SubBrush}"/>
 										<StackPanel x:Name="LobbyRows" Margin="0,8,0,0"/>
 									</StackPanel>
 								</Border>

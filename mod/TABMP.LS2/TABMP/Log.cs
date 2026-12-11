@@ -8,16 +8,15 @@ namespace TABMP;
 
 /// <summary>
 /// The mod's log (logs\TABMP_&lt;role&gt;_&lt;engine&gt;.log). Thread-safe; each line has the time, level and thread id.
-/// The previous run's log is kept as .prev.log.
+/// The previous run's log is kept as .prev.log. Every line also goes to the <see cref="Blackbox"/> first (a memory copy,
+/// before the lock), so the last lines survive even when a file write or the lock never comes back; the lock covers
+/// only the writes of the line itself.
 /// </summary>
 public static class Log
 {
 	private static readonly object _lock = new object();
 
 	private static StreamWriter _w;
-
-	/// <summary>The last few messages, shown by the diagnostics when something goes wrong.</summary>
-	private static readonly LinkedList<string> _tail = new LinkedList<string>();
 
 	public static string FilePath { get; private set; }
 
@@ -30,53 +29,83 @@ public static class Log
 	/// <summary>
 	/// 0.20.0: from now on every line is also written to <paramref name="path"/> (the current game's log folder, see
 	/// TABMP.MP.GameLogs), which starts with this run's log so far (its first and last 2 MB if it is longer). Null stops
-	/// the copy.
+	/// the copy. The run's log is copied without the lock (other threads keep logging meanwhile); only the lines written
+	/// during that copy are added under it.
 	/// </summary>
 	public static void SetCopy(string path)
 	{
+		StreamWriter old;
 		lock (_lock)
+		{
+			old = _copy;
+			_copy = null;
+			CopyPath = null;
+		}
+		try
+		{
+			old?.Dispose();
+		}
+		catch
+		{
+		}
+		if (path == null)
+		{
+			return;
+		}
+		StreamWriter copy = null;
+		FileStream to = null;
+		try
+		{
+			to = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+			long upto = 0L;
+			if (FilePath != null && File.Exists(FilePath))
+			{
+				using FileStream from = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+				upto = from.Length;
+				if (upto <= 4194304)
+				{
+					CopyPart(from, to, 0L, upto);
+				}
+				else
+				{
+					CopyPart(from, to, 0L, 2097152L);
+					byte[] bytes = Encoding.UTF8.GetBytes($"\r\n... ({(upto - 4194304) / 1048576} MB of this run's log left out here - the whole log is in logs\\{Path.GetFileName(FilePath)}) ...\r\n");
+					to.Write(bytes, 0, bytes.Length);
+					CopyPart(from, to, upto - 2097152, 2097152L);
+				}
+			}
+			copy = new StreamWriter(to, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+			copy.AutoFlush = true;
+			lock (_lock)
+			{
+				// the lines written while the log was copied (a few at most)
+				if (FilePath != null && upto > 0)
+				{
+					using FileStream from2 = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+					if (from2.Length > upto)
+					{
+						CopyPart(from2, to, upto, from2.Length - upto);
+					}
+				}
+				_copy = copy;
+				CopyPath = path;
+			}
+		}
+		catch
 		{
 			try
 			{
-				_copy?.Dispose();
-			}
-			catch
-			{
-			}
-			_copy = null;
-			CopyPath = null;
-			if (path == null)
-			{
-				return;
-			}
-			try
-			{
-				using (FileStream fileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+				if (copy != null)
 				{
-					if (FilePath != null && File.Exists(FilePath))
-					{
-						using FileStream fileStream2 = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-						long length = fileStream2.Length;
-						if (length <= 4194304)
-						{
-							fileStream2.CopyTo(fileStream);
-						}
-						else
-						{
-							CopyPart(fileStream2, fileStream, 0L, 2097152L);
-							byte[] bytes = Encoding.UTF8.GetBytes($"\r\n... ({(length - 4194304) / 1048576} MB of this run's log left out here - the whole log is in logs\\{Path.GetFileName(FilePath)}) ...\r\n");
-							fileStream.Write(bytes, 0, bytes.Length);
-							CopyPart(fileStream2, fileStream, length - 2097152, 2097152L);
-						}
-					}
+					copy.Dispose();
 				}
-				_copy = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-				_copy.AutoFlush = true;
-				CopyPath = path;
+				else
+				{
+					to?.Dispose();
+				}
 			}
 			catch
 			{
-				_copy = null;
 			}
 		}
 	}
@@ -128,7 +157,10 @@ public static class Log
 
 	private static void Write(string level, string msg)
 	{
-		string value = DateTime.Now.ToString("HH:mm:ss.fff") + " [" + level + "] [T" + Thread.CurrentThread.ManagedThreadId + "] " + msg;
+		DateTime now = DateTime.Now;
+		int thread = Thread.CurrentThread.ManagedThreadId;
+		Blackbox.Line(now, level, thread, msg);
+		string value = now.ToString("HH:mm:ss.fff") + " [" + level + "] [T" + thread + "] " + msg;
 		lock (_lock)
 		{
 			try
@@ -144,11 +176,6 @@ public static class Log
 			}
 			catch
 			{
-			}
-			_tail.AddLast(msg);
-			while (_tail.Count > 8)
-			{
-				_tail.RemoveFirst();
 			}
 		}
 		try
@@ -190,17 +217,6 @@ public static class Log
 		if (Config.Current != null && Config.Current.Verbose)
 		{
 			Write("DBG", msg);
-		}
-	}
-
-	/// <summary>The last 8 messages.</summary>
-	public static string[] Tail()
-	{
-		lock (_lock)
-		{
-			string[] array = new string[_tail.Count];
-			_tail.CopyTo(array, 0);
-			return array;
 		}
 	}
 }

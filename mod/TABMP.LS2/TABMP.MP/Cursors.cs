@@ -63,10 +63,8 @@ public static class Cursors
 		public int Flags;
 	}
 
-	/// <summary><see cref="SetLabel"/> flags: "Name's", "- fallen".</summary>
+	/// <summary><see cref="SetLabel"/> flags: "Name's".</summary>
 	private const int Possessive = 1;
-
-	private const int Out = 4;
 
 	/// <summary>Send at most this often while the cursor moves, and this often while it doesn't.</summary>
 	private const double MoveInterval = 75.0;
@@ -413,14 +411,13 @@ public static class Cursors
 				}
 				continue;
 			}
-			int flags = Colonies.IsOut(i) ? Out : 0;
 			PointF position = dXEntity.Position;
 			if (_ccLabel[i] == null)
 			{
 				_ccLabel[i] = MakeLabel(13f, ContentAlignment.TopCenter);
 			}
 			Label label = _ccLabel[i];
-			SetLabel(label, ColonyName(i), ColonyColor(i), flags);
+			SetLabel(label, ColonyName(i), ColonyColor(i), 0);
 			PointF pointF = iso.IsometricBottom.ObjectPointToPixelPoint(position);
 			float num2 = pointF.X - label.T.Width / 2f;
 			float num3 = pointF.Y + 6f * _scale;
@@ -587,10 +584,6 @@ public static class Cursors
 		if ((flags & Possessive) != 0)
 		{
 			text += "'s";
-		}
-		if ((flags & Out) != 0)
-		{
-			text += " - fallen";
 		}
 		l.T.TextRenderer.ColorText = color;
 		l.T.Text = text;

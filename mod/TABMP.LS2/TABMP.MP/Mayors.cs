@@ -535,7 +535,8 @@ public static class Mayors
 			int me = Session.Instance?.Me ?? 0;
 			for (int p = 1; p < Colonies.Players; p++)
 			{
-				if (Colonies.IsOut(p))
+				// a colony without a command center (a save from before 0.24.2, where a colony could fall) gets no mayors
+				if (Colonies.StandingCC(p) == null)
 				{
 					continue;
 				}

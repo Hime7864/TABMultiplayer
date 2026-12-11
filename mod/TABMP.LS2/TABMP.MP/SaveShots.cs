@@ -71,7 +71,9 @@ public static class SaveShots
 	public static void Patch(Harmony h)
 	{
 		h.Patch(AccessTools.Method(typeof(DXGame), "OnRender"), null, new HarmonyMethod(typeof(SaveShots), "Frame_Postfix"));
-		h.Patch(G.M("Class39::method_26"), null, new HarmonyMethod(typeof(SaveShots), "Delete_Postfix"));
+		// The game's save deletion (Class39.method_26) has a "catch when" filter, which Harmony can't rewrite ("Incorrect
+		// code generation for exception block": the whole install failed). The pictures of deleted saves go with the next
+		// co-op save instead (DropOrphans); the launcher shows no pictures without their save meanwhile.
 		Log.Info("Save pictures: co-op saves also keep a picture of each player's base (<save>" + Extension + ")");
 	}
 
@@ -128,21 +130,24 @@ public static class SaveShots
 		}
 	}
 
-	/// <summary>Class39.method_26(name): the game deleted a save - its pictures go too.</summary>
-	private static void Delete_Postfix(string __0)
+	/// <summary>Pictures whose save is gone (deleted in the game's load window) are deleted; ones younger than a minute stay
+	/// (a save being written). Runs after each co-op save's pictures, on their worker thread.</summary>
+	private static void DropOrphans(string dir)
 	{
 		try
 		{
-			string path = System.IO.Path.ChangeExtension(ColonySaves.SidecarFor(DXHelper_Path.FixFileName(__0) ?? __0), Extension);
-			if (File.Exists(path))
+			foreach (string path in Directory.GetFiles(dir, "*" + Extension))
 			{
-				File.Delete(path);
-				Log.Info("Save pictures: " + System.IO.Path.GetFileName(path) + " deleted with its save");
+				if (!File.Exists(System.IO.Path.ChangeExtension(path, ".zxsav")) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromMinutes(1))
+				{
+					File.Delete(path);
+					Log.Info("Save pictures: " + System.IO.Path.GetFileName(path) + " deleted (its save is gone)");
+				}
 			}
 		}
 		catch (Exception ex)
 		{
-			Log.Warn("Save pictures: deleting the pictures of \"" + __0 + "\": " + ex.Message);
+			Log.Warn("Save pictures: removing the pictures of deleted saves: " + ex.Message);
 		}
 	}
 
@@ -367,6 +372,7 @@ public static class SaveShots
 			}
 			File.Move(tmp, job.Path);
 			Log.Info($"Save pictures: \"{job.Save}\" - {shots.Count} pictures ({bytes / 1024} KB) in {System.IO.Path.GetFileName(job.Path)}");
+			DropOrphans(System.IO.Path.GetDirectoryName(job.Path));
 		}
 		catch (Exception ex)
 		{

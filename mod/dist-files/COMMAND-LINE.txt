@@ -83,7 +83,7 @@ RECORDING NAMES
   --no-save-filter           A co-op client loads the host's save without the type allow-list (A/B, not advised).
   --no-auto-resync           Don't resync by itself after a desync (Ctrl+Shift+R still works).
   --no-order-markers         Don't show the other players' order and building markers.
-  --autosave N               Host: save the game every N minutes of play (1-30; default 10; 0 = off). Paused time
+  --autosave N               Host: save the game every N minutes of play (1-30; default 5; 0 = off). Paused time
                              doesn't count. Two save slots in turn: "<game> (autosave 1)" and "<game> (autosave 2)".
   --net-log                  Detailed network log: every co-op message sent and received and every command run is
                              also written to logs\rpc_<role>.log (cursors, ghosts and pings as a count every 10 s).

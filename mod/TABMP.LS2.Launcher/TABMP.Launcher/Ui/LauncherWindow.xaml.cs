@@ -247,6 +247,7 @@ internal partial class LauncherWindow : Window
 		SteamParty.Changed += Party_Changed;
 		SteamParty.Error += Party_Error;
 		SteamParty.LaunchRequested += Party_LaunchRequested;
+		SteamParty.FriendPartiesChanged += Party_FriendPartiesChanged;
 	}
 
 	private void UnhookSteam()
@@ -263,6 +264,7 @@ internal partial class LauncherWindow : Window
 		SteamParty.Changed -= Party_Changed;
 		SteamParty.Error -= Party_Error;
 		SteamParty.LaunchRequested -= Party_LaunchRequested;
+		SteamParty.FriendPartiesChanged -= Party_FriendPartiesChanged;
 	}
 
 	private void Pump_Tick(object sender, EventArgs e)
@@ -318,12 +320,15 @@ internal partial class LauncherWindow : Window
 		Play.JoinLobby(lobby);
 	}
 
-	private void Party_Changed()
+	private void Party_Changed() => Play.PartyChanged();
+
+	/// <summary>What's known about the friends' parties changed: the Play page's list and the invite list show it.</summary>
+	private void Party_FriendPartiesChanged()
 	{
-		Play.PartyChanged();
-		if (!SteamParty.InParty)
+		Play.FriendPartiesChanged();
+		if (FriendsOpen)
 		{
-			Friends.ResetInvites();
+			Friends.Refresh();
 		}
 	}
 

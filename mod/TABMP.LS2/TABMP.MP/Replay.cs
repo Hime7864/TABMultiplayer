@@ -145,21 +145,10 @@ public static class Replay
 		}
 	}
 
-	private static int _outDropped;
-
 	private static void ExecuteAs(NetCommand c, int me)
 	{
 		CmdKind kind = (CmdKind)c.Kind;
 		int colony = ColonyMap.ColonyOf(c.Player);
-		// mc37: a player whose colony has fallen gives no more orders (every PC drops them at the same tick)
-		if (Colonies.IsOut(colony) && (kind == CmdKind.HudExecute || kind == CmdKind.HudRightClick || kind == CmdKind.RepairAll || kind == CmdKind.CancelOrder || kind == CmdKind.ChooseMayor))
-		{
-			if (_outDropped++ < 20)
-			{
-				Log.Info($"Replay: player {c.Player}'s colony {colony} has fallen - their {kind} is dropped");
-			}
-			return;
-		}
 		switch (kind)
 		{
 		case CmdKind.HudExecute:
@@ -319,6 +308,8 @@ public static class Replay
 			Feedback.Quiet = own && ((uint)s.Extra & 0x100u) != 0 && Feedback.On;
 			Builds.BeginReplay();
 			Log.Debug($"Replay {kind} tick {SimContext.Tick} own={own} {s}");
+			string replayed = Hud.F_Command.GetValue(obj)?.GetType().Name ?? "order";
+			Blackbox.Crumb($"replay {kind} {replayed} {player}", $"replay {kind} {replayed} of player {player} for {list.Count} ({Breadcrumbs.Describe(list.FirstOrDefault())}) at tick {SimContext.Tick}");
 			if (kind == CmdKind.HudExecute)
 			{
 				if (Hud.IsPlacement(Hud.F_Command.GetValue(obj)))

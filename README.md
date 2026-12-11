@@ -88,6 +88,12 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Game names** default to the map's name ("The Deep Forest co-op", "... co-op 2").
 - **Resumed saves keep their teams** (0.24.1): saved players get their colour back; new players join a team.
 
+### Game over for everyone, friends' parties, freeze reports (0.24.2)
+- **A fallen command center ends the game for every player**, at the same moment on every PC.
+- **Join a friend's party** from "Friends playing", no invite needed; invites can be sent again after 3 s.
+- **Ready / Not ready** on every party slot, and a new loading bar with a piece per step.
+- **Auto-save every 5 minutes and all logs on** by default, with freeze reports for bug reports.
+
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's
   buildings show on the minimap in their colour, and command centers carry their owner's name.
@@ -99,8 +105,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
   flat 10% tax.
 - **Up to 8 colonies** (0.24: one per colour team), and the map grows to fit.
 - **Fair waves:** each zombie wave is split evenly between the colonies still standing.
-- **Fallen colonies:** a colony that loses its command center shows as fallen on every PC, also after a resync, and
-  the game ends when the last one falls.
+- **Fallen colonies:** a colony that loses its command center ends the game for every player (0.24.2).
 - **Quieter co-op:** your teammates' unit deaths, alarms and actions no longer play sounds on your PC.
 - **Cleaner screen:** at most a few short notices that fade out. Diagnostic details go to the log, or to an
   optional readout (**Ctrl+Shift+I**).

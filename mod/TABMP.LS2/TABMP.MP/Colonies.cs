@@ -881,23 +881,10 @@ public static class Colonies
 		return v;
 	}
 
-	/// <summary>After every tick (both PCs): the world's value fields made equal again (a change on either side wins).</summary>
+	/// <summary>Each colony's standing command center (null: none), as of the last refresh.</summary>
 	private static DXEntity[] _ccs = new DXEntity[0];
 
-	/// <summary>mc37: players who own no standing command center (updated after every tick, on every PC).</summary>
-	private static bool[] _out = new bool[0];
-
-	public static bool IsOut(int p)
-	{
-		bool[] @out = _out;
-		if (On && p >= 0 && p < @out.Length)
-		{
-			return @out[p];
-		}
-		return false;
-	}
-
-	/// <summary>The player's standing command center (null when fallen or not multi-colony), as of the last tick.</summary>
+	/// <summary>The player's standing command center (null when it has none or not multi-colony), as of the last tick.</summary>
 	public static DXEntity StandingCC(int p)
 	{
 		DXEntity[] ccs = _ccs;
@@ -911,12 +898,14 @@ public static class Colonies
 	private static int _nearestLogged;
 
 	/// <summary>
-	/// mc36/mc37: each colony's standing command center, for <see cref="NearestPlayer"/> and <see cref="IsOut"/>.
+	/// mc36: each colony's standing command center, for <see cref="NearestPlayer"/> and <see cref="StandingCC"/>; 0.24.2:
+	/// one that stood after the last refresh and doesn't now has fallen, which ends the game (<see cref="Fallen.AfterRefresh"/>).
 	/// A colony stands while its player owns a command center that is neither infected nor gone. This is read from the
 	/// entities and the owner table (sim state, the same on every PC), not from the colony state's command center
 	/// field: a copied state starts with player 0's command center there and keeps it when the player has none of its
 	/// own (after a reload, e.g. a resync, with their command center destroyed), and the game's getter fills an empty
 	/// field with the first command center it finds - either way a fallen colony looked like it still stood.
+	/// The first refresh of a session only takes the baseline: a save from before 0.24.2 may hold a colony that had fallen.
 	/// </summary>
 	private static void RefreshCCs()
 	{
@@ -939,27 +928,22 @@ public static class Colonies
 				}
 			}
 		}
+		DXEntity[] last = _ccs;
 		_ccs = array;
-		bool[] array2 = new bool[n];
-		bool[] @out = _out;
-		List<int> list = null;
-		int num2 = 0;
-		for (int i = 0; i < n; i++)
+		List<int> fell = null;
+		if (last.Length == n)
 		{
-			array2[i] = array[i] == null;
-			if (!array2[i])
+			for (int i = 0; i < n; i++)
 			{
-				num2++;
-			}
-			else if (i >= @out.Length || !@out[i])
-			{
-				(list ?? (list = new List<int>())).Add(i);
+				if (last[i] != null && array[i] == null)
+				{
+					(fell ?? (fell = new List<int>())).Add(i);
+				}
 			}
 		}
-		_out = array2;
 		if (On && n > 0)
 		{
-			Fallen.AfterRefresh(list, num2);
+			Fallen.AfterRefresh(fell);
 		}
 	}
 
@@ -973,7 +957,7 @@ public static class Colonies
 		for (int i = 0; i < ccs.Length; i++)
 		{
 			DXEntity dXEntity = ccs[i];
-			if (dXEntity != null && !dXEntity.Disposed && (i >= _out.Length || !_out[i]))
+			if (dXEntity != null && !dXEntity.Disposed)
 			{
 				System.Drawing.PointF position2 = dXEntity.Position;
 				float num2 = position2.X - position.X;
@@ -989,6 +973,7 @@ public static class Colonies
 		return result;
 	}
 
+	/// <summary>After every tick (every PC): the command centers refreshed, and the world's value fields made equal again (a change on either side wins).</summary>
 	public static void AfterTick()
 	{
 		if (!On)
@@ -1448,7 +1433,6 @@ public static class Colonies
 		On = false;
 		_states = new object[0];
 		_carry = null;
-		_out = new bool[0];
 		_ccs = new DXEntity[0];
 	}
 }
