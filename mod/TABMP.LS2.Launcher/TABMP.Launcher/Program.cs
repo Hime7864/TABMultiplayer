@@ -758,6 +758,8 @@ internal static class Program
 					{
 					}
 				}
+				// the game's window takes a while to appear: a starting window covers the wait
+				GameSplash.Show(config.Mode == Mode.Host ? "Hosting a co-op game" : (config.Mode == Mode.Join ? "Joining a co-op game" : (config.Mode == Mode.Off ? "Single player" : "")));
 			}
 			config.ModDir = text;
 			// From here on the game pumps Steam's callbacks.

@@ -1031,6 +1031,16 @@ internal partial class PlayPage : UserControl, IPage
 		RefreshParty();
 	}
 
+	/// <summary>Without a party: the game on its own (its menus, campaign and survival), no co-op.</summary>
+	private void SinglePlayer_Click(object sender, RoutedEventArgs e)
+	{
+		if (!_w.CanStart())
+		{
+			return;
+		}
+		_w.Finish(Ctx.SinglePlayerConfig(), steamParty: false);
+	}
+
 	/// <summary>An open slot's "+": opens the invite list.</summary>
 	private void Slot_Click(object sender, RoutedEventArgs e) => _w.OpenFriends();
 

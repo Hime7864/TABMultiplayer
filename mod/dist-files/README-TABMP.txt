@@ -9,6 +9,14 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.11 (community build). Every player needs 0.24.11.
+- "Make host" after returning from a game is no longer taken back by the previous host.
+- A starting window covers the time before the game's first picture.
+- "Play single player" in the launcher starts the plain game without a party.
+- The team panel shows each colony's zombie kills, which count towards the score (1 point each), and shows the
+  colonies as soon as the game starts.
+- The loading screen's gear turns, its steps wrap and scroll, and the loading bar has no gaps.
+
 TABMP 0.24.10 (community build). Every player needs 0.24.10.
 - A joining player pausing or unpausing (Space) no longer desyncs the game.
 

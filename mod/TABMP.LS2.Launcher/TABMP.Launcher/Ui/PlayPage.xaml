@@ -203,7 +203,10 @@
 						<TextBlock Text="Steam party isn't available" FontWeight="SemiBold" FontSize="14"/>
 						<TextBlock x:Name="SteamBannerText" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
 					</StackPanel>
-					<Button Grid.Column="2" Content="Retry" Margin="14,0,0,0" VerticalAlignment="Center" Click="SteamRetry_Click"/>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+						<Button Content="Retry" Click="SteamRetry_Click"/>
+						<Button Content="Play single player" Margin="10,0,0,0" Click="SinglePlayer_Click" ToolTip="The game on its own: its own menus, campaign and survival, no co-op"/>
+					</StackPanel>
 				</Grid>
 			</Border>
 
@@ -264,14 +267,21 @@
 						<TextBlock x:Name="PartyBusyText" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource SubBrush}" FontSize="14"/>
 					</StackPanel>
 
-					<!-- No party yet -->
-					<Button x:Name="PartyNone" Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Margin="0,18,0,2" HorizontalAlignment="Left"
-							Visibility="Collapsed" Click="CreateParty_Click">
-						<StackPanel Orientation="Horizontal">
-							<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
-							<TextBlock Text="Create party" VerticalAlignment="Center"/>
-						</StackPanel>
-					</Button>
+					<!-- No party yet: make one, or play alone -->
+					<StackPanel x:Name="PartyNone" Orientation="Horizontal" Margin="0,18,0,2" HorizontalAlignment="Left" Visibility="Collapsed">
+						<Button Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="22,0" Click="CreateParty_Click">
+							<StackPanel Orientation="Horizontal">
+								<TextBlock Text="&#xE8FA;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
+								<TextBlock Text="Create party" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Button>
+						<Button MinHeight="40" Padding="22,0" Margin="12,0,0,0" Click="SinglePlayer_Click" ToolTip="The game on its own: its own menus, campaign and survival, no co-op">
+							<StackPanel Orientation="Horizontal">
+								<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
+								<TextBlock Text="Play single player" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Button>
+					</StackPanel>
 
 					<!-- The eight slots: you, then the others; an open slot invites a friend -->
 					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">

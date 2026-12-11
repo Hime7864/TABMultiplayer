@@ -447,6 +447,16 @@ internal sealed class UiContext
 		}
 	}
 
+	/// <summary>
+	/// The plain game for single player: the mod only loads the engine (Mode.Off) - the game's own menus, campaign and
+	/// survival. The next co-op start sets its mode again from the settings.
+	/// </summary>
+	public Config SinglePlayerConfig()
+	{
+		Cfg.Mode = Mode.Off;
+		return Cfg;
+	}
+
 	/// <summary>The host or join config from the settings (direct connect).</summary>
 	public Config DirectConfig()
 	{

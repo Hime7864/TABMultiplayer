@@ -24,15 +24,12 @@ public static class LoadScreen
 
 	private const double FadeMs = 700.0;
 
-	private const int MaxSteps = 6;
-
-	/// <summary>The recent steps shown in the card (the newest of <see cref="MaxSteps"/> kept).</summary>
-	private const int ShownSteps = 3;
+	private const int MaxSteps = 12;
 
 	/// <summary>The card's and the logo's sizes in pixels at 1080p.</summary>
 	private const float CardW = 900f;
 
-	private const float CardH = 300f;
+	private const float CardH = 340f;
 
 	private const float LogoW = 540f;
 
@@ -78,6 +75,12 @@ public static class LoadScreen
 
 	private static Size _cardSize;
 
+	/// <summary>
+	/// The gear, in a box placed on the screen: screen objects (AreaInPixels) are drawn without their angle, so the
+	/// gear itself sits in its box's coordinates (AreaInParentCoordinates, which turns it).
+	/// </summary>
+	private static DXObject _gearBox;
+
 	private static DXObject _gear;
 
 	/// <summary>The HUD's glass bar (made for its size, its glass see-through), and the light under its glass.</summary>
@@ -91,7 +94,7 @@ public static class LoadScreen
 	private static RectangleF _glass;
 
 	/// <summary>The bar's fill, one piece per stage (its share of the bar): done in HUD green, the current one gold and
-	/// breathing, filled as far as the progress; the gaps between them show the stages.</summary>
+	/// breathing, filled as far as the progress; the pieces touch, so the bar reads as one.</summary>
 	private static readonly DXObject[] _segs = new DXObject[MaxSegs];
 
 	private static DXImage _segNow;
@@ -101,19 +104,26 @@ public static class LoadScreen
 
 	private static HudKit.Cell _title;
 
-	private static HudKit.Cell _status;
+	/// <summary>The status lines (the stage, or why the start failed), word-wrapped to the card.</summary>
+	private static readonly List<HudKit.Cell> _statusCells = new List<HudKit.Cell>();
 
-	/// <summary>The second line of a long failure reason (hidden otherwise).</summary>
-	private static HudKit.Cell _status2;
+	/// <summary>The steps from the log, word-wrapped: the newest lines that fit at the bottom of the card, older ones
+	/// scrolled up out of it.</summary>
+	private static readonly List<HudKit.Cell> _logCells = new List<HudKit.Cell>();
 
-	/// <summary>A failure reason longer than this (characters) is split over two lines so it stays inside the card.</summary>
-	private const int WrapChars = 80;
+	/// <summary>Word-wrapped texts by kind and text, for the width in <see cref="_wrapWidth"/> at the font scale <see cref="_wrapGen"/>.</summary>
+	private static readonly Dictionary<string, List<string>> _wraps = new Dictionary<string, List<string>>();
+
+	private static float _wrapWidth;
+
+	private static int _wrapGen = -1;
+
+	/// <summary>At most this many status lines (a failure reason), so the bar and the steps keep their room.</summary>
+	private const int MaxStatusLines = 3;
 
 	private static HudKit.Cell _hint;
 
 	private static HudKit.Cell _version;
-
-	private static readonly HudKit.Cell[] _stepCells = new HudKit.Cell[ShownSteps];
 
 	private static float _shown;
 
@@ -150,10 +160,42 @@ public static class LoadScreen
 		}
 	}
 
+	private static bool _firstFrameSignalled;
+
+	private static int _framesSeen;
+
+	/// <summary>
+	/// The game's first frames are on the screen: the launcher's starting window (TABMP.Launcher.GameSplash) closes.
+	/// Sent at the start of the third frame, so the first two have been drawn and presented by then (what an ETW
+	/// present-end trace would show, without needing an ETW session's admin rights: the game runs in this process).
+	/// </summary>
+	private static void SignalFirstFrame()
+	{
+		if (_firstFrameSignalled || ++_framesSeen < 3)
+		{
+			return;
+		}
+		_firstFrameSignalled = true;
+		try
+		{
+			if (System.Threading.EventWaitHandle.TryOpenExisting("TABMP_FirstFrame_" + System.Diagnostics.Process.GetCurrentProcess().Id, out System.Threading.EventWaitHandle shown))
+			{
+				using (shown)
+				{
+					shown.Set();
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>Every frame (the main menu, the loading, the level): the screen while starting or joining, and over the
 	/// main menu after the game.</summary>
 	public static void Frame(DXGame g)
 	{
+		SignalFirstFrame();
 		Session s = Session.Instance;
 		DXScene scene = g?.Scene;
 		bool fading = _done && _doneAt >= 0.0 && Now - _doneAt < FadeMs;
@@ -259,9 +301,10 @@ public static class LoadScreen
 		bool warn = level != "INF";
 		string text = msg.Substring(7);
 		text = text.Replace('\r', ' ').Replace('\n', ' ');
-		if (text.Length > 110)
+		// the card wraps it; only a runaway line is cut
+		if (text.Length > 400)
 		{
-			text = text.Substring(0, 107) + "...";
+			text = text.Substring(0, 397) + "...";
 		}
 		lock (_steps)
 		{
@@ -297,7 +340,19 @@ public static class LoadScreen
 			// the cover takes the mouse: the menu under it gets no clicks
 			_back.PixelVisibilityMode = DXObject.TPixelVisibilityMode.ObjectArea;
 			_back.MouseClickInteractionEnabled = true;
+			_gearBox = new DXObject("_TABMPJoinGearBox")
+			{
+				InheritImageAttributes = false,
+				PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible,
+				MouseClickInteractionEnabled = false
+			};
+			_gearBox.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
 			_gear = HudKit.NewImage("_TABMPJoinGear", HudKit.GameImage(0uL, "Gear1", null), additive: false);
+			if (_gear != null)
+			{
+				_gear.State.AreaStyle = DXObjectState.TAreaStyle.AreaInParentCoordinates;
+				_gearBox.AddObject(_gear);
+			}
 			Bitmap logo = HudArt.Logo();
 			if (logo != null)
 			{
@@ -412,11 +467,19 @@ public static class LoadScreen
 		float gearSize = (float)Math.Round(120f * u);
 		float gx = cx + pad;
 		float gy = (float)Math.Round(cy + (ch - gearSize) / 2f);
-		if (_gear != null)
+		if (_gearBox != null)
 		{
-			HudKit.Place(scene, _gear, gx, gy, gearSize, gearSize, TopZ + 4);
-			_gear.Angle = _gearAngle;
-			_gear.Opacity = opacity;
+			HudKit.Place(scene, _gearBox, gx, gy, gearSize, gearSize, TopZ + 4);
+			if (_gear != null)
+			{
+				// in the box's coordinates, turned about its centre
+				_gear.X = 0f;
+				_gear.Y = 0f;
+				_gear.Size = new SizeF(gearSize, gearSize);
+				_gear.Angle = _gearAngle;
+				_gear.Opacity = opacity;
+				_gear.Visible = true;
+			}
 		}
 		float tx = gx + gearSize + 32f * u;
 		float tw = cx + cw - pad - tx;
@@ -424,29 +487,15 @@ public static class LoadScreen
 		string host = s.PlayerNameOf(0);
 		string title = _ended ? "Game over" : (s.HostMode ? "Starting your game" : (string.IsNullOrEmpty(host) ? "Joining a game" : ("Joining " + host + "'s game")));
 		Text(scene, ref _title, HudKit.KTitle, title, HudArt.LAccent, tx, ref y, 46f * u, opacity);
-		string line2 = null;
-		if (failed && stageName.Length > WrapChars)
+		// the stage (or why the start failed), word-wrapped to the card
+		List<string> status = Wrap(HudKit.KText, stageName, tw);
+		int shownStatus = Math.Min(MaxStatusLines, status.Count);
+		for (int i = 0; i < shownStatus; i++)
 		{
-			// at the space nearest the middle
-			int mid = stageName.Length / 2;
-			int left = stageName.LastIndexOf(' ', mid);
-			int right = stageName.IndexOf(' ', mid);
-			int cut = (left < 0) ? right : ((right < 0 || mid - left <= right - mid) ? left : right);
-			if (cut > 0)
-			{
-				line2 = stageName.Substring(cut + 1);
-				stageName = stageName.Substring(0, cut);
-			}
+			string line = (i == MaxStatusLines - 1 && status.Count > MaxStatusLines) ? (status[i] + " ...") : status[i];
+			Line(scene, _statusCells, i, line, failed ? FailColor : HudArt.LText, tx, ref y, 36f * u, opacity);
 		}
-		Text(scene, ref _status, HudKit.KText, stageName, failed ? FailColor : HudArt.LText, tx, ref y, 36f * u, opacity);
-		if (line2 != null)
-		{
-			Text(scene, ref _status2, HudKit.KText, line2, FailColor, tx, ref y, 36f * u, opacity);
-		}
-		else if (_status2 != null)
-		{
-			HudKit.Hide(_status2);
-		}
+		HideFrom(_statusCells, shownStatus);
 		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress, in one piece per stage
 		float barH = (float)Math.Round(52f * u);
 		float barY = (float)Math.Round(y + 6f * u);
@@ -476,7 +525,6 @@ public static class LoadScreen
 			}
 			HudKit.Place(scene, _track, tx, barY, barSize.Width, barSize.Height, TopZ + 4);
 			_track.Opacity = opacity;
-			float gap = Math.Max(2f, (float)Math.Round(4f * u));
 			float breathe = 0.6f + 0.4f * (float)Math.Sin(now * 2.0 * Math.PI / 1400.0);
 			float gx0 = tx + _glass.X;
 			float edge = 0f;
@@ -488,9 +536,9 @@ public static class LoadScreen
 					HudKit.Hide(_segs[i]);
 					continue;
 				}
-				// the piece's share of the glass, less a gap after it (not after the last)
+				// the piece's share of the glass; the pieces touch (one continuous bar)
 				float x0 = gx0 + _glass.Width * edge;
-				float full = _glass.Width * w - ((i < segs - 1) ? gap : 0f);
+				float full = _glass.Width * w;
 				float lit = Math.Max(0f, Math.Min(1f, (_shown - edge) / w));
 				// by the bar as shown (it glides behind the stages): full pieces are done, the one it is in breathes
 				bool done = lit >= 1f;
@@ -508,7 +556,9 @@ public static class LoadScreen
 				{
 					_segs[i].Image = img;
 				}
-				HudKit.Place(scene, _segs[i], (float)Math.Round(x0), barY + _glass.Y, (float)Math.Round(fw), _glass.Height, TopZ + 3);
+				// edges rounded on their own, so neighbouring pieces meet without a seam
+				float left = (float)Math.Round(x0);
+				HudKit.Place(scene, _segs[i], left, barY + _glass.Y, (float)Math.Round(x0 + fw) - left, _glass.Height, TopZ + 3);
 				_segs[i].Opacity = opacity * (current ? breathe : 1f);
 			}
 		}
@@ -520,28 +570,34 @@ public static class LoadScreen
 				HudKit.Hide(seg);
 			}
 		}
-		y = barY + barH + 12f * u;
-		// the newest steps from the log, the newest last and brightest
+		y = failed ? (y + 8f * u) : (barY + barH + 12f * u);
+		// the steps from the log, word-wrapped: the newest lines that fit in the card at the bottom, the older ones
+		// scrolled up out of it; the newest step brightest
 		(string text, bool warn)[] steps;
 		lock (_steps)
 		{
 			steps = new (string, bool)[_steps.Count];
 			_steps.CopyTo(steps, 0);
 		}
-		int first = Math.Max(0, steps.Length - ShownSteps);
-		for (int i = 0; i < ShownSteps; i++)
+		float rowH = 24f * u;
+		int fit = Math.Max(0, (int)((cy + ch - 18f * u - y) / rowH));
+		List<(string line, int step)> lines = new List<(string, int)>();
+		for (int n = steps.Length - 1; n >= 0 && lines.Count < fit; n--)
 		{
-			int n = first + i;
-			if (n < steps.Length)
+			List<string> wrapped = Wrap(HudKit.KText, steps[n].text, tw);
+			for (int k = wrapped.Count - 1; k >= 0 && lines.Count < fit; k--)
 			{
-				float age = (float)(steps.Length - 1 - n) / ShownSteps;
-				Text(scene, ref _stepCells[i], HudKit.KText, steps[n].text, steps[n].warn ? WarnColor : HudArt.LSub, tx, ref y, 24f * u, opacity * (1f - age * 0.6f));
-			}
-			else
-			{
-				HudKit.Hide(_stepCells[i]);
+				lines.Add((wrapped[k], n));
 			}
 		}
+		lines.Reverse();
+		for (int i = 0; i < lines.Count; i++)
+		{
+			int n = lines[i].step;
+			float age = Math.Min(1f, (float)(steps.Length - 1 - n) / 4f);
+			Line(scene, _logCells, i, lines[i].line, steps[n].warn ? WarnColor : HudArt.LSub, tx, ref y, rowH, opacity * (1f - age * 0.6f));
+		}
+		HideFrom(_logCells, lines.Count);
 		// the footer: the mod's version bottom left, the way out bottom right
 		float fy = screen.Height - 44f * u;
 		float fh = 28f * u;
@@ -561,6 +617,79 @@ public static class LoadScreen
 		y += rowH;
 	}
 
+	/// <summary>Line <paramref name="i"/> of a list of text rows (made when first needed).</summary>
+	private static void Line(DXScene scene, List<HudKit.Cell> pool, int i, string text, Color color, float x, ref float y, float rowH, float opacity)
+	{
+		while (pool.Count <= i)
+		{
+			pool.Add(null);
+		}
+		HudKit.Cell c = pool[i];
+		Text(scene, ref c, HudKit.KText, text, color, x, ref y, rowH, opacity);
+		pool[i] = c;
+	}
+
+	private static void HideFrom(List<HudKit.Cell> pool, int from)
+	{
+		for (int i = from; i < pool.Count; i++)
+		{
+			HudKit.Hide(pool[i]);
+		}
+	}
+
+	/// <summary>A text in lines no wider than <paramref name="width"/> (at spaces; a word longer than a line is cut), cached.</summary>
+	private static List<string> Wrap(int kind, string text, float width)
+	{
+		if (width != _wrapWidth || HudKit.Gen != _wrapGen || _wraps.Count > 200)
+		{
+			_wraps.Clear();
+			_wrapWidth = width;
+			_wrapGen = HudKit.Gen;
+		}
+		string key = kind + "|" + text;
+		if (_wraps.TryGetValue(key, out var lines))
+		{
+			return lines;
+		}
+		lines = new List<string>();
+		string line = "";
+		foreach (string word in (text ?? "").Split(' '))
+		{
+			if (word.Length == 0)
+			{
+				continue;
+			}
+			string next = (line.Length == 0) ? word : (line + " " + word);
+			if (HudKit.Measure(kind, next) <= width)
+			{
+				line = next;
+				continue;
+			}
+			if (line.Length > 0)
+			{
+				lines.Add(line);
+			}
+			string rest = word;
+			while (rest.Length > 1 && HudKit.Measure(kind, rest) > width)
+			{
+				int n = rest.Length - 1;
+				while (n > 1 && HudKit.Measure(kind, rest.Substring(0, n)) > width)
+				{
+					n--;
+				}
+				lines.Add(rest.Substring(0, n));
+				rest = rest.Substring(n);
+			}
+			line = rest;
+		}
+		if (line.Length > 0 || lines.Count == 0)
+		{
+			lines.Add(line);
+		}
+		_wraps[key] = lines;
+		return lines;
+	}
+
 	private static void Remove()
 	{
 		_holding = false;
@@ -572,7 +701,7 @@ public static class LoadScreen
 				Log.Listener = null;
 			}
 		}
-		foreach (DXObject o in new DXObject[6] { _back, _backdrop, _logo, _card, _gear, _track })
+		foreach (DXObject o in new DXObject[6] { _back, _backdrop, _logo, _card, _gearBox, _track })
 		{
 			HudKit.Remove(o);
 		}
@@ -585,19 +714,23 @@ public static class LoadScreen
 		{
 			HudKit.Dispose(img);
 		}
-		_back = (_backdrop = (_logo = (_card = (_gear = (_track = null)))));
+		_back = (_backdrop = (_logo = (_card = (_gearBox = (_gear = (_track = null))))));
 		_backdropImg = (_logoImg = (_cardImg = (_trackImg = (_fillImg = (_segNow = null)))));
 		_backdropSize = Size.Empty;
 		_cardSize = Size.Empty;
 		_trackSize = Size.Empty;
 		HudKit.Remove(ref _title);
-		HudKit.Remove(ref _status);
-		HudKit.Remove(ref _status2);
 		HudKit.Remove(ref _hint);
 		HudKit.Remove(ref _version);
-		for (int i = 0; i < ShownSteps; i++)
+		foreach (List<HudKit.Cell> pool in new List<HudKit.Cell>[2] { _statusCells, _logCells })
 		{
-			HudKit.Remove(ref _stepCells[i]);
+			for (int i = 0; i < pool.Count; i++)
+			{
+				HudKit.Cell c = pool[i];
+				HudKit.Remove(ref c);
+			}
+			pool.Clear();
 		}
+		_wraps.Clear();
 	}
 }

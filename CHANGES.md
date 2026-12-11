@@ -3,6 +3,22 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.11: a starting window, single player from the launcher, kills on the team panel
+
+- **"Make host" after a game sticks.** Back from a game the party handed the host role back to the player who hosted
+  that game, every time, so nobody else could take it. The old host now asks for it back only once, within 3 minutes
+  of the return; after that a "Make host" is kept.
+- **A starting window** in the launcher's look (the landscape, the logo, the card and the game's gear) covers the
+  seconds between the launcher closing and the game's first picture; it closes once the game has drawn its first
+  frames.
+- **Single player from the launcher**: "Play single player" next to "Create party" (and on the "Steam party isn't
+  available" banner) starts the plain game with its own menus, without a party.
+- **The team panel counts kills**: a Kills column per colony, and each zombie killed is 1 point of the score. A kill
+  goes to the colony whose unit or tower hit the zombie last. The panel also shows the colonies at once when a game
+  starts, not only after the first unpause.
+- **The loading screen**: its gear turns, the steps wrap inside the card and the newest stay in view at the bottom,
+  and the loading bar has no gaps between its pieces.
+
 ## 0.24.10: a joining player's pause no longer desyncs
 
 - **Pausing as a joining player desynced the game** (since 0.24.7 made Space work again). The game adds the paused

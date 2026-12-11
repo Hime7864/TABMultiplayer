@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -17,19 +18,24 @@ namespace TABMP.MP;
 
 /// <summary>
 /// Co-op team panel: one line per player (multi-colony) or one for the shared colony, with the civilian population
-/// (the colony's colonists), the army (living soldiers, rangers, snipers... of that player), the losses and a score.
+/// (the colony's colonists), the army (living soldiers, rangers, snipers... of that player), the zombies killed, the
+/// losses and a score.
 ///
 /// Score (the same on every PC: everything comes from the simulation, at the same ticks):
 /// <code>
-/// score = building points + colonists + army points - infected building points - lost building points - lost army points - lost colonists
+/// score = building points + colonists + army points + kills - infected building points - lost building points - lost army points - lost colonists
 /// </code>
 /// - a building's (or wall's, tower's) points are its resource cost (gold + wood + stone + iron + oil) / 10, at least 1;
 ///   only finished buildings count, an overrun (infected) building counts against its owner instead;
-/// - an army unit's points are its cost / 10, at least 2; each colonist is 1;
+/// - an army unit's points are its cost / 10, at least 2; each colonist is 1; each zombie killed is 1;
 /// - losses are counted as they happen (ZXLevelState.method_41, the game's own "an entity died" call, from CLife's
 ///   death step on every PC at the same tick): a destroyed finished building or a killed army unit costs its points
 ///   again (so losing something costs twice what it adds), a killed colonist 1. Demolishing your own building isn't a
-///   loss (the game's Destroy command doesn't go through the death step).
+///   loss (the game's Destroy command doesn't go through the death step);
+/// - a zombie's kill goes to the colony that hit it last (ZXCommand.method_24, an attack's damage to one target: a
+///   soldier's or tower's shot, its area damage); hits of several colonies in the same tick go to the lowest of them,
+///   so it doesn't depend on the tile threads' order. A zombie that dies without a colony's hit (traps, fire,
+///   explosions) counts for nobody. With the shared colony every zombie that dies is its kill.
 /// The standing part is read every <see cref="Every"/> ticks after the tick (<see cref="AfterTick"/>); the loss
 /// counters are carried over resyncs and game saves (start.bin, the save's .tabmp) like the owners. Neither is part of
 /// the checksum, and nothing here writes game state. The table is the Team page of the co-op panel
@@ -81,7 +87,9 @@ public static class TeamHud
 
 		public long LostColonists;
 
-		public long Score => BuildingPts + Colonists + ArmyPts - InfectedPts - LostBuildingPts - LostUnitPts - LostColonists;
+		public long Kills;
+
+		public long Score => BuildingPts + Colonists + ArmyPts + Kills - InfectedPts - LostBuildingPts - LostUnitPts - LostColonists;
 	}
 
 	private sealed class Snapshot
@@ -112,10 +120,19 @@ public static class TeamHud
 
 	private static readonly long[] _lostColonists = new long[Max];
 
+	/// <summary>Zombies killed by player (the shared colony is 0).</summary>
+	private static readonly long[] _kills = new long[Max];
+
+	/// <summary>Per zombie hit by a colony: (tick &lt;&lt; 4) | the colony of its last hit; taken out at its death.</summary>
+	private static readonly ConcurrentDictionary<ulong, long> _hitBy = new ConcurrentDictionary<ulong, long>();
+
+	/// <summary>The counters per player in the carry: 5 losses, then the kills (older files: the 5 losses only).</summary>
+	private const int CarryStride = 6;
+
 	/// <summary>A lockstep session is running (losses are counted).</summary>
 	private static volatile bool _live;
 
-	/// <summary>The counters carried over the next start (5 per player), or null: from zero.</summary>
+	/// <summary>The counters carried over the next start (<see cref="CarryStride"/> per player), or null: from zero.</summary>
 	private static long[] _carry;
 
 	private static volatile Snapshot _snap;
@@ -127,6 +144,8 @@ public static class TeamHud
 	private static Type _army;
 
 	private static Type _colonist;
+
+	private static Type _zombie;
 
 	private static Func<object, object> _params;
 
@@ -176,6 +195,8 @@ public static class TeamHud
 
 	private static HudKit.Cell _lostLabel;
 
+	private static HudKit.Cell _killsLabel;
+
 	private static HudKit.Cell _scoreLabel;
 
 	/// <summary>Header words used only when the game's icon isn't found.</summary>
@@ -183,8 +204,10 @@ public static class TeamHud
 
 	private static HudKit.Cell _armyLabel;
 
-	/// <summary>Per row: name, colonists, army, losses, score.</summary>
-	private static readonly HudKit.Cell[,] _cells = new HudKit.Cell[Max, 5];
+	/// <summary>Per row: name, colonists, army, kills, losses, score.</summary>
+	private static readonly HudKit.Cell[,] _cells = new HudKit.Cell[Max, Cols];
+
+	private const int Cols = 6;
 
 	/// <summary>Shared colony: the players' names on one line, with separators.</summary>
 	private static readonly HudKit.Cell[] _names = new HudKit.Cell[Max];
@@ -209,6 +232,8 @@ public static class TeamHud
 
 	private static float _wArmy;
 
+	private static float _wKills;
+
 	private static float _wLost;
 
 	private static float _wScore;
@@ -229,6 +254,7 @@ public static class TeamHud
 		_building = G.T("ZX.Entities.Building");
 		_army = G.T("ZX.Entities.HumanArmyUnit");
 		_colonist = G.T("ZX.Entities.Colonist");
+		_zombie = G.T("ZX.Entities.Zombie");
 		_params = Getter<object>(G.M("ZX.Entities.ZXEntity::method_22"));
 		_beingBuilt = Getter<bool>(G.M("ZX.Entities.Structure::get_IsBeingBuilt"));
 		_infected = Getter<bool>(G.M("ZX.Entities.Building::get_Infected"));
@@ -247,7 +273,11 @@ public static class TeamHud
 			throw new MissingMemberException("ZXLevelState.method_23 not found");
 		}
 		h.Patch(G.M("ZX.ZXLevelState::method_41"), null, new HarmonyMethod(typeof(TeamHud), "Died_Postfix"));
-		Log.Info("Team panel: losses counted from the game's entity deaths");
+		if (_zombie != null)
+		{
+			h.Patch(G.M("ZX.Commands.ZXCommand::method_24"), new HarmonyMethod(typeof(TeamHud), "Hit_Prefix"));
+		}
+		Log.Info("Team panel: losses counted from the game's entity deaths" + (_zombie != null ? ", kills from the attacks' hits" : " (no zombie type: no kills)"));
 	}
 
 	/// <summary>A compiled getter for an instance method or property getter without parameters.</summary>
@@ -303,6 +333,42 @@ public static class TeamHud
 
 	private static bool PerPlayer => Ownership.On && Colonies.On;
 
+	/// <summary>
+	/// ZXCommand.method_24(attacker, target, damage): an attack's damage to one target (in the simulation). A zombie hit
+	/// by a colony's unit or tower remembers that colony for its kill.
+	/// </summary>
+	private static void Hit_Prefix(object __0, object __1)
+	{
+		if (!_live || !PerPlayer || !(__0 is DXEntity sender) || !(__1 is DXEntity target) || !_zombie.IsInstanceOfType(target))
+		{
+			return;
+		}
+		int c = Ownership.Of(sender);
+		if (c < 0 || c >= Max)
+		{
+			return;
+		}
+		long hit = (SimContext.Tick << 4) | (uint)c;
+		ulong id = target.ID;
+		while (true)
+		{
+			if (!_hitBy.TryGetValue(id, out long old))
+			{
+				if (_hitBy.TryAdd(id, hit))
+				{
+					return;
+				}
+				continue;
+			}
+			// the same tick: the lowest colony (whichever thread came first); a later tick: this hit
+			long now = (old >> 4) == (hit >> 4) ? Math.Min(old, hit) : hit;
+			if (now == old || _hitBy.TryUpdate(id, now, old))
+			{
+				return;
+			}
+		}
+	}
+
 	/// <summary>ZXLevelState.method_41(entity): an entity's death step ran (CLife, in the simulation, on every PC).</summary>
 	private static void Died_Postfix(object __0)
 	{
@@ -312,6 +378,18 @@ public static class TeamHud
 		}
 		try
 		{
+			if (_zombie != null && _zombie.IsInstanceOfType(dXEntity))
+			{
+				if (!PerPlayer)
+				{
+					Interlocked.Increment(ref _kills[0]);
+				}
+				else if (_hitBy.TryRemove(dXEntity.ID, out long hit))
+				{
+					Interlocked.Increment(ref _kills[(int)(hit & 15)]);
+				}
+				return;
+			}
 			bool flag = _structure.IsInstanceOfType(dXEntity);
 			bool flag2 = !flag && _army.IsInstanceOfType(dXEntity);
 			if (!flag && !flag2 && (_colonist == null || !_colonist.IsInstanceOfType(dXEntity)))
@@ -386,7 +464,8 @@ public static class TeamHud
 				LostBuildingPts = Interlocked.Read(ref _lostBuildingPts[i]),
 				LostUnits = Interlocked.Read(ref _lostUnits[i]),
 				LostUnitPts = Interlocked.Read(ref _lostUnitPts[i]),
-				LostColonists = Interlocked.Read(ref _lostColonists[i])
+				LostColonists = Interlocked.Read(ref _lostColonists[i]),
+				Kills = Interlocked.Read(ref _kills[i])
 			};
 		}
 		Dictionary<object, int> cache = new Dictionary<object, int>(RefEq.I);
@@ -450,19 +529,35 @@ public static class TeamHud
 	{
 		long[] carry = _carry;
 		_carry = null;
+		// older files carry the 5 losses per player only
+		int stride = (carry != null && carry.Length < Max * CarryStride) ? 5 : CarryStride;
 		for (int i = 0; i < Max; i++)
 		{
-			int num = i * 5;
-			bool flag = carry != null && carry.Length >= num + 5;
+			int num = i * stride;
+			bool flag = carry != null && carry.Length >= num + stride;
 			Interlocked.Exchange(ref _lostBuildings[i], flag ? carry[num] : 0);
 			Interlocked.Exchange(ref _lostBuildingPts[i], flag ? carry[num + 1] : 0);
 			Interlocked.Exchange(ref _lostUnits[i], flag ? carry[num + 2] : 0);
 			Interlocked.Exchange(ref _lostUnitPts[i], flag ? carry[num + 3] : 0);
 			Interlocked.Exchange(ref _lostColonists[i], flag ? carry[num + 4] : 0);
+			Interlocked.Exchange(ref _kills[i], (flag && stride > 5) ? carry[num + 5] : 0);
 		}
-		_snap = null;
+		_hitBy.Clear();
 		_drawn = null;
 		_live = true;
+		// the panel shows the colonies at once, not only after the first ticks have run (a game starts paused)
+		_snap = null;
+		if (_structure != null)
+		{
+			try
+			{
+				_snap = Take(SimContext.Tick);
+			}
+			catch (Exception e)
+			{
+				LogOnce("reading the colonies", e);
+			}
+		}
 		if (carry != null)
 		{
 			Log.Info("Team panel: losses carried over (" + LossText() + ")");
@@ -477,13 +572,14 @@ public static class TeamHud
 			long num = Interlocked.Read(ref _lostBuildings[i]);
 			long num2 = Interlocked.Read(ref _lostUnits[i]);
 			long num3 = Interlocked.Read(ref _lostColonists[i]);
-			if (num != 0L || num2 != 0L || num3 != 0L)
+			long num4 = Interlocked.Read(ref _kills[i]);
+			if (num != 0L || num2 != 0L || num3 != 0L || num4 != 0L)
 			{
 				if (stringBuilder.Length > 0)
 				{
 					stringBuilder.Append("; ");
 				}
-				stringBuilder.Append($"player {i}: {num} buildings, {num2} army units, {num3} colonists");
+				stringBuilder.Append($"player {i}: {num} buildings, {num2} army units, {num3} colonists lost, {num4} kills");
 			}
 		}
 		if (stringBuilder.Length <= 0)
@@ -504,14 +600,16 @@ public static class TeamHud
 		{
 			return;
 		}
-		long[] array = new long[Max * 5];
+		long[] array = new long[Max * CarryStride];
 		for (int i = 0; i < Max; i++)
 		{
-			array[i * 5] = Interlocked.Read(ref _lostBuildings[i]);
-			array[i * 5 + 1] = Interlocked.Read(ref _lostBuildingPts[i]);
-			array[i * 5 + 2] = Interlocked.Read(ref _lostUnits[i]);
-			array[i * 5 + 3] = Interlocked.Read(ref _lostUnitPts[i]);
-			array[i * 5 + 4] = Interlocked.Read(ref _lostColonists[i]);
+			int num = i * CarryStride;
+			array[num] = Interlocked.Read(ref _lostBuildings[i]);
+			array[num + 1] = Interlocked.Read(ref _lostBuildingPts[i]);
+			array[num + 2] = Interlocked.Read(ref _lostUnits[i]);
+			array[num + 3] = Interlocked.Read(ref _lostUnitPts[i]);
+			array[num + 4] = Interlocked.Read(ref _lostColonists[i]);
+			array[num + 5] = Interlocked.Read(ref _kills[i]);
 		}
 		_carry = array;
 	}
@@ -565,7 +663,7 @@ public static class TeamHud
 			stringBuilder.Append($"Team panel: final scores at tick {snap.Tick} ({why}):");
 			foreach (Row item in Ranked(snap))
 			{
-				stringBuilder.Append("\r\n  ").Append(snap.PerPlayer ? ColonyMap.Label(item.Player) : "Colony").Append($": score {item.Score} - {item.Buildings} buildings ({item.BuildingPts} pts), {item.Colonists} colonists, {item.Army} army ({item.ArmyPts} pts); lost {item.LostBuildings} buildings (-{item.LostBuildingPts}), {item.LostUnits} army units (-{item.LostUnitPts}), {item.LostColonists} colonists (-{item.LostColonists})");
+				stringBuilder.Append("\r\n  ").Append(snap.PerPlayer ? ColonyMap.Label(item.Player) : "Colony").Append($": score {item.Score} - {item.Buildings} buildings ({item.BuildingPts} pts), {item.Colonists} colonists, {item.Army} army ({item.ArmyPts} pts), {item.Kills} kills; lost {item.LostBuildings} buildings (-{item.LostBuildingPts}), {item.LostUnits} army units (-{item.LostUnitPts}), {item.LostColonists} colonists (-{item.LostColonists})");
 				if (item.InfectedPts > 0)
 				{
 					stringBuilder.Append($", infected buildings -{item.InfectedPts}");
@@ -607,7 +705,7 @@ public static class TeamHud
 		float k = HudKit.K;
 		float rowH = RowH * k;
 		int rows = 1 + _rows + ((_nameCount > 0) ? 1 : 0);
-		float w = Math.Max(_wName + _wCiv + _wArmy + _wLost + _wScore + 4f * Gap * k, _wNames);
+		float w = Math.Max(_wName + _wCiv + _wArmy + _wKills + _wLost + _wScore + 5f * Gap * k, _wNames);
 		return new SizeF(w, rows * rowH);
 	}
 
@@ -671,6 +769,7 @@ public static class TeamHud
 		float k = HudKit.K;
 		float icon = IconSize * k;
 		HudKit.Put(ref _lostLabel, HudKit.KLabel, "Lost", Color.Empty);
+		HudKit.Put(ref _killsLabel, HudKit.KLabel, "Kills", Color.Empty);
 		HudKit.Put(ref _scoreLabel, HudKit.KLabel, "Score", Color.Empty);
 		float wCiv = icon;
 		float wArmy = icon;
@@ -684,6 +783,7 @@ public static class TeamHud
 		}
 		float wName = 0f;
 		float wLost = _lostLabel.W;
+		float wKills = _killsLabel.W;
 		float wScore = ((_iconScore != null) ? (icon + 4f * k) : 0f) + _scoreLabel.W;
 		_rows = Math.Min(snap.Rows.Length, Max);
 		_myRow = -1;
@@ -694,6 +794,7 @@ public static class TeamHud
 			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? TeamName(row.Player) : "Colony", perPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : ColonyColor).W);
 			wCiv = Math.Max(wCiv, HudKit.Put(ref _cells[i, 1], HudKit.KNum, row.Colonists.ToString(), Color.Empty).W);
 			wArmy = Math.Max(wArmy, HudKit.Put(ref _cells[i, 2], HudKit.KNum, row.Army.ToString(), Color.Empty).W);
+			wKills = Math.Max(wKills, HudKit.Put(ref _cells[i, 5], HudKit.KNum, row.Kills.ToString(), Color.Empty).W);
 			HudKit.Cell lost = HudKit.Put(ref _cells[i, 3], HudKit.KNote, row.LostBuildings + "/" + row.LostUnits, LostColor);
 			wLost = Math.Max(wLost, lost.W);
 			wScore = Math.Max(wScore, HudKit.Put(ref _cells[i, 4], HudKit.KNum, row.Score.ToString(), Color.Empty).W);
@@ -730,12 +831,13 @@ public static class TeamHud
 	private static void AllCellsOff()
 	{
 		HudKit.Off(_lostLabel);
+		HudKit.Off(_killsLabel);
 		HudKit.Off(_scoreLabel);
 		HudKit.Off(_civLabel);
 		HudKit.Off(_armyLabel);
 		for (int i = 0; i < Max; i++)
 		{
-			for (int j = 0; j < 5; j++)
+			for (int j = 0; j < Cols; j++)
 			{
 				HudKit.Off(_cells[i, j]);
 			}
@@ -752,15 +854,17 @@ public static class TeamHud
 		float gap = Gap * k;
 		float xCiv = x + _wName + gap;
 		float xArmy = xCiv + _wCiv + gap;
-		float xLost = xArmy + _wArmy + gap;
+		float xKills = xArmy + _wArmy + gap;
+		float xLost = xKills + _wKills + gap;
 		float xScore = xLost + _wLost + gap;
 		int zText = z + 2;
-		// the header: the HUD's colonist icon, the soldier icon, "Lost", the trophy and "Score"
+		// the header: the HUD's colonist icon, the soldier icon, "Kills", "Lost", the trophy and "Score"
 		float icon = IconSize * k;
 		PlaceIcon(scene, _iconCiv, xCiv + (_wCiv - icon) / 2f, y + (rowH - icon) / 2f, icon, zText);
 		PlaceIcon(scene, _iconArmy, xArmy + (_wArmy - icon) / 2f, y + (rowH - icon) / 2f, icon, zText);
 		HudKit.PlaceText(scene, _civLabel, xCiv + (_wCiv - HudKit.W(_civLabel)) / 2f, y, rowH, zText);
 		HudKit.PlaceText(scene, _armyLabel, xArmy + (_wArmy - HudKit.W(_armyLabel)) / 2f, y, rowH, zText);
+		HudKit.PlaceText(scene, _killsLabel, xKills + (_wKills - HudKit.W(_killsLabel)) / 2f, y, rowH, zText);
 		HudKit.PlaceText(scene, _lostLabel, xLost + (_wLost - HudKit.W(_lostLabel)) / 2f, y, rowH, zText);
 		float xScoreLabel = xScore + _wScore - HudKit.W(_scoreLabel);
 		HudKit.PlaceText(scene, _scoreLabel, xScoreLabel, y, rowH, zText);
@@ -771,13 +875,14 @@ public static class TeamHud
 			HudKit.PlaceText(scene, _cells[i, 0], x, top, rowH, zText);
 			HudKit.PlaceText(scene, _cells[i, 1], xCiv + (_wCiv - HudKit.W(_cells[i, 1])) / 2f, top, rowH, zText);
 			HudKit.PlaceText(scene, _cells[i, 2], xArmy + (_wArmy - HudKit.W(_cells[i, 2])) / 2f, top, rowH, zText);
+			HudKit.PlaceText(scene, _cells[i, 5], xKills + (_wKills - HudKit.W(_cells[i, 5])) / 2f, top, rowH, zText);
 			HudKit.PlaceText(scene, _cells[i, 3], xLost + (_wLost - HudKit.W(_cells[i, 3])) / 2f, top, rowH, zText);
 			HudKit.PlaceText(scene, _cells[i, 4], xScore + _wScore - HudKit.W(_cells[i, 4]), top, rowH, zText);
 		}
 		// this PC's own row: a faint light behind it
 		if (_myRow >= 0)
 		{
-			float w = _wName + _wCiv + _wArmy + _wLost + _wScore + 4f * gap;
+			float w = _wName + _wCiv + _wArmy + _wKills + _wLost + _wScore + 5f * gap;
 			HudKit.Place(scene, _mine, x - 10f * k, y + (_myRow + 1) * rowH, w + 20f * k, rowH, z + 1);
 		}
 		else
@@ -804,9 +909,10 @@ public static class TeamHud
 		HudKit.HideOff(_scoreLabel);
 		HudKit.HideOff(_civLabel);
 		HudKit.HideOff(_armyLabel);
+		HudKit.HideOff(_killsLabel);
 		for (int i = 0; i < Max; i++)
 		{
-			for (int j = 0; j < 5; j++)
+			for (int j = 0; j < Cols; j++)
 			{
 				HudKit.HideOff(_cells[i, j]);
 			}
@@ -828,12 +934,13 @@ public static class TeamHud
 		HudKit.Hide(_iconArmy);
 		HudKit.Hide(_iconScore);
 		HudKit.Hide(_lostLabel);
+		HudKit.Hide(_killsLabel);
 		HudKit.Hide(_scoreLabel);
 		HudKit.Hide(_civLabel);
 		HudKit.Hide(_armyLabel);
 		for (int i = 0; i < Max; i++)
 		{
-			for (int j = 0; j < 5; j++)
+			for (int j = 0; j < Cols; j++)
 			{
 				HudKit.Hide(_cells[i, j]);
 			}
@@ -856,12 +963,13 @@ public static class TeamHud
 		_iconScore = null;
 		_artMade = false;
 		HudKit.Remove(ref _lostLabel);
+		HudKit.Remove(ref _killsLabel);
 		HudKit.Remove(ref _scoreLabel);
 		HudKit.Remove(ref _civLabel);
 		HudKit.Remove(ref _armyLabel);
 		for (int i = 0; i < Max; i++)
 		{
-			for (int j = 0; j < 5; j++)
+			for (int j = 0; j < Cols; j++)
 			{
 				HudKit.Remove(ref _cells[i, j]);
 			}

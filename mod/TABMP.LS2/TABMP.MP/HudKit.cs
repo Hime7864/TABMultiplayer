@@ -223,6 +223,23 @@ internal static class HudKit
 		return (c == null || !c.On) ? 0f : c.W;
 	}
 
+	private static Graphics _measureG;
+
+	/// <summary>A text's width in pixels in a kind's font, without making its texture (main thread).</summary>
+	public static float Measure(int kind, string text)
+	{
+		DXTextRenderer r = _renderers[kind];
+		if (r == null || string.IsNullOrEmpty(text))
+		{
+			return 0f;
+		}
+		if (_measureG == null)
+		{
+			_measureG = Graphics.FromImage(new Bitmap(1, 1));
+		}
+		return r.ComputeSize(_measureG, text, new Size(10000, 0)).Width + 4f;
+	}
+
 	public static void Off(Cell c)
 	{
 		if (c != null)

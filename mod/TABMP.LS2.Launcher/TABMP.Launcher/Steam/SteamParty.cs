@@ -188,9 +188,10 @@ public static class SteamParty
 	}
 
 	/// <summary>
-	/// Back into the party of the game that just ended: joins it again (members come back ready; the party's host gets
-	/// it back, see "home" in <see cref="SteamPartyNative.Refresh"/>). If Steam has closed it (everyone left at once),
-	/// its host makes a new party and the others join that one as soon as their friends list shows it.
+	/// Back into the party of the game that just ended: joins it again (members come back ready; its host asks for the
+	/// party back for a few minutes, see "reclaim" in <see cref="SteamPartyNative.Refresh"/>). If Steam has closed it
+	/// (everyone left at once), its host makes a new party and the others join that one as soon as their friends list
+	/// shows it.
 	/// </summary>
 	public static void BeginReturn()
 	{
@@ -486,8 +487,19 @@ internal static class SteamPartyNative
 
 	private static string _lastSignature = "";
 
-	/// <summary>When this owner last handed the party back to its own host (TickCount).</summary>
+	/// <summary>When this owner last handed the party back to a returning host (TickCount).</summary>
 	private static int _handBackAt = Environment.TickCount - 10000;
+
+	/// <summary>
+	/// This player hosted the party's last game and is back in it (member data "reclaim" = 1) until it owns the party
+	/// again or <see cref="ReclaimMs"/> pass: the owner Steam picked meanwhile hands it back. Only then - a host that
+	/// hands the party to someone else later keeps it handed over.
+	/// </summary>
+	private static bool _reclaiming;
+
+	private static int _reclaimUntil;
+
+	private const int ReclaimMs = 180000;
 
 	public static void Install(List<IDisposable> keep)
 	{
@@ -546,8 +558,6 @@ internal static class SteamPartyNative
 		SteamMatchmaking.SetLobbyData(lobby, "ver", ModInfo.Version);
 		SteamMatchmaking.SetLobbyData(lobby, "state", "lobby");
 		SteamMatchmaking.SetLobbyData(lobby, "info", SteamParty.HostInfo ?? "");
-		// the party's own host: whoever owns the party while the host is away (back from a game) hands it back
-		SteamMatchmaking.SetLobbyData(lobby, "home", SteamService.MyId.ToString());
 		SteamMatchmaking.SetLobbyJoinable(lobby, true);
 		LauncherLog.Info($"Steam party: lobby {r.m_ulSteamIDLobby} created");
 		Entered(r.m_ulSteamIDLobby);
@@ -628,6 +638,10 @@ internal static class SteamPartyNative
 		SteamParty.MyReady = ready;
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "ready", ready ? "1" : "0");
 		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "color", SteamParty.MyColor.ToString());
+		// back from hosting the game: the party is asked back (it may have gone to another member meanwhile)
+		_reclaiming = SteamParty.Returning && SteamParty.ReturnHost == SteamService.MyId;
+		_reclaimUntil = Environment.TickCount + ReclaimMs;
+		SteamMatchmaking.SetLobbyMemberData(new CSteamID(lobbyId), "reclaim", _reclaiming ? "1" : "0");
 		SteamFriends.SetRichPresence("connect", "+connect_lobby " + lobbyId);
 		if (SteamParty.Returning)
 		{
@@ -668,10 +682,7 @@ internal static class SteamPartyNative
 
 	public static bool MakeHost(ulong member)
 	{
-		CSteamID lobby = new CSteamID(SteamParty.LobbyId);
-		// the new host is the party's own from now on (see "home" in Refresh)
-		SteamMatchmaking.SetLobbyData(lobby, "home", member.ToString());
-		bool ok = SteamMatchmaking.SetLobbyOwner(lobby, new CSteamID(member));
+		bool ok = SteamMatchmaking.SetLobbyOwner(new CSteamID(SteamParty.LobbyId), new CSteamID(member));
 		LauncherLog.Info($"Steam party: making {member} ({SteamService.NameOf(member)}) the host ({(ok ? "done" : "Steam refused")})");
 		return ok;
 	}
@@ -949,14 +960,24 @@ internal static class SteamPartyNative
 		SteamParty.HostId = owner;
 		SteamParty.Members = members;
 		SteamParty.HostInfo = SteamMatchmaking.GetLobbyData(lobby, "info") ?? "";
-		if (owner == SteamService.MyId && ulong.TryParse(SteamMatchmaking.GetLobbyData(lobby, "home"), out ulong home) && home != 0 && home != owner && members.Any((PartyMember m) => m.Id == home))
+		if (_reclaiming && (owner == SteamService.MyId || Environment.TickCount - _reclaimUntil > 0))
 		{
-			// the party's own host is back (it left for a moment, e.g. its game closed after the game's end): it hosts again
-			if (Environment.TickCount - _handBackAt > 3000)
+			// the party is ours again (or nobody gave it back in time): stop asking
+			_reclaiming = false;
+			SteamMatchmaking.SetLobbyMemberData(lobby, "reclaim", "0");
+		}
+		if (owner == SteamService.MyId && Environment.TickCount - _handBackAt > 3000)
+		{
+			// the host of the last game is back (its game closed after the game's end): it hosts again
+			foreach (PartyMember m in members)
 			{
-				_handBackAt = Environment.TickCount;
-				bool ok = SteamMatchmaking.SetLobbyOwner(lobby, new CSteamID(home));
-				LauncherLog.Info($"Steam party: {SteamService.NameOf(home)} hosts this party and is back - handing it back ({(ok ? "done" : "Steam refused")})");
+				if (!m.IsMe && SteamMatchmaking.GetLobbyMemberData(lobby, new CSteamID(m.Id), "reclaim") == "1")
+				{
+					_handBackAt = Environment.TickCount;
+					bool ok = SteamMatchmaking.SetLobbyOwner(lobby, new CSteamID(m.Id));
+					LauncherLog.Info($"Steam party: {m.Name} hosted the last game and is back - handing the party back ({(ok ? "done" : "Steam refused")})");
+					break;
+				}
 			}
 		}
 		if (hostChanged && owner == SteamService.MyId)
