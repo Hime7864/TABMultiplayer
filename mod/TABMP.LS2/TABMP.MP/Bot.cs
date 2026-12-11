@@ -16,10 +16,13 @@ namespace TABMP.MP;
 /// (tools\multi-test.ps1 starts a host and several joining games, all with --bot).
 /// <para>Every few seconds (--bot-interval, randomised ±50 %) it does one thing, the way a player would:
 /// moves a group of soldiers (a right click), places a building next to the command center, trains or researches
-/// something in a building, or moves its own camera. Orders go through the normal lockstep command path
+/// something in a building, or moves its own camera. Those orders go through the normal lockstep command path
 /// (<see cref="Session.QueueCommand"/>), so every PC runs them at the same tick exactly like a player's. It also votes
 /// in the mayor window. The bot's own choices use a local random (seeded by --bot-seed or the instance name): they
 /// are this player's input, not part of the simulation.</para>
+/// <para>0.24.4: two actions go through the game's own code instead, as a player's input does, because that is where
+/// the desyncs of real games came from and queued commands never saw them: a right click on the minimap (the game's
+/// handler) and a save (the game's own, on this PC only).</para>
 /// <para>With --bot-minutes M the game closes itself M minutes after its first co-op game began (the host 15 s later,
 /// so the joining games end first and the host's log has the whole session). Each order is logged as "Bot: ...";
 /// the run's summary comes from the logs (see the script).</para>
@@ -40,9 +43,17 @@ public static class Bot
 
 	private static Type _army, _building, _commandCenter, _zombie;
 
+	/// <summary>The host's bot has started the game (the one unpause at the start).</summary>
+	private static bool _unpaused;
+
 	private static MethodInfo _commandable, _canExecute;
 
 	private static PropertyInfo _available;
+
+	/// <summary>The game's own handlers the bot calls as a player's input would: the minimap's right click, the save.</summary>
+	private static MethodInfo _miniMapRightClick, _save;
+
+	private static FieldInfo _miniMap;
 
 	/// <summary>Called every frame of a co-op game (Session's frame); does nothing unless --bot is on.</summary>
 	public static void Frame(Session s)
@@ -78,6 +89,16 @@ public static class Bot
 				}
 			}
 			Mayors.BotVote(_r);
+			// A co-op game starts paused until a player presses Space: the host's bot does, once (later pauses are left alone).
+			if (s.HostMode && !_unpaused && now >= 3000.0 && DXGame.Current != null && DXGame.Current.Paused)
+			{
+				_unpaused = true;
+				PauseGate.AsPlayer(delegate
+				{
+					DXGame.Current.Paused = false;
+				});
+				Log.Info("Bot: unpaused the game (as Space does)");
+			}
 			if (now < _next || DXGame.Current == null || DXGame.Current.Paused)
 			{
 				return;
@@ -107,15 +128,18 @@ public static class Bot
 		_commandable = G.M("ZX.Entities.ZXEntity::method_2");
 		_available = _commandable.ReturnType.GetProperty("AvailableCommands", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 		_canExecute = G.M("ZX.Commands.ZXCommand::vmethod_17");
+		_miniMap = G.F("Class54::ominiMap_0");
+		_miniMapRightClick = HarmonyLib.AccessTools.Method(typeof(DXObject), "OnMouseDown");
+		_save = G.M("Class39::method_25");
 		Log.Info("Bot: on (seed " + seed + ")");
 	}
 
-	/// <summary>One action: move soldiers 35 %, build 30 %, train / research 15 %, camera 20 %.</summary>
+	/// <summary>One action: move soldiers 30 %, build 30 %, train / research 15 %, a minimap right click 10 %, a save 5 %, camera 10 %.</summary>
 	private static void Act(Session s)
 	{
 		List<DXEntity> all = Engine.Entities(DXGame.Current).Where((DXEntity e) => e != null && !e.Disposed).ToList();
 		int roll = _r.Next(100);
-		bool done = (roll < 35) ? Move(s, all) : ((roll < 65) ? Build(s, all) : ((roll < 80) ? Train(s, all) : Camera(all)));
+		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : Camera(all)))));
 		if (!done)
 		{
 			// Nothing to do for that action (no soldiers yet, nothing affordable...): move the camera instead.
@@ -153,6 +177,61 @@ public static class Bot
 		s.QueueCommand(CmdKind.HudRightClick, snap.Serialize());
 		Count("move");
 		Log.Info($"Bot: move {group.Count} soldier(s) to {cell.X},{cell.Y}");
+		return true;
+	}
+
+	/// <summary>
+	/// Right-clicks the minimap with up to 8 of this player's soldiers selected, the way the engine hands the game a
+	/// mouse button (DXObject.OnMouseDown, which calls the minimap's own handler; the mouse is put on a point of the
+	/// minimap for the call): an input path of its own (0.24.4: it used to run on this PC only).
+	/// </summary>
+	private static bool MiniMap(Session s, List<DXEntity> all)
+	{
+		object hud = Hud.Current();
+		if (!(((hud != null) ? _miniMap.GetValue(hud) : null) is DXObject { Visible: not false, Scene: not null } mini))
+		{
+			return false;
+		}
+		List<DXEntity> army = all.Where((DXEntity e) => _army.IsInstanceOfType(e) && (!Ownership.On || Ownership.Of(e) == s.MyColony)).ToList();
+		if (army.Count == 0)
+		{
+			return false;
+		}
+		DXEntity lead = army[_r.Next(army.Count)];
+		List<DXEntity> group = army.OrderBy((DXEntity e) => Dist(e.Position, lead.Position)).Take(1 + _r.Next(8)).ToList();
+		// a pixel in the middle half of the minimap (the map is a diamond in it)
+		Rectangle px = Rectangle.Truncate(mini.PixelArea);
+		Point pixel = new Point(px.X + px.Width / 4 + _r.Next(Math.Max(1, px.Width / 2)), px.Y + px.Height / 4 + _r.Next(Math.Max(1, px.Height / 2)));
+		DXMouseState mouse = DXMouseState.Current;
+		Point offset = DXScreenParameters.Current.RenderOffset;
+		Point mouseWas = mouse.Position;
+		object selectionWas = Hud.SelectionSet.GetValue(null);
+		try
+		{
+			mouse.Position = new Point(pixel.X - offset.X, pixel.Y - offset.Y);
+			Hud.SelectionSet.SetValue(null, Hud.MakeSelectionSet(group));
+			_miniMapRightClick.Invoke(mini, new object[1] { DXMouseState.TButton.Right });
+		}
+		finally
+		{
+			Hud.SelectionSet.SetValue(null, selectionWas);
+			mouse.Position = mouseWas;
+		}
+		Count("minimap");
+		Log.Info($"Bot: minimap right click at pixel {pixel.X},{pixel.Y} with {group.Count} soldier(s)");
+		return true;
+	}
+
+	/// <summary>
+	/// Saves the game as a player's Save does (the game's own save, Class39.method_25, on this PC only and at a moment
+	/// of its own), into "TABMP bot test &lt;instance&gt;" (0.24.4: a save on one PC used to be a desync).
+	/// </summary>
+	private static bool Save(Session s)
+	{
+		string name = "TABMP bot test" + (string.IsNullOrEmpty(s.Cfg.Instance) ? "" : (" " + s.Cfg.Instance));
+		_save.Invoke(DXGame.Current, new object[4] { name, null, false, true });
+		Count("save");
+		Log.Info("Bot: saved \"" + name + "\" at tick " + SimContext.Tick);
 		return true;
 	}
 

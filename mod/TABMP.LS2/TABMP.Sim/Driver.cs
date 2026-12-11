@@ -331,6 +331,8 @@ public static class Driver
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
 		PhysicsStep.Reset();
+		// A native fault disables the canonical rebuild only for the session it happened in.
+		PhysicsRebuild.Faulted = false;
 		_physicsDoneFor = -1L;
 		_pendingPhysicsTick = -1L;
 		InitBehaviourType();
@@ -740,6 +742,12 @@ public static class Driver
 		{
 			string text = Config.Current.UpdateOrder ?? "";
 			_orderMode = ((text == "reverse") ? 1 : (text.StartsWith("shuffle") ? 2 : (text.StartsWith("tiles") ? 3 : 0)));
+			if (_orderMode == 3 && OrderFree.On)
+			{
+				// Tile workers update concurrently, so which damage counts as "fresh" would depend on thread timing.
+				Log.Warn("--order-free cannot be combined with tile updates: shared units are updated one by one in id order instead");
+				_orderMode = 0;
+			}
 			if (_orderMode == 2)
 			{
 				int num = text.IndexOf(':');

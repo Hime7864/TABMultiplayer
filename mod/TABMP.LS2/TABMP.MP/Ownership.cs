@@ -9,6 +9,7 @@ using System.Reflection;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 using TABMP.Sim;
 
 namespace TABMP.MP;
@@ -328,10 +329,11 @@ public static class Ownership
 		{
 			return;
 		}
-		int num = r.ReadInt32();
+		// An entry is at least a 1-byte name length, two ints and a byte.
+		int num = r.CheckCount(r.ReadInt32(), 10);
 		for (int i = 0; i < num; i++)
 		{
-			string item = r.ReadString();
+			string item = r.ReadStringBounded(1024);
 			int item2 = r.ReadInt32();
 			int item3 = r.ReadInt32();
 			byte item4 = r.ReadByte();

@@ -107,7 +107,7 @@ public sealed class Weaver
 		weaver.Inject();
 		MemoryStream memoryStream = new MemoryStream();
 		assemblyDefinition.Write(memoryStream);
-		report = $"weave {2}: {weaver._edits} edits\n" + string.Join("\n", weaver._log);
+		report = $"weave {Version}: {weaver._edits} edits\n" + string.Join("\n", weaver._log);
 		return memoryStream.ToArray();
 	}
 

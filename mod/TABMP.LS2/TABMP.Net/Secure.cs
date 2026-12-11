@@ -284,6 +284,14 @@ public static class Secure
 				value.Item2 = utcNow;
 			}
 			_ips[ip] = value;
+			// Port scanners come from ever new addresses: forget the ones no longer banned or counting.
+			if (_ips.Count > 5000)
+			{
+				foreach (string key in _ips.Where((KeyValuePair<string, (int fails, DateTime since, DateTime bannedUntil)> kv) => kv.Value.bannedUntil <= utcNow && utcNow - kv.Value.since > TimeSpan.FromMinutes(1.0)).Select((KeyValuePair<string, (int fails, DateTime since, DateTime bannedUntil)> kv) => kv.Key).ToList())
+				{
+					_ips.Remove(key);
+				}
+			}
 		}
 	}
 
@@ -381,7 +389,8 @@ public static class Secure
 	/// <summary>Reads a string from the other player, cut to <paramref name="max"/> characters and without control characters.</summary>
 	public static string Str(BinaryReader r, int max = 200)
 	{
-		string text = r.ReadString() ?? "";
+		// At most 4 bytes per character of the 4 x max kept below: a longer declared length is skipped, not allocated.
+		string text = r.ReadStringBounded(16 * max) ?? "";
 		if (text.Length > 4 * max)
 		{
 			text = text.Substring(0, 4 * max);

@@ -66,6 +66,8 @@ public sealed class Boot : MarshalByRefObject
 		Log.Info("Game folder: " + gameDir);
 		Log.Info("Mod folder:  " + modDir);
 		Diag.LogEnvironment();
+		// .NET's Math gives the same bits on every processor from here on; the fingerprint is compared between players.
+		FloatMath.Init();
 		string text2 = Path.Combine(gameDir, "TheyAreBillions.exe");
 		string text3 = Diag.Md5(File.ReadAllBytes(text2));
 		// Only known game builds (GOG / Steam, by md5) are supported: the name maps for the obfuscated code are per build.

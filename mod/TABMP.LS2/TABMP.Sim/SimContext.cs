@@ -114,9 +114,15 @@ public static class SimContext
 
 	private static readonly object _idLock = new object();
 
-	/// <summary>DXGuid.New asks for two 32-bit halves in a row: the high half is returned first and the low half kept here for the second call.</summary>
+	/// <summary>
+	/// DXGuid.New asks for two 32-bit halves in a row: the high half is returned first and the low half kept here for the
+	/// second call. Per thread: both calls of one DXGuid.New run on its thread, and threads (drawing, tile workers) can
+	/// make ids at the same time.
+	/// </summary>
+	[ThreadStatic]
 	private static bool _haveLow;
 
+	[ThreadStatic]
 	private static int _pendingLow;
 
 	private static long _loadId;

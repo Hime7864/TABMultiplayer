@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -549,6 +550,8 @@ public static class ColonyMap
 						left.Add((list[i].Name.Length > 0) ? list[i].Name : $"player {list[i].Player}");
 					}
 					c = 0;
+					// the player joins colony 0, so they show in its colour (ColonyColor(0): unset is colour 0)
+					color[i] = Math.Max(0, colors[0]);
 				}
 				else
 				{
@@ -669,7 +672,7 @@ public static class ColonyMap
 		int n = r.ReadByte();
 		for (int j = 0; j < n; j++)
 		{
-			string name = r.ReadString();
+			string name = r.ReadStringBounded(256);
 			int colony = r.ReadByte();
 			r.ReadSByte();
 			if (colony < k)

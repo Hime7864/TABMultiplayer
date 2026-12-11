@@ -8,6 +8,7 @@ using System.Reflection.Emit;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 using TABMP.Sim;
 
 namespace TABMP.MP;
@@ -1233,7 +1234,7 @@ public static class Colonies
 		int num = r.ReadInt32();
 		if (num > 0)
 		{
-			_carry = r.ReadBytes(num);
+			_carry = r.ReadBlock(num);
 			Log.Info($"Colonies: colony states received with the start state ({num} bytes)");
 		}
 	}

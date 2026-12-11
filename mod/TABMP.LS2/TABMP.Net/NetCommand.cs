@@ -40,8 +40,7 @@ public sealed class NetCommand
 			IssueTime = r.ReadInt64(),
 			Seq = r.ReadUInt32()
 		};
-		int count = r.ReadInt32();
-		obj.Data = r.ReadBytes(count);
+		obj.Data = r.ReadBlock();
 		return obj;
 	}
 

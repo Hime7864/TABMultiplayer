@@ -101,7 +101,7 @@ public static class Embedded
 				}
 			}
 		}
-		string text = $"original {Diag.Md5(original)}; shim {Diag.Md5(array)}; weaver {2}; cecil {typeof(AssemblyDefinition).Assembly.GetName().Version}";
+		string text = $"original {Diag.Md5(original)}; shim {Diag.Md5(array)}; weaver {TABMP.Weaving.Weaver.Version}; cecil {typeof(AssemblyDefinition).Assembly.GetName().Version}";
 		string text2 = WovenPath(_modDir);
 		string path = Path.ChangeExtension(text2, ".txt");
 		try

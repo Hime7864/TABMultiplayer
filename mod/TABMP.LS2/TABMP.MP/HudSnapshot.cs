@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using DXVision;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -82,7 +83,7 @@ public sealed class HudSnapshot
 	{
 		BinaryReader binaryReader = new BinaryReader(new MemoryStream(data));
 		HudSnapshot hudSnapshot = new HudSnapshot();
-		int num = binaryReader.ReadInt32();
+		int num = binaryReader.CheckCount(binaryReader.ReadInt32(), 8);
 		hudSnapshot.Selection = new ulong[num];
 		for (int i = 0; i < num; i++)
 		{

@@ -352,7 +352,14 @@ internal static class SteamTunnelNative
 				byte[] data = new byte[len - 5];
 				Buffer.BlockCopy(buf, 5, data, 0, data.Length);
 				Interlocked.Add(ref _received, data.Length);
-				d.ToTcp.Add(data);
+				try
+				{
+					d.ToTcp.Add(data);
+				}
+				catch (InvalidOperationException)
+				{
+					// Shut completed the queue on another thread: the connection is closing
+				}
 			}
 			break;
 		case KClose:

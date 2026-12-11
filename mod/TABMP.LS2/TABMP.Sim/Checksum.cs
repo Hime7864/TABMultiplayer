@@ -408,8 +408,10 @@ public static class Checksum
 				if (_resourceProps == null)
 				{
 					// Properties about the real clock or the platform, not the game state; their backing fields are found from the
-					// getter's IL (ldarg.0; ldfld) and left out of the private fields too.
-					string[] skip = new string[4] { "Paused", "Steam", "Time", "Seconds" };
+					// getter's IL (ldarg.0; ldfld) and left out of the private fields too. GameSpeed is the speed at this PC's
+					// last save (the game copies it there when it saves - its own 20-minute backup, a player's Save - and reads
+					// it only at a load): hashed, every save on one PC was a desync.
+					string[] skip = new string[5] { "Paused", "Steam", "Time", "Seconds", "GameSpeed" };
 					_resourceProps = (from p in obj.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
 						where p.GetIndexParameters().Length == 0 && p.CanRead && (p.PropertyType == typeof(int) || p.PropertyType == typeof(long) || p.PropertyType == typeof(float) || p.PropertyType == typeof(double) || p.PropertyType == typeof(bool)) && !skip.Any((string k) => p.Name.Contains(k)) && !p.Name.StartsWith("#")
 						select p).OrderBy((PropertyInfo p) => p.Name, StringComparer.Ordinal).ToArray();

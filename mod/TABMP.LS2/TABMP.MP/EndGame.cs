@@ -59,6 +59,13 @@ public static class EndGame
 	/// <summary>The game's end screen has been called (by the game or by <see cref="Finish"/>).</summary>
 	private static bool _screen;
 
+	/// <summary>
+	/// The game ended and <see cref="Finish"/> hasn't run yet. <see cref="Frame"/> runs it on the main thread; outside a
+	/// tick the game's frame queue does too (whichever comes first). From a tick the frame queue alone isn't enough: it
+	/// is deferred to the next tick, which never runs after the end.
+	/// </summary>
+	private static volatile bool _finishDue;
+
 	/// <summary>Another player's end not reached here yet (-1: none): its tick, reason, colony, sender and arrival.</summary>
 	private static long _remoteTick = -1L;
 
@@ -96,6 +103,7 @@ public static class EndGame
 			Reason = 0;
 			Colony = -1;
 			_screen = false;
+			_finishDue = false;
 			_remoteTick = -1L;
 			_remoteColony = -1;
 			_remoteFrom = null;
@@ -145,7 +153,7 @@ public static class EndGame
 		Declare(SimContext.Tick, GameOverReason.NoCommandCenter, colony, "seen after the tick");
 	}
 
-	/// <summary>Ends the game after tick <paramref name="tick"/> (once); the end screen and the message follow at the next frame.</summary>
+	/// <summary>Ends the game after tick <paramref name="tick"/> (once); the end screen and the message follow at the next frame (<see cref="Frame"/>).</summary>
 	private static void Declare(long tick, GameOverReason reason, int colony, string how)
 	{
 		lock (_lock)
@@ -160,13 +168,21 @@ public static class EndGame
 			Active = true;
 		}
 		Log.Info($"GAME OVER after tick {tick}: {Describe(reason, colony)} ({how}) - the game ends for every player; no more ticks run here");
-		DXGame current = DXGame.Current;
-		if (current == null)
+		_finishDue = true;
+		if (!SimContext.InSim || !SimContext.Active)
 		{
-			Log.Warn("Game over: no game to end");
-			return;
+			DXGame.Current?.InvokeOnStartFrame(FinishDue);
 		}
-		current.InvokeOnStartFrame(Finish);
+	}
+
+	/// <summary>Runs <see cref="Finish"/> if it is due (once per end).</summary>
+	private static void FinishDue()
+	{
+		if (_finishDue)
+		{
+			_finishDue = false;
+			Finish();
+		}
 	}
 
 	/// <summary>The frame after the end: tells the other players and shows the game's end screen.</summary>
@@ -258,7 +274,7 @@ public static class EndGame
 		Log.Info($"Game over: {from} ended after tick {tick} ({what}); this game is at tick {last} - it runs on to tick {tick} and ends there");
 	}
 
-	/// <summary>Every frame (host or client): another player's end reached, then the end-test keys (a new press queues the test command).</summary>
+	/// <summary>Every frame (host or client): the end's screen and message, another player's end reached, then the end-test keys (a new press queues the test command).</summary>
 	public static void Frame()
 	{
 		Session instance = Session.Instance;
@@ -266,6 +282,7 @@ public static class EndGame
 		{
 			return;
 		}
+		FinishDue();
 		if (_remoteTick >= 0 && !Active)
 		{
 			long last = (instance.Lock?.NextTick ?? 0L) - 1;

@@ -250,10 +250,12 @@ public static class RunFiles
 			}
 			stringBuilder.AppendLine("  globals differ: " + string.Join("; ", list));
 		}
-		Dictionary<ulong, SnapRow> dictionary = a.Rows.ToDictionary((SnapRow r) => r.Id);
-		Dictionary<ulong, SnapRow> dictionary2 = b.Rows.ToDictionary((SnapRow r) => r.Id);
 		Dictionary<string, int> counts = new Dictionary<string, int>();
 		int num3 = 0;
+		Dictionary<ulong, SnapRow> dictionary = new Dictionary<ulong, SnapRow>();
+		Dictionary<ulong, SnapRow> dictionary2 = new Dictionary<ulong, SnapRow>();
+		Index(a.Rows, dictionary, nameA);
+		Index(b.Rows, dictionary2, nameB);
 		SnapRow[] rows = a.Rows;
 		for (int j = 0; j < rows.Length; j++)
 		{
@@ -298,6 +300,25 @@ public static class RunFiles
 		{
 			counts.TryGetValue(k, out var value2);
 			counts[k] = value2 + 1;
+		}
+		// Keeps the first row per id; a repeated id is itself a divergence, so it is reported.
+		void Index(SnapRow[] src, Dictionary<ulong, SnapRow> into, string name)
+		{
+			foreach (SnapRow r in src)
+			{
+				if (into.ContainsKey(r.Id))
+				{
+					C("duplicate id in " + name + ": " + T(r.Type));
+					if (num3++ < max)
+					{
+						stringBuilder.AppendLine($"  duplicate in {name}: {r.Id:X16} {T(r.Type)} ({F(r.X):0.###}, {F(r.Y):0.###})");
+					}
+				}
+				else
+				{
+					into[r.Id] = r;
+				}
+			}
 		}
 		string T(int h)
 		{

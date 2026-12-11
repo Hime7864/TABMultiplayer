@@ -3,6 +3,31 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.4: the desyncs of real games
+
+Found from the logs of seven desynced games and the game's own code:
+
+- **A right click on the minimap** (send the selected units there) ran on the clicking player's PC only - the units
+  walked in one game and stood in the other. It is an order like any other now.
+- **Saving no longer desyncs.** Any save on one PC - a player's Save or Save & exit, and the game's own backup save
+  every 20 minutes, which every PC makes at a moment of its own - was taken for a desync and ended in a full resync
+  (the checksum counted a number the game only writes when it saves). A save in a co-op game also waits for the
+  running tick first.
+- **Repairs get the time they need:** in a big game the repair was given up after 12 s, just as it was ready (the
+  other player's state takes about 10 s to arrive over Steam), and every desync became a full resync. 30 s now.
+- **The game-over screen and message come** when a command center falls (they were queued for a tick that never ran).
+- **Entity ids** can no longer be mixed up when two threads make one at the same moment (a desync).
+- **The host keeps accepting players** after a failed connection attempt (it stopped for good), and a client goes
+  back to the launcher after a game that had a resync.
+- **Floating-point check:** .NET's maths functions give the same results on every processor now, and each PC's
+  fingerprint (its .NET maths, and whether its processor has AVX2 - which the game's physics library goes by) is
+  compared when players connect; a difference is shown and logged, not refused.
+- **An order that runs outside the lockstep** (an input path nobody captured) is logged with where it came from.
+- Messages from other players can no longer make the game allocate huge buffers or loop (bad lengths, a tick far in
+  the future); connections that never say hello are dropped in party games too.
+- Launcher: removing the firewall rule reports success correctly; a bad seat number in a save's pictures is ignored.
+- The test bot (`--bot`) also right-clicks the minimap and saves, through the game's own code.
+
 ## 0.24.3: confirm before destroying a structure
 
 - **Destroying a structure asks first** in co-op: the game's own Yes/No window ("Destroy this ...?"). Yes sends the

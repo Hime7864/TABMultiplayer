@@ -673,7 +673,12 @@ internal static class SteamPartyNative
 					// not all there yet (the next refresh tries again)
 					return;
 				}
-				shots.Add(new SaveShot { Seat = int.Parse(e[0]), Name = Uri.UnescapeDataString(e[1]), Jpeg = Convert.FromBase64String(v.Substring(prefix.Length)) });
+				if (!int.TryParse(e[0], out int seat) || !SaveFiles.SeatOk(seat))
+				{
+					LauncherLog.Warn("Steam party: the host's save pictures have a bad seat: " + e[0]);
+					return;
+				}
+				shots.Add(new SaveShot { Seat = seat, Name = Uri.UnescapeDataString(e[1]), Jpeg = Convert.FromBase64String(v.Substring(prefix.Length)) });
 			}
 		}
 		catch (Exception ex)

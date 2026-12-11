@@ -5,6 +5,7 @@ using System.Linq;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -92,6 +93,19 @@ public static class ColonySaves
 		if (__2)
 		{
 			return;
+		}
+		// The game pauses around its save, and that pause waits for the running tick. In a co-op game the pause is
+		// skipped (PauseGate), so the wait is made here: the save reads the game between two ticks.
+		if (Session.LockstepRunning && DXGame.Current != null)
+		{
+			try
+			{
+				Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			}
+			catch (Exception e)
+			{
+				Log.Warn("Save: waiting for the running tick failed: " + (e.InnerException ?? e).Message);
+			}
 		}
 		if (Colonies.On)
 		{
@@ -294,7 +308,7 @@ public static class ColonySaves
 		string[] array = new string[num2];
 		for (int i = 0; i < num2; i++)
 		{
-			array[i] = r.ReadString();
+			array[i] = r.ReadStringBounded(256);
 		}
 		return ColonyMap.FromSeats(array);
 	}

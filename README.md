@@ -94,6 +94,8 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Ready / Not ready** on every party slot, and a new loading bar with a piece per step.
 - **Auto-save every 5 minutes and all logs on** by default, with freeze reports for bug reports.
 - **Destroying a structure asks first** (0.24.3).
+- **Fewer desyncs** (0.24.4): a right click on the minimap and saving the game (a player's save, the game's own
+  20-minute backup) no longer put the games out of sync.
 
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's

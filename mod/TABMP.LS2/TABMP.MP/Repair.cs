@@ -36,8 +36,10 @@ public sealed partial class Session
 	/// </summary>
 	private const byte RepHold = 3, RepTheirs = 4, RepData = 5, RepResult = 6, RepDone = 7, RepAbort = 8;
 
-	/// <summary>The host gives up a repair (and resyncs) if it isn't done in this time.</summary>
-	private const double RepairTimeoutMs = 12000.0;
+	/// <summary>The host gives up a repair (and resyncs) if it isn't done in this time. A big game's dump (20000
+	/// entities, 5 MB) takes about 10 s to come over a Steam connection: with 12 s every repair of a big game was given
+	/// up just as it was ready; a full resync takes longer than this anyway.</summary>
+	private const double RepairTimeoutMs = 30000.0;
 
 	private long _repairR = -1L;          // the hold tick; -1 = no repair running
 
@@ -456,9 +458,9 @@ public sealed partial class Session
 			byte[] state, level, grid;
 			using (var r = new BinaryReader(new MemoryStream(b)))
 			{
-				state = r.ReadBytes(r.ReadInt32());
-				level = r.ReadBytes(r.ReadInt32());
-				grid = r.ReadBytes(r.ReadInt32());
+				state = r.ReadBlock();
+				level = r.ReadBlock();
+				grid = r.ReadBlock();
 			}
 			string s1 = StateSync.Apply(state, complete: false, out int missing, out int _);
 			string s2 = ApplyLevel(level);
@@ -708,7 +710,7 @@ public sealed partial class Session
 			int n = r.ReadInt32();
 			for (int i = 0; i < n; i++)
 			{
-				string name = r.ReadString(); string text = r.ReadString(); long bits = r.ReadInt64();
+				string name = r.ReadStringBounded(65536); string text = r.ReadStringBounded(65536); long bits = r.ReadInt64();
 				if (!byName.TryGetValue(name, out var f)) continue;
 				object v;
 				if (f.FieldType == typeof(float)) v = BitConverter.ToSingle(BitConverter.GetBytes((int)bits), 0);
@@ -750,7 +752,7 @@ public sealed partial class Session
 					int cnt = r.ReadInt32();
 					for (int i = 0; i < cnt; i++)
 					{
-						string name = r.ReadString(); string text = r.ReadString(); long bits = r.ReadInt64();
+						string name = r.ReadStringBounded(65536); string text = r.ReadStringBounded(65536); long bits = r.ReadInt64();
 						if (lsP == null || !mine.TryGetValue(name, out var cur)) continue;
 						FieldInfo f = cur.f;
 						object v;

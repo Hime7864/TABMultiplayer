@@ -442,6 +442,23 @@ public static class Patches
 		{
 			_h.Patch(Hud.RightClick, Pre("HudRightClick_Prefix"));
 		});
+		// A right click on the minimap sends the selected units there. The game runs it on the spot, past the HUD's own
+		// right click, so it used to reach this PC's game only (the units walked on one PC: a desync). It is captured as
+		// the lockstep command a right click on the ground at that point makes. The game's handler
+		// (OMiniMap.OnMouseRightDown) has a "catch when" filter, which Harmony can't patch: the click is taken where
+		// the engine hands it to the handler (DXObject.OnMouseDown).
+		P("Minimap right click", delegate
+		{
+			_miniMapType = G.T("ZX.GUI.OMiniMap");
+			_miniMapArea = G.F("ZX.GUI.OMiniMap::rectangle_0") ?? throw new MissingFieldException("OMiniMap.rectangle_0 (the map's area) not found");
+			_unitType = G.T("ZX.Entities.Unit");
+			_h.Patch(AccessTools.Method(typeof(DXObject), "OnMouseDown"), Pre("MiniMapRightClick_Prefix"));
+		});
+		// The net under the captures: an order that runs outside the simulation came from an input path nobody captured.
+		P("Orders outside the simulation are logged", delegate
+		{
+			_h.Patch(G.M("ZX.Commands.ZXCommand::method_19"), Pre("OrderOutsideSim_Prefix"));
+		});
 		// HUD effects of a command (cancel targeting and the like) that a replay or a remote command must not do again.
 		string[] array = new string[3] { "method_56", "method_59", "method_66" };
 		foreach (string k in array)
@@ -1728,6 +1745,96 @@ public static class Patches
 			return true;
 		}
 		return false;
+	}
+
+	private static Type _miniMapType;
+
+	/// <summary>OMiniMap.rectangle_0: the level's playable area, which the minimap shows.</summary>
+	private static FieldInfo _miniMapArea;
+
+	private static Type _unitType;
+
+	/// <summary>
+	/// A right click on the minimap with a unit selected (DXObject.OnMouseDown, which calls OMiniMap.OnMouseRightDown):
+	/// the game sends every selected unit to the point the minimap shows - the same Travel order as the HUD's right click
+	/// on empty ground (Class54.method_40), but run on the spot. It becomes that lockstep command: a right click with
+	/// nothing under the mouse, at that point. The handler returns false (the click goes no further): so does this.
+	/// </summary>
+	private static bool MiniMapRightClick_Prefix(DXObject __instance, DXMouseState.TButton button, ref bool __result)
+	{
+		if (button != DXMouseState.TButton.Right || !_miniMapType.IsInstanceOfType(__instance))
+		{
+			return true;
+		}
+		if (Session.OrdersOnHold)
+		{
+			Session.OrderHeld("minimap right click");
+			__result = false;
+			return false;
+		}
+		if (!Session.LockstepRunning || Replay.Active)
+		{
+			return true;
+		}
+		try
+		{
+			object hud = Hud.Current();
+			List<DXEntity> sel = Hud.SelectedEntities();
+			// the game's own rule: only with a unit selected (it does nothing otherwise)
+			if (hud == null || sel.Count == 0 || !_unitType.IsInstanceOfType(sel[0]))
+			{
+				return true;
+			}
+			// the point as the game takes it
+			PointF p = __instance.PixelPointToObjectPoint((PointF)DXMouseState.Current.WindowPosition);
+			p = DXHelper_Point.ChangeCoordinates(p, __instance.InnerArea, (RectangleF)(Rectangle)_miniMapArea.GetValue(__instance));
+			p = DXWorldGrid.WorldPointFromScenePoint(p);
+			HudSnapshot hudSnapshot = HudSnapshot.Capture(hud);
+			// the minimap's right click moves the units whatever the HUD is targeting, and never onto an entity
+			hudSnapshot.CommandId = -1;
+			hudSnapshot.MouseEntity = 0uL;
+			hudSnapshot.MousePoint = p;
+			hudSnapshot.MouseCell = DXWorldGrid.CellFromPoint(p);
+			if (Feedback.OnRightClick(hud, hudSnapshot))
+			{
+				hudSnapshot.Extra |= 256;
+			}
+			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
+			Blackbox.Crumb($"captured an order (minimap right click) -> {p}, for {hudSnapshot.Selection.Length} selected");
+			Log.Debug("Captured a minimap right click " + hudSnapshot);
+		}
+		catch (Exception e)
+		{
+			// not run here either: an order on this PC only is a desync
+			Log.Error("Minimap right click capture failed - the order is dropped", e);
+		}
+		__result = false;
+		return false;
+	}
+
+	/// <summary>Orders that ran outside the simulation in this run (the first ones are logged).</summary>
+	private static int _ordersOutside;
+
+	/// <summary>
+	/// ZXCommand.method_19 (a command executed on an entity) outside the simulation while the lockstep runs: an input
+	/// path that isn't captured - the order runs on this PC only and the games differ from here. Logged with where it
+	/// came from (and kept in the black box), so the path can be captured; the order itself is left to run.
+	/// </summary>
+	private static void OrderOutsideSim_Prefix(object __instance, object __0)
+	{
+		if (!Session.LockstepRunning || SimContext.InSim || Replay.Active || EndGame.Active)
+		{
+			return;
+		}
+		int n = Interlocked.Increment(ref _ordersOutside);
+		if (n > 20)
+		{
+			return;
+		}
+		string what = __instance.GetType().Name + " on " + Breadcrumbs.Describe(__0);
+		Log.Warn($"ORDER OUTSIDE THE LOCKSTEP ({n}): {what} ran on this PC only (an input path that isn't captured) - the games will differ. From: {Trace.SiteOf(14)}");
+		Blackbox.Crumb("order outside the lockstep: " + what);
+		Session.Instance?.CoopNote("order outside the lockstep: " + what + " (this PC only)");
 	}
 
 	/// <summary>HUD side effects that only make sense for the player's own live input are skipped when a command is replayed.</summary>

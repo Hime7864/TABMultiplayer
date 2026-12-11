@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using DXVision;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -419,7 +420,8 @@ public static class Ghosts
 	{
 		player = r.ReadByte();
 		on = r.ReadBoolean();
-		type = r.ReadString();
+		// Bounded so an over-long name stays over 200 characters (and is dropped) without allocating it all.
+		type = r.ReadStringBounded(801);
 		if (type.Length > 200)
 		{
 			type = "";

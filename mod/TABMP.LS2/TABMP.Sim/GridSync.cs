@@ -8,6 +8,7 @@ using System.Threading;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.Sim;
 
@@ -149,17 +150,28 @@ public static class GridSync
 		return Parse(z, out resources);
 	}
 
+	/// <summary>A grid's declared size can't be negative and its cells must all be there (checked before it is allocated).</summary>
+	private static void CheckGridSize(BinaryReader r, int rows, int cols, int unit)
+	{
+		long left = r.Remaining();
+		if (rows < 0 || cols < 0 || (long)rows * cols * unit > left)
+		{
+			throw new InvalidDataException($"bad grid size {rows}x{cols} ({left} bytes left)");
+		}
+	}
+
 	private static Dictionary<int, uint[,]> Parse(byte[] z, out byte[,] resources)
 	{
 		resources = null;
 		BinaryReader binaryReader = new BinaryReader(new MemoryStream(RunFiles.Inflate(z)));
 		Dictionary<int, uint[,]> dictionary = new Dictionary<int, uint[,]>();
-		int num = binaryReader.ReadInt32();
+		int num = binaryReader.CheckCount(binaryReader.ReadInt32(), 12);
 		for (int i = 0; i < num; i++)
 		{
 			int key = binaryReader.ReadInt32();
 			int num2 = binaryReader.ReadInt32();
 			int num3 = binaryReader.ReadInt32();
+			CheckGridSize(binaryReader, num2, num3, 4);
 			uint[,] array = new uint[num2, num3];
 			for (int j = 0; j < num2; j++)
 			{
@@ -174,6 +186,7 @@ public static class GridSync
 		{
 			int num4 = binaryReader.ReadInt32();
 			int num5 = binaryReader.ReadInt32();
+			CheckGridSize(binaryReader, num4, num5, 1);
 			resources = new byte[num4, num5];
 			for (int l = 0; l < num4; l++)
 			{

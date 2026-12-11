@@ -9,6 +9,15 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.4 (community build). Every player needs 0.24.4.
+- Fewer desyncs: a right click on the minimap ran on one PC only, and any save on one PC (a player's Save, the
+  game's own backup save every 20 minutes) was taken for a desync and ended in a full resync. Both are fixed.
+- A desync in a big game is repaired in place again (the repair was given up after 12 s, just as it was ready).
+- When a command center falls, every player gets the game-over screen.
+- The host keeps accepting players after a failed connection attempt.
+- Players whose PCs compute some maths differently (an older processor, another .NET build) are told when they
+  connect: their games can go out of sync more often.
+
 TABMP 0.24.3 (community build). Every player needs 0.24.3.
 - Destroying a structure asks for confirmation first (the game's own Yes/No window).
 

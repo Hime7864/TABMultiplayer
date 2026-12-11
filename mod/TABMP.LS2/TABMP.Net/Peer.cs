@@ -17,6 +17,9 @@ public sealed class Peer : IDisposable
 {
 	public const int DefaultPort = 27077;
 
+	/// <summary>The largest frame (type byte + payload) either side accepts: 64 MB (a start state is a few MB); anything bigger means the stream is out of step.</summary>
+	public const int MaxFrame = 67108864;
+
 	private TcpListener _listener;
 
 	private TcpClient _tcp;
@@ -102,48 +105,62 @@ public sealed class Peer : IDisposable
 		};
 		Thread thread = new Thread((ThreadStart)delegate
 		{
-			try
+			while (!p._disposed)
 			{
-				while (!p._disposed)
+				TcpClient c;
+				try
 				{
-					TcpClient c = p._listener.AcceptTcpClient();
-					Thread thread2 = new Thread((ThreadStart)delegate
+					c = p._listener.AcceptTcpClient();
+				}
+				catch (Exception ex)
+				{
+					if (p._disposed)
 					{
-						if (Secure.ServerHandshake(c, out var why))
+						break;
+					}
+					// The listener itself is gone: nothing more to accept.
+					if (ex is ObjectDisposedException || ex is InvalidOperationException)
+					{
+						if (!p.Connected)
 						{
-							lock (p._send)
-							{
-								if (p.Connected || p._disposed)
-								{
-									c.Close();
-								}
-								else
-								{
-									p.Attach(c);
-								}
-								return;
-							}
+							p.Error = "listen: " + ex.Message;
 						}
-						Secure.LogRefused(why);
-						try
-						{
-							c.Close();
-						}
-						catch
-						{
-						}
-					});
-					thread2.IsBackground = true;
-					thread2.Name = "TABMP net handshake";
-					thread2.Start();
+						break;
+					}
+					// A transient failure (e.g. a connection reset before it was accepted) must not stop accepting.
+					Log.Warn("Co-op: accept failed: " + ex.Message);
+					Thread.Sleep(100);
+					continue;
 				}
-			}
-			catch (Exception ex)
-			{
-				if (!p._disposed && !p.Connected)
+				Thread thread2 = new Thread((ThreadStart)delegate
 				{
-					p.Error = "listen: " + ex.Message;
-				}
+					if (Secure.ServerHandshake(c, out var why))
+					{
+						lock (p._send)
+						{
+							if (p.Connected || p._disposed)
+							{
+								c.Close();
+							}
+							else
+							{
+								p.Attach(c);
+							}
+							return;
+						}
+					}
+					Secure.LogRefused(why);
+					try
+					{
+						c.Close();
+					}
+					catch
+					{
+					}
+				});
+				thread2.IsBackground = true;
+				thread2.Name = "TABMP net handshake";
+				thread2.Start();
 			}
 		});
 		thread.IsBackground = true;
@@ -251,8 +268,7 @@ public sealed class Peer : IDisposable
 			while (!_disposed)
 			{
 				int num = binaryReader.ReadInt32();
-				// A frame is at most 64 MB (a start state is a few MB); anything else means the stream is out of step.
-				if (num < 1 || num > 67108864)
+				if (num < 1 || num > MaxFrame)
 				{
 					throw new IOException("bad frame length " + num);
 				}
@@ -307,6 +323,12 @@ public sealed class Peer : IDisposable
 			return;
 		}
 		payload = payload ?? new byte[0];
+		// The other side drops the connection on a frame over its cap: don't send one.
+		if (payload.Length > MaxFrame - 1)
+		{
+			Log.Error("Co-op: not sending " + type + ": " + payload.Length + " bytes is over the " + MaxFrame + " byte frame limit");
+			return;
+		}
 		byte[] array = new byte[5 + payload.Length];
 		BitConverter.GetBytes(payload.Length + 1).CopyTo(array, 0);
 		array[4] = (byte)type;

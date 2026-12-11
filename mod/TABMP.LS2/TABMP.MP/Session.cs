@@ -865,6 +865,7 @@ public sealed partial class Session
 		_coopRestReady = false;
 		_receivingRest = false;
 		_beginPending = false;
+		_incomingResync = false;
 		_earlyPeer = null;
 		_hostToMenu = false;
 		_hostLeftAt = -1.0;
@@ -1246,27 +1247,33 @@ public sealed partial class Session
 	public bool MixedBuilds { get; private set; }
 
 	/// <summary>This PC's engine as sent in the hello / welcome: the engine MD5, plus "|xp:" and the build id when
-	/// cross-play is on (Config.CrossPlay).</summary>
+	/// cross-play is on (Config.CrossPlay), plus "|fp:" and this PC's floating-point fingerprint (<see cref="FloatMath"/>).</summary>
 	private string EngineTag()
 	{
-		string md5 = Embedded.DXVisionMd5 ?? "";
-		if (!Cfg.CrossPlay)
-		{
-			return md5;
-		}
-		return md5 + "|xp:" + ModInfo.Build.Id;
+		return (Embedded.DXVisionMd5 ?? "") + (Cfg.CrossPlay ? ("|xp:" + ModInfo.Build.Id) : "") + "|fp:" + FloatMath.Tag;
 	}
 
-	/// <summary>Splits a peer's engine tag into its MD5, whether it allows cross-play, and its build id ("?" if not sent).</summary>
-	private static (string md5, bool xp, string build) ParseEngineTag(string tag)
+	/// <summary>Splits a peer's engine tag into its MD5, whether it allows cross-play, its build id ("?" if not sent)
+	/// and its floating-point fingerprint ("" if not sent).</summary>
+	private static (string md5, bool xp, string build, string fp) ParseEngineTag(string tag)
 	{
-		tag = tag ?? "";
-		int i = tag.IndexOf("|xp:", StringComparison.Ordinal);
-		if (i < 0)
+		string[] parts = (tag ?? "").Split('|');
+		bool xp = false;
+		string build = "?";
+		string fp = "";
+		for (int i = 1; i < parts.Length; i++)
 		{
-			return (tag, false, "?");
+			if (parts[i].StartsWith("xp:", StringComparison.Ordinal))
+			{
+				xp = true;
+				build = parts[i].Substring(3);
+			}
+			else if (parts[i].StartsWith("fp:", StringComparison.Ordinal))
+			{
+				fp = parts[i].Substring(3);
+			}
 		}
-		return (tag.Substring(0, i), true, tag.Substring(i + 4));
+		return (parts[0], xp, build, fp);
 	}
 
 	/// <summary>
@@ -1275,7 +1282,7 @@ public sealed partial class Session
 	/// </summary>
 	private string EngineRefusal(string theirTag)
 	{
-		var (md5, xp, build) = ParseEngineTag(theirTag);
+		var (md5, xp, build, _) = ParseEngineTag(theirTag);
 		string mine = Embedded.DXVisionMd5 ?? "";
 		if (md5 == mine)
 		{
@@ -1297,10 +1304,18 @@ public sealed partial class Session
 		return what + " - GOG/Steam cross-play is turned off on both sides (--no-crossplay)";
 	}
 
-	/// <summary>Logs the other side's engine; a different one means a mixed GOG/Steam game (<see cref="MixedBuilds"/>).</summary>
+	/// <summary>Logs the other side's engine; a different one means a mixed GOG/Steam game (<see cref="MixedBuilds"/>).
+	/// A different floating-point fingerprint is logged and shown: those two PCs can compute a tick differently.</summary>
 	private void NotePeerEngine(string tag, string who)
 	{
-		var (md5, xp, build) = ParseEngineTag(tag);
+		var (md5, xp, build, fp) = ParseEngineTag(tag);
+		if (fp != FloatMath.Tag)
+		{
+			string why = FloatMath.Difference(FloatMath.Tag, fp);
+			Log.Warn("Co-op: floating-point fingerprint of " + who + " is " + ((fp == "") ? "unknown" : fp) + ", this PC's " + FloatMath.Tag + ": " + why + " - the games can drift out of sync");
+			CoopNote("floating-point: " + who + " " + ((fp == "") ? "unknown" : fp) + ", this PC " + FloatMath.Tag + " (" + why + ")");
+			DiagNotice("This PC and " + who + " compute some maths differently - the games may go out of sync more often", 15000);
+		}
 		if (md5 == (Embedded.DXVisionMd5 ?? ""))
 		{
 			return;
@@ -1414,7 +1429,7 @@ public sealed partial class Session
 		{
 			string fileName = Path.GetFileName(Secure.Str(r));
 			int num5 = r.ReadInt32();
-			byte[] bytes = r.ReadBytes(num5);
+			byte[] bytes = r.ReadBlock(num5);
 			// Only the expected names, without folders: the host can't write anywhere else on this PC.
 			if (_recDir == null || !StartFiles.Contains(fileName))
 			{
@@ -1497,6 +1512,8 @@ public sealed partial class Session
 					ShowNotice("Back in sync - the game resumes in a moment", 4000, "sync");
 					Log.Info("Co-op: back in sync" + ResyncT);
 					_resyncClock.Reset();
+					// The resync is done: it must not hold back what waits for no incoming game (going back to the launcher).
+					_incomingResync = false;
 				}
 				else
 				{
@@ -2696,7 +2713,7 @@ public sealed partial class Session
 		{
 			return;
 		}
-		byte[] array = r.ReadBytes(num2);
+		byte[] array = r.ReadBlock(num2);
 		if (b >= 3)
 		{
 			OnRepairMsg(b, num, array);
@@ -3329,6 +3346,12 @@ public sealed partial class Session
 				item.P.Lost = false;
 				PartyLost(item, "the connection was lost" + ((item.P.Error != null) ? (" (" + item.P.Error + ")") : ""));
 			}
+			// Like the 2-player host: a connection that isn't welcomed 15 s after it came (no hello, or a refused one) is dropped.
+			else if (!item.Welcomed && item.P.Connected && Environment.TickCount - item.P.AttachedAt > 15000)
+			{
+				Log.Warn("Co-op: " + item.P.Remote + " connected but wasn't welcomed in 15 s (no hello, or refused) - dropping it");
+				PartyLost(item, "not welcomed in 15 s");
+			}
 		}
 		if (_resyncAt > 0.0 && Now >= _resyncAt)
 		{
@@ -3657,7 +3680,7 @@ public sealed partial class Session
 			{
 				break;
 			}
-			byte[] bytes = r.ReadBytes(len);
+			byte[] bytes = r.ReadBlock(len);
 			if (pp.Slot != _reportSlot || (kind != DumpSnap && kind != DumpDeep))
 			{
 				Log.Info($"Desync report: {pp.Label}'s {(kind == DumpSnap ? "positions" : "field dump")} of tick {dtick} not used (the report compares with {_reportWho})");
@@ -5012,7 +5035,7 @@ public sealed partial class Session
 						Col = binaryReader.ReadUInt32()
 					});
 				}
-				byte[] data = binaryReader.ReadBytes(binaryReader.ReadInt32());
+				byte[] data = binaryReader.ReadBlock();
 				Ownership.Read(binaryReader);
 				Colonies.Read(binaryReader);
 				WaveSplit.Read(binaryReader);

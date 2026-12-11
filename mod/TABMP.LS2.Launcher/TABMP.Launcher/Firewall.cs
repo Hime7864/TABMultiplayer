@@ -213,10 +213,14 @@ internal static class Firewall
 		return Run(string.Format("netsh advfirewall firewall delete rule name=\"{0}\" >nul & netsh advfirewall firewall add rule name=\"{1}\" dir=in action=allow protocol=TCP localport={2} profile=any", RuleName, RuleName, port));
 	}
 
-	/// <summary>Removes the launcher's rule (and rules under its old names).</summary>
+	/// <summary>
+	/// Removes the launcher's rule (and rules under its old names) in one elevated run. Success is whether the rule is
+	/// gone afterwards: cmd reports only the last delete, which fails when that old name never existed.
+	/// </summary>
 	public static bool Remove()
 	{
-		return Run(string.Join(" & ", from n in new string[1] { RuleName }.Concat(OldNames)
+		Run(string.Join(" & ", from n in new string[1] { RuleName }.Concat(OldNames)
 			select "netsh advfirewall firewall delete rule name=\"" + n + "\""));
+		return !OurRuleExists();
 	}
 }

@@ -678,6 +678,8 @@ public static class PhysicsRebuild
 				}
 				List<(DXPhysicBody, Key)> list4 = list2.Select((Rec r) => (b: r.B, k: r.K)).ToList();
 				text = Doing = "switching space";
+				// The old space is left as it is: the native library has no call to free one (DXPhysicsNative declares
+				// Space_Dispose, but DXPhysicsNative.dll doesn't export it).
 				DXPhysicWorld.Handle = intPtr;
 				flag = true;
 				text = Doing = "reordering list";

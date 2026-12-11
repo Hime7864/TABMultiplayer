@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using DXVision;
 using TABMP.Game;
+using TABMP.Net;
 
 namespace TABMP.Sim;
 
@@ -415,13 +416,12 @@ public static class StateSync
 
 	private static List<(int, byte[])> ReadDeepBlobs(BinaryReader r)
 	{
-		int num = r.ReadInt32();
+		int num = r.CheckCount(r.ReadInt32(), 8);
 		List<(int, byte[])> list = new List<(int, byte[])>(num);
 		for (int i = 0; i < num; i++)
 		{
 			int item = r.ReadInt32();
-			int count = r.ReadInt32();
-			list.Add((item, r.ReadBytes(count)));
+			list.Add((item, r.ReadBlock()));
 		}
 		return list;
 	}
@@ -617,6 +617,9 @@ public static class StateSync
 		return Apply(data, complete: true, out missing, out extra);
 	}
 
+	/// <summary>The most fields one entity's segment map may declare (a real entity has a few thousand at most).</summary>
+	private const int MaxFields = 1048576;
+
 	/// <summary>
 	/// Applies a capture to this PC's units; returns a summary of what was corrected. A field is only set if its value
 	/// differs. Units this PC doesn't have are counted as <paramref name="missing"/>; with <paramref name="complete"/>,
@@ -631,10 +634,16 @@ public static class StateSync
 		extra = 0;
 		HashSet<ulong> hashSet = new HashSet<ulong>();
 		Dictionary<string, int> dictionary = new Dictionary<string, int>();
+		// inflated first so every declared length can be checked against what is really there
+		MemoryStream memoryStream = new MemoryStream();
 		using (GZipStream input = new GZipStream(new MemoryStream(data), CompressionMode.Decompress))
 		{
-			using BinaryReader binaryReader = new BinaryReader(input);
-			int num4 = binaryReader.ReadInt32();
+			input.CopyTo(memoryStream);
+		}
+		memoryStream.Position = 0L;
+		{
+			using BinaryReader binaryReader = new BinaryReader(memoryStream);
+			int num4 = binaryReader.CheckCount(binaryReader.ReadInt32(), 24);
 			DXGame current = DXGame.Current;
 			for (int i = 0; i < num4; i++)
 			{
@@ -643,7 +652,7 @@ public static class StateSync
 				List<(int key, int count)> theirSeg = null;
 				if (num6 == SegmentsMarker)
 				{
-					int segCount = binaryReader.ReadInt32();
+					int segCount = binaryReader.CheckCount(binaryReader.ReadInt32(), 8);
 					theirSeg = new List<(int, int)>(segCount);
 					for (int s2 = 0; s2 < segCount; s2++)
 					{
@@ -654,7 +663,24 @@ public static class StateSync
 				int num7 = binaryReader.ReadInt32();
 				int count = binaryReader.ReadInt32();
 				hashSet.Add(num5);
-				byte[] buffer = binaryReader.ReadBytes(count);
+				byte[] buffer = binaryReader.ReadBlock(count);
+				if (theirSeg != null)
+				{
+					// the segment map counts every field of the entity (sent or not) and sizes MapSegments' table
+					long segTotal = 0L;
+					foreach ((int key, int count) seg in theirSeg)
+					{
+						if (seg.count < 0)
+						{
+							throw new InvalidDataException($"bad segment length {seg.count}");
+						}
+						segTotal += seg.count;
+					}
+					if (segTotal > MaxFields)
+					{
+						throw new InvalidDataException($"bad segment total {segTotal}");
+					}
+				}
 				PointF[] a = ReadBody(binaryReader);
 				List<(int, byte[])> list = ReadDeepBlobs(binaryReader);
 				DXEntity entityByID = current.GetEntityByID(num5);
@@ -734,7 +760,7 @@ public static class StateSync
 					byte[] valueBytes = null;
 					if (theirSeg != null)
 					{
-						valueBytes = binaryReader2.ReadBytes(binaryReader2.ReadInt32());
+						valueBytes = binaryReader2.ReadBlock();
 					}
 					int index = ((map == null) ? index0 : ((index0 >= 0 && index0 < map.Length) ? map[index0] : (-1)));
 					if (index < 0 || index >= list2.Count)

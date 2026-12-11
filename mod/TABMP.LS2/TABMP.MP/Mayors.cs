@@ -564,7 +564,21 @@ public static class Mayors
 							_myShowPending = true;
 							DXHelper_Task.ExecuteWithDelay(6000, delegate
 							{
-								G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+								// The window didn't open (the game ended, or the call failed): nothing is due any more.
+								if (!Session.LockstepRunning)
+								{
+									_myShowPending = false;
+									return;
+								}
+								try
+								{
+									G.M("Class39::method_31").Invoke(G.M("Class39::smethod_2").Invoke(null, null), null);
+								}
+								catch (Exception ex2)
+								{
+									_myShowPending = false;
+									Log.Warn("Mayor window for this PC's colony: " + (ex2.InnerException ?? ex2).Message);
+								}
 							});
 						}
 						break;
@@ -835,5 +849,9 @@ public static class Mayors
 		_votes.Clear();
 		_decided.Clear();
 		_pendingResult = null;
+		_myShowPending = false;
+		_chosenFor = null;
+		_showBlocked = false;
+		_forceKey = false;
 	}
 }

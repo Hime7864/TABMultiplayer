@@ -133,7 +133,8 @@ RECORDING NAMES
                                game's own numbers
       --game-name NAME         the save's name (4-16 letters, digits or spaces)
   --bot                      Test: a bot plays this co-op game (moves soldiers, builds next to the command center,
-                             trains / researches, moves the camera, votes for mayors). For the multi-player test
+                             trains / researches, right-clicks the minimap, saves as "TABMP bot test <instance>",
+                             moves the camera, votes for mayors). For the multi-player test
                              (tools\multi-test.ps1 in the source: a host and several joining games on one PC).
       --bot-interval S         seconds between the bot's actions, on average (default 3)
       --bot-minutes M          close the game M minutes after the co-op game began (the host 15 s later; 0 = never)

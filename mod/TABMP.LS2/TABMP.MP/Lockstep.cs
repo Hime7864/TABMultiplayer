@@ -37,6 +37,9 @@ public sealed class Lockstep : ILockstep
 	/// <summary>Commits from the other player that skipped ticks (normal when their delay grew).</summary>
 	public int Gaps;
 
+	/// <summary>The most ticks a commit may skip: a real gap is a few ticks of grown delay, so anything near this is a broken or hostile message (the gap is filled one entry per tick).</summary>
+	private const long MaxGap = 100000L;
+
 	/// <summary>0.12.0: no commits of this player for ticks from here on (the repair holds the game; long.MaxValue = none).</summary>
 	public long HoldAt = long.MaxValue;
 
@@ -194,6 +197,11 @@ public sealed class Lockstep : ILockstep
 		{
 			if (tick <= _committed[Other])
 			{
+				return;
+			}
+			if (tick - _committed[Other] > MaxGap)
+			{
+				Log.Warn("Co-op: ignored a commit for tick " + tick + " (" + (tick - _committed[Other]) + " ticks past the last one, " + _committed[Other] + ")");
 				return;
 			}
 			if (tick != _committed[Other] + 1)

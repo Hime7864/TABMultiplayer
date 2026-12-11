@@ -143,10 +143,10 @@ public static class SteamLaunchOptions
 				{
 					LauncherLog.Info("Steam launch options: closing Steam to edit its settings");
 					Process.Start(steamExe, "-shutdown");
-					int until = Environment.TickCount + 60000;
+					Stopwatch waited = Stopwatch.StartNew();
 					while (SteamRunning)
 					{
-						if (Environment.TickCount > until)
+						if (waited.ElapsedMilliseconds > 60000)
 						{
 							return "Steam didn't close. Close Steam yourself and try again.";
 						}

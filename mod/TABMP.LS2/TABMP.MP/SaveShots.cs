@@ -64,7 +64,8 @@ public static class SaveShots
 		public DXLevel Level;
 	}
 
-	private static Job _pending;
+	/// <summary>The saves waiting for their pictures (two saves in one frame each get theirs).</summary>
+	private static readonly Queue<Job> _pending = new Queue<Job>();
 
 	private static Type _building;
 
@@ -96,13 +97,17 @@ public static class SaveShots
 				Log.Info("Save pictures: \"" + save + "\" - no level on screen (saved after leaving it); its pictures are left as they are");
 				return;
 			}
-			_pending = new Job
+			Job job = new Job
 			{
 				Save = save,
 				Path = System.IO.Path.ChangeExtension(sidecar, Extension),
 				Seats = seats,
 				Level = level
 			};
+			lock (_pending)
+			{
+				_pending.Enqueue(job);
+			}
 		}
 		catch (Exception ex)
 		{
@@ -113,20 +118,26 @@ public static class SaveShots
 	/// <summary>DXGame.OnRender, after the frame: makes the pictures a save asked for.</summary>
 	private static void Frame_Postfix(DXGame __instance)
 	{
-		Job job = _pending;
-		if (job == null)
+		while (true)
 		{
-			return;
-		}
-		_pending = null;
-		try
-		{
-			Capture(__instance, job);
-		}
-		catch (Exception ex)
-		{
-			Log.Warn("Save pictures: \"" + job.Save + "\" - no pictures: " + ex.Message);
-			DropStale(job);
+			Job job;
+			lock (_pending)
+			{
+				if (_pending.Count == 0)
+				{
+					return;
+				}
+				job = _pending.Dequeue();
+			}
+			try
+			{
+				Capture(__instance, job);
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Save pictures: \"" + job.Save + "\" - no pictures: " + ex.Message);
+				DropStale(job);
+			}
 		}
 	}
 

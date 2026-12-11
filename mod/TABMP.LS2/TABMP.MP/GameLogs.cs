@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using TABMP.Net;
 
 namespace TABMP.MP;
 
@@ -649,7 +650,7 @@ public static class GameLogs
 			{
 			case KindGame:
 			{
-				string text = binaryReader.ReadString();
+				string text = binaryReader.ReadStringBounded(1024);
 				if (SafeName.IsMatch(text) && !text.Contains(".."))
 				{
 					Start(text, RoleOf(myPlayer), null);
@@ -661,12 +662,11 @@ public static class GameLogs
 				break;
 			case KindPart:
 			{
-				string gameId = binaryReader.ReadString();
-				string role = binaryReader.ReadString();
-				string rel = binaryReader.ReadString();
+				string gameId = binaryReader.ReadStringBounded(1024);
+				string role = binaryReader.ReadStringBounded(1024);
+				string rel = binaryReader.ReadStringBounded(1024);
 				bool start = binaryReader.ReadBoolean();
-				int count = binaryReader.ReadInt32();
-				byte[] gz = binaryReader.ReadBytes(count);
+				byte[] gz = binaryReader.ReadBlock();
 				string gameDir;
 				string myRole;
 				lock (_lock)
@@ -715,7 +715,17 @@ public static class GameLogs
 			{
 				using (GZipStream gZipStream = new GZipStream(new MemoryStream(gz), CompressionMode.Decompress))
 				{
-					gZipStream.CopyTo(memoryStream);
+					// Bounded: a part that unpacks past the file limit is dropped like an over-size file.
+					byte[] buffer = new byte[81920];
+					int read;
+					while ((read = gZipStream.Read(buffer, 0, buffer.Length)) > 0)
+					{
+						memoryStream.Write(buffer, 0, read);
+						if (memoryStream.Length > MaxFileBytes)
+						{
+							return;
+						}
+					}
 				}
 				array = memoryStream.ToArray();
 			}

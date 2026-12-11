@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using TABMP.Net;
 
 namespace TABMP.Launcher.Ui;
 
@@ -494,9 +495,13 @@ internal static class SaveFiles
 					int n = r.ReadInt32();
 					for (int i = 0; i < n && i < 64; i++)
 					{
-						SaveShot s = new SaveShot { Seat = r.ReadInt32(), Name = r.ReadString() };
+						SaveShot s = new SaveShot { Seat = r.ReadInt32(), Name = r.ReadStringBounded(256) };
+						if (!SeatOk(s.Seat))
+						{
+							break;
+						}
 						int len = r.ReadInt32();
-						if (len <= 0 || len > 4 << 20)
+						if (len <= 0 || len > 4 << 20 || len > r.Remaining())
 						{
 							break;
 						}
@@ -513,6 +518,12 @@ internal static class SaveFiles
 		{
 			return null;
 		}
+	}
+
+	/// <summary>A seat a picture can carry: 0-7 (8 players at most), or negative (-1) for the shared colony.</summary>
+	public static bool SeatOk(int seat)
+	{
+		return seat >= -1 && seat <= 7;
 	}
 
 	/// <summary>A player name as the game has it (TABMP.MP.ColonySaves.Norm, after the launcher's cleaning).</summary>
