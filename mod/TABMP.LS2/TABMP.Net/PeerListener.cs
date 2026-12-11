@@ -26,9 +26,8 @@ public sealed class PeerListener : IDisposable
 		Secure.Full = (string ip) => false;
 		PeerListener pl = new PeerListener
 		{
-			_l = new TcpListener(IPAddress.Any, port)
+			_l = Peer.Bind(port)
 		};
-		pl._l.Start();
 		Thread thread = new Thread((ThreadStart)delegate
 		{
 			while (!pl._disposed)

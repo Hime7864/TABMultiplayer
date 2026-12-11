@@ -3,6 +3,14 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.5: the host port and a clearer handshake failure
+
+- **A host that starts a game right after the last one** no longer fails to open its port. The previous session's
+  Steam tunnel leaves the game port in TIME_WAIT for a minute or two; it is reused now. A port held by another
+  running game is refused with a clear message instead of hosting with no listener.
+- **The host waits for the port instead of starting the map:** when the network couldn't start it reports the port
+  and retries every 10 s, and the joining player is told when the host's game doesn't answer.
+
 ## 0.24.4: the desyncs of real games
 
 Found from the logs of seven desynced games and the game's own code:

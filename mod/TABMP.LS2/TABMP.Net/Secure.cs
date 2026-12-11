@@ -343,9 +343,26 @@ public static class Secure
 		}
 		catch (Exception ex)
 		{
-			why = "handshake failed: " + ex.Message;
+			// The Steam tunnel accepts the TCP connection even when the host's game isn't listening; the read then times
+			// out after 5 s. Say so, instead of a bare "handshake failed".
+			why = TimedOut(ex)
+				? "the host's game didn't answer (its port may be in use by another game, or it isn't in a game yet)"
+				: "handshake failed: " + ex.Message;
 			return false;
 		}
+	}
+
+	/// <summary>The exception (or an inner one) is a socket timeout.</summary>
+	private static bool TimedOut(Exception e)
+	{
+		for (Exception x = e; x != null; x = x.InnerException)
+		{
+			if (x is SocketException s && s.SocketErrorCode == SocketError.TimedOut)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/// <summary>Asks a host for its lobby status text (no password needed).</summary>

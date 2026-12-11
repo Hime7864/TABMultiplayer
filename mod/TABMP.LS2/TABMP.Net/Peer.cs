@@ -81,14 +81,73 @@ public sealed class Peer : IDisposable
 	}
 
 	/// <summary>
+	/// Binds the game port. The previous game's tunnel connections leave the port in TIME_WAIT for a minute or two, so a
+	/// plain bind fails then; a listener that answers on the loopback port is another running game (refused with the
+	/// reason), otherwise the port is bound again with SO_REUSEADDR (TIME_WAIT sockets can't accept connections).
+	/// </summary>
+	internal static TcpListener Bind(int port)
+	{
+		TcpListener first = new TcpListener(IPAddress.Any, port);
+		try
+		{
+			first.Start();
+			return first;
+		}
+		catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+		{
+			first.Stop();
+			if (LiveListener(port))
+			{
+				throw new InvalidOperationException($"port {port} is already used by another running game - close it (or host on another port)", ex);
+			}
+			// TIME_WAIT from the previous session (the Steam tunnel connects to 127.0.0.1:<port>): Windows allows the
+			// bind with SO_REUSEADDR. The probe above made sure no live listener is there to be stolen.
+			TcpListener second = new TcpListener(IPAddress.Any, port);
+			second.ExclusiveAddressUse = false;
+			second.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+			try
+			{
+				second.Start();
+			}
+			catch
+			{
+				second.Stop();
+				throw;
+			}
+			Log.Warn($"Co-op: port {port} was still in TIME_WAIT from the previous game - bound it again");
+			return second;
+		}
+	}
+
+	/// <summary>A listener on the loopback port answers (another game is running), as opposed to TIME_WAIT sockets.</summary>
+	private static bool LiveListener(int port)
+	{
+		try
+		{
+			using TcpClient probe = new TcpClient();
+			IAsyncResult result = probe.BeginConnect(IPAddress.Loopback, port, null, null);
+			if (!result.AsyncWaitHandle.WaitOne(400))
+			{
+				// No answer: a TIME_WAIT port drops the SYN, or the listener is too busy to accept. Not a working host.
+				return false;
+			}
+			probe.EndConnect(result);
+			return true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>
 	/// Host: listens on the port; each incoming connection is handshaken on its own thread and the first good one is
 	/// attached. Status queries (the lobby) are answered by the handshake and closed.
 	/// </summary>
 	public static Peer Listen(int port)
 	{
 		Peer p = new Peer();
-		p._listener = new TcpListener(IPAddress.Any, port);
-		p._listener.Start();
+		p._listener = Bind(port);
 		// Tells the handshake whether the game is full - and flags a reconnect of the same player (or one replacing a silent connection).
 		Secure.Full = delegate(string ip)
 		{

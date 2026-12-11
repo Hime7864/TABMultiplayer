@@ -182,6 +182,12 @@ public sealed partial class Session
 
 	private bool _upnpAnnounced;
 
+	/// <summary>The co-op network couldn't start (host: the listen port is in use): hosting waits and tries again.</summary>
+	private bool _coopNetFailed;
+
+	/// <summary>When the host tries the network start again (Now, ms).</summary>
+	private double _coopNetRetryAt = -1.0;
+
 	/// <summary>Client: the last handshake error shown (each is shown once).</summary>
 	private string _lastAuthError;
 
@@ -764,6 +770,7 @@ public sealed partial class Session
 			Log.Info("Map preview: no network (the map is made, pictured and the game closes)");
 			return;
 		}
+		_coopNetFailed = false;
 		Secure.Password = Cfg.Password ?? "";
 		if (HostMode && Cfg.Upnp && !_upnpStarted)
 		{
@@ -783,6 +790,7 @@ public sealed partial class Session
 		{
 			Cfg.InputDelay = 3;
 		}
+		_coopNetFailed = false;
 		try
 		{
 			if (HostMode)
@@ -800,6 +808,8 @@ public sealed partial class Session
 		}
 		catch (Exception ex)
 		{
+			_coopNetFailed = true;
+			_coopNetRetryAt = Now + 10000.0;
 			Status = "Co-op: network start failed: " + ex.Message;
 			Log.Error("Co-op network start failed", ex);
 		}
@@ -2883,6 +2893,16 @@ public sealed partial class Session
 				Log.Warn("Writing the game info for the launcher failed: " + (ex.InnerException ?? ex).Message);
 			}
 		}
+		if (_coopNetFailed && HostMode)
+		{
+			if (Now >= _coopNetRetryAt)
+			{
+				_coopNetRetryAt = Now + 10000.0;
+				Log.Info("Co-op: the host network didn't start (" + Status + ") - trying again");
+				CoopInit();
+			}
+			return;
+		}
 		if (_autoDone || Cfg.Mode != Mode.Host || State != 0)
 		{
 			return;
@@ -3269,6 +3289,8 @@ public sealed partial class Session
 		}
 		catch (Exception ex)
 		{
+			_coopNetFailed = true;
+			_coopNetRetryAt = Now + 10000.0;
 			Status = "Co-op: network start failed: " + ex.Message;
 			Log.Error("Co-op network start failed", ex);
 		}
