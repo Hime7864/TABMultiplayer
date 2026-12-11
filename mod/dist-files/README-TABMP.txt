@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.24.15 (community build). Every player needs 0.24.15.
+- The loading bar is one flowing liquid with a glow at its edge instead of a row of repeated pieces; the stages show
+  as fine grooves, the current one faintly filled ahead of the liquid.
+
 TABMP 0.24.14 (community build). Every player needs 0.24.14.
 - The launcher's screens and cards no longer show the same pattern over and over: the screen is one big texture made
   from the game's, each card shows its own part of it with its own shade and pipe joints, and the copper buttons

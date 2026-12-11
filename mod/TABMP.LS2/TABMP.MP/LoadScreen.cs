@@ -93,11 +93,27 @@ public static class LoadScreen
 	/// <summary>The bar's glass in its picture's pixels.</summary>
 	private static RectangleF _glass;
 
-	/// <summary>The bar's fill, one piece per stage (its share of the bar): done in HUD green, the current one gold and
-	/// breathing, filled as far as the progress; the pieces touch, so the bar reads as one.</summary>
-	private static readonly DXObject[] _segs = new DXObject[MaxSegs];
+	/// <summary>
+	/// The bar's fill, one liquid from the start to the progress (under the glass): two tiled layers of the prerendered
+	/// liquid loop (<see cref="HudArt.LiquidFrames"/>) scrolling along and fading from one frame to the next, a sheen
+	/// scrolling the other way inside it, a warm glow at its leading edge, and the rest of the current stage faintly
+	/// filled and breathing. The stages stay readable as fine grooves across the bar at their ends.
+	/// </summary>
+	private static DXObject _liquidA, _liquidB, _ahead, _shine, _head;
 
-	private static DXImage _segNow;
+	private static readonly DXObject[] _ticks = new DXObject[MaxSegs];
+
+	private static DXImage[] _liquidImgs;
+
+	private static DXImage _shineImg, _headImg, _tickImg;
+
+	/// <summary>The liquid's frames, and how many of them a second.</summary>
+	private const int LiquidFrames = 32;
+
+	private const float LiquidFps = 10f;
+
+	/// <summary>Seconds the liquid has flowed (its frame and scroll).</summary>
+	private static float _flow;
 
 	/// <summary>The gear's angle: it always turns (the screen is alive while waiting) and faster as the bar fills.</summary>
 	private static float _gearAngle;
@@ -316,10 +332,8 @@ public static class LoadScreen
 		}
 	}
 
-	/// <summary>The logo's and the progress fill's images (made once).</summary>
+	/// <summary>The logo's image (made once).</summary>
 	private static DXImage _logoImg;
-
-	private static DXImage _fillImg;
 
 	private static void Draw(Session s, DXScene scene, float opacity)
 	{
@@ -360,12 +374,24 @@ public static class LoadScreen
 				_logoImg = DXImageBitmap.From(logo, "TABMPJoinLogo");
 				_logo = HudKit.NewImage("_TABMPJoinLogo", _logoImg, additive: false);
 			}
-			// the progress: the launcher's HUD-green gradient under the glass bar's see-through glass
-			_fillImg = DXImageBitmap.From(HudArt.HudGradient(), "TABMPJoinFill");
-			_segNow = DXImage.FromColor(Color.FromArgb(255, HudArt.LAccent));
+			// the progress: the liquid's frames, its sheen, its leading glow and the stage marks (made once)
+			Bitmap[] frames = HudArt.LiquidFrames(LiquidFrames);
+			_liquidImgs = new DXImage[frames.Length];
+			for (int i = 0; i < frames.Length; i++)
+			{
+				_liquidImgs[i] = DXImageBitmap.From(frames[i], "TABMPJoinLiquid" + i);
+			}
+			_shineImg = DXImageBitmap.From(HudArt.LiquidShine(), "TABMPJoinShine");
+			_headImg = DXImageBitmap.From(HudArt.LiquidHead(), "TABMPJoinHead");
+			_tickImg = DXImageBitmap.From(HudArt.BarTick(), "TABMPJoinTick");
+			_liquidA = Tiled("_TABMPJoinLiquidA", _liquidImgs[0], additive: false);
+			_liquidB = Tiled("_TABMPJoinLiquidB", _liquidImgs[1], additive: false);
+			_ahead = Tiled("_TABMPJoinAhead", _liquidImgs[0], additive: false);
+			_shine = Tiled("_TABMPJoinShine", _shineImg, additive: true);
+			_head = HudKit.NewImage("_TABMPJoinHead", _headImg, additive: true);
 			for (int i = 0; i < MaxSegs; i++)
 			{
-				_segs[i] = HudKit.NewImage("_TABMPJoinSeg" + i, _fillImg, additive: false);
+				_ticks[i] = HudKit.NewImage("_TABMPJoinTick" + i, _tickImg, additive: false);
 			}
 		}
 		HudKit.Place(scene, _back, 0f, 0f, screen.Width, screen.Height, TopZ);
@@ -496,7 +522,7 @@ public static class LoadScreen
 			Line(scene, _statusCells, i, line, failed ? FailColor : HudArt.LText, tx, ref y, 36f * u, opacity);
 		}
 		HideFrom(_statusCells, shownStatus);
-		// the progress bar: the HUD's glass bar, lit from under its glass up to the progress, in one piece per stage
+		// the progress bar: the HUD's glass bar with one liquid under its glass up to the progress, grooves at the stages
 		float barH = (float)Math.Round(52f * u);
 		float barY = (float)Math.Round(y + 6f * u);
 		int segs = Math.Min(MaxSegs, stages);
@@ -523,51 +549,20 @@ public static class LoadScreen
 				}
 				HudKit.Dispose(old);
 			}
-			HudKit.Place(scene, _track, tx, barY, barSize.Width, barSize.Height, TopZ + 4);
+			HudKit.Place(scene, _track, tx, barY, barSize.Width, barSize.Height, TopZ + 7);
 			_track.Opacity = opacity;
 			float breathe = 0.6f + 0.4f * (float)Math.Sin(now * 2.0 * Math.PI / 1400.0);
-			float gx0 = tx + _glass.X;
-			float edge = 0f;
-			for (int i = 0; i < MaxSegs; i++)
-			{
-				float w = (i < segs) ? s.StageWeight(i) : 0f;
-				if (w <= 0f)
-				{
-					HudKit.Hide(_segs[i]);
-					continue;
-				}
-				// the piece's share of the glass; the pieces touch (one continuous bar)
-				float x0 = gx0 + _glass.Width * edge;
-				float full = _glass.Width * w;
-				float lit = Math.Max(0f, Math.Min(1f, (_shown - edge) / w));
-				// by the bar as shown (it glides behind the stages): full pieces are done, the one it is in breathes
-				bool done = lit >= 1f;
-				bool current = !done && _shown >= edge && stage < stages;
-				// the current piece shows a sliver even before it moves, so the breathing tells where the loading is
-				float fw = full * (current ? Math.Max(0.06f, lit) : lit);
-				edge += w;
-				if (fw < 1f)
-				{
-					HudKit.Hide(_segs[i]);
-					continue;
-				}
-				DXImage img = current ? _segNow : _fillImg;
-				if (_segs[i].Image != img)
-				{
-					_segs[i].Image = img;
-				}
-				// edges rounded on their own, so neighbouring pieces meet without a seam
-				float left = (float)Math.Round(x0);
-				HudKit.Place(scene, _segs[i], left, barY + _glass.Y, (float)Math.Round(x0 + fw) - left, _glass.Height, TopZ + 3);
-				_segs[i].Opacity = opacity * (current ? breathe : 1f);
-			}
+			DrawLiquid(s, scene, tx + _glass.X, barY + _glass.Y, _glass.Width, _glass.Height, stage, stages, segs, stageEnd, breathe, opacity, dt);
 		}
 		else
 		{
-			HudKit.Hide(_track);
-			foreach (DXObject seg in _segs)
+			foreach (DXObject o in new DXObject[5] { _liquidA, _liquidB, _ahead, _shine, _head })
 			{
-				HudKit.Hide(seg);
+				HudKit.Hide(o);
+			}
+			foreach (DXObject tick in _ticks)
+			{
+				HudKit.Hide(tick);
 			}
 		}
 		y = failed ? (y + 8f * u) : (barY + barH + 12f * u);
@@ -606,6 +601,96 @@ public static class LoadScreen
 		string hint = (Now - _escAt < 3000.0) ? "Esc again to leave" : "Esc twice to leave";
 		HudKit.Put(ref _hint, HudKit.KText, hint, HudArt.LDim);
 		Text(scene, ref _hint, HudKit.KText, hint, HudArt.LDim, screen.Width - 32f * u - HudKit.W(_hint), ref fy, fh, opacity);
+	}
+
+	private static DXObject Tiled(string id, DXImage img, bool additive)
+	{
+		DXObject o = HudKit.NewImage(id, img, additive);
+		o.ImageStyle = DXObjectState.TImageStyle.TileXY;
+		o.TileAligned = false;
+		return o;
+	}
+
+	/// <summary>
+	/// The bar's liquid in the glass at (x, y), <paramref name="w"/> x <paramref name="h"/>: filled to the bar as shown,
+	/// the current stage's rest faintly, a groove at each stage's end.
+	/// </summary>
+	private static void DrawLiquid(Session s, DXScene scene, float x, float y, float w, float h, int stage, int stages, int segs, float stageEnd, float breathe, float opacity, float dt)
+	{
+		_flow += dt;
+		float fill = (float)Math.Round(w * Math.Max(0f, Math.Min(1f, _shown)));
+		bool loading = stage < stages && _shown < 0.999f;
+		// the frame: two neighbouring frames of the loop, the later one faded in over the earlier
+		float pos = _flow * LiquidFps % LiquidFrames;
+		int k = (int)pos;
+		float blend = pos - k;
+		DXImage a = _liquidImgs[k % LiquidFrames];
+		DXImage b = _liquidImgs[(k + 1) % LiquidFrames];
+		// the tiles: the liquid's aspect at the glass's height, flowing slowly towards the bar's end
+		float tileW = h * HudArt.LiquidW / HudArt.LiquidH;
+		float shineW = h * HudArt.ShineW / HudArt.LiquidH;
+		float scroll = -(_flow * h * 0.55f % tileW);
+		float sheen = _flow * h * 0.22f % shineW;
+		if (fill >= 1f)
+		{
+			Liquid(scene, _liquidA, a, x, y, fill, h, tileW, scroll, TopZ + 3, opacity);
+			Liquid(scene, _liquidB, b, x, y, fill, h, tileW, scroll, TopZ + 4, opacity * blend);
+			Liquid(scene, _shine, _shineImg, x, y, fill, h, shineW, sheen, TopZ + 5, opacity * 0.6f);
+		}
+		else
+		{
+			HudKit.Hide(_liquidA);
+			HudKit.Hide(_liquidB);
+			HudKit.Hide(_shine);
+		}
+		// the rest of the current stage, faintly filled and breathing: where the loading is heading
+		float end = (float)Math.Round(w * Math.Min(1f, stageEnd));
+		if (loading && end - fill >= 1f)
+		{
+			Liquid(scene, _ahead, a, x + fill, y, end - fill, h, tileW, scroll - fill, TopZ + 4, opacity * (0.08f + 0.1f * breathe));
+		}
+		else
+		{
+			HudKit.Hide(_ahead);
+		}
+		// the leading edge's glow
+		if (loading && fill >= 2f)
+		{
+			float hw = (float)Math.Round(h * 0.75f);
+			HudKit.Place(scene, _head, x + fill - hw * 0.72f, y, hw, h, TopZ + 6);
+			_head.Opacity = opacity * (0.5f + 0.5f * breathe);
+		}
+		else
+		{
+			HudKit.Hide(_head);
+		}
+		// a groove at each stage's end (not the bar's)
+		float tw = Math.Max(2f, (float)Math.Round(h * 0.07f));
+		float edge = 0f;
+		for (int i = 0; i < MaxSegs; i++)
+		{
+			edge += (i < segs) ? s.StageWeight(i) : 0f;
+			if (i >= segs - 1 || edge >= 0.999f)
+			{
+				HudKit.Hide(_ticks[i]);
+				continue;
+			}
+			HudKit.Place(scene, _ticks[i], x + (float)Math.Round(w * edge) - tw / 2f, y, tw, h, TopZ + 6);
+			_ticks[i].Opacity = opacity;
+		}
+	}
+
+	/// <summary>A tiled liquid layer over (x, y, w, h), its tiles <paramref name="tileW"/> wide, shifted by <paramref name="offset"/>.</summary>
+	private static void Liquid(DXScene scene, DXObject o, DXImage img, float x, float y, float w, float h, float tileW, float offset, int z, float opacity)
+	{
+		if (o.Image != img)
+		{
+			o.Image = img;
+		}
+		HudKit.Place(scene, o, x, y, w, h, z);
+		o.TileSize = new SizeF(tileW, h);
+		o.TileOffsetX = offset;
+		o.Opacity = opacity;
 	}
 
 	/// <summary>One line of text at (x, y) in a row <paramref name="rowH"/> high; y moves down past it.</summary>
@@ -705,17 +790,30 @@ public static class LoadScreen
 		{
 			HudKit.Remove(o);
 		}
+		foreach (DXObject o in new DXObject[5] { _liquidA, _liquidB, _ahead, _shine, _head })
+		{
+			HudKit.Remove(o);
+		}
 		for (int i = 0; i < MaxSegs; i++)
 		{
-			HudKit.Remove(_segs[i]);
-			_segs[i] = null;
+			HudKit.Remove(_ticks[i]);
+			_ticks[i] = null;
 		}
-		foreach (DXImage img in new DXImage[6] { _backdropImg, _logoImg, _cardImg, _trackImg, _fillImg, _segNow })
+		_liquidA = (_liquidB = (_ahead = (_shine = (_head = null))));
+		foreach (DXImage img in new DXImage[7] { _backdropImg, _logoImg, _cardImg, _trackImg, _shineImg, _headImg, _tickImg })
 		{
 			HudKit.Dispose(img);
 		}
+		if (_liquidImgs != null)
+		{
+			foreach (DXImage img in _liquidImgs)
+			{
+				HudKit.Dispose(img);
+			}
+			_liquidImgs = null;
+		}
 		_back = (_backdrop = (_logo = (_card = (_gearBox = (_gear = (_track = null))))));
-		_backdropImg = (_logoImg = (_cardImg = (_trackImg = (_fillImg = (_segNow = null)))));
+		_backdropImg = (_logoImg = (_cardImg = (_trackImg = (_shineImg = (_headImg = (_tickImg = null))))));
 		_backdropSize = Size.Empty;
 		_cardSize = Size.Empty;
 		_trackSize = Size.Empty;

@@ -772,13 +772,131 @@ public static class HudArt
 		return bitmap;
 	}
 
-	/// <summary>The launcher's HUD-green gradient (left dark, right light) for progress fills, stretched by the caller.</summary>
-	public static Bitmap HudGradient()
+	/// <summary>The loading bar's liquid: the frames of its loop, its sheen, its leading glow and its stage marks.</summary>
+	public const int LiquidW = 256, LiquidH = 64, ShineW = 384;
+
+	/// <summary>
+	/// The loading bar's liquid, prerendered as <paramref name="frames"/> frames of a loop (LiquidW x LiquidH each, seamless
+	/// left to right and from the last frame back to the first): the HUD's green, lighter where three slow waves of
+	/// different lengths meet - each leaning its own way and running at its own speed, so the liquid churns rather than
+	/// slides -, darker towards the bottom, with a soft light along the top like a liquid's surface. The bar tiles it,
+	/// scrolls it and fades from one frame to the next.
+	/// </summary>
+	public static Bitmap[] LiquidFrames(int frames)
 	{
-		Bitmap bitmap = new Bitmap(256, 4, PixelFormat.Format32bppArgb);
-		using Graphics g = Graphics.FromImage(bitmap);
-		using LinearGradientBrush b = new LinearGradientBrush(new Point(-1, 0), new Point(257, 0), LHudLo, LHud);
-		g.FillRectangle(b, 0, 0, 256, 4);
+		Bitmap[] result = new Bitmap[frames];
+		int[] px = new int[LiquidW * LiquidH];
+		for (int f = 0; f < frames; f++)
+		{
+			double t = 2.0 * Math.PI * f / frames;
+			for (int y = 0; y < LiquidH; y++)
+			{
+				double v = y / (double)(LiquidH - 1);
+				double body = Math.Max(0.45, 1.0 - 0.55 * Math.Pow((v - 0.38) / 0.62, 2));
+				double surface = Math.Exp(-Math.Pow((v - 0.16) / 0.07, 2));
+				for (int x = 0; x < LiquidW; x++)
+				{
+					double u = 2.0 * Math.PI * x / LiquidW;
+					double w1 = Math.Sin(2 * u + 2.2 * v + t);
+					double w2 = Math.Sin(5 * u - 5.0 * v - 2 * t + 1.3);
+					double w3 = Math.Sin(9 * u + 10.7 * v + 3 * t + 2.1);
+					double k = Clamp01(0.5 + 0.24 * w1 + 0.16 * w2 + 0.08 * w3);
+					double r = (LHudLo.R + (LHud.R - LHudLo.R) * (0.1 + 0.8 * k)) * body;
+					double g = (LHudLo.G + (LHud.G - LHudLo.G) * (0.1 + 0.8 * k)) * body;
+					double b = (LHudLo.B + (LHud.B - LHudLo.B) * (0.1 + 0.8 * k)) * body;
+					double light = 0.26 * surface * (0.75 + 0.25 * w2);
+					r += (255 - r) * light;
+					g += (255 - g) * light;
+					b += (235 - b) * light;
+					px[y * LiquidW + x] = Argb(255, r, g, b);
+				}
+			}
+			result[f] = FromPixels(px, LiquidW, LiquidH);
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// The liquid's sheen (ShineW x LiquidH, seamless left to right; drawn additively, black adds nothing): thin bright
+	/// ripples that wander up and down, scrolled against the liquid so the light seems to move inside it.
+	/// </summary>
+	public static Bitmap LiquidShine()
+	{
+		int[] px = new int[ShineW * LiquidH];
+		for (int y = 0; y < LiquidH; y++)
+		{
+			double v = y / (double)(LiquidH - 1);
+			double env = Math.Exp(-Math.Pow((v - 0.45) / 0.3, 2));
+			for (int x = 0; x < ShineW; x++)
+			{
+				double u = 2.0 * Math.PI * x / ShineW;
+				double a = Math.Pow(Math.Max(0, Math.Sin(3 * u + 1.4 * Math.Sin(u + 3.5 * v))), 12);
+				double c = Math.Pow(Math.Max(0, Math.Sin(7 * u - 2.6 * v + 0.8)), 24) * 0.6;
+				double i = (a + c) * env * 0.55;
+				px[y * ShineW + x] = Argb(255, 220 * i, 255 * i, 170 * i);
+			}
+		}
+		return FromPixels(px, ShineW, LiquidH);
+	}
+
+	/// <summary>The liquid's leading edge (48 x LiquidH, additive): a warm glow brightest near its right side.</summary>
+	public static Bitmap LiquidHead()
+	{
+		const int w = 48;
+		int[] px = new int[w * LiquidH];
+		for (int y = 0; y < LiquidH; y++)
+		{
+			double v = y / (double)(LiquidH - 1);
+			double env = Math.Exp(-Math.Pow((v - 0.42) / 0.38, 2));
+			for (int x = 0; x < w; x++)
+			{
+				double i = Math.Exp(-Math.Pow((x - 34) / 11.0, 2)) * env * 0.8;
+				px[y * w + x] = Argb(255, LAccent.R * i + 30 * i, LAccent.G * i + 30 * i, LAccent.B * i);
+			}
+		}
+		return FromPixels(px, w, LiquidH);
+	}
+
+	/// <summary>A stage mark on the bar (4 x LiquidH): a fine groove - a dark line with a faint light one beside it, fading at its ends.</summary>
+	public static Bitmap BarTick()
+	{
+		const int w = 4;
+		int[] px = new int[w * LiquidH];
+		for (int y = 0; y < LiquidH; y++)
+		{
+			double v = y / (double)(LiquidH - 1);
+			double fade = Math.Min(1.0, Math.Min(v, 1 - v) / 0.18);
+			px[y * w] = Argb(110 * fade, 0, 0, 0);
+			px[y * w + 1] = Argb(70 * fade, 0, 0, 0);
+			px[y * w + 2] = Argb(45 * fade, 255, 255, 220);
+			px[y * w + 3] = 0;
+		}
+		return FromPixels(px, w, LiquidH);
+	}
+
+	private static double Clamp01(double x) => x < 0 ? 0 : (x > 1 ? 1 : x);
+
+	private static int Argb(double a, double r, double g, double b)
+	{
+		int A = (int)Math.Max(0, Math.Min(255, a)), R = (int)Math.Max(0, Math.Min(255, r)), G = (int)Math.Max(0, Math.Min(255, g)), B = (int)Math.Max(0, Math.Min(255, b));
+		return (A << 24) | (R << 16) | (G << 8) | B;
+	}
+
+	private static Bitmap FromPixels(int[] px, int w, int h)
+	{
+		Bitmap bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+		BitmapData data = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+		try
+		{
+			for (int y = 0; y < h; y++)
+			{
+				System.Runtime.InteropServices.Marshal.Copy(px, y * w, data.Scan0 + y * data.Stride, w);
+			}
+		}
+		finally
+		{
+			bitmap.UnlockBits(data);
+		}
 		return bitmap;
 	}
 

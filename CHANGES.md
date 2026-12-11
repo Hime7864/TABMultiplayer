@@ -3,6 +3,14 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.15: a liquid loading bar
+
+- **The loading bar is one liquid now.** It was a row of pieces, one per stage, each the same dark-to-light gradient
+  stretched again, so it looked repetitive and out of place. The fill is now one object under the bar's glass: the
+  HUD's green prerendered as a 32-frame loop of slow waves, tiled and scrolling along while the frames fade into each
+  other, with a sheen moving the other way inside it and a warm glow at its leading edge. The stages stay: a fine
+  groove at each stage's end, and the rest of the current stage faintly filled and breathing.
+
 ## 0.24.14: a launcher look without repeats, an even loading bar
 
 - **No more repeating pattern in the launcher.** The screen behind the pages and in the cards was a small piece of
