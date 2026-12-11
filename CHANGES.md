@@ -3,6 +3,11 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.24.3: confirm before destroying a structure
+
+- **Destroying a structure asks first** in co-op: the game's own Yes/No window ("Destroy this ...?"). Yes sends the
+  order as before; No cancels it. The game's own question (all buildings of a type, or a unique one) is unchanged.
+
 ## 0.24.2: game over for everyone, joining friends' parties, freeze reports
 
 - **A fallen command center ends the game for every player** at the same tick: the colony's loss is decided in the

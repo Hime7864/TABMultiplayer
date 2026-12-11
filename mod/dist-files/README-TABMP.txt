@@ -9,6 +9,9 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". Source code and bug reports:
 https://github.com/Tanaille/TABMultiplayer
 
+TABMP 0.24.3 (community build). Every player needs 0.24.3.
+- Destroying a structure asks for confirmation first (the game's own Yes/No window).
+
 TABMP 0.24.2 (community build). Every player needs 0.24.2.
 - A fallen command center ends the game for every player at the same moment (the clients used to desync).
 - Join a friend's TABMP party from "Friends playing" without an invite; invite the same friend again after 3 s.

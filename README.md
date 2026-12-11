@@ -93,6 +93,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Join a friend's party** from "Friends playing", no invite needed; invites can be sent again after 3 s.
 - **Ready / Not ready** on every party slot, and a new loading bar with a piece per step.
 - **Auto-save every 5 minutes and all logs on** by default, with freeze reports for bug reports.
+- **Destroying a structure asks first** (0.24.3).
 
 ### In the game (0.22)
 - **Player colours and cursors:** you see your teammates' cursors in their colour with their name. Every player's

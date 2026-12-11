@@ -1497,6 +1497,10 @@ public static class Patches
 				Log.Info("HudExecute: " + value.GetType().Name + " asks for confirmation first");
 				return true;
 			}
+			if (__0 && AskDestroy(__instance, value, list))
+			{
+				return false;
+			}
 			HudSnapshot hudSnapshot = HudSnapshot.Capture(__instance);
 			hudSnapshot.Flag = false;
 			byte[] array = hudSnapshot.Serialize();
@@ -1636,6 +1640,37 @@ public static class Patches
 		{
 			return num2 == 1;
 		}
+		return true;
+	}
+
+	/// <summary>
+	/// Destroying structures always asks first (the game asks only when every building of the type or a unique one is
+	/// selected): the game's own yes/no window (Class58.smethod_6, as its confirmation uses), Yes executes the command
+	/// again without asking (captured as usual), No leaves the targeting. True if the question is shown.
+	/// </summary>
+	private static bool AskDestroy(object hud, object cmd, List<DXEntity> sel)
+	{
+		if (cmd.GetType().FullName != "ZX.Commands.Destroy")
+		{
+			return false;
+		}
+		Type structure = G.T("ZX.Entities.Structure");
+		if (!sel.Any((DXEntity e) => structure.IsInstanceOfType(e)))
+		{
+			return false;
+		}
+		string text = (sel.Count == 1) ? ("Destroy this " + sel[0].Name + "?") : $"Destroy the {sel.Count} selected?";
+		Action yes = delegate
+		{
+			Hud.ExecuteCommand.Invoke(hud, new object[1] { false });
+		};
+		Action no = delegate
+		{
+			G.M("Class54::method_59").Invoke(hud, null);
+			G.M("Class54::method_56").Invoke(hud, null);
+		};
+		G.M("Class58::smethod_6").Invoke(null, new object[4] { "Destroy", text, yes, no });
+		Blackbox.Crumb("asked to confirm destroying " + Breadcrumbs.Describe(sel[0]) + ((sel.Count > 1) ? $" and {sel.Count - 1} more" : ""));
 		return true;
 	}
 
