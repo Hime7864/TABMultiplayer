@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Linq.Expressions;
@@ -236,6 +237,15 @@ public static class Predict
 	/// <summary>True when the walk lookups and the atlas image patch all resolved.</summary>
 	private static volatile bool _walkReady;
 
+	private static bool _flipFix;
+
+	private static long _spriteCalls;
+
+	public static long SpriteCalls => _spriteCalls;
+
+	/// <summary>The last frame's pre-draw shift time.</summary>
+	public static double PreDrawMs;
+
 	[ThreadStatic]
 	private static bool _poseOn;
 
@@ -360,10 +370,11 @@ public static class Predict
 	public static void Patch(Harmony h)
 	{
 		Setup();
+		_flipFix = _cachedImage != null;
 		try
 		{
 			MethodInfo sprite = G.M("ZX.Components.CSprite::method_5");
-			h.Patch(sprite, new HarmonyMethod(typeof(Predict), nameof(Sprite_Prefix)), null, null, new HarmonyMethod(typeof(Predict), nameof(Sprite_Finalizer)));
+			h.Patch(sprite, new HarmonyMethod(typeof(Predict), nameof(Sprite_Prefix)));
 		}
 		catch (Exception e)
 		{
@@ -1343,6 +1354,19 @@ public static class Predict
 	/// </summary>
 	private static void PreDraw()
 	{
+		long start = Stopwatch.GetTimestamp();
+		try
+		{
+			PreDrawBody();
+		}
+		finally
+		{
+			PreDrawMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+		}
+	}
+
+	private static void PreDrawBody()
+	{
 		if (_draw.Count == 0 || !_frameOpenForDraw)
 		{
 			return;
@@ -1444,6 +1468,11 @@ public static class Predict
 	private static void Sprite_Prefix(object __instance)
 	{
 		_poseOn = false;
+		if (_draw.Count == 0 && !_flipFix)
+		{
+			return;
+		}
+		_spriteCalls++;
 		if (!(__instance is DXComponent component))
 		{
 			return;
@@ -1484,12 +1513,6 @@ public static class Predict
 		}
 	}
 
-	/// <summary>Clears the pose override even if CSprite's frame pass throws; pool threads are reused by tick workers.</summary>
-	private static void Sprite_Finalizer()
-	{
-		_poseOn = false;
-	}
-
 	/// <summary>The atlas lookup: the drawn pose while the drawn unit moves or has arrived early.</summary>
 	private static void GetImage_Prefix(ref int __1, ref float __3)
 	{
@@ -1510,6 +1533,8 @@ public static class Predict
 	/// <summary>After the frame's positions are saved: takes the predictions the renderer will draw this frame.</summary>
 	internal static void OpenFrame()
 	{
+		_poseOn = false;
+		_spriteCalls = 0;
 		_draw.Clear();
 		_frameId++;
 		if (_offsetPatched)

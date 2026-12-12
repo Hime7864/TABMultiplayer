@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.10 (community build). Every player needs 0.25.10.
+- The simulation runs on the physical cores (5 workers on a 6-core / 12-thread CPU), so it no longer starves the
+  renderer; the between-tick smoothing and the prediction hooks cost less per frame.
+
 TABMP 0.25.9 (community build). Every player needs 0.25.9.
 - A unit drawn ahead keeps its lead when the real one sets off (no pull back onto the route).
 

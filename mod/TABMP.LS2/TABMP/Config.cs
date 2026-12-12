@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using TABMP.Game;
 
 namespace TABMP;
 
@@ -423,8 +424,8 @@ public sealed class Config
 	/// <summary>The mod's folder (set by <see cref="Boot"/>).</summary>
 	public string ModDir = "";
 
-	/// <summary>The default worker thread count: cores - 2, from 1 to 12.</summary>
-	public static int AutoThreads => Math.Max(1, Math.Min(12, Environment.ProcessorCount - 2));
+	/// <summary>The default worker thread count: physical cores - 1 (for the render thread), from 1 to 12.</summary>
+	public static int AutoThreads => Math.Max(1, Math.Min(12, Hardware.Cores - 1));
 
 	/// <summary>True when tick <paramref name="t"/> gets the detail / field dump (--detail-window and --fields-every).</summary>
 	public bool InDetailWindow(long t)

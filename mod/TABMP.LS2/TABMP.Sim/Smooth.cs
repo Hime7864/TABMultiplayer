@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using DXVision;
 using HarmonyLib;
@@ -32,6 +33,23 @@ public static class Smooth
 
 	/// <summary>The moving units and their real positions and cells, restored after the frame.</summary>
 	private static DXEntity[] _ents = new DXEntity[0];
+
+	/// <summary>The Dynamic entities, found again when the entity count changes or every 15 frames.</summary>
+	private static DXEntity[] _dyn = new DXEntity[8192];
+
+	private static int _dynCount;
+
+	private static int _scannedCount = -1;
+
+	private static int _scanAge;
+
+	/// <summary>Entities scanned on the last frame (0 when the cached Dynamic list was used).</summary>
+	public static int Scanned;
+
+	/// <summary>The last frame's Smooth begin/end times.</summary>
+	public static double BeginMs;
+
+	public static double EndMs;
 
 	private static PointF[] _pos = new PointF[0];
 
@@ -183,6 +201,20 @@ public static class Smooth
 	/// <summary>Before the frame is drawn: saves the state and moves the drawing time forward (see the class summary).</summary>
 	public static void Begin_Prefix()
 	{
+		long start = Stopwatch.GetTimestamp();
+		try
+		{
+			BeginBody();
+		}
+		finally
+		{
+			BeginMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+		}
+	}
+
+	private static void BeginBody()
+	{
+		Scanned = 0;
 		try
 		{
 			DelayKey();
@@ -219,39 +251,64 @@ public static class Smooth
 			}
 			List<DXEntity> list = Engine.Entities(current);
 			int count = list.Count;
-			if (_ents.Length < count)
+			if (_scanAge++ >= 15 || count != _scannedCount)
 			{
-				_ents = new DXEntity[count + 4096];
-				_pos = new PointF[_ents.Length];
-				_cell = new Point[_ents.Length];
-				_angle = new float[_ents.Length];
+				// the dynamic entities, found again: entities are added and removed as units are built, die and are pooled
+				_scanAge = 0;
+				_scannedCount = count;
+				Scanned = count;
+				_dynCount = 0;
+				for (int i = 0; i < count; i++)
+				{
+					DXEntity e = list[i];
+					if (e != null && !e.Disposed && e.PhysicalType == DXBodyType.Dynamic)
+					{
+						if (_dynCount == _dyn.Length)
+						{
+							Array.Resize(ref _dyn, _dyn.Length * 2);
+						}
+						_dyn[_dynCount++] = e;
+					}
+				}
+				if (_dyn.Length < _dynCount + 512)
+				{
+					Array.Resize(ref _dyn, _dynCount + 4096);
+				}
+				if (_ents.Length < _dynCount)
+				{
+					_ents = new DXEntity[_dynCount + 4096];
+					_pos = new PointF[_ents.Length];
+					_cell = new Point[_ents.Length];
+					_angle = new float[_ents.Length];
+				}
 			}
 			int num2 = 0;
-			for (int i = 0; i < count; i++)
+			for (int i = 0; i < _dynCount; i++)
 			{
-				DXEntity dXEntity = list[i];
-				if (dXEntity != null && !dXEntity.Disposed && dXEntity.PhysicalType == DXBodyType.Dynamic)
+				DXEntity dXEntity = _dyn[i];
+				if (dXEntity == null || dXEntity.Disposed || dXEntity.PhysicalType != DXBodyType.Dynamic)
 				{
-					DXEntityTemplate template = dXEntity.Template;
-					if (template == null)
-					{
-						Skipped++;
-						_n = num2;
-						RestoreTemplates();
-						Clear();
-						return;
-					}
-					if (template.CacheWorldPosition)
-					{
-						template.CacheWorldPosition = false;
-						_templates.Add(template);
-					}
-					_ents[num2] = dXEntity;
-					_pos[num2] = _position(dXEntity);
-					_cell[num2] = _cellRef(dXEntity);
-					_angle[num2] = dXEntity.Angle;
-					num2++;
+					continue;
 				}
+				DXEntityTemplate template = dXEntity.Template;
+				if (template == null)
+				{
+					Skipped++;
+					_n = num2;
+					RestoreTemplates();
+					Clear();
+					return;
+				}
+				if (template.CacheWorldPosition)
+				{
+					template.CacheWorldPosition = false;
+					_templates.Add(template);
+				}
+				_ents[num2] = dXEntity;
+				_pos[num2] = _position(dXEntity);
+				_cell[num2] = _cellRef(dXEntity);
+				_angle[num2] = dXEntity.Angle;
+				num2++;
 			}
 			_n = num2;
 			GridMovesSkipped = _templates.Count;
@@ -313,6 +370,19 @@ public static class Smooth
 
 	/// <summary>After the frame (and before any tick runs): restores positions, cells, angles, templates and times.</summary>
 	public static void End()
+	{
+		long start = Stopwatch.GetTimestamp();
+		try
+		{
+			EndBody();
+		}
+		finally
+		{
+			EndMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+		}
+	}
+
+	private static void EndBody()
 	{
 		if (!_open)
 		{

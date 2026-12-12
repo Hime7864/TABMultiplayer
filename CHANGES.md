@@ -3,6 +3,20 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.10: the simulation no longer starves the renderer
+
+- **CPU threads: the simulation now runs on the physical cores** (minus one, for the renderer) instead of the logical
+  ones minus two. On a 6-core / 12-thread CPU (Ryzen 5 7600X) that is 5 workers instead of 10: before, ten busy
+  simulation threads fought the render thread for six cores, so frames dropped to a fraction of the single-player
+  rate while the game paused. The core count is detected at startup and logged ("CPU: 6 cores / 12 threads").
+- **The between-tick smoothing no longer walks every entity every frame**: it keeps the list of moving entities and
+  refreshes it only when the level's entity count changes (or every 16 frames). On a 125k-entity level that walk was
+  the mod's largest per-frame cost.
+- **The prediction's sprite hook no longer forces exception handling into the game's per-sprite pass** (its finalizer
+  is gone), and it does nothing at all while nothing is predicted.
+- New log lines to find slow PCs: `CPU: ...`, `frame parts (last frame, ms): smooth begin / smooth end / predraw /
+  sprite calls / frame`, and `Local entities by type: ...` at level load.
+
 ## 0.25.9: the drawn unit keeps its lead when the real one sets off
 
 - **No pull back when the real unit sets off.** A unit drawn ahead beside the real unit's route (the route bends

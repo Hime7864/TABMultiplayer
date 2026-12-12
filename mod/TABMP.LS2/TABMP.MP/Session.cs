@@ -4625,6 +4625,21 @@ public sealed partial class Session
 		{
 			_levelShownPending = false;
 			Log.Info($"Level ready after {_framesSinceShown} frames, {count} entities" + ResyncT);
+			try
+			{
+				var groups = Engine.Entities(DXGame.Current)
+					.Where((DXEntity e) => e != null && !e.Disposed && !Engine.FreeingToPool(e))
+					.Where((DXEntity e) => !(Hud.ZXEntityType.IsInstanceOfType(e) && !SimContext.IsPrivate(e.ID)))
+					.GroupBy((DXEntity e) => G.ReadableTypeName(e.GetType()) ?? e.GetType().Name)
+					.OrderByDescending((IGrouping<string, DXEntity> g) => g.Count())
+					.Take(8)
+					.Select((IGrouping<string, DXEntity> g) => g.Key + " " + g.Count());
+				Log.Info("Local entities by type: " + string.Join(", ", groups));
+			}
+			catch (Exception e)
+			{
+				Log.Warn("Local entities by type: " + e.Message);
+			}
 			OnLevelReady();
 		}
 	}

@@ -587,7 +587,7 @@ public static class StateSync
 			};
 			if (Config.Current == null || Config.Current.ParallelCapture)
 			{
-				System.Threading.Tasks.Parallel.For(0, list.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, one);
+				System.Threading.Tasks.Parallel.For(0, list.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Hardware.Cores - 1) }, one);
 			}
 			else
 			{

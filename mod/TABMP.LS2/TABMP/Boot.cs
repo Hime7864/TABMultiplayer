@@ -66,6 +66,7 @@ public sealed class Boot : MarshalByRefObject
 		Log.Info("Game folder: " + gameDir);
 		Log.Info("Mod folder:  " + modDir);
 		Diag.LogEnvironment();
+		Log.Info("CPU: " + Hardware.Text + (Hardware.Cores != Environment.ProcessorCount ? " (SMT: the simulation uses the physical cores)" : ""));
 		// .NET's Math gives the same bits on every processor from here on; the fingerprint is compared between players.
 		FloatMath.Init();
 		string text2 = Path.Combine(gameDir, "TheyAreBillions.exe");

@@ -178,7 +178,7 @@ public static class TilePhase
 			thread.Start();
 		}
 		Threads = n;
-		Log.Info(string.Format("Tile updates: {0} worker thread{1} ({2} cores)", n, (n == 1) ? "" : "s", Environment.ProcessorCount));
+		Log.Info(string.Format("Tile updates: {0} worker thread{1} ({2})", n, (n == 1) ? "" : "s", Hardware.Text));
 	}
 
 	/// <summary>A worker: takes the next job index until none are left, then waits for the next job.</summary>
