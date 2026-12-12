@@ -3,6 +3,14 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.9: the drawn unit keeps its lead when the real one sets off
+
+- **No pull back when the real unit sets off.** A unit drawn ahead beside the real unit's route (the route bends
+  around something) used to be steered onto the route and lost its lead: the rubber band at the first step. It now
+  keeps its place ahead of the real unit and moves alongside the route at the same pace; only the sideways part closes,
+  slowly.
+- A new order never gets a distance limit smaller than where the unit is already drawn.
+
 ## 0.25.8: no rubber band at the first step, no sprint to catch up
 
 - **The first step no longer rubber-bands.** A standing unit really sets off a moment after its order runs; the drawn

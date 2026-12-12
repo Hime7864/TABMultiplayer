@@ -76,6 +76,10 @@ public static class Predict
 
 		public float L;
 
+		public float Lat;
+
+		public PointF RouteDir;
+
 		public readonly PointF[] Route = new PointF[8];
 
 		public int RouteCount;
@@ -904,6 +908,11 @@ public static class Predict
 					bool moving = u.oldHas || wasMoving;
 					double expectMs = lockstep.Delay * TickMs + (moving ? _startMovingMs : _startStandingMs);
 					float startV = moving ? v : 0f;
+					float cap = (startV + v) * 0.5f * (float)(expectMs / 1000.0) + v * 0.3f;
+					if (hasPred)
+					{
+						cap = Math.Max(cap, Dist(pred, u.e.Position));
+					}
 					_all.Add(new Prediction
 					{
 						Entity = u.e,
@@ -914,7 +923,7 @@ public static class Predict
 						V = v,
 						StartV = startV,
 						ExpectMs = expectMs,
-						Cap = (startV + v) * 0.5f * (float)(expectMs / 1000.0) + v * 0.3f,
+						Cap = cap,
 						RunTick = runTick,
 						OldHasTarget = u.oldHas,
 						OldTarget = u.old,
@@ -928,7 +937,7 @@ public static class Predict
 						LastDrawnAt = lastDrawnAt,
 						HasDrawnAt = hasDrawnAt
 					});
-					Trace($"record {u.e.ID:X}: new lead, inherit {hasPred}, pred {pred.X:0.00},{pred.Y:0.00}, real {u.e.Position.X:0.00},{u.e.Position.Y:0.00}, target {u.target.X:0.00},{u.target.Y:0.00}, cap {(startV + v) * 0.5f * (float)(expectMs / 1000.0) + v * 0.3f:0.00}, v {v:0.00}, startV {startV:0.00}, expect {expectMs:0} ms");
+					Trace($"record {u.e.ID:X}: new lead, inherit {hasPred}, pred {pred.X:0.00},{pred.Y:0.00}, real {u.e.Position.X:0.00},{u.e.Position.Y:0.00}, target {u.target.X:0.00},{u.target.Y:0.00}, cap {cap:0.00}, v {v:0.00}, startV {startV:0.00}, expect {expectMs:0} ms");
 				}
 			}
 			_recorded += units.Count;
@@ -1160,18 +1169,28 @@ public static class Predict
 								// the real unit set off: from here the drawn one keeps this distance along the route
 								p.Locked = true;
 								ResetAngleHandover(p);
-								// how far the drawn unit is ahead of the real one along its route (a drawn unit beside or behind it gets no lead: it merges)
-								float ahead = 0f;
+								// where the drawn unit is in the route's frame: ahead along it (negative: behind), and beside it
+								float ahead = 0f, lat = 0f;
+								p.RouteDir = PointF.Empty;
 								if (p.RouteCount > 0)
 								{
 									float rx = p.Route[0].X - sim.X, ry = p.Route[0].Y - sim.Y;
 									float rl = (float)Math.Sqrt(rx * rx + ry * ry);
-									if (rl > 0.001f) ahead = ((p.Pred.X - sim.X) * rx + (p.Pred.Y - sim.Y) * ry) / rl;
+									if (rl > 0.001f)
+									{
+										rx /= rl;
+										ry /= rl;
+										float px = p.Pred.X - sim.X, py = p.Pred.Y - sim.Y;
+										ahead = px * rx + py * ry;
+										lat = -px * ry + py * rx;
+										p.RouteDir = new PointF(rx, ry);
+									}
 								}
-								p.L = Math.Max(0f, ahead);
+								p.L = ahead;
+								p.Lat = lat;
 								p.HasCarrot = false;
 								p.CalOn = false;
-								Trace($"lock {p.Id:X}: L {p.L:0.00}, gap {p.Gap:0.00}, cap {p.Cap:0.00}, v {p.V:0.00}, ahead {ahead:0.00}, route {p.RouteCount}, first {(p.RouteCount > 0 ? p.Route[0].X : 0f):0.00},{(p.RouteCount > 0 ? p.Route[0].Y : 0f):0.00}, pred {p.Pred.X:0.00},{p.Pred.Y:0.00}, real {sim.X:0.00},{sim.Y:0.00}");
+								Trace($"lock {p.Id:X}: L {p.L:0.00}, gap {p.Gap:0.00}, cap {p.Cap:0.00}, v {p.V:0.00}, ahead {ahead:0.00}, lat {lat:0.00}, route {p.RouteCount}, first {(p.RouteCount > 0 ? p.Route[0].X : 0f):0.00},{(p.RouteCount > 0 ? p.Route[0].Y : 0f):0.00}, pred {p.Pred.X:0.00},{p.Pred.Y:0.00}, real {sim.X:0.00},{sim.Y:0.00}");
 							}
 							else if (p.RunMs > TimeoutMs)
 							{
@@ -1608,6 +1627,29 @@ public static class Predict
 		return at;
 	}
 
+	/// <summary>Like Along, and also gives the direction of the route at that point (kept in dir when the route has none).</summary>
+	private static PointF AlongDir(PointF from, PointF[] route, int count, float dist, ref PointF dir)
+	{
+		PointF at = from;
+		for (int i = 0; i < count; i++)
+		{
+			float dx = route[i].X - at.X, dy = route[i].Y - at.Y;
+			float len = (float)Math.Sqrt(dx * dx + dy * dy);
+			if (len > 0.001f)
+			{
+				dir = new PointF(dx / len, dy / len);
+			}
+			if (len >= dist)
+			{
+				float k = len > 0f ? dist / len : 0f;
+				return new PointF(at.X + dx * k, at.Y + dy * k);
+			}
+			dist -= len;
+			at = route[i];
+		}
+		return at;
+	}
+
 	private static void ResetAngleHandover(Prediction p)
 	{
 		p.LastGap = float.MaxValue;
@@ -1795,17 +1837,31 @@ public static class Predict
 			if (p.Locked)
 			{
 				p.Why = "locked";
+				float close = CloseFactor * step;
 				// while the real unit gets up to speed the drawn one keeps its own pace: the lead grows instead of the pace dropping
-				if (p.LockedMs < SettleMs && p.L < p.Cap)
+				if (p.LockedMs < SettleMs && p.L >= 0f && p.L < p.Cap)
 				{
 					p.L = Math.Min(p.Cap, p.L + Math.Max(0f, step - p.RealMove));
 				}
-				goal = Along(drawn, p.Route, p.RouteCount, p.L);
+				// the lead ahead stays; what is beside the route, or behind the real unit, closes slowly
+				p.Lat = p.Lat > 0f ? Math.Max(0f, p.Lat - close) : Math.Min(0f, p.Lat + close);
+				if (p.L < 0f)
+				{
+					p.L = Math.Min(0f, p.L + close);
+				}
+				PointF dir = p.RouteDir;
+				PointF on = AlongDir(drawn, p.Route, p.RouteCount, Math.Max(0f, p.L), ref dir);
+				p.RouteDir = dir;
+				p.AtGoal = p.RouteCount > 0 && Dist(on, p.Route[p.RouteCount - 1]) < 0.001f;
+				if (p.L < 0f)
+				{
+					on = new PointF(on.X + dir.X * p.L, on.Y + dir.Y * p.L);
+				}
+				goal = new PointF(on.X - dir.Y * p.Lat, on.Y + dir.X * p.Lat);
 				float carrotMove = p.HasCarrot ? Math.Min(Dist(goal, p.LastCarrot), 2f * step) : 0f;
 				p.LastCarrot = goal;
 				p.HasCarrot = true;
-				budget = carrotMove + CloseFactor * step;
-				p.AtGoal = p.RouteCount > 0 && Dist(goal, p.Route[p.RouteCount - 1]) < 0.001f;
+				budget = carrotMove + close;
 			}
 			else if (p.Applied)
 			{
