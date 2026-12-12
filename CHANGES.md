@@ -3,6 +3,15 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.8: no rubber band at the first step, no sprint to catch up
+
+- **The first step no longer rubber-bands.** A standing unit really sets off a moment after its order runs; the drawn
+  unit used to walk out at full speed, stop, wait and get pulled back. It now eases in, reaching full pace about when
+  the real unit sets off (the game's own start time is learned as you play), and is never pulled back.
+- **No sprint to catch up.** A drawn unit that is off the real unit's route closes the gap at a small share of its
+  speed instead of one and a half times its pace; walking back to a unit that stopped short is at normal pace.
+- While the real unit gets up to speed, the drawn one keeps its own pace instead of slowing down with it.
+
 ## 0.25.7: the click's movement, rebuilt
 
 - **No more spring feel.** A unit drawn moving at the click now walks at the unit's real travel speed (learned per

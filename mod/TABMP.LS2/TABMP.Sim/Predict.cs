@@ -14,12 +14,14 @@ namespace TABMP.Sim;
 /// <summary>
 /// Draws this player's units starting to answer a move/attack right click at once, while the order itself waits for its
 /// lockstep tick. Each prediction owns an absolute drawn position: Lead walks it to the unit's distributed-position
-/// slot at the unit's real speed; after the order runs, Run keeps walking along the real unit's route, and once the
-/// real unit moves the drawn position is a fixed distance ahead along that route, so it moves at exactly the real
-/// unit's speed and the gap closes by itself. Return walks it back at 1.5x speed when the order never ran or the real
-/// unit stopped short. Movement is forward-only: the drawn unit walks along the facing the angle code produces, at full
-/// pace within <see cref="FullPaceDeg"/> of the way to go, slower beyond that, not at all past <see cref="NoPaceDeg"/>,
-/// and the last <see cref="ArriveDist"/> cell goes straight in. The facing code itself is unchanged. The drawn offset is
+/// slot, easing from the pace it had at the click to full pace over the learned time the real unit needs to set off;
+/// after the order runs, Run keeps walking along the real unit's route, and once the real unit moves the drawn position
+/// is a fixed distance ahead along that route, keeping its own pace while the real one gets up to speed, so the gap
+/// closes by itself. Gaps close at <see cref="CloseFactor"/> of the pace, never in a sprint, and the lock never pulls
+/// the drawn unit back to its cap. Return walks it back at its own pace when the order never ran or the real unit
+/// stopped short. Movement is forward-only: the drawn unit walks along the facing the angle code produces, at full pace
+/// within <see cref="FullPaceDeg"/> of the way to go, slower beyond that, not at all past <see cref="NoPaceDeg"/>, and
+/// the last <see cref="ArriveDist"/> cell goes straight in. The facing code itself is unchanged. The drawn offset is
 /// Pred minus the position the engine draws the unit at this frame.
 /// <para>Only the drawing moves: once a frame, after the scene's pre-compute pass and before it draws, the offset is
 /// added to the pixel corners of the predicted units' own objects and their external circles/shadows/life bars
@@ -57,6 +59,12 @@ public static class Predict
 		public float Nominal;
 
 		public float V;
+
+		public float StartV;
+
+		public double ExpectMs;
+
+		public double LockedMs;
 
 		public float Cap;
 
@@ -175,6 +183,15 @@ public static class Predict
 	private const float NoPaceDeg = 135f;      // beyond this: turn on the spot
 
 	private const float ArriveDist = 0.15f;    // cells: the last step goes straight in
+
+	private const float CloseFactor = 0.15f;   // a gap to the real unit's route closes at this share of the speed: no visible sprint
+
+	private const double SettleMs = 400.0;     // after the lock the drawn unit keeps its own pace this long while the real one gets up to speed
+
+	/// <summary>Order run -> a standing/moving unit starts moving; learned from the lock times.</summary>
+	private static double _startStandingMs = 250.0;
+
+	private static double _startMovingMs = 30.0;
 
 	/// <summary>Measured real speed / the game's speed value, and the samples behind it.</summary>
 	private static float _speedRatio = 1f;
@@ -853,6 +870,7 @@ public static class Predict
 					bool hasPred = false;
 					PointF lastDrawnAt = default(PointF);
 					bool hasDrawnAt = false;
+					bool wasMoving = false;
 					for (int j = _all.Count - 1; j >= 0; j--)
 					{
 						Prediction old = _all[j];
@@ -871,6 +889,10 @@ public static class Predict
 							lastDrawnAt = old.LastDrawnAt;
 							hasDrawnAt = true;
 						}
+						if (old.Phase != Phase.Removed && old.PredMoving)
+						{
+							wasMoving = true;
+						}
 						if (old.Phase == Phase.Lead)
 						{
 							_unmatched++;
@@ -879,6 +901,9 @@ public static class Predict
 						_all.RemoveAt(j);
 					}
 					float v = u.e.Template != null && _typeSpeed.TryGetValue(u.e.Template, out float learned) ? learned : u.speed * _speedRatio;
+					bool moving = u.oldHas || wasMoving;
+					double expectMs = lockstep.Delay * TickMs + (moving ? _startMovingMs : _startStandingMs);
+					float startV = moving ? v : 0f;
 					_all.Add(new Prediction
 					{
 						Entity = u.e,
@@ -887,7 +912,9 @@ public static class Predict
 						Target = u.target,
 						Nominal = u.speed,
 						V = v,
-						Cap = v * (float)((lockstep.Delay * TickMs + CapExtraMs) / 1000.0),
+						StartV = startV,
+						ExpectMs = expectMs,
+						Cap = (startV + v) * 0.5f * (float)(expectMs / 1000.0) + v * 0.3f,
 						RunTick = runTick,
 						OldHasTarget = u.oldHas,
 						OldTarget = u.old,
@@ -901,7 +928,7 @@ public static class Predict
 						LastDrawnAt = lastDrawnAt,
 						HasDrawnAt = hasDrawnAt
 					});
-					Trace($"record {u.e.ID:X}: new lead, inherit {hasPred}, pred {pred.X:0.00},{pred.Y:0.00}, real {u.e.Position.X:0.00},{u.e.Position.Y:0.00}, target {u.target.X:0.00},{u.target.Y:0.00}, cap {v * (float)((lockstep.Delay * TickMs + CapExtraMs) / 1000.0):0.00}, v {v:0.00}");
+					Trace($"record {u.e.ID:X}: new lead, inherit {hasPred}, pred {pred.X:0.00},{pred.Y:0.00}, real {u.e.Position.X:0.00},{u.e.Position.Y:0.00}, target {u.target.X:0.00},{u.target.Y:0.00}, cap {(startV + v) * 0.5f * (float)(expectMs / 1000.0) + v * 0.3f:0.00}, v {v:0.00}, startV {startV:0.00}, expect {expectMs:0} ms");
 				}
 			}
 			_recorded += units.Count;
@@ -990,7 +1017,7 @@ public static class Predict
 			{
 				_lastReport = now;
 				_reported = total;
-				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_shifted} object draws shifted, {_errors} errors, real speed x{_speedRatio:0.00} ({_ratioSamples} samples)");
+				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_shifted} object draws shifted, {_errors} errors, real speed x{_speedRatio:0.00} ({_ratioSamples} samples), start {_startStandingMs:0}/{_startMovingMs:0} ms");
 			}
 			long tick = session.Lock != null ? session.Lock.NextTick : 0;
 			lock (_lock)
@@ -1117,6 +1144,19 @@ public static class Predict
 						{
 							if (p.Applied && simMoved && p.HasPred)
 							{
+								// learn how long a unit takes to set off after its order runs
+								if (p.RunMs >= 0.0 && p.RunMs <= 1000.0)
+								{
+									if (p.StartV <= 0f)
+									{
+										_startStandingMs = _startStandingMs * 0.7 + p.RunMs * 0.3;
+									}
+									else
+									{
+										_startMovingMs = _startMovingMs * 0.7 + p.RunMs * 0.3;
+									}
+								}
+								p.LockedMs = 0.0;
 								// the real unit set off: from here the drawn one keeps this distance along the route
 								p.Locked = true;
 								ResetAngleHandover(p);
@@ -1128,7 +1168,7 @@ public static class Predict
 									float rl = (float)Math.Sqrt(rx * rx + ry * ry);
 									if (rl > 0.001f) ahead = ((p.Pred.X - sim.X) * rx + (p.Pred.Y - sim.Y) * ry) / rl;
 								}
-								p.L = Math.Max(0f, Math.Min(ahead, p.Cap));
+								p.L = Math.Max(0f, ahead);
 								p.HasCarrot = false;
 								p.CalOn = false;
 								Trace($"lock {p.Id:X}: L {p.L:0.00}, gap {p.Gap:0.00}, cap {p.Cap:0.00}, v {p.V:0.00}, ahead {ahead:0.00}, route {p.RouteCount}, first {(p.RouteCount > 0 ? p.Route[0].X : 0f):0.00},{(p.RouteCount > 0 ? p.Route[0].Y : 0f):0.00}, pred {p.Pred.X:0.00},{p.Pred.Y:0.00}, real {sim.X:0.00},{sim.Y:0.00}");
@@ -1138,17 +1178,21 @@ public static class Predict
 								ToReturn(p);
 							}
 						}
-						else if (p.Gap <= MergeGap)
-						{
-							End(p);
-						}
-						else if (p.StillMs >= StallMs)
-						{
-							ToReturn(p);
-						}
 						else
 						{
-							Calibrate(p, sim, tick);
+							p.LockedMs += dt;
+							if (p.Gap <= MergeGap)
+							{
+								End(p);
+							}
+							else if (p.StillMs >= StallMs)
+							{
+								ToReturn(p);
+							}
+							else
+							{
+								Calibrate(p, sim, tick);
+							}
 						}
 						break;
 					case Phase.Return:
@@ -1733,7 +1777,10 @@ public static class Predict
 			p.HasPred = true;
 		}
 		PointF before = p.Pred;
-		float step = p.V * p.Dt;
+		// eased in: from the pace it had at the click to full pace over the time the real unit needs to set off
+		float ramp = p.ExpectMs > 1.0 ? (float)Math.Min(1.0, (p.LeadMs + p.RunMs) / p.ExpectMs) : 1f;
+		float speed = p.Locked ? p.V : p.StartV + (p.V - p.StartV) * ramp;
+		float step = speed * p.Dt;
 		p.AtGoal = false;
 		PointF goal;
 		float budget;
@@ -1748,12 +1795,16 @@ public static class Predict
 			if (p.Locked)
 			{
 				p.Why = "locked";
+				// while the real unit gets up to speed the drawn one keeps its own pace: the lead grows instead of the pace dropping
+				if (p.LockedMs < SettleMs && p.L < p.Cap)
+				{
+					p.L = Math.Min(p.Cap, p.L + Math.Max(0f, step - p.RealMove));
+				}
 				goal = Along(drawn, p.Route, p.RouteCount, p.L);
 				float carrotMove = p.HasCarrot ? Math.Min(Dist(goal, p.LastCarrot), 2f * step) : 0f;
 				p.LastCarrot = goal;
 				p.HasCarrot = true;
-				// the real unit's own pace, plus half its speed to close a gap to the carrot
-				budget = carrotMove + 0.5f * step;
+				budget = carrotMove + CloseFactor * step;
 				p.AtGoal = p.RouteCount > 0 && Dist(goal, p.Route[p.RouteCount - 1]) < 0.001f;
 			}
 			else if (p.Applied)
@@ -1772,7 +1823,7 @@ public static class Predict
 		case Phase.Return:
 			p.Why = "return";
 			goal = drawn;
-			budget = 1.5f * step;
+			budget = step;
 			break;
 		default:
 			p.Why = "removed";
@@ -1791,15 +1842,22 @@ public static class Predict
 		float dx = p.Pred.X - drawn.X;
 		float dy = p.Pred.Y - drawn.Y;
 		float gap = (float)Math.Sqrt(dx * dx + dy * dy);
-		if (gap > p.Cap && p.Phase != Phase.Return && gap > 0f)
+		if (gap > p.Cap && p.Phase != Phase.Return && !p.Locked && gap > 0f)
 		{
-			// too far from the real unit: come back toward the cap at a walk, never a jump
-			float k = p.Cap / gap;
-			PointF onCap = new PointF(drawn.X + dx * k, drawn.Y + dy * k);
-			p.Pred = MoveToward(p.Pred, onCap, 2f * step + p.RealMove);
+			// far enough ahead: stop walking further out; follow gently if the real unit walks away
+			p.Pred = before;
 			dx = p.Pred.X - drawn.X;
 			dy = p.Pred.Y - drawn.Y;
 			gap = (float)Math.Sqrt(dx * dx + dy * dy);
+			if (gap > p.Cap && gap > 0f)
+			{
+				float k = p.Cap / gap;
+				PointF onCap = new PointF(drawn.X + dx * k, drawn.Y + dy * k);
+				p.Pred = MoveToward(p.Pred, onCap, p.RealMove + CloseFactor * step);
+				dx = p.Pred.X - drawn.X;
+				dy = p.Pred.Y - drawn.Y;
+				gap = (float)Math.Sqrt(dx * dx + dy * dy);
+			}
 			p.Why += "+cap";
 		}
 		p.PredMoving = step > 0f && Dist(before, p.Pred) > 0.25f * step;
