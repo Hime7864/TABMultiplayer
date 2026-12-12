@@ -13,31 +13,32 @@ namespace TABMP.Sim;
 
 /// <summary>
 /// Draws this player's units starting to answer a move/attack right click at once, while the order itself waits for its
-/// lockstep tick. At the click each selected unit gets the game's own distributed-position slot (the click plus the
-/// near-point formation offset, assigned farthest-first to the nearest remaining unit, adjusted for the grid), and the
-/// unit's speed and the tick the order will run at are recorded.
-/// <para>Only the drawing moves: the offset is added to the renderer's per-object pixel corners
-/// (<see cref="DXObject.PreComputeMatrixes"/>, called on the render thread) after the object's state has been
-/// computed, so the simulation's position, cell, scene-object area and the renderer's own culling area are never
-/// touched. The angle is set for the frame and restored by <see cref="Smooth"/>. A CSprite whose drawn facing no
+/// lockstep tick. Each prediction owns an absolute drawn position: Lead walks it to the unit's distributed-position
+/// slot at the unit's real speed; after the order runs, Run keeps walking along the real unit's route, and once the
+/// real unit moves the drawn position is a fixed distance ahead along that route, so it moves at exactly the real
+/// unit's speed and the gap closes by itself. Return walks it back at 1.5x speed when the order never ran or the real
+/// unit stopped short. Movement is forward-only: the drawn unit walks along the facing the angle code produces, at full
+/// pace within <see cref="FullPaceDeg"/> of the way to go, slower beyond that, not at all past <see cref="NoPaceDeg"/>,
+/// and the last <see cref="ArriveDist"/> cell goes straight in. The facing code itself is unchanged. The drawn offset is
+/// Pred minus the position the engine draws the unit at this frame.
+/// <para>Only the drawing moves: once a frame, after the scene's pre-compute pass and before it draws, the offset is
+/// added to the pixel corners of the predicted units' own objects and their external circles/shadows/life bars
+/// (<see cref="DXScene.EventPreDraw"/>), so the simulation's position, cell, scene-object area and the renderer's own
+/// culling area are never touched. The angle is set for the frame and restored by <see cref="Smooth"/>. A CSprite whose drawn facing no
 /// longer matches its scene object's FlipX has its cached atlas image dropped, so the game's own refresh sets FlipX,
-/// size and the mirrored Area together; a standing unit drawn ahead uses walk frames through the atlas lookup only.</para>
-/// <para>While the order waits the unit leads at <see cref="PredictLeadFactor"/> of its speed, capped by the remaining
-/// distance and the input delay's distance. After the order runs the offset keeps its world direction and shrinks at
-/// <see cref="CatchUpFactor"/> of the speed from real forward movement banked across frames, so the drawn speed does
-/// not depend on the frame rate and the drawn unit never moves backwards. The drawn facing waits while the real unit
-/// turns toward it, then follows at <see cref="AngleRate"/> in the game's own direction. If the real unit stops moving
-/// that way for <see cref="StallMs"/>, or after 1.5 s, the offset fades over <see cref="FadeMs"/>. While paused the
-/// offsets and facing are held. Off without <see cref="Smooth"/>, in a replay, outside a running lockstep, and with
-/// <c>--no-predict-moves</c>.</para>
+/// size and the mirrored Area together; the drawn pose uses the atlas lookup only. The unit's selection circles,
+/// shadow, life meter, attack range and linked objects are separate scene objects and get the same offset.</para>
+/// <para>The drawn facing waits while the real unit turns toward it, then follows at <see cref="AngleRate"/> in the
+/// game's own direction. While paused the drawn positions and facing are held. Off without <see cref="Smooth"/>, in a
+/// replay, outside a running lockstep, and with <c>--no-predict-moves</c>.</para>
 /// </summary>
 public static class Predict
 {
 	private enum Phase
 	{
 		Lead,
-		CatchUp,
-		Fade,
+		Run,
+		Return,
 		Removed
 	}
 
@@ -53,7 +54,62 @@ public static class Predict
 
 		public PointF Target;
 
-		public float Speed;
+		public float Nominal;
+
+		public float V;
+
+		public float Cap;
+
+		public PointF Pred;
+
+		public bool HasPred;
+
+		public bool Locked;
+
+		public float L;
+
+		public readonly PointF[] Route = new PointF[8];
+
+		public int RouteCount;
+
+		public float Dt;
+
+		public int StepFrame;
+
+		public PointF Scene;
+
+		public int SceneFrame;
+
+		public float Gap;
+
+		public bool PredMoving;
+
+		public bool AtGoal;
+
+		/// <summary>The new order has reached the unit's movable (its target changed).</summary>
+		public bool Applied;
+
+		public PointF LastCarrot;
+
+		public bool HasCarrot;
+
+		public PointF LastSim;
+
+		public double StillMs;
+
+		public double RunMs;
+
+		public double UnseenMs;
+
+		public bool CalOn;
+
+		public long CalTick;
+
+		public PointF CalPos;
+
+		public DXObject[] Aux;
+
+		public int AuxFrame;
 
 		public long RunTick;
 
@@ -69,24 +125,6 @@ public static class Predict
 
 		public double LeadMs;
 
-		public double CatchUpMs;
-
-		public double StallMs;
-
-		public double FadeMs;
-
-		/// <summary>The world-space offset drawn now, its fixed catch-up direction and length.</summary>
-		public PointF Offset;
-
-		public PointF Dir;
-
-		public float OffsetLen;
-
-		public PointF FadeFrom;
-
-		/// <summary>The real position at the last frame (for the forward movement during the catch-up).</summary>
-		public PointF LastRealPos;
-
 		/// <summary>The angle drawn for the frame, turned toward the target/real angle at <see cref="AngleRate"/>.</summary>
 		public float DrawnAngle;
 
@@ -97,8 +135,19 @@ public static class Predict
 
 		public bool AngleMerged;
 
-		/// <summary>Banked real forward movement for the frame-rate-independent catch-up.</summary>
-		public float Bank;
+		public PointF LastDrawnAt;
+
+		public bool HasDrawnAt;
+
+		public PointF LastDrawnReal;
+
+		public bool HasDrawnReal;
+
+		public float RealMove;
+
+		public bool UndrawnTraced;
+
+		public string Why = "";
 	}
 
 	/// <summary>
@@ -113,16 +162,24 @@ public static class Predict
 	/// <summary>A walk cycle for the drawn-ahead pose; about the game's walk animation length, from wall time.</summary>
 	private const double WalkCycleMs = 600.0;
 
-	/// <summary>How much of its speed a unit is drawn leading at while its order waits.</summary>
-	private const float PredictLeadFactor = 0.6f;
+	private const double StallMs = 300.0;
 
-	/// <summary>How fast the offset shrinks after the order runs, as a fraction of the unit's speed.</summary>
-	private const float CatchUpFactor = 0.5f;
+	/// <summary>The drawn unit may lead by the input delay plus this.</summary>
+	private const double CapExtraMs = 200.0;
 
-	/// <summary>The smooth fade of a cancelled/expired offset, and how long a unit may not move forward before it fades.</summary>
-	private const double FadeMs = 400.0;
+	/// <summary>The real unit has reached the drawn one.</summary>
+	private const float MergeGap = 0.03f;
 
-	private const double StallMs = 200.0;
+	private const float FullPaceDeg = 45f;     // facing within this of the way to go: full pace
+
+	private const float NoPaceDeg = 135f;      // beyond this: turn on the spot
+
+	private const float ArriveDist = 0.15f;    // cells: the last step goes straight in
+
+	/// <summary>Measured real speed / the game's speed value, and the samples behind it.</summary>
+	private static float _speedRatio = 1f;
+
+	private static int _ratioSamples;
 
 	/// <summary>How long a prediction may wait for its order (and then catch up) before it fades.</summary>
 	private const double TimeoutMs = 1500.0;
@@ -135,10 +192,12 @@ public static class Predict
 
 	private static readonly List<Prediction> _all = new List<Prediction>();
 
-	/// <summary>Per entity, the scene-space offset the renderer adds for this frame (built in OpenFrame, read by the render thread).</summary>
-	private static readonly Dictionary<ulong, PointF> _draw = new Dictionary<ulong, PointF>();
+	/// <summary>Per entity, the prediction whose drawn position the renderer uses this frame (built in OpenFrame).</summary>
+	private static readonly Dictionary<ulong, Prediction> _draw = new Dictionary<ulong, Prediction>();
 
-	private static readonly AccessTools.FieldRef<DXObject, PointF[]> _points = AccessTools.FieldRefAccess<DXObject, PointF[]>("_InternalPointsObjectAreaToPixelArea4");
+	private static AccessTools.FieldRef<DXObject, PointF[]> _points;
+
+	private static AccessTools.FieldRef<DXObject, List<DXObject>> _visibleChildren;
 
 	/// <summary>The game's Walk/Normal/None animation values (atlas action keys), or -1 if this build doesn't match.</summary>
 	private static int _walkAction = -1;
@@ -157,17 +216,26 @@ public static class Predict
 	private static volatile bool _walkReady;
 
 	[ThreadStatic]
-	/// <summary>Set by the sprite's frame prefix: the atlas image lookup uses a walk frame for this unit.</summary>
-	private static bool _walk;
+	private static bool _poseOn;
 
 	[ThreadStatic]
-	private static float _walkProgress;
+	private static int _poseAction;
+
+	[ThreadStatic]
+	private static float _poseProgress;
 
 	/// <summary>The input runs while the previous tick's task may still be, so the list is locked.</summary>
 	private static readonly object _lock = new object();
 
 	/// <summary>True between <see cref="OpenFrame"/> and <see cref="CloseFrame"/>: the frame's scene offsets are applied.</summary>
 	private static volatile bool _frame;
+
+	/// <summary>True between OpenFrame and the scene's pre-draw; false when a frame is not drawn with the offsets.</summary>
+	private static volatile bool _frameOpenForDraw;
+
+	private static DXScene _scene;
+
+	private static int _subscribedFrame;
 
 	private static MethodInfo _movable;
 
@@ -180,6 +248,14 @@ public static class Predict
 	private static Func<DXEntity, object> _movableDelegate;
 
 	private static Func<object, PointF?> _targetPositionDelegate;
+
+	private static Func<object, List<Point>> _pathDelegate;
+
+	private static Func<object, float> _runSpeed;
+
+	private static Func<object, bool> _waitingForPath;
+
+	private static readonly Dictionary<object, float> _typeSpeed = new Dictionary<object, float>();
 
 	private static Func<DXEntity, object> _lifeDelegate;
 
@@ -197,6 +273,18 @@ public static class Predict
 
 	private static bool _offsetPatched;
 
+	private static int _traceLines;
+
+	private static void Trace(string text)
+	{
+		if (_traceLines >= 400)
+		{
+			return;
+		}
+		_traceLines++;
+		Log.Info("Predict trace: " + text);
+	}
+
 	/// <summary>Game types and methods the formation assignment needs.</summary>
 	private static Type _commandableType;
 
@@ -204,20 +292,35 @@ public static class Predict
 
 	private static MethodInfo _canTravel;
 
-	/// <summary>The frame's scene-to-pixel map, computed once at the first predicted object (two atlas calls, not per object).</summary>
+	/// <summary>Per-unit objects outside the unit's scene object (selection circles, shadow, life meter, range, links).</summary>
+	private static Type _selectableType;
+
+	private static Type _shadowType;
+
+	private static Type _shadowClipType;
+
+	private static Type _lifeType;
+
+	private static Type _rangeType;
+
+	private static Type _linkedType;
+
+	private static AccessTools.FieldRef<object, object> _selectableObj0;
+
+	private static AccessTools.FieldRef<object, object> _selectableObj1;
+
+	private static AccessTools.FieldRef<object, object> _shadowObj;
+
+	private static AccessTools.FieldRef<object, object> _shadowClipList;
+
+	private static AccessTools.FieldRef<object, object> _lifeMeter;
+
+	private static AccessTools.FieldRef<object, object> _rangeObj;
+
+	private static AccessTools.FieldRef<object, object> _linkedList;
+
+	/// <summary>The frame counter: bumped in OpenFrame before the Step and the pre-draw shift.</summary>
 	private static volatile int _frameId;
-
-	private static volatile int _mapFrame = -1;
-
-	private static readonly object _mapLock = new object();
-
-	private static float _ax;
-
-	private static float _ay;
-
-	private static float _bx;
-
-	private static float _by;
 
 	/// <summary>On: the option is set and the between-ticks drawing (which saves the angle this borrows) is on.</summary>
 	private static bool Enabled
@@ -232,28 +335,10 @@ public static class Predict
 		}
 	}
 
-	/// <summary>Patches the drawing-only hooks: the renderer's pixel corners and the sprite's frame pass.</summary>
+	/// <summary>Patches the drawing-only hooks: the sprite's frame pass.</summary>
 	public static void Patch(Harmony h)
 	{
 		Setup();
-		try
-		{
-			MethodInfo method = AccessTools.Method(typeof(DXObject), "PreComputeMatrixes");
-			if (method == null)
-			{
-				Log.Warn("Predict moves: DXObject.PreComputeMatrixes not found - not patched");
-			}
-			else
-			{
-				h.Patch(method, null, new HarmonyMethod(typeof(Predict), nameof(Geometry_Postfix)));
-				_offsetPatched = true;
-				Log.Info("Predict moves: renderer offset patched (DXObject.PreComputeMatrixes)");
-			}
-		}
-		catch (Exception e)
-		{
-			Log.Warn("Predict moves: renderer offset not patched (DXObject.PreComputeMatrixes): " + e.Message);
-		}
 		try
 		{
 			MethodInfo sprite = G.M("ZX.Components.CSprite::method_5");
@@ -292,6 +377,29 @@ public static class Predict
 			return;
 		}
 		_setupTried = true;
+		try
+		{
+			_points = AccessTools.FieldRefAccess<DXObject, PointF[]>("_InternalPointsObjectAreaToPixelArea4");
+			_visibleChildren = AccessTools.FieldRefAccess<DXObject, List<DXObject>>("_VisibleChildren");
+		}
+		catch
+		{
+			_points = null;
+			_visibleChildren = null;
+		}
+		_offsetPatched = _points != null && _visibleChildren != null;
+		if (_offsetPatched)
+		{
+			Log.Info("Predict moves: drawing at DXScene.EventPreDraw");
+		}
+		else if (_points == null)
+		{
+			Log.Warn("Predict moves: DXObject._InternalPointsObjectAreaToPixelArea4 not found - drawing offset off");
+		}
+		else
+		{
+			Log.Warn("Predict moves: DXObject._VisibleChildren not found - drawing offset off");
+		}
 		try
 		{
 			Type animationType = G.T("ZX.ZXAnimationType");
@@ -349,6 +457,68 @@ public static class Predict
 		{
 			_params = null;
 			_canTravel = null;
+		}
+		try
+		{
+			_selectableType = G.T("ZX.Components.CSelectable");
+			_selectableObj0 = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CSelectable::dxobject_0"));
+			_selectableObj1 = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CSelectable::dxobject_1"));
+		}
+		catch
+		{
+			_selectableType = null;
+			_selectableObj0 = null;
+			_selectableObj1 = null;
+		}
+		try
+		{
+			_shadowType = G.T("ZX.Components.CShadow");
+			_shadowObj = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CShadow::dxobject_0"));
+		}
+		catch
+		{
+			_shadowType = null;
+			_shadowObj = null;
+		}
+		try
+		{
+			_shadowClipType = G.T("ZX.Components.CShadowOnClip");
+			_shadowClipList = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CShadowOnClip::list_0"));
+		}
+		catch
+		{
+			_shadowClipType = null;
+			_shadowClipList = null;
+		}
+		try
+		{
+			_lifeType = G.T("ZX.Components.CLife");
+			_lifeMeter = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CLife::oentityMeter_0"));
+		}
+		catch
+		{
+			_lifeType = null;
+			_lifeMeter = null;
+		}
+		try
+		{
+			_rangeType = G.T("ZX.Components.CVisualAttackRange");
+			_rangeObj = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CVisualAttackRange::dxobject_0"));
+		}
+		catch
+		{
+			_rangeType = null;
+			_rangeObj = null;
+		}
+		try
+		{
+			_linkedType = G.T("ZX.Components.CLinkedObject");
+			_linkedList = AccessTools.FieldRefAccess<object, object>(G.F("ZX.Components.CLinkedObject::list_0"));
+		}
+		catch
+		{
+			_linkedType = null;
+			_linkedList = null;
 		}
 	}
 
@@ -447,6 +617,62 @@ public static class Predict
 			catch
 			{
 				_targetPositionDelegate = null;
+			}
+			try
+			{
+				MethodInfo pathGetter = movableType.GetProperty("Path", G.All)?.GetGetMethod(true);
+				if (pathGetter != null)
+				{
+					ParameterExpression movable = Expression.Parameter(typeof(object), "movable");
+					Expression call = Expression.Call(Expression.Convert(movable, movableType), pathGetter);
+					_pathDelegate = Expression.Lambda<Func<object, List<Point>>>(call, movable).Compile();
+				}
+				else
+				{
+					_pathDelegate = null;
+				}
+			}
+			catch
+			{
+				_pathDelegate = null;
+			}
+			try
+			{
+				PropertyInfo paramsProperty = movableType.GetProperty("Params", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+				PropertyInfo runSpeedProperty = G.P("ZX.ZXEntityDefaultParams", "RunSpeed");
+				if (paramsProperty != null && runSpeedProperty != null)
+				{
+					ParameterExpression movable = Expression.Parameter(typeof(object), "movable");
+					Expression parameters = Expression.Property(Expression.Convert(movable, movableType), paramsProperty);
+					Expression call = Expression.Property(parameters, runSpeedProperty);
+					_runSpeed = Expression.Lambda<Func<object, float>>(call, movable).Compile();
+				}
+				else
+				{
+					_runSpeed = null;
+				}
+			}
+			catch
+			{
+				_runSpeed = null;
+			}
+			try
+			{
+				PropertyInfo waitingProperty = G.P("ZX.Components.CMovable", "WaitingForPathfinding");
+				if (waitingProperty != null)
+				{
+					ParameterExpression movable = Expression.Parameter(typeof(object), "movable");
+					Expression call = Expression.Property(Expression.Convert(movable, movableType), waitingProperty);
+					_waitingForPath = Expression.Lambda<Func<object, bool>>(call, movable).Compile();
+				}
+				else
+				{
+					_waitingForPath = null;
+				}
+			}
+			catch
+			{
+				_waitingForPath = null;
 			}
 			try
 			{
@@ -590,6 +816,7 @@ public static class Predict
 				{
 					continue;
 				}
+				speed = Math.Max(speed, _runSpeed != null ? _runSpeed(movable) : 0f);
 				if (!(speed > 0.01f))
 				{
 					continue;
@@ -601,6 +828,12 @@ public static class Predict
 				{
 					oldHas = true;
 					old = oldValue.Value;
+				}
+				float ddx = target.X - e.Position.X;
+				float ddy = target.Y - e.Position.Y;
+				if (ddx * ddx + ddy * ddy <= 0.0625f)
+				{
+					continue;
 				}
 				units.Add((e, target, speed, oldHas, old));
 			}
@@ -615,41 +848,60 @@ public static class Predict
 				for (int i = 0; i < units.Count; i++)
 				{
 					var u = units[i];
-					// another order from this player: the old offset fades while the new lead starts
+					float drawnAngle = Normalize(u.e.Angle);
+					PointF pred = default(PointF);
+					bool hasPred = false;
+					PointF lastDrawnAt = default(PointF);
+					bool hasDrawnAt = false;
 					for (int j = _all.Count - 1; j >= 0; j--)
 					{
-						Prediction old2 = _all[j];
-						if (old2.Id == u.e.ID && (old2.Phase == Phase.Lead || old2.Phase == Phase.CatchUp))
+						Prediction old = _all[j];
+						if (old.Id != u.e.ID)
 						{
-							BeginFade(old2, now);
+							continue;
 						}
-					}
-					// a new order on a unit already drawn turned starts from where it is drawn, not from the real angle
-					float drawn = Normalize(u.e.Angle);
-					for (int j = _all.Count - 1; j >= 0; j--)
-					{
-						Prediction old3 = _all[j];
-						if (old3.Id == u.e.ID)
+						drawnAngle = old.DrawnAngle;
+						if (old.Phase != Phase.Removed && old.HasPred)
 						{
-							drawn = old3.DrawnAngle;
-							break;
+							pred = old.Pred;
+							hasPred = true;
 						}
+						if (old.HasDrawnAt)
+						{
+							lastDrawnAt = old.LastDrawnAt;
+							hasDrawnAt = true;
+						}
+						if (old.Phase == Phase.Lead)
+						{
+							_unmatched++;
+						}
+						Trace($"record {u.e.ID:X}: old phase {old.Phase} locked {old.Locked} applied {old.Applied} hasPred {old.HasPred} gap {old.Gap:0.00} L {old.L:0.00} stepFrame {old.StepFrame} frame {_frameId}");
+						_all.RemoveAt(j);
 					}
-					Prediction p = new Prediction
+					float v = u.e.Template != null && _typeSpeed.TryGetValue(u.e.Template, out float learned) ? learned : u.speed * _speedRatio;
+					_all.Add(new Prediction
 					{
 						Entity = u.e,
 						Id = u.e.ID,
 						ClickTarget = click,
 						Target = u.target,
-						Speed = u.speed,
+						Nominal = u.speed,
+						V = v,
+						Cap = v * (float)((lockstep.Delay * TickMs + CapExtraMs) / 1000.0),
 						RunTick = runTick,
 						OldHasTarget = u.oldHas,
 						OldTarget = u.old,
 						Phase = Phase.Lead,
 						LastWall = now,
-						DrawnAngle = drawn
-					};
-					_all.Add(p);
+						DrawnAngle = drawnAngle,
+						Pred = pred,
+						HasPred = hasPred,
+						StepFrame = hasPred ? _frameId : 0,
+						LastSim = u.e.Position,
+						LastDrawnAt = lastDrawnAt,
+						HasDrawnAt = hasDrawnAt
+					});
+					Trace($"record {u.e.ID:X}: new lead, inherit {hasPred}, pred {pred.X:0.00},{pred.Y:0.00}, real {u.e.Position.X:0.00},{u.e.Position.Y:0.00}, target {u.target.X:0.00},{u.target.Y:0.00}, cap {v * (float)((lockstep.Delay * TickMs + CapExtraMs) / 1000.0):0.00}, v {v:0.00}");
 				}
 			}
 			_recorded += units.Count;
@@ -673,7 +925,6 @@ public static class Predict
 			{
 				return;
 			}
-			double now = Driver.WallMs;
 			lock (_lock)
 			{
 				for (int i = _all.Count - 1; i >= 0; i--)
@@ -693,7 +944,7 @@ public static class Predict
 						continue;
 					}
 					_matched++;
-					StartCatchUp(p, now);
+					StartRun(p, false);
 				}
 			}
 		}
@@ -729,6 +980,7 @@ public static class Predict
 					for (int i = 0; i < _all.Count; i++)
 					{
 						_all[i].LastWall = now;
+						_all[i].Dt = 0f;
 					}
 					return _all.Count > 0;
 				}
@@ -738,20 +990,50 @@ public static class Predict
 			{
 				_lastReport = now;
 				_reported = total;
-				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_shifted} object draws shifted, {_errors} errors");
+				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_shifted} object draws shifted, {_errors} errors, real speed x{_speedRatio:0.00} ({_ratioSamples} samples)");
 			}
+			long tick = session.Lock != null ? session.Lock.NextTick : 0;
 			lock (_lock)
 			{
 				for (int i = _all.Count - 1; i >= 0; i--)
 				{
 					Prediction p = _all[i];
-					if (p.Entity == null || p.Entity.Disposed)
+					if (p.Entity == null || p.Entity.Disposed || !Alive(p.Entity))
 					{
+						if (p.Phase != Phase.Removed && p.Gap > 0.1f)
+						{
+							Trace($"drop {p.Id:X}: dead, phase {p.Phase}, gap {p.Gap:0.00}");
+						}
 						_all.RemoveAt(i);
 						continue;
 					}
 					double dt = Clamp(now - p.LastWall);
 					p.LastWall = now;
+					p.Dt = (float)(dt / 1000.0);
+					PointF sim = p.Entity.Position;
+					bool simMoved = Dist(sim, p.LastSim) > 0.0005f;
+					p.LastSim = sim;
+					if (p.Phase != Phase.Removed)
+					{
+						// not drawn (off screen) for half a second: there is nothing to keep continuous
+						if (p.StepFrame == _frameId)
+						{
+							p.UnseenMs = 0.0;
+						}
+						else
+						{
+							p.UnseenMs += dt;
+						}
+						if (p.UnseenMs > 500.0)
+						{
+							if (p.Phase != Phase.Removed && p.Gap > 0.1f)
+							{
+								Trace($"drop {p.Id:X}: unseen {p.UnseenMs:0} ms, phase {p.Phase}, gap {p.Gap:0.00}, stepFrame {p.StepFrame}, frame {_frameId}");
+							}
+							_all.RemoveAt(i);
+							continue;
+						}
+					}
 					switch (p.Phase)
 					{
 					case Phase.Removed:
@@ -770,72 +1052,110 @@ public static class Predict
 						break;
 					case Phase.Lead:
 						p.LeadMs += dt;
-						if (p.LeadMs > TimeoutMs || !Alive(p.Entity) || TargetChanged(p))
+						if (p.LeadMs > TimeoutMs)
 						{
-							BeginFade(p, now);
+							_unmatched++;
+							ToReturn(p);
+						}
+						else if (TargetChanged(p))
+						{
+							_unmatched++;
+							StartRun(p, true);
 						}
 						else
 						{
-							float dx = p.Target.X - p.Entity.Position.X;
-							float dy = p.Target.Y - p.Entity.Position.Y;
-							if (dx * dx + dy * dy <= 0.0625f)
+							PointF from = p.HasPred ? p.Pred : sim;
+							float dx = p.Target.X - from.X;
+							float dy = p.Target.Y - from.Y;
+							if (dx * dx + dy * dy > 0.01f)
 							{
-								p.Offset = PointF.Empty;
-							}
-							else
-							{
-								float target = Normalize(p.Entity.AngleToLookAt(p.Target));
-								p.DrawnAngle = TurnToward(p.DrawnAngle, target, AngleRate * (float)(dt / 1000.0));
-								p.Offset = LeadOffset(p);
+								float target = Normalize(DXHelper_Point.AngleToLookAt(from, p.Target));
+								p.DrawnAngle = TurnToward(p.DrawnAngle, target, AngleRate * p.Dt);
 							}
 						}
 						break;
-					case Phase.CatchUp:
-						p.CatchUpMs += dt;
-						HandOverAngle(p, dt);
-						PointF real = p.Entity.Position;
-						float forward = Dot(real.X - p.LastRealPos.X, real.Y - p.LastRealPos.Y, p.Dir);
-						p.LastRealPos = real;
-						if (forward > 0.0001f)
+					case Phase.Run:
+						p.RunMs += dt;
+						if (!p.Applied && TargetChanged(p))
 						{
-							p.StallMs = 0.0;
-							p.Bank = Math.Min(p.Bank + forward, 1.5f * forward);
+							p.Applied = true;
+							Trace($"applied {p.Id:X}: runMs {p.RunMs:0}");
+						}
+						if (p.Applied)
+						{
+							FillRoute(p);
 						}
 						else
 						{
-							p.StallMs += dt;
+							p.RouteCount = 0;
 						}
-						if (p.StallMs >= StallMs || p.CatchUpMs >= TimeoutMs || !Alive(p.Entity))
+						if (p.Locked)
 						{
-							BeginFade(p, now);
+							HandOverAngle(p, dt);           // the real unit moves: hand the facing over to it
 						}
 						else
 						{
-							float shrink = Math.Min((float)(CatchUpFactor * p.Speed * (dt / 1000.0)), Math.Min(p.Bank, p.OffsetLen));
-							p.Bank -= shrink;
-							p.OffsetLen -= shrink;
-							if (p.OffsetLen <= 0.0001f)
+							// the real unit hasn't set off: keep facing where the drawn unit is walking (as in Lead)
+							PointF from = p.HasPred ? p.Pred : sim;
+							PointF to = p.Applied && p.RouteCount > 0 ? Along(sim, p.Route, p.RouteCount, p.Cap) : p.Target;
+							float fx = to.X - from.X, fy = to.Y - from.Y;
+							if (fx * fx + fy * fy > 0.01f)
 							{
-								End(p);
-							}
-							else
-							{
-								p.Offset = new PointF(p.Dir.X * p.OffsetLen, p.Dir.Y * p.OffsetLen);
+								float target = Normalize(DXHelper_Point.AngleToLookAt(from, to));
+								p.DrawnAngle = TurnToward(p.DrawnAngle, target, AngleRate * p.Dt);
 							}
 						}
-						break;
-					case Phase.Fade:
-						p.FadeMs += dt;
-						if (p.FadeMs >= FadeMs)
+						if (simMoved)
+						{
+							p.StillMs = 0.0;
+						}
+						else
+						{
+							p.StillMs += dt;
+						}
+						if (!p.Locked)
+						{
+							if (p.Applied && simMoved && p.HasPred)
+							{
+								// the real unit set off: from here the drawn one keeps this distance along the route
+								p.Locked = true;
+								ResetAngleHandover(p);
+								// how far the drawn unit is ahead of the real one along its route (a drawn unit beside or behind it gets no lead: it merges)
+								float ahead = 0f;
+								if (p.RouteCount > 0)
+								{
+									float rx = p.Route[0].X - sim.X, ry = p.Route[0].Y - sim.Y;
+									float rl = (float)Math.Sqrt(rx * rx + ry * ry);
+									if (rl > 0.001f) ahead = ((p.Pred.X - sim.X) * rx + (p.Pred.Y - sim.Y) * ry) / rl;
+								}
+								p.L = Math.Max(0f, Math.Min(ahead, p.Cap));
+								p.HasCarrot = false;
+								p.CalOn = false;
+								Trace($"lock {p.Id:X}: L {p.L:0.00}, gap {p.Gap:0.00}, cap {p.Cap:0.00}, v {p.V:0.00}, ahead {ahead:0.00}, route {p.RouteCount}, first {(p.RouteCount > 0 ? p.Route[0].X : 0f):0.00},{(p.RouteCount > 0 ? p.Route[0].Y : 0f):0.00}, pred {p.Pred.X:0.00},{p.Pred.Y:0.00}, real {sim.X:0.00},{sim.Y:0.00}");
+							}
+							else if (p.RunMs > TimeoutMs)
+							{
+								ToReturn(p);
+							}
+						}
+						else if (p.Gap <= MergeGap)
 						{
 							End(p);
 						}
+						else if (p.StillMs >= StallMs)
+						{
+							ToReturn(p);
+						}
 						else
 						{
-							HandOverAngle(p, dt);
-							double t = p.FadeMs / FadeMs;
-							float k = (float)(1.0 - t * t * (3.0 - 2.0 * t));
-							p.Offset = new PointF(p.FadeFrom.X * k, p.FadeFrom.Y * k);
+							Calibrate(p, sim, tick);
+						}
+						break;
+					case Phase.Return:
+						HandOverAngle(p, dt);
+						if (!p.HasPred || p.Gap <= MergeGap)
+						{
+							End(p);
 						}
 						break;
 					}
@@ -885,51 +1205,157 @@ public static class Predict
 		}
 	}
 
-	/// <summary>
-	/// After <see cref="DXObject.PreComputeMatrixes"/>: adds the predicted scene offset to the per-object pixel
-	/// corners, on the render thread only. The object's stored position/area (which simulation components read) is
-	/// never touched.
-	/// </summary>
-	private static void Geometry_Postfix(DXObject __instance)
+	/// <summary>The unit's own objects that live outside its scene object: re-read every 10 frames (a circle appears on select).</summary>
+	private static void RefreshAux(Prediction p)
 	{
-		if (_draw.Count == 0 || !__instance.PreComputedVisible)
+		if (p.Aux == null || _frameId - p.AuxFrame >= 10)
+		{
+			p.AuxFrame = _frameId;
+			p.Aux = CollectAux(p.Entity);
+		}
+	}
+
+	private static DXObject[] CollectAux(DXEntity e)
+	{
+		List<DXObject> list = new List<DXObject>();
+		foreach (DXComponent component in e.GetComponents())
+		{
+			if (_selectableType != null && _selectableType.IsInstanceOfType(component))
+			{
+				AddAuxObject(list, _selectableObj0(component));
+				AddAuxObject(list, _selectableObj1(component));
+			}
+			else if (_shadowType != null && _shadowType.IsInstanceOfType(component))
+			{
+				AddAuxObject(list, _shadowObj(component));
+			}
+			else if (_shadowClipType != null && _shadowClipType.IsInstanceOfType(component))
+			{
+				AddAuxList(list, _shadowClipList(component));
+			}
+			else if (_lifeType != null && _lifeType.IsInstanceOfType(component))
+			{
+				AddAuxObject(list, _lifeMeter(component));
+			}
+			else if (_rangeType != null && _rangeType.IsInstanceOfType(component))
+			{
+				AddAuxObject(list, _rangeObj(component));
+			}
+			else if (_linkedType != null && _linkedType.IsInstanceOfType(component))
+			{
+				AddAuxList(list, _linkedList(component));
+			}
+		}
+		return list.ToArray();
+	}
+
+	private static void AddAuxObject(List<DXObject> list, object value)
+	{
+		DXObject o = value as DXObject;
+		if (o != null)
+		{
+			list.Add(o);
+		}
+	}
+
+	private static void AddAuxList(List<DXObject> list, object value)
+	{
+		List<DXObject> objects = value as List<DXObject>;
+		if (objects == null)
+		{
+			return;
+		}
+		for (int i = 0; i < objects.Count; i++)
+		{
+			if (objects[i] != null)
+			{
+				list.Add(objects[i]);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Once a frame, after the scene's pre-compute pass and before it draws: shifts the pixel corners of the
+	/// predicted units' own objects (scene object, its children, selection circles, shadow, life bar).
+	/// </summary>
+	private static void PreDraw()
+	{
+		if (_draw.Count == 0 || !_frameOpenForDraw)
 		{
 			return;
 		}
 		try
 		{
-			DXEntity e = __instance.EntityOwner;
-			if (e == null || e.Disposed || !_draw.TryGetValue(e.ID, out var sceneOffset))
+			int frame = _frameId;
+			bool haveMap = false;
+			float ax = 0f, ay = 0f, bx = 0f, by = 0f;
+			foreach (KeyValuePair<ulong, Prediction> pair in _draw)
 			{
-				return;
-			}
-			DXObject root = e.SceneObject;
-			DXObject grid = root?.Parent;
-			PointF[] points = _points(__instance);
-			if (grid == null || points == null)
-			{
-				return;
-			}
-			int frameId = _frameId;
-			if (_mapFrame != frameId)
-			{
-				lock (_mapLock)
+				Prediction p = pair.Value;
+				if (p.SceneFrame != frame)
 				{
-					if (_mapFrame != frameId)
+					if (p.Gap > 0.1f && !p.UndrawnTraced)
 					{
-						PointF origin = grid.ObjectPointToPixelPoint(PointF.Empty, true);
-						PointF x = grid.ObjectPointToPixelPoint(new PointF(1f, 0f), true);
-						PointF y = grid.ObjectPointToPixelPoint(new PointF(0f, 1f), true);
-						_ax = x.X - origin.X;
-						_ay = x.Y - origin.Y;
-						_bx = y.X - origin.X;
-						_by = y.Y - origin.Y;
-						_mapFrame = frameId;
+						Trace($"undrawn {p.Id:X}: not stepped this frame, phase {p.Phase}, gap {p.Gap:0.00}, sceneFrame {p.SceneFrame}, frame {frame}");
+						p.UndrawnTraced = true;
+					}
+					continue;                 // not stepped this frame (off screen)
+				}
+				PointF s = p.Scene;
+				if (s.X == 0f && s.Y == 0f)
+				{
+					continue;
+				}
+				DXEntity e = p.Entity;
+				DXObject root = e == null || e.Disposed ? null : e.SceneObject;
+				if (root == null)
+				{
+					continue;
+				}
+				if (!haveMap)
+				{
+					DXObject grid = root.Parent;
+					if (grid == null)
+					{
+						continue;
+					}
+					PointF origin = grid.ObjectPointToPixelPoint(PointF.Empty, true);
+					PointF x = grid.ObjectPointToPixelPoint(new PointF(1f, 0f), true);
+					PointF y = grid.ObjectPointToPixelPoint(new PointF(0f, 1f), true);
+					ax = x.X - origin.X;
+					ay = x.Y - origin.Y;
+					bx = y.X - origin.X;
+					by = y.Y - origin.Y;
+					haveMap = true;
+				}
+				float dx = s.X * ax + s.Y * bx;
+				float dy = s.X * ay + s.Y * by;
+				Shift(root, dx, dy, 0);
+				DXObject[] aux = p.Aux;
+				if (aux != null)
+				{
+					for (int i = 0; i < aux.Length; i++)
+					{
+						Shift(aux[i], dx, dy, 0);
 					}
 				}
 			}
-			float dx = sceneOffset.X * _ax + sceneOffset.Y * _bx;
-			float dy = sceneOffset.X * _ay + sceneOffset.Y * _by;
+		}
+		catch
+		{
+			// the tick may be changing a child list right now: this frame draws those objects unshifted
+		}
+	}
+
+	private static void Shift(DXObject o, float dx, float dy, int depth)
+	{
+		if (o == null || depth > 6 || !o.PreComputedVisible)
+		{
+			return;
+		}
+		PointF[] points = _points(o);
+		if (points != null)
+		{
 			for (int i = 0; i < points.Length; i++)
 			{
 				points[i].X += dx;
@@ -937,8 +1363,13 @@ public static class Predict
 			}
 			_shifted++;
 		}
-		catch
+		List<DXObject> children = _visibleChildren(o);
+		if (children != null)
 		{
+			for (int i = 0; i < children.Count; i++)
+			{
+				Shift(children[i], dx, dy, depth + 1);
+			}
 		}
 	}
 
@@ -949,7 +1380,7 @@ public static class Predict
 	/// </summary>
 	private static void Sprite_Prefix(object __instance)
 	{
-		_walk = false;
+		_poseOn = false;
 		if (!(__instance is DXComponent component))
 		{
 			return;
@@ -964,30 +1395,45 @@ public static class Predict
 		{
 			_cachedImage(__instance) = null;
 		}
-		if (_walkReady && _draw.Count != 0 && _draw.ContainsKey(e.ID))
+		if (_draw.Count == 0 || !_draw.TryGetValue(e.ID, out Prediction p))
 		{
-			int action = _currentAnimation(__instance);
-			if (action == _normalAction || action == _noneAction)
-			{
-				_walk = true;
-				_walkProgress = (float)((Driver.WallMs % WalkCycleMs) / WalkCycleMs);
-			}
+			return;
+		}
+		Step(p, e.Position);
+		if (!_walkReady)
+		{
+			return;
+		}
+		int action = _currentAnimation(__instance);
+		if (p.PredMoving && (action == _normalAction || action == _noneAction))
+		{
+			// drawn walking while the real unit still stands
+			_poseOn = true;
+			_poseAction = _walkAction;
+			_poseProgress = (float)((Driver.WallMs % WalkCycleMs) / WalkCycleMs);
+		}
+		else if (p.AtGoal && !p.PredMoving && action == _walkAction && p.Gap > MergeGap)
+		{
+			// drawn arrived and standing while the real unit still walks in
+			_poseOn = true;
+			_poseAction = _normalAction;
+			_poseProgress = 0f;
 		}
 	}
 
-	/// <summary>Clears the walk override even if CSprite's frame pass throws; pool threads are reused by tick workers.</summary>
+	/// <summary>Clears the pose override even if CSprite's frame pass throws; pool threads are reused by tick workers.</summary>
 	private static void Sprite_Finalizer()
 	{
-		_walk = false;
+		_poseOn = false;
 	}
 
-	/// <summary>The atlas lookup: a unit drawn ahead uses the Walk action and a wall-time frame instead of its idle pose.</summary>
+	/// <summary>The atlas lookup: the drawn pose while the drawn unit moves or has arrived early.</summary>
 	private static void GetImage_Prefix(ref int __1, ref float __3)
 	{
-		if (_walk && _walkAction >= 0)
+		if (_poseOn)
 		{
-			__1 = _walkAction;
-			__3 = _walkProgress;
+			__1 = _poseAction;
+			__3 = _poseProgress;
 		}
 	}
 
@@ -995,39 +1441,47 @@ public static class Predict
 	internal static void ClearRender()
 	{
 		_draw.Clear();
+		_frameOpenForDraw = false;
 	}
 
-	/// <summary>After the frame's positions are saved: takes the draw offsets the renderer will add.</summary>
+	/// <summary>After the frame's positions are saved: takes the predictions the renderer will draw this frame.</summary>
 	internal static void OpenFrame()
 	{
 		_draw.Clear();
-		if (!_offsetPatched)
+		_frameId++;
+		if (_offsetPatched)
 		{
-			_frameId++;
-			_frame = true;
-			return;
-		}
-		lock (_lock)
-		{
-			for (int i = 0; i < _all.Count; i++)
+			lock (_lock)
 			{
-				Prediction p = _all[i];
-				if (p.Offset.X == 0f && p.Offset.Y == 0f)
+				for (int i = 0; i < _all.Count; i++)
 				{
-					continue;
-				}
-				PointF s = WorldToScene(p.Offset);
-				if (_draw.TryGetValue(p.Id, out var current))
-				{
-					_draw[p.Id] = new PointF(current.X + s.X, current.Y + s.Y);
-				}
-				else
-				{
-					_draw[p.Id] = s;
+					Prediction p = _all[i];
+					if (p.Phase == Phase.Removed)
+					{
+						continue;
+					}
+					_draw[p.Id] = p;
+					RefreshAux(p);
 				}
 			}
 		}
-		_frameId++;
+		if (_draw.Count > 0)
+		{
+			DXScene scene = DXScene.Current;
+			if (scene != null && (!ReferenceEquals(scene, _scene) || _frameId - _subscribedFrame >= 60))
+			{
+				// the scene drops its subscribers when it is cleared: subscribe again now and then (never twice)
+				if (_scene != null)
+				{
+					_scene.EventPreDraw -= PreDraw;
+				}
+				scene.EventPreDraw -= PreDraw;
+				scene.EventPreDraw += PreDraw;
+				_scene = scene;
+				_subscribedFrame = _frameId;
+			}
+		}
+		_frameOpenForDraw = true;
 		_frame = true;
 	}
 
@@ -1040,8 +1494,13 @@ public static class Predict
 	/// <summary>The frame doesn't draw (a tick, a replay, Smooth off): no offsets are applied, but the predictions are kept.</summary>
 	internal static void Suspend()
 	{
+		if (_draw.Count > 0)
+		{
+			Trace($"suspend: {_draw.Count} drawn predictions not drawn this frame");
+		}
 		_frame = false;
 		_draw.Clear();
+		_frameOpenForDraw = false;
 	}
 
 	/// <summary>Predictions are meaningless now (the lockstep stopped, Smooth is off): drop them and their draw offsets.</summary>
@@ -1049,100 +1508,315 @@ public static class Predict
 	{
 		lock (_lock)
 		{
+			if (_all.Count > 0)
+			{
+				Trace($"stop: {_all.Count} predictions dropped");
+			}
 			_all.Clear();
 		}
 		_draw.Clear();
+		_frameOpenForDraw = false;
 		_frame = false;
+		if (_scene != null)
+		{
+			_scene.EventPreDraw -= PreDraw;
+			_scene = null;
+		}
 	}
 
-	/// <summary>Starts a prediction catching up: the offset keeps its direction and shrinks at half speed.</summary>
-	private static void StartCatchUp(Prediction p, double now)
+	private static float Dist(PointF a, PointF b)
 	{
-		if (p.Entity == null || p.Entity.Disposed)
+		float dx = a.X - b.X;
+		float dy = a.Y - b.Y;
+		return (float)Math.Sqrt(dx * dx + dy * dy);
+	}
+
+	private static PointF MoveToward(PointF from, PointF to, float max)
+	{
+		float dx = to.X - from.X;
+		float dy = to.Y - from.Y;
+		float d = (float)Math.Sqrt(dx * dx + dy * dy);
+		if (d <= max || d <= 0.00001f)
 		{
-			End(p);
-			return;
+			return to;
 		}
-		float len = (float)Math.Sqrt(p.Offset.X * p.Offset.X + p.Offset.Y * p.Offset.Y);
-		if (len <= 0.0001f)
+		float k = max / d;
+		return new PointF(from.X + dx * k, from.Y + dy * k);
+	}
+
+	/// <summary>The point dist along the polyline from -> route[0] -> route[1] ... (its end when the polyline is shorter).</summary>
+	private static PointF Along(PointF from, PointF[] route, int count, float dist)
+	{
+		PointF at = from;
+		for (int i = 0; i < count && dist > 0f; i++)
 		{
-			End(p);
-			return;
+			float dx = route[i].X - at.X;
+			float dy = route[i].Y - at.Y;
+			float len = (float)Math.Sqrt(dx * dx + dy * dy);
+			if (len >= dist)
+			{
+				float k = dist / len;
+				return new PointF(at.X + dx * k, at.Y + dy * k);
+			}
+			dist -= len;
+			at = route[i];
 		}
-		p.Phase = Phase.CatchUp;
-		p.CatchUpMs = 0.0;
-		p.StallMs = 0.0;
-		p.LastWall = now;
+		return at;
+	}
+
+	private static void ResetAngleHandover(Prediction p)
+	{
 		p.LastGap = float.MaxValue;
 		p.NotClosingMs = 0.0;
 		p.AngleMerged = false;
-		p.Bank = 0f;
-		p.Dir = new PointF(p.Offset.X / len, p.Offset.Y / len);
-		p.OffsetLen = len;
-		p.LastRealPos = p.Entity.Position;
 	}
 
-	/// <summary>Starts a prediction fading out over <see cref="FadeMs"/> from its current offset.</summary>
-	private static void BeginFade(Prediction p, double now)
+	private static void StartRun(Prediction p, bool applied)
 	{
-		bool fromLead = p.Phase == Phase.Lead;
-		if (fromLead)
+		Trace($"run {p.Id:X}: applied {applied}, gap {p.Gap:0.00}");
+		if (p.Phase == Phase.Lead)
 		{
-			_unmatched++;
+			ResetAngleHandover(p);
 		}
-		if (p.Offset.X == 0f && p.Offset.Y == 0f)
-		{
-			End(p);
-			return;
-		}
-		p.Phase = Phase.Fade;
-		p.FadeFrom = p.Offset;
-		p.FadeMs = 0.0;
-		p.LastWall = now;
-		if (fromLead)
-		{
-			p.LastGap = float.MaxValue;
-			p.NotClosingMs = 0.0;
-			p.AngleMerged = false;
-		}
+		p.Phase = Phase.Run;
+		p.Applied = applied;
+		p.RunMs = 0.0;
+		p.StillMs = 0.0;
+		p.Locked = false;
+		p.HasCarrot = false;
+		p.CalOn = false;
+		p.LastSim = p.Entity.Position;
 	}
 
-	/// <summary>The prediction is done: its offset is zero; the angle handover continues in Removed.</summary>
+	private static void ToReturn(Prediction p)
+	{
+		Trace($"return {p.Id:X}: from {p.Phase}, locked {p.Locked}, gap {p.Gap:0.00}, stillMs {p.StillMs:0}, runMs {p.RunMs:0}, leadMs {p.LeadMs:0}");
+		if (p.Phase == Phase.Lead)
+		{
+			ResetAngleHandover(p);
+		}
+		p.Phase = Phase.Return;
+	}
+
 	private static void End(Prediction p)
 	{
-		bool fromLead = p.Phase == Phase.Lead;
-		p.Phase = Phase.Removed;
-		p.Offset = PointF.Empty;
-		if (fromLead)
+		if (p.Phase != Phase.Removed && p.Gap > 0.1f)
 		{
-			p.LastGap = float.MaxValue;
-			p.NotClosingMs = 0.0;
-			p.AngleMerged = false;
+			Trace($"end {p.Id:X}: from {p.Phase}, locked {p.Locked}, gap {p.Gap:0.00}");
+		}
+		if (p.Phase == Phase.Lead)
+		{
+			ResetAngleHandover(p);
+		}
+		p.Phase = Phase.Removed;
+	}
+
+	private static void FillRoute(Prediction p)
+	{
+		p.RouteCount = 0;
+		object movable = Movable(p.Entity);
+		if (movable == null || _targetPositionDelegate == null)
+		{
+			return;
+		}
+		PointF? target = _targetPositionDelegate(movable);
+		if (!target.HasValue)
+		{
+			return;
+		}
+		List<Point> path = _pathDelegate?.Invoke(movable);
+		bool waiting = _waitingForPath != null && _waitingForPath(movable);
+		int n = path == null || waiting ? 0 : path.Count;
+		for (int i = 0; i < n && p.RouteCount < p.Route.Length - 1; i++)
+		{
+			p.Route[p.RouteCount++] = DXWorldGrid.PointFromCell_Center(path[i]);
+		}
+		p.Route[p.RouteCount++] = target.Value;
+	}
+
+	private static void Calibrate(Prediction p, PointF sim, long tick)
+	{
+		if (!p.CalOn)
+		{
+			if (p.RunMs >= 300.0)
+			{
+				p.CalOn = true;
+				p.CalTick = tick;
+				p.CalPos = sim;
+			}
+			return;
+		}
+		long ticks = tick - p.CalTick;
+		if (ticks < 15)
+		{
+			return;
+		}
+		float measured = Dist(sim, p.CalPos) * 30f / ticks;
+		p.CalTick = tick;
+		p.CalPos = sim;
+		// only a straight run that is still well short of its target measures the speed
+		if (p.RouteCount != 1 || p.Nominal <= 0.01f || Dist(sim, p.Route[0]) < 0.5f)
+		{
+			return;
+		}
+		float ratio = measured / p.Nominal;
+		if (ratio < 0.5f || ratio > 1.6f)
+		{
+			return;
+		}
+		_speedRatio = _ratioSamples == 0 ? ratio : _speedRatio * 0.7f + ratio * 0.3f;
+		_ratioSamples++;
+		object key = p.Entity.Template;
+		if (key != null)
+		{
+			_typeSpeed[key] = _typeSpeed.TryGetValue(key, out float known) ? known * 0.7f + measured * 0.3f : measured;
 		}
 	}
 
-	/// <summary>The lead offset: toward the shifted target, at <see cref="PredictLeadFactor"/> of the speed.</summary>
-	private static PointF LeadOffset(Prediction p)
+	/// <summary>How much of its pace a unit walks at when it faces off degrees away from the way to go.</summary>
+	private static float Forward(float off)
 	{
-		ILockstep lockstep = Session.Instance?.Lock;
-		if (lockstep == null)
+		if (off <= FullPaceDeg)
 		{
-			return PointF.Empty;
+			return 1f;
 		}
-		float byDelay = p.Speed * PredictLeadFactor * (float)(lockstep.Delay * TickMs / 1000.0);
-		float byTime = p.Speed * PredictLeadFactor * (float)(p.LeadMs / 1000.0);
-		float budget = Math.Min(byDelay, byTime);
-		PointF pos = p.Entity.Position;
-		float dx = p.Target.X - pos.X;
-		float dy = p.Target.Y - pos.Y;
-		float d2 = dx * dx + dy * dy;
-		if (d2 <= 0.000001f || budget <= 0f)
+		if (off >= NoPaceDeg)
 		{
-			return PointF.Empty;
+			return 0f;
 		}
-		float d = (float)Math.Sqrt(d2);
-		float dist = Math.Min(budget, d);
-		return new PointF(dx / d * dist, dy / d * dist);
+		return (NoPaceDeg - off) / (NoPaceDeg - FullPaceDeg);
+	}
+
+	/// <summary>
+	/// Forward-only walking: moves the drawn position along the drawn FACING (which the angle code owns), up to
+	/// budget cells, slower the further the facing is from the way to go, not at all when it faces well away.
+	/// </summary>
+	private static void Walk(Prediction p, PointF goal, float budget)
+	{
+		float dx = goal.X - p.Pred.X;
+		float dy = goal.Y - p.Pred.Y;
+		float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+		if (dist <= 0.0005f || p.Dt <= 0f)
+		{
+			return;
+		}
+		float want = Normalize(DXHelper_Point.AngleToLookAt(p.Pred, goal));
+		float pace = budget * Forward(Math.Abs(ShortestDelta(p.DrawnAngle, want)));
+		if (pace <= 0f)
+		{
+			return;
+		}
+		if (dist <= ArriveDist)
+		{
+			p.Pred = MoveToward(p.Pred, goal, pace);         // the last step goes straight in
+			return;
+		}
+		float move = Math.Min(pace, dist);
+		double rad = p.DrawnAngle / 57.29578;
+		p.Pred = new PointF(p.Pred.X + (float)Math.Cos(rad) * move, p.Pred.Y + (float)Math.Sin(rad) * move);
+	}
+
+	private static void Step(Prediction p, PointF drawn)
+	{
+		int frame = _frameId;
+		if (p.StepFrame == frame && p.SceneFrame == frame)
+		{
+			return;
+		}
+		p.StepFrame = frame;
+		p.RealMove = p.HasDrawnReal ? Dist(drawn, p.LastDrawnReal) : 0f;
+		p.LastDrawnReal = drawn;
+		p.HasDrawnReal = true;
+		if (!p.HasPred)
+		{
+			p.Pred = drawn;
+			p.HasPred = true;
+		}
+		PointF before = p.Pred;
+		float step = p.V * p.Dt;
+		p.AtGoal = false;
+		PointF goal;
+		float budget;
+		switch (p.Phase)
+		{
+		case Phase.Lead:
+			p.Why = "lead";
+			goal = p.Target;
+			budget = step;
+			break;
+		case Phase.Run:
+			if (p.Locked)
+			{
+				p.Why = "locked";
+				goal = Along(drawn, p.Route, p.RouteCount, p.L);
+				float carrotMove = p.HasCarrot ? Math.Min(Dist(goal, p.LastCarrot), 2f * step) : 0f;
+				p.LastCarrot = goal;
+				p.HasCarrot = true;
+				// the real unit's own pace, plus half its speed to close a gap to the carrot
+				budget = carrotMove + 0.5f * step;
+				p.AtGoal = p.RouteCount > 0 && Dist(goal, p.Route[p.RouteCount - 1]) < 0.001f;
+			}
+			else if (p.Applied)
+			{
+				p.Why = "applied";
+				goal = Along(drawn, p.Route, p.RouteCount, p.Cap);
+				budget = step;
+			}
+			else
+			{
+				p.Why = "unapplied";
+				goal = p.Target;
+				budget = step;
+			}
+			break;
+		case Phase.Return:
+			p.Why = "return";
+			goal = drawn;
+			budget = 1.5f * step;
+			break;
+		default:
+			p.Why = "removed";
+			goal = drawn;
+			budget = 0f;
+			break;
+		}
+		if (p.Phase == Phase.Lead || (p.Phase == Phase.Run && !p.Locked))
+		{
+			Walk(p, goal, budget);                       // forward-only, along the drawn facing
+		}
+		else
+		{
+			p.Pred = MoveToward(p.Pred, goal, budget);   // locked to the real unit's route, or returning to it
+		}
+		float dx = p.Pred.X - drawn.X;
+		float dy = p.Pred.Y - drawn.Y;
+		float gap = (float)Math.Sqrt(dx * dx + dy * dy);
+		if (gap > p.Cap && p.Phase != Phase.Return && gap > 0f)
+		{
+			// too far from the real unit: come back toward the cap at a walk, never a jump
+			float k = p.Cap / gap;
+			PointF onCap = new PointF(drawn.X + dx * k, drawn.Y + dy * k);
+			p.Pred = MoveToward(p.Pred, onCap, 2f * step + p.RealMove);
+			dx = p.Pred.X - drawn.X;
+			dy = p.Pred.Y - drawn.Y;
+			gap = (float)Math.Sqrt(dx * dx + dy * dy);
+			p.Why += "+cap";
+		}
+		p.PredMoving = step > 0f && Dist(before, p.Pred) > 0.25f * step;
+		p.Gap = gap;
+		p.Scene = WorldToScene(new PointF(dx, dy));
+		p.SceneFrame = frame;
+		// a drawn jump: more than three frames' walk (and more than a tenth of a cell) in one frame
+		if (p.HasDrawnAt)
+		{
+			float jump = Dist(p.Pred, p.LastDrawnAt);
+			if (jump > 0.1f && jump > 3f * Math.Max(step, p.RealMove) + 0.02f)
+			{
+				Trace($"JUMP {p.Id:X}: {jump:0.00} cells in one frame, {p.Why}, phase {p.Phase}, locked {p.Locked}, gap {p.Gap:0.00}, L {p.L:0.00}, dt {p.Dt * 1000f:0} ms, route {p.RouteCount}, drawn real {drawn.X:0.00},{drawn.Y:0.00}, pred {p.Pred.X:0.00},{p.Pred.Y:0.00}, was {p.LastDrawnAt.X:0.00},{p.LastDrawnAt.Y:0.00}");
+			}
+		}
+		p.LastDrawnAt = p.Pred;
+		p.HasDrawnAt = true;
 	}
 
 	/// <summary>The unit's movable got a new target (an order, this one or another, has run): stop leading.</summary>

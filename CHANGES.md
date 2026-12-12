@@ -3,6 +3,20 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.7: the click's movement, rebuilt
+
+- **No more spring feel.** A unit drawn moving at the click now walks at the unit's real travel speed (learned per
+  unit type), and once the real unit sets off the drawn one stays a fixed distance ahead of it along its real route,
+  at exactly its speed. It arrives early and the real unit walks into it: no catch-up, no fade.
+- **Units only walk forward** while they are drawn ahead of their order: they move the way they face, and turn on the
+  spot first when they face away.
+- **No snap at a new order.** A new click continues from where the unit is drawn; the limit on how far a drawn unit
+  may be from the real one is a walk back, never a jump.
+- **No double backing:** the drawn unit keeps facing where it is walking until the real unit sets off.
+- **The selection circle, shadow, life bar and range ring follow the drawn unit.**
+- The drawing is shifted once a frame for the predicted units only (no cost per scene object).
+- The log has a "Predict trace" of each predicted order (up to 400 lines a game), for reports.
+
 ## 0.25.6: units move at the click
 
 - **Your units are drawn moving at the click**, while the order itself waits for its tick. In 0.25.4 and 0.25.5 this

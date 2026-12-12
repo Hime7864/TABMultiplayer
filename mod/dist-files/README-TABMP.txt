@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.7 (community build). Every player needs 0.25.7.
+- The movement at the click is rebuilt: real speed, forward-only walking, no spring feel, no snap at a new order;
+  the selection circle and shadow follow the unit.
+
 TABMP 0.25.6 (community build). Every player needs 0.25.6.
 - Your units are drawn moving at the click, while the order waits for its tick (--no-predict-moves turns it off).
 
