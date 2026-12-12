@@ -3,6 +3,18 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.4: smoother move prediction, party buttons on top
+
+- **Your units no longer turn the wrong way at the click.** The predicted turn kept the sprite's old mirror image, so
+  units first faced away from the target.
+- **No more snap back when the order runs.** Units now set off at a gentler pace, and when the order runs the real
+  unit catches up while the drawn one keeps moving forward, slower, until they meet - no jump backwards.
+- **A selected group keeps its shape** while it starts moving, instead of every unit heading for the same point.
+- **The prediction only moves the picture.** It now shifts where the unit is drawn on screen and nothing else, so it
+  can't touch anything the game itself reads.
+- **Party buttons on top:** New game / Load save and Ready / Start are now at the top of the Steam party card, above
+  the player slots.
+
 ## 0.25.3: a snappier co-op, a network panel
 
 - **Less input delay.** The automatic delay crept up to its 400 ms maximum: it added time for every wait, even when

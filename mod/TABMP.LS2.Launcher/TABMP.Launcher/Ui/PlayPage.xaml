@@ -303,22 +303,13 @@
 						</Button>
 					</StackPanel>
 
-					<!-- The eight slots: you, then the others; an open slot invites a friend -->
-					<ItemsControl x:Name="MembersList" Margin="0,16,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
-						<ItemsControl.ItemsPanel>
-							<ItemsPanelTemplate>
-								<UniformGrid Columns="4"/>
-							</ItemsPanelTemplate>
-						</ItemsControl.ItemsPanel>
-					</ItemsControl>
-					<TextBlock x:Name="SaveMissing" Style="{StaticResource Hint}" Foreground="{StaticResource WarnBrush}" Margin="0,0,0,4" Visibility="Collapsed" TextWrapping="Wrap"/>
-
 					<!-- The game: the host's choice (New game / Load save), or what the host chose (a member) -->
-					<ui:GameBox x:Name="PartyGame" Margin="0,4,0,0" Visibility="Collapsed" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>
+					<ui:GameBox x:Name="PartyGame" Margin="0,16,0,0" Visibility="Collapsed" NewGame="NewGame_Click" LoadSave="LoadSave_Click"/>
+					<TextBlock x:Name="SaveMissing" Style="{StaticResource Hint}" Foreground="{StaticResource WarnBrush}" Margin="0,12,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
 
 					<!-- In a party -->
 					<StackPanel x:Name="PartyLobby" Visibility="Collapsed">
-						<Grid Margin="0,14,0,0">
+						<Grid Margin="0,16,0,0">
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="*"/>
 								<ColumnDefinition Width="Auto"/>
@@ -360,6 +351,15 @@
 							</StackPanel>
 						</Grid>
 					</StackPanel>
+
+					<!-- The eight slots: you, then the others; an open slot invites a friend -->
+					<ItemsControl x:Name="MembersList" Margin="0,22,-12,0" ItemTemplate="{StaticResource MemberTemplate}" Visibility="Collapsed">
+						<ItemsControl.ItemsPanel>
+							<ItemsPanelTemplate>
+								<UniformGrid Columns="4"/>
+							</ItemsPanelTemplate>
+						</ItemsControl.ItemsPanel>
+					</ItemsControl>
 
 					<!-- Friends in a TABMP party: join one without an invite -->
 					<StackPanel x:Name="FriendPartiesPanel" Margin="0,18,0,0" Visibility="Collapsed">

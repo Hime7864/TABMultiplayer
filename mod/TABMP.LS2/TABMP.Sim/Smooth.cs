@@ -14,7 +14,8 @@ namespace TABMP.Sim;
 /// time is moved forward by the wall time since the last tick (at most one tick) and every moving unit's drawn position
 /// comes from its physics body's interpolation; after the frame, <see cref="End"/> puts every position, cell and time
 /// back exactly. Only the drawing sees the in-between state - never the simulation. The same save and restore lends
-/// <see cref="Predict"/> its click-time move drawing (the position, cell and angle it changes for the frame).
+/// <see cref="Predict"/> the angle it sets for a predicted unit; its position offset is added only to the renderer's
+/// pixel corners, so it never goes through the entity's position or its scene object's state.
 /// </summary>
 public static class Smooth
 {
@@ -189,6 +190,8 @@ public static class Smooth
 			{
 				return;
 			}
+			// a new frame starts with no draw offsets; OpenFrame takes this frame's
+			Predict.ClearRender();
 			if (!On || !Session.LockstepRunning)
 			{
 				// no frame is drawn with the positions saved: a prediction must not be applied
@@ -308,7 +311,7 @@ public static class Smooth
 		}
 	}
 
-	/// <summary>After the frame (and before any tick runs): restores positions, cells, templates and times.</summary>
+	/// <summary>After the frame (and before any tick runs): restores positions, cells, angles, templates and times.</summary>
 	public static void End()
 	{
 		if (!_open)
@@ -316,7 +319,6 @@ public static class Smooth
 			Predict.CloseFrame();
 			return;
 		}
-		Predict.CloseFrame();
 		try
 		{
 			DXGame current = DXGame.Current;
@@ -344,6 +346,7 @@ public static class Smooth
 		finally
 		{
 			RestoreTemplates();
+			Predict.CloseFrame();
 			_open = false;
 		}
 	}
