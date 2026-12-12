@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -22,6 +24,13 @@ internal partial class ToolsPage : UserControl, IPage
 	private bool _loading;
 
 	private LaunchOptionsState _state;
+
+	/// <summary>The releases the version picker offers (null: not asked GitHub yet, or the request failed).</summary>
+	private List<Updater.Release> _releases;
+
+	private bool _versionsLoading;
+
+	private bool _installing;
 
 	public ToolsPage(LauncherWindow w)
 	{
@@ -49,6 +58,10 @@ internal partial class ToolsPage : UserControl, IPage
 		if (!_w.LaunchOptionsBusy)
 		{
 			ReadLaunchOptions();
+		}
+		if (_releases == null && !_versionsLoading)
+		{
+			LoadVersions();
 		}
 	}
 
@@ -162,9 +175,102 @@ internal partial class ToolsPage : UserControl, IPage
 		}
 	}
 
-	private void CheckNow_Click(object sender, RoutedEventArgs e) => _w.CheckForUpdate(userAsked: true);
+	private void CheckNow_Click(object sender, RoutedEventArgs e)
+	{
+		_w.CheckForUpdate(userAsked: true);
+		if (!_versionsLoading)
+		{
+			LoadVersions();
+		}
+	}
 
 	private void UpdInstall_Click(object sender, RoutedEventArgs e) => _w.InstallUpdate();
+
+	/// <summary>Asks GitHub (one request) for the releases the version picker offers, newest first.</summary>
+	private async void LoadVersions()
+	{
+		_versionsLoading = true;
+		VersionBox.IsEnabled = false;
+		VersionInstall.IsEnabled = false;
+		VersionNote.Text = "Asking GitHub for the releases...";
+		VersionNote.Foreground = Fx.Sub;
+		VersionNote.Visibility = Visibility.Visible;
+		List<Updater.Release> releases = null;
+		string why = null;
+		await Task.Run(delegate
+		{
+			releases = Updater.Releases(out why);
+		});
+		_versionsLoading = false;
+		if (releases == null)
+		{
+			VersionNote.Text = "Couldn't list the releases: " + why + ".";
+			VersionNote.Foreground = Fx.Warn;
+			return;
+		}
+		_releases = releases;
+		Version current = Updater.Parse(ModInfo.Version);
+		VersionBox.Items.Clear();
+		foreach (Updater.Release r in releases)
+		{
+			string date = r.PublishedAt == default ? "" : " - " + r.PublishedAt.ToString("yyyy-MM-dd");
+			VersionBox.Items.Add(new VersionChoice(r, r.Version.ToString(3) + date + (r.Version == current ? " (installed)" : "")));
+		}
+		VersionBox.IsEnabled = true;
+		VersionNote.Text = releases.Count == 0 ? "No installable TABMP releases were found." : "Every player in a game needs the same version.";
+		VersionNote.Foreground = Fx.Sub;
+		VersionBox.SelectedItem = VersionBox.Items.OfType<VersionChoice>().FirstOrDefault((VersionChoice c) => c.Release.Version == current);
+		UpdateVersionInstall();
+	}
+
+	private void VersionBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateVersionInstall();
+
+	private void UpdateVersionInstall()
+	{
+		Version current = Updater.Parse(ModInfo.Version);
+		VersionInstall.IsEnabled = !_installing && VersionBox.SelectedItem is VersionChoice choice && choice.Release.Version != current;
+	}
+
+	/// <summary>
+	/// Installs the release picked in the version list (an older one included): the update flow's download, checksum,
+	/// file swap and restart, after the launcher's confirm.
+	/// </summary>
+	private async void VersionInstall_Click(object sender, RoutedEventArgs e)
+	{
+		if (_installing || !(VersionBox.SelectedItem is VersionChoice choice) || choice.Release.Version == Updater.Parse(ModInfo.Version))
+		{
+			return;
+		}
+		Updater.Release r = choice.Release;
+		if (!await _w.Confirm("Install TABMP " + r.Version.ToString(3) + "?", "Every player in a game needs the same version. Your saves and settings are kept.", "Install", "Cancel"))
+		{
+			return;
+		}
+		_installing = true;
+		VersionInstall.IsEnabled = false;
+		string err = await _w.InstallRelease(r, canRetryUpdate: false);
+		_installing = false;
+		if (err != null)
+		{
+			UpdateVersionInstall();
+		}
+	}
+
+	/// <summary>A release in the version picker: its text (version, date, "(installed)") and the release.</summary>
+	private sealed class VersionChoice
+	{
+		public readonly Updater.Release Release;
+
+		private readonly string _text;
+
+		public VersionChoice(Updater.Release release, string text)
+		{
+			Release = release;
+			_text = text;
+		}
+
+		public override string ToString() => _text;
+	}
 
 	public void SetUpdateStatus(string text, Brush color, bool busy, bool canInstall = false)
 	{

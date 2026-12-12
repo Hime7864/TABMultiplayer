@@ -713,6 +713,19 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>
+	/// The connections a 3+ host waits for before it starts: <see cref="Config.PartyWaitFor"/> when the launcher forced a
+	/// start with the ready players, else the whole party (<see cref="Config.Players"/> - 1).
+	/// </summary>
+	private int PartyWaitTarget
+	{
+		get
+		{
+			int all = Cfg.Players - 1;
+			return Cfg.PartyWaitFor > 0 ? Math.Min(Cfg.PartyWaitFor, all) : all;
+		}
+	}
+
 	/// <summary>The connected players taking part in the current game.</summary>
 	private IEnumerable<PartyPeer> InGame => _pp.Where((PartyPeer p) => p.InGame && p.P.Connected);
 
@@ -2731,7 +2744,7 @@ public sealed partial class Session
 	{
 		sub = 0f;
 		count = null;
-		int others = Party ? (Cfg.Players - 1) : 1;
+		int others = Party ? PartyWaitTarget : 1;
 		if (_coopWait == 2)
 		{
 			int loaded = Party ? _pp.Count((PartyPeer p) => p.Loaded && p.P.Connected) : 0;
@@ -3711,7 +3724,7 @@ public sealed partial class Session
 		List<PartyPeer> list = _pp.Where((PartyPeer p) => p.Welcomed && p.P.Connected).ToList();
 		if (_coopWait == 1)
 		{
-			int num = Cfg.Players - 1;
+			int num = PartyWaitTarget;
 			if (list.Count > 0 && (list.Count >= num || _startIsResync || flag4))
 			{
 				_coopWait = 2;

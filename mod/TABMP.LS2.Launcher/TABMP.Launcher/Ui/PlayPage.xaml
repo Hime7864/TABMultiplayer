@@ -336,6 +336,13 @@
 										<TextBlock x:Name="ReadyText" VerticalAlignment="Center"/>
 									</StackPanel>
 								</Button>
+								<Button x:Name="ForceStartBtn" MinHeight="42" MinWidth="130" Margin="0,0,10,0" Click="ForceStart_Click" Visibility="Collapsed"
+										ToolTip="Starts now with the players who are ready; the others can join the running game with Join game.">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
+										<TextBlock Text="Force start" VerticalAlignment="Center"/>
+									</StackPanel>
+								</Button>
 								<Button x:Name="StartBtn" Style="{StaticResource PrimaryButton}" MinHeight="42" MinWidth="170" Padding="22,0" Click="Start_Click" ToolTipService.ShowOnDisabled="True">
 									<StackPanel Orientation="Horizontal">
 										<TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,9,0"/>
@@ -471,7 +478,7 @@
 												<TextBlock Text="Internet" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center"/>
 												<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
 													<Control x:Name="PublicSpinner" Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0,0,8,0"/>
-													<TextBlock x:Name="PublicIp" Text="finding out..." FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+													<TextBlock x:Name="PublicIp" Text="finding out..." FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Background="Transparent" MouseLeftButtonUp="PublicIp_MouseUp"/>
 												</StackPanel>
 												<Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE8C8;" Width="32" Height="32" MinHeight="0" Click="CopyPublic_Click"
 														ToolTip="Copy the internet address. Players outside your home network use it (the port must be open: UPnP or forwarding)."/>

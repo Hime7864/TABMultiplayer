@@ -461,14 +461,16 @@ internal sealed class UiContext
 	public Config DirectConfig()
 	{
 		MainForm.ApplyPlay(Cfg, S, PlannedColonies());
+		Cfg.PartyWaitFor = 0;
 		return Cfg;
 	}
 
 	/// <summary>
 	/// The Steam party host's config: hosting on the usual port without UPnP (the party connects through Steam), with
 	/// the party's password, size and colour groups. The Steam-only values are put back afterwards, so they aren't saved.
+	/// <paramref name="waitFor"/>: how many players the game waits for before it starts (0: the whole party).
 	/// </summary>
-	public Config PartyHostConfig(PartyLaunch launch, int players)
+	public Config PartyHostConfig(PartyLaunch launch, int players, int waitFor = 0)
 	{
 		return WithSteamValues(delegate
 		{
@@ -476,6 +478,7 @@ internal sealed class UiContext
 			S.Players = Math.Max(2, Math.Min(Config.MaxPlayers, players));
 			S.HostPassword = launch.Password ?? "";
 			S.Upnp = false;
+			Cfg.PartyWaitFor = Math.Max(0, Math.Min(Config.MaxPlayers, waitFor));
 		});
 	}
 

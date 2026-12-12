@@ -1213,9 +1213,20 @@ internal partial class LauncherWindow : Window
 		{
 			return;
 		}
+		await InstallRelease(r, canRetryUpdate: true);
+	}
+
+	/// <summary>
+	/// Downloads and installs a release (the newer one, or another version picked on the Tools page) with the update
+	/// area's progress, then restarts the launcher. Returns null when it restarted, else why it wasn't installed.
+	/// <paramref name="canRetryUpdate"/>: an update that failed still offers itself again (the version picker re-enables
+	/// its own button).
+	/// </summary>
+	public async Task<string> InstallRelease(Updater.Release r, bool canRetryUpdate)
+	{
 		Ctx.SaveSettings();
 		UpdateInstall.IsEnabled = false;
-		Tools.SetUpdateStatus("Installing...", Fx.Sub, busy: true);
+		Tools.SetUpdateStatus("Installing TABMP " + r.Version.ToString(3) + "...", Fx.Sub, busy: true);
 		string err = await Task.Run(delegate
 		{
 			try
@@ -1237,10 +1248,13 @@ internal partial class LauncherWindow : Window
 		if (err != null)
 		{
 			UpdateInstall.IsEnabled = true;
-			UpdateText.Text = "TABMP " + r.Version.ToString(3) + " is available";
-			Tools.SetUpdateStatus("The update wasn't installed: " + err, Fx.Bad, busy: false, canInstall: true);
-			await Alert("Update", "The update wasn't installed: " + err, ToastKind.Error);
-			return;
+			if (canRetryUpdate)
+			{
+				UpdateText.Text = "TABMP " + r.Version.ToString(3) + " is available";
+			}
+			Tools.SetUpdateStatus("TABMP " + r.Version.ToString(3) + " wasn't installed: " + err, Fx.Bad, busy: false, canInstall: canRetryUpdate);
+			await Alert("Update", "TABMP " + r.Version.ToString(3) + " wasn't installed: " + err, ToastKind.Error);
+			return err;
 		}
 		try
 		{
@@ -1251,5 +1265,6 @@ internal partial class LauncherWindow : Window
 		{
 		}
 		Close();
+		return null;
 	}
 }

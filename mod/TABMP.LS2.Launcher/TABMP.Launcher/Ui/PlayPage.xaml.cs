@@ -286,6 +286,9 @@ internal partial class PlayPage : UserControl, IPage
 
 	private string _publicIp;
 
+	/// <summary>Whether the internet address shows masked (it starts masked on every launch).</summary>
+	private bool _publicIpMasked = true;
+
 	private bool _querying;
 
 	private bool _removedOnce;
@@ -760,6 +763,8 @@ internal partial class PlayPage : UserControl, IPage
 		ReadyBtn.IsEnabled = !started;
 		StartBtn.Visibility = isHost && !started ? Visibility.Visible : Visibility.Collapsed;
 		StartBtn.IsEnabled = notReady.Count == 0 && badVersion.Count == 0;
+		// a host whose players aren't all ready can start with those who are
+		ForceStartBtn.Visibility = isHost && !started && notReady.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 		StartBtn.ToolTip = notReady.Count > 0 ? "Waiting for " + string.Join(", ", notReady.Select(m => m.Name)) + " to get ready."
 			: badVersion.Count > 0 ? "Every player needs TABMP " + ModInfo.Version + "."
 			: null;
@@ -1263,8 +1268,54 @@ internal partial class PlayPage : UserControl, IPage
 		StartPartyGame();
 	}
 
-	/// <summary>Host: starts the party's game (tells the members through the lobby, opens the Steam tunnel).</summary>
-	private void StartPartyGame()
+	/// <summary>
+	/// Host: starts with only the players who are ready and on this TABMP version, leaving the others out. They aren't
+	/// launched by the start; they can press Join game later and join the running game.
+	/// </summary>
+	private async void ForceStart_Click(object sender, RoutedEventArgs e)
+	{
+		if (!SteamParty.IsHost || !_w.CanStart())
+		{
+			return;
+		}
+		IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
+		List<PartyMember> others = members.Where(m => !m.IsMe).ToList();
+		List<PartyMember> notReady = others.Where(m => !m.Ready && !m.IsHost).ToList();
+		List<PartyMember> badVersion = members.Where(m => !m.VersionOk).ToList();
+		List<string> leftOut = notReady.Concat(badVersion).Select(m => string.IsNullOrWhiteSpace(m.Name) ? "a player" : m.Name).Distinct().ToList();
+		if (leftOut.Count == 0)
+		{
+			return;
+		}
+		string text = "They can join the running game later with Join game.";
+		if (badVersion.Count > 0)
+		{
+			text = Names(badVersion.Select(m => string.IsNullOrWhiteSpace(m.Name) ? "a player" : m.Name)) + (badVersion.Count == 1 ? " is" : " are")
+				+ " on another TABMP version and can't join. The others can join the running game later with Join game.";
+		}
+		if (!await _w.Confirm("Start without " + Names(leftOut) + "?", text, "Force start", "Cancel") || !SteamParty.IsHost)
+		{
+			return;
+		}
+		// who is ready by now (a member may have readied up while the question was open)
+		IReadOnlyList<PartyMember> now = SteamParty.Members ?? new List<PartyMember>();
+		int ready = now.Count(m => !m.IsMe && m.Ready && m.VersionOk);
+		// 0 means "the whole party" to the game, and a 3+ game needs one connection to start: start with the first to join
+		StartPartyGame(Math.Max(1, ready));
+	}
+
+	private static string Names(IEnumerable<string> names)
+	{
+		List<string> list = names.ToList();
+		return list.Count < 3 ? string.Join(" and ", list) : string.Join(", ", list.Take(list.Count - 1)) + " and " + list[list.Count - 1];
+	}
+
+	/// <summary>
+	/// Host: starts the party's game for the whole party (tells the members through the lobby, opens the Steam tunnel).
+	/// <paramref name="waitFor"/>: the players the game waits for before it starts (0: all of them) - a force start
+	/// passes the ready ones, so it doesn't wait for the others; they can join the running game later.
+	/// </summary>
+	private void StartPartyGame(int waitFor = 0)
 	{
 		if (Ctx.HostGameIncomplete)
 		{
@@ -1284,7 +1335,7 @@ internal partial class PlayPage : UserControl, IPage
 			_w.Toast("Couldn't start the party's game.", ToastKind.Error);
 			return;
 		}
-		Config cfg = Ctx.PartyHostConfig(launch, players);
+		Config cfg = Ctx.PartyHostConfig(launch, players, waitFor);
 		try
 		{
 			SteamTunnel.StartHost(cfg.Port);
@@ -1460,6 +1511,38 @@ internal partial class PlayPage : UserControl, IPage
 	}
 
 	private void CopyPublic_Click(object sender, RoutedEventArgs e) => Copy(_publicIp, "Internet address");
+
+	/// <summary>Shows the internet address in full on the first click, masked again on the next.</summary>
+	private void PublicIp_MouseUp(object sender, MouseButtonEventArgs e)
+	{
+		if (string.IsNullOrEmpty(_publicIp))
+		{
+			return;
+		}
+		_publicIpMasked = !_publicIpMasked;
+		ShowPublicIp();
+	}
+
+	/// <summary>Paints the internet address masked or in full; the status texts stay as they are.</summary>
+	private void ShowPublicIp()
+	{
+		PublicIp.Text = _publicIp == null
+			? "couldn't find out (no internet connection?)"
+			: _publicIpMasked ? MaskPublicIp(_publicIp) : _publicIp;
+		PublicIp.Cursor = _publicIp == null ? null : Cursors.Hand;
+		PublicIp.ToolTip = _publicIp == null ? null : _publicIpMasked ? "Click to show" : "Click to hide";
+	}
+
+	/// <summary>Hides all but the first octet (or IPv6 group) of an address: 84.•••.•••.•••, 2001:•••.</summary>
+	private static string MaskPublicIp(string ip)
+	{
+		if (!IPAddress.TryParse(ip, out IPAddress a))
+		{
+			return "•••";
+		}
+		int cut = ip.IndexOf(a.AddressFamily == AddressFamily.InterNetworkV6 ? ':' : '.');
+		return cut > 0 ? ip.Substring(0, cut) + (a.AddressFamily == AddressFamily.InterNetworkV6 ? ":•••" : ".•••.•••.•••") : "•••";
+	}
 
 	private void CopyLan_Click(object sender, RoutedEventArgs e) => Copy(UiContext.LanAddresses().FirstOrDefault(), "LAN address");
 
@@ -1705,8 +1788,8 @@ internal partial class PlayPage : UserControl, IPage
 			{
 				_publicIp = ip;
 				PublicSpinner.Visibility = Visibility.Collapsed;
-				PublicIp.Text = ip ?? "couldn't find out (no internet connection?)";
 				PublicIp.Foreground = ip != null ? Fx.Text : Fx.Warn;
+				ShowPublicIp();
 			});
 		});
 	}

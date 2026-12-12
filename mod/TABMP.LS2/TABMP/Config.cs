@@ -72,6 +72,12 @@ public sealed class Config
 	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to <see cref="MaxPlayers"/> = the 3+ player mode, <see cref="TABMP.MP.LockstepHub"/>).</summary>
 	public int Players = 2;
 
+	/// <summary>
+	/// Host: how many of <see cref="Players"/> the 3+ player game waits for before it starts (0 = all of them): the
+	/// launcher's force start sets it to the players who are ready, so the others can join the running game.
+	/// </summary>
+	public int PartyWaitFor;
+
 	/// <summary>Full diagnostic logging (the launcher's Play turns it off; command-line runs keep it on).</summary>
 	public bool Diagnostics = true;
 
@@ -558,6 +564,7 @@ public sealed class Config
 		if (k == "launcheraftergame") { LauncherAfterGame = v == "1"; return; }
 		if (k == "netlog") { NetLogVerbose = v == "1"; return; }
 		if (k == "autosave") { int.TryParse(v, out AutoSaveMinutes); AutoSaveMinutes = Math.Max(0, Math.Min(30, AutoSaveMinutes)); return; }
+		if (k == "partywaitfor") { int.TryParse(v, out PartyWaitFor); PartyWaitFor = Math.Max(0, Math.Min(MaxPlayers, PartyWaitFor)); return; }
 		if (k == null)
 		{
 			return;
@@ -1203,6 +1210,7 @@ public sealed class Config
 		A("autoresync", AutoResync ? 1 : 0);
 		A("ordermarkers", OrderMarkers ? 1 : 0);
 		A("players", Players);
+		A("partywaitfor", PartyWaitFor);
 		A("diagnostics", Diagnostics ? 1 : 0);
 		A("playername", PlayerName);
 		A("color", Color);

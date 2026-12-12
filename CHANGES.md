@@ -3,6 +3,23 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.5: units turn and walk at the click, force start, older versions
+
+- **Units turn smoothly at the click** instead of snapping to the target and back. The drawn turn goes the same way
+  round as the game's own, waits for the real unit to catch up with it, and never jumps. Each unit turns toward the
+  spot the game will send it to.
+- **Units start their walk at the click:** a standing unit shows its walk frames while its order waits for its tick.
+- **Sprites no longer face the wrong way** when a unit turns across the mirror line without its picture changing.
+- Known: the drawn head start (units drawn moving before their order runs) is not active in this version or in
+  0.25.4; only the turn and the walk frames are.
+- **Force start:** the party's host can start without the players who aren't ready. They get Join game and enter the
+  running game.
+- **Install another version:** Steam & tools > Updates lists the published releases, older ones included, to go back
+  to a version (every player in a game needs the same one).
+- **Your internet address is hidden** on the Direct connection card (84.•••.•••.•••) until you click it. Copy and the
+  invite still use the full address.
+- The log says how many predicted orders met their real order ("Predict moves: ...").
+
 ## 0.25.4: smoother move prediction, party buttons on top
 
 - **Your units no longer turn the wrong way at the click.** The predicted turn kept the sprite's old mirror image, so

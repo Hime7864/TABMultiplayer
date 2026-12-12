@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -27,6 +28,9 @@ internal static class Updater
 		public string Page;
 
 		public string Notes;
+
+		/// <summary>When the release was published (UTC), for the version picker.</summary>
+		public DateTime PublishedAt;
 
 		public string ZipUrl;
 
@@ -95,53 +99,7 @@ internal static class Updater
 			{
 				input = webClient.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
 			}
-			Dictionary<string, object> dictionary = new JavaScriptSerializer
-			{
-				MaxJsonLength = 8388608
-			}.Deserialize<Dictionary<string, object>>(input);
-			Release release = new Release
-			{
-				Tag = S(dictionary, "tag_name"),
-				Name = S(dictionary, "name"),
-				Page = S(dictionary, "html_url"),
-				Notes = (S(dictionary, "body") ?? "")
-			};
-			release.Version = Parse(release.Tag) ?? Parse(release.Name);
-			if (dictionary.TryGetValue("assets", out var value) && value is ArrayList arrayList)
-			{
-				foreach (Dictionary<string, object> item in arrayList)
-				{
-					string text = S(item, "name") ?? "";
-					if (text.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-					{
-						release.ZipName = text;
-						release.ZipUrl = S(item, "browser_download_url");
-						release.ZipSize = (item.TryGetValue("size", out var value2) ? Convert.ToInt64(value2) : 0);
-						string text2 = S(item, "digest");
-						if (text2 != null && text2.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-						{
-							release.Sha256 = text2.Substring(7).ToLowerInvariant();
-						}
-						break;
-					}
-				}
-			}
-			if (release.Sha256 == null && release.ZipName != null)
-			{
-				string[] array = release.Notes.Split('\n');
-				foreach (string text3 in array)
-				{
-					if (text3.IndexOf("sha256", StringComparison.OrdinalIgnoreCase) >= 0 && (text3.Contains(release.ZipName) || !release.Notes.Contains(".zip")))
-					{
-						Match match = Regex.Match(text3, "\\b[0-9a-fA-F]{64}\\b");
-						if (match.Success)
-						{
-							release.Sha256 = match.Value.ToLowerInvariant();
-							break;
-						}
-					}
-				}
-			}
+			Release release = ParseRelease(Json(input));
 			if (release.Version == null)
 			{
 				why = "the latest release has no version number";
@@ -149,12 +107,7 @@ internal static class Updater
 			}
 			return release;
 		}
-		catch (WebException ex) when (((Func<bool>)delegate
-		{
-			// Could not convert BlockContainer to single expression
-			HttpWebResponse obj = ex.Response as HttpWebResponse;
-			return obj != null && obj.StatusCode == HttpStatusCode.NotFound;
-		}).Invoke())
+		catch (WebException ex) when (NotFound(ex))
 		{
 			why = "no releases published yet";
 			return null;
@@ -164,14 +117,131 @@ internal static class Updater
 			why = "couldn't ask GitHub (" + (ex2.InnerException ?? ex2).Message + ")";
 			return null;
 		}
-		static string S(IDictionary d, string k)
+	}
+
+	/// <summary>
+	/// The published releases that have a TABMP-&lt;version&gt;.zip, newest first, or null with the reason. One request
+	/// (/releases?per_page=50); drafts, prereleases and releases without that .zip are skipped.
+	/// </summary>
+	public static List<Release> Releases(out string why)
+	{
+		why = null;
+		try
 		{
-			if (!d.Contains(k))
+			string input;
+			using (WebClient webClient = Client())
 			{
-				return null;
+				input = webClient.DownloadString("https://api.github.com/repos/" + Repo + "/releases?per_page=50");
 			}
-			return d[k] as string;
+			List<Release> releases = new List<Release>();
+			if (new JavaScriptSerializer
+			{
+				MaxJsonLength = 8388608
+			}.Deserialize<object>(input) is ArrayList array)
+			{
+				foreach (object item in array)
+				{
+					if (!(item is Dictionary<string, object> dictionary) || B(dictionary, "draft") || B(dictionary, "prerelease"))
+					{
+						continue;
+					}
+					Release release = ParseRelease(dictionary);
+					// build.ps1 names the release zip "TABMP-<version>.zip": that is the asset a launcher can install.
+					if (release.Version != null && release.ZipName != null && release.ZipName.StartsWith("TABMP-", StringComparison.OrdinalIgnoreCase))
+					{
+						releases.Add(release);
+					}
+				}
+			}
+			return releases.OrderByDescending((Release r) => r.Version).ThenByDescending((Release r) => r.PublishedAt).ToList();
 		}
+		catch (Exception ex)
+		{
+			why = "couldn't ask GitHub (" + (ex.InnerException ?? ex).Message + ")";
+			return null;
+		}
+	}
+
+	private static Dictionary<string, object> Json(string text)
+	{
+		return new JavaScriptSerializer
+		{
+			MaxJsonLength = 8388608
+		}.Deserialize<Dictionary<string, object>>(text);
+	}
+
+	/// <summary>One release from the API: its fields, the .zip asset (the first one) and the SHA-256 from its digest or notes.</summary>
+	private static Release ParseRelease(Dictionary<string, object> dictionary)
+	{
+		Release release = new Release
+		{
+			Tag = S(dictionary, "tag_name"),
+			Name = S(dictionary, "name"),
+			Page = S(dictionary, "html_url"),
+			Notes = (S(dictionary, "body") ?? ""),
+			PublishedAt = Date(S(dictionary, "published_at"))
+		};
+		release.Version = Parse(release.Tag) ?? Parse(release.Name);
+		if (dictionary.TryGetValue("assets", out var value) && value is ArrayList arrayList)
+		{
+			foreach (Dictionary<string, object> item in arrayList)
+			{
+				string text = S(item, "name") ?? "";
+				if (text.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+				{
+					release.ZipName = text;
+					release.ZipUrl = S(item, "browser_download_url");
+					release.ZipSize = (item.TryGetValue("size", out var value2) ? Convert.ToInt64(value2) : 0);
+					string text2 = S(item, "digest");
+					if (text2 != null && text2.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+					{
+						release.Sha256 = text2.Substring(7).ToLowerInvariant();
+					}
+					break;
+				}
+			}
+		}
+		if (release.Sha256 == null && release.ZipName != null)
+		{
+			string[] array = release.Notes.Split('\n');
+			foreach (string text3 in array)
+			{
+				if (text3.IndexOf("sha256", StringComparison.OrdinalIgnoreCase) >= 0 && (text3.Contains(release.ZipName) || !release.Notes.Contains(".zip")))
+				{
+					Match match = Regex.Match(text3, "\\b[0-9a-fA-F]{64}\\b");
+					if (match.Success)
+					{
+						release.Sha256 = match.Value.ToLowerInvariant();
+						break;
+					}
+				}
+			}
+		}
+		return release;
+	}
+
+	private static string S(IDictionary d, string k)
+	{
+		if (!d.Contains(k))
+		{
+			return null;
+		}
+		return d[k] as string;
+	}
+
+	private static bool B(IDictionary d, string k)
+	{
+		return d.Contains(k) && d[k] is bool flag && flag;
+	}
+
+	private static DateTime Date(string s)
+	{
+		return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime when) ? when : default;
+	}
+
+	private static bool NotFound(WebException ex)
+	{
+		return (ex.Response as HttpWebResponse)?.StatusCode == HttpStatusCode.NotFound;
 	}
 
 	/// <summary>True if the release is newer than this version.</summary>
@@ -295,9 +365,10 @@ internal static class Updater
 				File.Copy(text6, text8);
 			}
 		}
-		// A release with the renamed launcher: the old-named exe and its .config go to _old too (a running exe can be
-		// moved), so only one launcher is left in the mod folder.
-		if (Path.GetFileName(text5) == ModInfo.LauncherExe)
+		// Only one launcher is left in the mod folder, and it is the release's: a release with the renamed launcher moves
+		// the old-named exe (and its .config) to _old, an older release (before the rename) the current one. A running exe
+		// can be moved; ModInfo.LauncherPath then starts the release's launcher.
+		if (string.Equals(Path.GetFileName(text5), ModInfo.LauncherExe, StringComparison.OrdinalIgnoreCase))
 		{
 			string[] array2 = new string[2] { ModInfo.OldLauncherExe, ModInfo.OldLauncherExe + ".config" };
 			foreach (string text10 in array2)
@@ -308,6 +379,20 @@ internal static class Updater
 					string text12 = Path.Combine(path, text10);
 					Directory.CreateDirectory(Path.GetDirectoryName(text12));
 					File.Move(text11, text12);
+				}
+			}
+		}
+		else
+		{
+			string[] array3 = new string[2] { ModInfo.LauncherExe, ModInfo.LauncherExe + ".config" };
+			foreach (string text13 in array3)
+			{
+				string text14 = Path.Combine(modDir, text13);
+				if (File.Exists(text14))
+				{
+					string text15 = Path.Combine(path, text13);
+					Directory.CreateDirectory(Path.GetDirectoryName(text15));
+					File.Move(text14, text15);
 				}
 			}
 		}

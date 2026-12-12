@@ -175,6 +175,7 @@ public static class Bot
 			MouseCell = cell
 		};
 		s.QueueCommand(CmdKind.HudRightClick, snap.Serialize());
+		Predict.Record(snap);
 		Count("move");
 		Log.Info($"Bot: move {group.Count} soldier(s) to {cell.X},{cell.Y}");
 		return true;
