@@ -91,16 +91,12 @@ public sealed partial class Session
 	{
 		try
 		{
-			if (lockstep is LockstepHub n)
+			int[] waiting = lockstep.WaitingFor(lockstep.NextTick);
+			if (waiting != null && waiting.Length == 1)
 			{
-				int[] waiting = n.WaitingFor(lockstep.NextTick);
-				if (waiting != null && waiting.Length == 1)
-				{
-					return PlayerNameOf(waiting[0]);
-				}
-				return (waiting != null && waiting.Length > 1) ? (waiting.Length + " players") : null;
+				return PlayerNameOf(waiting[0]);
 			}
-			return PlayerNameOf((Me == 0) ? 1 : 0);
+			return (waiting != null && waiting.Length > 1) ? (waiting.Length + " players") : null;
 		}
 		catch
 		{

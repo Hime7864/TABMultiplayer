@@ -167,10 +167,12 @@ public sealed partial class Session
 	private AutoDelay _auto;
 
 	/// <summary>The lockstep's input delay in ticks (0 without a lockstep).</summary>
-	private int LockDelay => (Lock is Lockstep l) ? l.Delay : ((Lock as LockstepHub)?.Delay ?? 0);
+	private int LockDelay => (Lock is Lockstep l) ? l.Delay
+		: ((Lock as LockstepHub)?.Delay ?? ((Lock as NetNextLockstep)?.Delay ?? 0));
 
 	/// <summary>Commits (2 players) or frames (3+) that skipped ticks: the sender's delay grew.</summary>
-	private int LockGaps => (Lock is Lockstep l) ? l.Gaps : ((Lock as LockstepHub)?.Gaps ?? 0);
+	private int LockGaps => (Lock is Lockstep l) ? l.Gaps
+		: ((Lock as LockstepHub)?.Gaps ?? ((Lock as NetNextLockstep)?.Gaps ?? 0));
 
 	private void SetLockDelay(int d)
 	{
@@ -178,9 +180,13 @@ public sealed partial class Session
 		{
 			l.SetDelay(d);
 		}
+		else if (Lock is LockstepHub hub)
+		{
+			hub.SetDelay(d);
+		}
 		else
 		{
-			(Lock as LockstepHub)?.SetDelay(d);
+			(Lock as NetNextLockstep)?.SetDelay(d);
 		}
 	}
 
@@ -249,6 +255,9 @@ public sealed partial class Session
 
 	/// <summary>A desync test to run after the next tick: 1 move a zombie, 2 add wood, 3 a local move order.</summary>
 	private int _testNudge;
+
+	/// <summary>--test-desync: its nudge was made (at the first checksummed tick at or after its tick), once a session.</summary>
+	private bool _testDesyncDone;
 
 	/// <summary>After a resync: when the game unpauses by itself, and the countdown second last shown.</summary>
 	private double _autoResumeAt;
@@ -1085,6 +1094,7 @@ public sealed partial class Session
 					w.Write(EngineTag());
 					w.Write(MyName);
 					w.Write(Cfg.Color);   // teams: the colour picked in the lobby
+					w.Write(Cfg.NetNext); // 14: both sides must run the same lockstep mode
 				});
 			}
 			MsgType type;
@@ -1391,8 +1401,9 @@ public sealed partial class Session
 			string text7 = Secure.Str(r);
 			string text8 = Secure.Str(r);
 			int want = (num12 == Proto.Version) ? r.ReadInt32() : (-1);
+			bool wantNetNext = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			_peerVersion = text6;
-			string reason = ((num12 != Proto.Version) ? $"protocol {num12} (host {Proto.Version})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text7)));
+			string reason = ((num12 != Proto.Version) ? $"protocol {num12} (host {Proto.Version})" : ((text6 != (TABMP.ModInfo.Version)) ? ("TABMP " + text6 + (" (host " + TABMP.ModInfo.Version + ")")) : ((wantNetNext != Cfg.NetNext) ? "network mode (netnext on/off)" : EngineRefusal(text7))));
 			_peer.Send(MsgType.Welcome, delegate(BinaryWriter w)
 			{
 				w.Write(reason == null);
@@ -1401,6 +1412,7 @@ public sealed partial class Session
 				w.Write(1);
 				w.Write(value: false);
 				w.Write(EngineTag());   // 0.14.0
+				w.Write(Cfg.NetNext);
 			});
 			if (reason == null)
 			{
@@ -1436,6 +1448,12 @@ public sealed partial class Session
 			if (r.BaseStream.Position < r.BaseStream.Length)
 			{
 				NotePeerEngine(Secure.Str(r), "the host");
+			}
+			bool hostNetNext = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
+			if (num4 && hostNetNext != Cfg.NetNext)
+			{
+				num4 = false;
+				text = "network mode (netnext on/off)";
 			}
 			_names[0] = PlayerName(text2);
 			_names[(!_clientParty) ? 1 : _slot] = MyName;
@@ -1588,6 +1606,11 @@ public sealed partial class Session
 			(Lock as LockstepHub)?.ReceiveFrame(ftick, leaving, fcmds);
 			break;
 		}
+		case MsgType.NetBatch:
+		{
+			(Lock as NetNextLockstep)?.ReceiveBatch(r);
+			break;
+		}
 		case MsgType.Roster:
 		{
 			int num11 = r.ReadInt32();
@@ -1615,6 +1638,7 @@ public sealed partial class Session
 			// the lockstep learns of the leave from the host's frames; this is the notice
 			int player4 = r.ReadByte();
 			long num10 = r.ReadInt64();
+			(Lock as NetNextLockstep)?.Drop(player4, num10);
 			CoopNote($"{Pings.NameOf(player4)} left (host at tick {num10})");
 			ShowNotice(Pings.NameOf(player4) + " left - the game continues without them", 10000);
 			break;
@@ -2039,6 +2063,11 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopSendInput(long tick, List<NetCommand> cmds)
 	{
+		// --netnext sends its own commit/batch from NetNextLockstep.CommitFor.
+		if (Lock is NetNextLockstep)
+		{
+			return;
+		}
 		if (Party)
 		{
 			if (HostMode)
@@ -2226,7 +2255,7 @@ public sealed partial class Session
 		Log.Info($"Game over: sent to {(HostMode ? "every player" : "the host")} (after tick {tick}, {reason}, colony {colony})");
 	}
 
-	/// <summary>A tick's checksum here: keeps it, sends it to the other player(s) and compares. Old ticks are dropped.</summary>
+	/// <summary>A checksummed tick's checksum here: keeps it, sends it to the other player(s) and compares. Old ticks are dropped.</summary>
 	private void CoopChecksum(long tick, ulong hash, ulong[] buckets)
 	{
 		_myHashes[tick] = hash;
@@ -2274,7 +2303,9 @@ public sealed partial class Session
 
 	/// <summary>
 	/// Compares a tick once both checksums are here. The first difference is a desync: the desync report starts and the
-	/// host tries a repair, else plans a full resync (or, with automatic resync off, tells the players).
+	/// host tries a repair, else plans a full resync (or, with automatic resync off, tells the players). Only
+	/// checksummed ticks are compared (every <see cref="Config.ChecksumInterval"/> ticks), so the tick reported is the
+	/// first checksummed one that differs and the states really diverged somewhere in the N ticks up to it.
 	/// </summary>
 	private void CoopCompare(long tick)
 	{
@@ -2287,7 +2318,9 @@ public sealed partial class Session
 		{
 			CoopFirstDesync = tick;
 			QuietAutoDelay();
-			string text = $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
+			string text = (Cfg.ChecksumInterval > 1)
+				? $"DESYNC: the two machines' states first differ at tick {tick} (checksums every {Cfg.ChecksumInterval} ticks, so they diverged somewhere in the {Cfg.ChecksumInterval} ticks up to it; the {CoopCompared - 1} checks before it agreed)"
+				: $"DESYNC: the two machines' states first differ at tick {tick} (they agreed on {CoopCompared - 1} ticks before it)";
 			CoopNote(text);
 			Log.Warn("Co-op: " + text);
 			NetLog.Note(text);
@@ -2598,7 +2631,9 @@ public sealed partial class Session
 
 	/// <summary>
 	/// Starts the desync report (2-player games): keeps this game's snapshot of the desync tick (the client sends it to
-	/// the host) and plans a field dump <see cref="DumpLag"/> ticks later (or now, if that tick has already run).
+	/// the host) and plans a field dump <see cref="DumpLag"/> ticks later (or now, if that tick has already run). The
+	/// dump is taken at the first checksummed tick at or after that one (checksums are compared every
+	/// <see cref="Config.ChecksumInterval"/> ticks), so the two machines' dumps can be up to that many ticks apart.
 	/// </summary>
 	private void DesyncDetected(long tick)
 	{
@@ -2622,7 +2657,7 @@ public sealed partial class Session
 			{
 				Log.Warn($"Desync report: this machine no longer has its snapshot of tick {tick}");
 			}
-			Log.Info($"Desync report: positions of tick {tick} kept; field dump at the end of tick {_dumpTick}");
+			Log.Info($"Desync report: positions of tick {tick} kept (the first checksummed tick that differed); field dump at the end of tick {_dumpTick}, or the first checksummed tick after it");
 			if (IsClient && _mySnapD != null)
 			{
 				SendDump(1, tick, _mySnapD);
@@ -2631,11 +2666,13 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>After every tick: runs a pending desync test, and takes the desync report's field dump when its tick is reached.</summary>
+	/// <summary>After every checksummed tick: runs a pending desync test, and takes the desync report's field dump when its tick is reached.</summary>
 	private void DesyncAfterTick(long tick)
 	{
-		if (IsClient && Cfg.TestDesync >= 0 && tick == Cfg.TestDesync)
+		// 0.25.1: only checksummed ticks pass here, so the test's nudge lands at the first one at or after its tick
+		if (IsClient && Cfg.TestDesync >= 0 && !_testDesyncDone && tick >= Cfg.TestDesync)
 		{
+			_testDesyncDone = true;
 			TestNudge(tick);
 		}
 		if (_testNudge != 0)
@@ -2862,7 +2899,9 @@ public sealed partial class Session
 	{
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.AppendLine(string.Format("TABMP {0} desync report ({1} build), {2:yyyy-MM-dd HH:mm:ss}", (TABMP.ModInfo.Version), ModInfo.Build.Name, DateTime.Now));
-		stringBuilder.AppendLine($"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' {_reportWho}.");
+		stringBuilder.AppendLine((Cfg.ChecksumInterval > 1)
+			? $"The checksums first differed at tick {_desyncTick} (compared every {Cfg.ChecksumInterval} ticks, so the states diverged somewhere in the {Cfg.ChecksumInterval} ticks up to it). 'mine' is the host, 'theirs' {_reportWho}."
+			: $"The checksums first differed at tick {_desyncTick}. 'mine' is the host, 'theirs' {_reportWho}.");
 		stringBuilder.AppendLine();
 		stringBuilder.AppendLine($"== Entity positions at tick {_desyncTick} (what the checksum saw first)");
 		if (_mySnapD != null && _theirSnapD != null && _theirSnapTick == _desyncTick)
@@ -3599,10 +3638,11 @@ public sealed partial class Session
 			string text2 = Secure.Str(r);
 			string text3 = Secure.Str(r);
 			int want = (num2 == Proto.Version) ? r.ReadInt32() : (-1);
+			bool wantNetNext = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			pp.Version = text;
 			pp.Name = PlayerName(text3);
 			pp.Color = (want >= 0 && want < ColonyMap.Max) ? want : (-1);
-			string reason = ((num2 != Proto.Version) ? $"protocol {num2} (host {Proto.Version})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : EngineRefusal(text2)));
+			string reason = ((num2 != Proto.Version) ? $"protocol {num2} (host {Proto.Version})" : ((text != (TABMP.ModInfo.Version)) ? ("TABMP " + text + (" (host " + TABMP.ModInfo.Version + ")")) : ((wantNetNext != Cfg.NetNext) ? "network mode (netnext on/off)" : EngineRefusal(text2))));
 			int slot = -1;
 			if (reason == null)
 			{
@@ -3632,6 +3672,7 @@ public sealed partial class Session
 				w.Write(Math.Max(slot, 1));
 				w.Write(value: true);
 				w.Write(EngineTag());   // 0.14.0
+				w.Write(Cfg.NetNext);
 			});
 			if (reason != null)
 			{
@@ -3668,6 +3709,22 @@ public sealed partial class Session
 			{
 				(Lock as LockstepHub)?.ReceiveFrom(pp.Slot, ranTo, cmds);
 			}
+			break;
+		}
+		// --netnext: this player's commit or watermark for a future tick, forwarded in the host's next batch.
+		case MsgType.NetCommit:
+		{
+			NetNextLockstep net = Lock as NetNextLockstep;
+			if (net != null && pp.InGame)
+			{
+				net.ReceiveCommit(pp.Slot, r);
+			}
+			break;
+		}
+		// --netnext: the host's batch of new commits/watermarks from every player.
+		case MsgType.NetBatch:
+		{
+			(Lock as NetNextLockstep)?.ReceiveBatch(r);
 			break;
 		}
 		// 0.24.2: a player's game is over: ends here too if it hasn't (this host's own end goes to every player)
@@ -3891,6 +3948,23 @@ public sealed partial class Session
 			CoopNote($"{pp.Label} {why}: leaves with the host's next frame (host at tick {t}); {hub.Players.Length} players continue");
 			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
 		}
+		else if (pp.InGame && State == SessionState.Running && Lock is NetNextLockstep net)
+		{
+			long t = net.ForwardedThrough(pp.Slot);
+			if (t < 0)
+			{
+				t = net.NextTick - 1;
+			}
+			net.Drop(pp.Slot, t);
+			int slot = pp.Slot;
+			PartyBroadcast(MsgType.Drop, delegate(BinaryWriter w)
+			{
+				w.Write((byte)slot);
+				w.Write(t);
+			});
+			CoopNote($"{pp.Label} {why}: dropped after tick {t - 1}; {net.Players.Length} players continue");
+			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
+		}
 		else
 		{
 			ShowNotice(pp.Label + " " + why, 8000);
@@ -4014,7 +4088,9 @@ public sealed partial class Session
 			NetLog.Note(first);
 			NetLog.Dump("desync", first);
 		}
-		string text = $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
+		string text = (Cfg.ChecksumInterval > 1)
+			? $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick} (checksums every {Cfg.ChecksumInterval} ticks, so they diverged somewhere in the {Cfg.ChecksumInterval} ticks up to it)"
+			: $"DESYNC: {pp.Label}'s state first differs from the host's at tick {tick}";
 		CoopNote(text);
 		Log.Warn("Co-op: " + text);
 		if (Cfg.AutoResync)
@@ -4067,7 +4143,7 @@ public sealed partial class Session
 		{
 			return "";
 		}
-		int[] array = ((Lock is LockstepHub hub) ? hub.Players : (Party ? _roster : new int[2] { 0, 1 }));
+		int[] array = Lock?.Players ?? (Party ? _roster : new int[2] { 0, 1 });
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
 		stringBuilder.Append('\n');
@@ -4135,6 +4211,13 @@ public sealed partial class Session
 		_orderExplicit = cfg.UpdateOrder ?? "";
 		_tileCellsExplicit = cfg.TileCells;
 		_tileColoursExplicit = cfg.TileColours;
+		// 0.25.1: a co-op game compares checksums every 10 ticks (Config.ChecksumInterval; the host's choice - the
+		// others take it from the start state's header in StartReplayLoad). A recording hashes every tick for the
+		// replay tests unless the command line says otherwise, and a replay takes the recording's value.
+		if (!cfg.ChecksumIntervalForced && cfg.Mode == Mode.Record)
+		{
+			cfg.ChecksumInterval = 1;
+		}
 		// The host and the client hand out local (non-shared) ids from different bands, so they can never collide.
 		SimContext.SetRole(Replaying || IsClient);
 		Instance = this;
@@ -4409,7 +4492,7 @@ public sealed partial class Session
 	/// <summary>Host: this game's players for the teams' decision (slot, name, the colour picked in the lobby).</summary>
 	private List<ColonyMap.Seat> MapSeats()
 	{
-		int[] players = ((Lock is LockstepHub hub) ? hub.Players : (Coop ? new int[2] { 0, 1 } : new int[1] { Me }));
+		int[] players = Lock?.Players ?? (Coop ? new int[2] { 0, 1 } : new int[1] { Me });
 		return players.Select((int p) => new ColonyMap.Seat(p, ColonyMap.Norm(PlayerNameOf(p)), (p == Me) ? Cfg.Color : (_wantColors.TryGetValue(p, out var c) ? c : (-1)))).ToList();
 	}
 
@@ -4937,6 +5020,7 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("nextid", nextId.ToString(CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("delay", delay.ToString()),
 			new KeyValuePair<string, string>("autodelay", Cfg.AutoDelay ? "1" : "0"),
+			new KeyValuePair<string, string>("checksum", Cfg.ChecksumInterval.ToString(CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("loadhash", _loadHash.ToString("X16")),
 			new KeyValuePair<string, string>("loadids", _loadIds.ToString()),
 			new KeyValuePair<string, string>("census", _census.ToString("X16")),
@@ -4972,6 +5056,21 @@ public sealed partial class Session
 		try
 		{
 			_ref = RunFiles.ReadHeader(_recDir);
+			// 0.25.1: the checksum interval is the host's (or the recording's) choice, in the start state's header, so
+			// every PC hashes the same ticks; a recording made before the header carried it hashed every tick, and a
+			// value the snapshots can't follow (it must divide 30) is ignored.
+			Cfg.ChecksumInterval = 1;
+			if (int.TryParse(Get("checksum"), out int ci) && ci != 1)
+			{
+				if (Config.ValidChecksumInterval(ci))
+				{
+					Cfg.ChecksumInterval = ci;
+				}
+				else
+				{
+					Log.Warn($"The checksum interval {ci} in the start state's header doesn't divide 30 - hashing every tick");
+				}
+			}
 			if (!Cfg.TickStatsForced)
 			{
 				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
@@ -5657,6 +5756,7 @@ public sealed partial class Session
 			Log.Info("Object pools kept as they are (--keep-pools, or a recording made before TABMP 0.3.7)");
 		}
 		Log.Info($"Before the session: sim path cache resets from outside the simulation {Paths.CacheResetsIgnored}, outside path requests {Paths.OutsideRequests} (counters restart now)");
+		Log.Info($"Checksums: every {Cfg.ChecksumInterval} tick{((Cfg.ChecksumInterval == 1) ? "" : "s")}" + ((Cfg.ChecksumInterval > 1) ? " (a desync is found within that many ticks of the divergence)" : ""));
 		Paths.CacheHits = (Paths.CacheResets = (Paths.CacheResetsIgnored = (Paths.OutsideRequests = 0L)));
 		OutsideTouch.Reset();
 		ILockstep @lock;
@@ -5667,7 +5767,13 @@ public sealed partial class Session
 		}
 		else
 		{
-			ILockstep lockstep = new LockstepHub(Me, HostMode, delay, 0L, _roster);
+			ILockstep lockstep = Cfg.NetNext
+				? new NetNextLockstep(this, Me, HostMode, delay, 0L, _roster)
+				: (ILockstep)new LockstepHub(Me, HostMode, delay, 0L, _roster);
+			if (Cfg.NetNext)
+			{
+				Log.Info("NetNext lockstep: " + (HostMode ? "host" : "player") + " " + Me + ", " + _roster.Length + " players, delay " + delay + " ticks");
+			}
 			@lock = lockstep;
 		}
 		Lock = @lock;
@@ -5730,7 +5836,8 @@ public sealed partial class Session
 	}
 
 	/// <summary>
-	/// Runs an event between two ticks instead of in one (e.g. the host's mayor choice), recording it with its position:
+	/// Runs an event between two ticks instead of in one (e.g. a single player's recording of the mayor choice),
+	/// recording it with its position:
 	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
 	/// other player(s), who apply it at the same point.
 	/// </summary>
@@ -5915,9 +6022,11 @@ public sealed partial class Session
 	}
 
 	/// <summary>
-	/// After every tick: records the checksum (with buckets, colony numbers and every 30th tick's snapshot), compares it
+	/// After every checksummed tick (every <see cref="Config.ChecksumInterval"/> ticks: 10 in co-op, 1 when recording
+	/// or replaying): records the checksum (with buckets, colony numbers and every 30th tick's snapshot), compares it
 	/// with the other player(s) in co-op, and in a replay with the recording: the first difference is reported with
-	/// the differing buckets, colony numbers and entity positions, and the replay stops two snapshots later.
+	/// the differing buckets, colony numbers and entity positions, and the replay stops two snapshots later. The
+	/// interval must divide 30 and 300 (10 does), which is where the snapshots and the types file are written.
 	/// </summary>
 	public void OnChecksum(long tick, ulong hash)
 	{
@@ -5975,7 +6084,7 @@ public sealed partial class Session
 			List<int> list2 = (from i in Enumerable.Range(0, 64)
 				where refRow.Buckets[i] != buckets[i]
 				select i).ToList();
-			string text2 = string.Format("DIVERGED at tick {0} (agreed on the {1} ticks before it). Differing id buckets: {2}", tick, tick, (list2.Count == 0) ? "none (globals: next id or resources)" : string.Join(",", list2));
+			string text2 = string.Format("DIVERGED at tick {0} (the first checksummed tick that differs; {1} checks agreed before it, so the states diverged somewhere in the {2} ticks up to it). Differing id buckets: {3}", tick, _compared - 1, Cfg.ChecksumInterval, (list2.Count == 0) ? "none (globals: next id or resources)" : string.Join(",", list2));
 			Log.Warn(text2);
 			_report.AppendLine(text2);
 			if (snap != null)

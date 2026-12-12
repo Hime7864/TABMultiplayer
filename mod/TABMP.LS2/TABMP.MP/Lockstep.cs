@@ -36,6 +36,7 @@ public sealed class Lockstep : ILockstep
 
 	/// <summary>Commits from the other player that skipped ticks (normal when their delay grew).</summary>
 	public int Gaps;
+	int ILockstep.Gaps => Gaps;
 
 	/// <summary>The most ticks a commit may skip: a real gap is a few ticks of grown delay, so anything near this is a broken or hostile message (the gap is filled one entry per tick).</summary>
 	private const long MaxGap = 100000L;
@@ -138,6 +139,21 @@ public sealed class Lockstep : ILockstep
 		lock (_lock)
 		{
 			return _committed[Other] < tick;
+		}
+	}
+
+	public int[] Players => new int[2] { 0, 1 };
+
+	public bool InAt(int player, long tick)
+	{
+		return player == 0 || player == 1;
+	}
+
+	public int[] WaitingFor(long tick)
+	{
+		lock (_lock)
+		{
+			return _committed[Other] < tick ? new int[1] { Other } : new int[0];
 		}
 	}
 

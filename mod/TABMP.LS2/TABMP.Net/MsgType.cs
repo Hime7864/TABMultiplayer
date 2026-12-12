@@ -71,5 +71,9 @@ public enum MsgType : byte
 	/// <summary>3+ player mode, player to host: its new commands and the tick it is running (the host's flow control).</summary>
 	Up = 45,
 	/// <summary>3+ player mode, host to every player: the final commands of a tick (every player's) and who leaves at it.</summary>
-	Frame = 46
+	Frame = 46,
+	/// <summary>--netnext: a player's commit or watermark for a future tick, to the host.</summary>
+	NetCommit = 47,
+	/// <summary>--netnext: the host's batch of new commits/watermarks for every player.</summary>
+	NetBatch = 48
 }

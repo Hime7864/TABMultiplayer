@@ -141,7 +141,7 @@ public static class ColonyMap
 	/// </summary>
 	public static int Lead(int colony)
 	{
-		LockstepHub n = Session.Instance?.Lock as LockstepHub;
+		ILockstep n = Session.Instance?.Lock;
 		long tick = TABMP.Sim.SimContext.Tick;
 		return PlayersOf(colony).Where((int p) => n == null || n.InAt(p, tick)).DefaultIfEmpty(-1).Min();
 	}

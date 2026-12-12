@@ -146,6 +146,10 @@ RECORDING NAMES
                              grows by 2 x MS), in order, as on a real link.
   --net-jitter MS            Test: with or without --net-lag, up to MS more each way, at random.
   --fps-cap N                Test: at most N frames a second (a slower PC; the simulation runs one tick per frame).
+  --tick-cost MS             Test: every tick costs MS more (a CPU-bound PC; busy-waits, the game state is untouched).
+  --checksum-interval N      Compare the players' state checksums every N ticks: 1, 2, 3, 5, 6, 10, 15 or 30 (10 in
+                             a co-op game, 1 when recording; anything else is ignored). The host decides - a joining
+                             player and a replay use the host's / the recording's value.
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
 
 4. RECORD / REPLAY DETAIL (slower; for finding a desync)

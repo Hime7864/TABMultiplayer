@@ -389,6 +389,7 @@ public static class Diag
 		int num8 = 0;
 		int num9 = 0;
 		int num10 = 0;
+		long num17 = 0L;
 		while (!_stop)
 		{
 			Thread.Sleep(1000);
@@ -412,6 +413,7 @@ public static class Diag
 							long num12 = Interlocked.Read(ref _exTotal);
 							Log.Info($"stats: logic {(double)(s.Ticks - sample.Ticks) / num11:F1} ticks/s, {(double)(s.Frames - sample.Frames) / num11:F1} fps, " + $"game time x{(s.GameTime - sample.GameTime) / 1000.0 / num11:F2} of wall, tick {s.Ticks}, entities {entities}, " + $"tick {Driver.AvgTickMs:F1} ms avg, paused={paused}, exceptions {num12} (+{num12 - num}), managed heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB");
 							long ticksTimed = Driver.TicksTimed;
+							long checksumsTaken = Driver.ChecksumsTaken;
 							int num13 = GC.CollectionCount(0);
 							int num14 = GC.CollectionCount(1);
 							int num15 = GC.CollectionCount(2);
@@ -419,12 +421,15 @@ public static class Diag
 							if (ticksTimed > num3)
 							{
 								double num16 = ticksTimed - num3;
-								Log.Info($"stats+: tick {(Driver.TickMsSum - num5) / num16:F1} ms avg / {Driver.MaxTickMs:F0} ms max over {num16:F0} ticks " + $"(of it: waiting for the frame's scene update {(Driver.LockWaitMs - num6) / num16:F1} ms, checksum {(Driver.ChecksumMsSum - num7) / num16:F2} ms); " + $"frames waiting for the other player +{stallFrames - num4}; GCs gen0 +{num13 - num8}, gen1 +{num14 - num9}, gen2 +{num15 - num10}; cores {Environment.ProcessorCount}" + ((TABMP.Sim.PhysicsStep.AsyncSteps > 0) ? $"; physics step on its own thread {TABMP.Sim.PhysicsStep.AsyncStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TABMP.Sim.PhysicsStep.AsyncSteps:F1} ms avg ({TABMP.Sim.PhysicsStep.AsyncSteps} steps; frames waited {TABMP.Sim.PhysicsStep.AsyncWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in all)" : "") + TABMP.Sim.Smooth.StatsText());
+								long dChecks = checksumsTaken - num17;
+								string checksumText = (dChecks > 0) ? $"checksum {(Driver.ChecksumMsSum - num7) / dChecks:F2} ms per check, every {Config.Current.ChecksumInterval} ticks" : "no checksum taken";
+								Log.Info($"stats+: tick {(Driver.TickMsSum - num5) / num16:F1} ms avg / {Driver.MaxTickMs:F0} ms max over {num16:F0} ticks " + $"(of it: waiting for the frame's scene update {(Driver.LockWaitMs - num6) / num16:F1} ms, {checksumText}); " + $"frames waiting for the other player +{stallFrames - num4}; GCs gen0 +{num13 - num8}, gen1 +{num14 - num9}, gen2 +{num15 - num10}; cores {Environment.ProcessorCount}" + ((TABMP.Sim.PhysicsStep.AsyncSteps > 0) ? $"; physics step on its own thread {TABMP.Sim.PhysicsStep.AsyncStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TABMP.Sim.PhysicsStep.AsyncSteps:F1} ms avg ({TABMP.Sim.PhysicsStep.AsyncSteps} steps; frames waited {TABMP.Sim.PhysicsStep.AsyncWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in all)" : "") + TABMP.Sim.Smooth.StatsText());
 							}
 							num3 = ticksTimed;
 							num5 = Driver.TickMsSum;
 							num6 = Driver.LockWaitMs;
 							num7 = Driver.ChecksumMsSum;
+							num17 = checksumsTaken;
 							num4 = stallFrames;
 							num8 = num13;
 							num9 = num14;

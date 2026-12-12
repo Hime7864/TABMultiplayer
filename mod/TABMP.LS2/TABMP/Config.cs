@@ -271,8 +271,15 @@ public sealed class Config
 
 	public bool ClearPoolsForced;
 
-	/// <summary>Compare checksums every N ticks.</summary>
-	public int ChecksumInterval = 1;
+	/// <summary>Compare checksums every N ticks: 10 in a co-op game, 1 in a recording or replay. The host's (or the
+	/// recording's) value travels in the start state's header, so every PC hashes the same ticks; a checksuminterval=
+	/// option sets this PC's own value instead (<see cref="ChecksumIntervalForced"/>). 0.25.1: every tick before; a
+	/// full checksum of a big map costs 2.5-4.5 ms of the 33.3 ms tick.</summary>
+	public int ChecksumInterval = 10;
+
+	/// <summary>ChecksumInterval was given in the options: a recording keeps it instead of hashing every tick (a client
+	/// and a replay still follow the host's / the recording's value).</summary>
+	public bool ChecksumIntervalForced;
 
 	/// <summary>--test-desync N: the joining player's game moves a zombie after tick N (tests the desync report).</summary>
 	public int TestDesync = -1;
@@ -333,6 +340,9 @@ public sealed class Config
 	/// <summary>The bot only moves soldiers (--bot-moves; the network load test), instead of its mix of actions.</summary>
 	public bool BotMoves;
 
+	/// <summary>Use the redesigned TABMP.NetNext lockstep/watermark core for 3+ player games (--netnext).</summary>
+	public bool NetNext;
+
 	/// <summary>Test: this game's connections act as a slow link - ms added each way, and up to this many more at random
 	/// (--net-lag, --net-jitter; <see cref="TABMP.Net.Peer.LagMs"/>). 0 = off.</summary>
 	public int NetLag;
@@ -341,6 +351,9 @@ public sealed class Config
 
 	/// <summary>Test: at most this many frames a second (--fps-cap; a slower PC). 0 = no cap.</summary>
 	public int FpsCap;
+
+	/// <summary>Test: every tick costs this many ms more (--tick-cost; a CPU-bound PC). 0 = off.</summary>
+	public int TickCost;
 
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
@@ -421,6 +434,13 @@ public sealed class Config
 		return Path.Combine(modDir, "TABMP.ini");
 	}
 
+	/// <summary>Whether N is a checksum interval the run files can follow: N must divide 30, the snapshot cadence
+	/// (1, 2, 3, 5, 6, 10, 15 or 30). Anything else would leave the 30-tick snapshots and the 300-tick types file out.</summary>
+	public static bool ValidChecksumInterval(int n)
+	{
+		return n > 0 && 30 % n == 0;
+	}
+
 	/// <summary>The engine name from user text ("weave" = woven, "orig" = original; anything else = rebuilt).</summary>
 	public static string NormEngine(string v)
 	{
@@ -480,6 +500,19 @@ public sealed class Config
 		if (k == "bodyfix") { BodyFix = v != "0"; return; }
 		if (k == "skipintro") { SkipIntro = v != "0"; return; }
 		if (k == "repairneighbours") { RepairNeighbours = v != "0"; return; }
+		if (k == "checksuminterval")
+		{
+			if (int.TryParse(v, out int ci) && ValidChecksumInterval(ci))
+			{
+				ChecksumInterval = ci;
+				ChecksumIntervalForced = true;
+			}
+			else
+			{
+				Log.Warn($"checksuminterval={v} ignored: it must divide the 30-tick snapshot cadence (1, 2, 3, 5, 6, 10, 15 or 30); using {ChecksumInterval}");
+			}
+			return;
+		}
 		if (k == "reserveloadids") { ReserveLoadIds = v != "0"; return; }
 		if (k == "restoregenerators") { RestoreGenerators = v != "0"; return; }
 		if (k == "cropfix") { CropFix = v != "0"; return; }
@@ -506,9 +539,11 @@ public sealed class Config
 		if (k == "smallquietzones") { SmallQuietZones = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botmoves") { BotMoves = v == "1"; return; }
+		if (k == "netnext") { NetNext = v == "1"; return; }
 		if (k == "netlag") { int.TryParse(v, out NetLag); return; }
 		if (k == "netjitter") { int.TryParse(v, out NetJitter); return; }
 		if (k == "fpscap") { int.TryParse(v, out FpsCap); return; }
+		if (k == "tickcost") { int.TryParse(v, out TickCost); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1167,6 +1202,10 @@ public sealed class Config
 		A("showbuildmarkers", ShowBuildMarkers ? 1 : 0);
 		A("showghosts", ShowGhosts ? 1 : 0);
 		A("testdesync", TestDesync);
+		if (ChecksumIntervalForced)
+		{
+			A("checksuminterval", ChecksumInterval);
+		}
 		A("resyncresume", ResyncResume ? 1 : 0);
 		A("parallelcapture", ParallelCapture ? 1 : 0);
 		A("repair", Repair ? 1 : 0);
@@ -1184,9 +1223,11 @@ public sealed class Config
 		A("smoothdelay", SmoothDelay.ToString(CultureInfo.InvariantCulture));
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);
+		A("netnext", NetNext ? 1 : 0);
 		A("netlag", NetLag);
 		A("netjitter", NetJitter);
 		A("fpscap", FpsCap);
+		A("tickcost", TickCost);
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);

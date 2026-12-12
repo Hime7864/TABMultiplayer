@@ -3,6 +3,25 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.1: a slow PC no longer drops to a slideshow, mayor votes stay in sync
+
+- **A PC that can't keep up keeps its frame rate.** 0.25.0 let a PC that fell behind run up to 4 game ticks in one
+  frame. A PC whose ticks take longer than the game's 33 ms (one player's took 42 ms) is always behind, so it ran 4
+  every frame and drew about 8 frames a second. A frame now runs another tick only while it has time left (50 ms of
+  ticks at most): that PC is back to about 21 fps, as in 0.24.15, and a fast PC still catches up. The game still runs
+  at the slowest PC's pace.
+- **Checksums every 10 ticks instead of every tick.** Every PC hashed the whole game every tick to check the players
+  were in step: 2.5-4.5 ms of each tick on a big map. The host decides the interval and every player follows it; a
+  desync is now found within 10 ticks (a third of a second). Recordings still check every tick.
+- **Mayor votes no longer desync.** With players ahead of the host by the input delay, the host applied the chosen
+  mayor at a tick they had already run, so the mayor's bonus came at different times. The choice now travels as an
+  ordinary order and every PC applies it at the same tick.
+- **Optional new network core (`--netnext`, off by default):** an alternative 3+ player lockstep, for testing. Every
+  player needs the same setting.
+- Test options: `--tick-cost` (a slower CPU), `--checksum-interval`; `tools\multi-test.ps1` shows each game's tick
+  time and can make one PC CPU-bound.
+- A new protocol (14): every player needs 0.25.1.
+
 ## 0.25.0: networking that scales with the players
 
 - **3+ player games: the host sends one frame per tick.** Before, every player's orders went to the host and the

@@ -808,7 +808,7 @@ public static class TeamHud
 		_wNames = 0f;
 		if (!snap.PerPlayer)
 		{
-			int[] players = (s.Lock as LockstepHub)?.Players;
+			int[] players = s.Lock?.Players;
 			int n = Math.Min(Max, (players != null) ? players.Length : s.PlayerCount);
 			for (int j = 0; j < n; j++)
 			{

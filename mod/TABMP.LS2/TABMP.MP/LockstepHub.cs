@@ -64,6 +64,7 @@ public sealed class LockstepHub : ILockstep
 
 	/// <summary>Frames that skipped ticks (the host's delay grew).</summary>
 	public int Gaps;
+	int ILockstep.Gaps => Gaps;
 
 	public long NextTick { get; private set; }
 

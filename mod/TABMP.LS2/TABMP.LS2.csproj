@@ -24,6 +24,8 @@
     <!-- The engine to compile against: made from YOUR copy of the game by tools/MakeRefs (build.ps1 runs it).
          It is the game's code, so it is never committed (refs/ is in .gitignore). -->
     <Reference Include="DXVision"><HintPath>$(MSBuildThisFileDirectory)../../refs/DXVision.woven.dll</HintPath><Private>false</Private></Reference>
+    <!-- The redesigned lockstep/transport library (TABMP.NetNext), integrated for the netnext 3+ path. -->
+    <ProjectReference Include="..\TABMP.NetNext\TABMP.NetNext.csproj" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="TABMP.namemap.tsv" LogicalName="TABMP.namemap.tsv" />

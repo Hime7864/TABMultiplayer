@@ -18,8 +18,10 @@ namespace TABMP.MP;
 /// it must be made the same way on every PC.
 /// <list type="bullet">
 /// <item>Co-op: each player votes in their own window. The votes are exchanged over the co-op channel; when all
-/// players have voted, the host picks the winner (most votes, a tie by coin flip) and sends it as a
-/// <see cref="CmdKind.ChooseMayor"/> command, which every PC applies at the same tick.</item>
+/// players have voted, the host picks the winner (most votes, a tie by coin flip) and queues it as an ordinary
+/// <see cref="CmdKind.ChooseMayor"/> command, which every PC applies at the same tick (0.25.1: it used to be a
+/// between-ticks event, which ran on the host at once but on the joining players up to the input delay later - they
+/// were already past its tick, so the mayor's extra units appeared at different ticks and the game went out of step).</item>
 /// <item>Single player with recording: the choice is recorded as a command and applied when it runs.</item>
 /// </list>
 /// The command carries the candidates and the chosen mayor's id, so the right mayor is applied even if the candidates
@@ -312,17 +314,6 @@ public static class Mayors
 	public static void OnRemoteVote(int round, int player, string id, string name)
 	{
 		Session instance = Session.Instance;
-		// mc16: multi-colony - the other player chose their own colony's mayor ("MC|male|female")
-		if (Colonies.On && name != null && name.StartsWith("MC|", StringComparison.Ordinal))
-		{
-			string[] array = name.Split('|');
-			if (instance != null && instance.HostMode && array.Length >= 3)
-			{
-				Log.Info($"Mayor: player {player} chose {id} for their colony (candidates {array[1]} / {array[2]})");
-				instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode((id == array[1]) ? 0 : 1, array[1], array[2], id), player);
-			}
-			return;
-		}
 		if (!string.IsNullOrEmpty(name))
 		{
 			_names[id] = name;
@@ -354,7 +345,10 @@ public static class Mayors
 
 	/// <summary>
 	/// Host only: when all votes for the open round are in, picks the mayor with most votes (ties by coin flip; the
-	/// random choice is fine because only the host makes it) and sends it as a ChooseMayor command.
+	/// random choice is fine because only the host makes it) and queues it as an ordinary ChooseMayor command. It runs
+	/// in the host's next commit - tick NextTick + the input delay, which no PC has run yet - so every PC applies it at
+	/// the same tick, and the host applies it once, there (not here). The window is still open while the command waits:
+	/// _decided keeps a second decision from being made, and _roundOpen stays true until Apply runs.
 	/// </summary>
 	private static void TryDecide()
 	{
@@ -380,7 +374,11 @@ public static class Mayors
 			object value2 = _male.GetValue(latest);
 			object value3 = _female.GetValue(latest);
 			int idx = ((!(Id(value2) == text)) ? 1 : 0);
-			instance.RecordBetweenTicks(CmdKind.ChooseMayor, Encode(idx, Id(value2), Id(value3), text));
+			// 0.25.1: an ordinary lockstep command from the host (TryDecide only runs in a co-op game, where Colonies.On
+			// is off: the vote path). A between-ticks event ran here at once but on the joining players up to the input
+			// delay later, at a tick they had already passed: the mayor's units then came into being at different ticks,
+			// and the game went out of step.
+			instance.QueueCommand(CmdKind.ChooseMayor, Encode(idx, Id(value2), Id(value3), text));
 		}
 	}
 

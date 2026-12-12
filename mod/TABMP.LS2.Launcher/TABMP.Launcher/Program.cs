@@ -220,6 +220,8 @@ internal static class Program
 			config.ZombieSpread = config2.ZombieSpread;
 			config.ZombieTypes = config2.ZombieTypes;
 			config.ZombieExtras = config2.ZombieExtras;
+			config.ChecksumInterval = config2.ChecksumInterval;
+			config.ChecksumIntervalForced = config2.ChecksumIntervalForced;
 		}
 		bool flag2 = false;
 		string text12 = null;
@@ -483,6 +485,9 @@ internal static class Program
 			case "--bot-moves":
 				config.BotMoves = true;
 				break;
+			case "--netnext":
+				config.NetNext = true;
+				break;
 			case "--net-lag":
 				int.TryParse(next(), out config.NetLag);
 				break;
@@ -492,6 +497,22 @@ internal static class Program
 			case "--fps-cap":
 				int.TryParse(next(), out config.FpsCap);
 				break;
+			case "--tick-cost":
+				int.TryParse(next(), out config.TickCost);
+				break;
+			case "--checksum-interval":
+			{
+				if (int.TryParse(next(), out int ci) && Config.ValidChecksumInterval(ci))
+				{
+					config.ChecksumInterval = ci;
+					config.ChecksumIntervalForced = true;
+				}
+				else
+				{
+					LauncherLog.Warn($"--checksum-interval: {ci} isn't a divisor of the 30-tick snapshot cadence (1, 2, 3, 5, 6, 10, 15 or 30) - using {config.ChecksumInterval}");
+				}
+				break;
+			}
 			case "--bot-interval":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotInterval);
 				break;

@@ -11,10 +11,11 @@
 # with 8 players:
 #   .\multi-test.ps1 -Clients 7 -Minutes 1 -Interval 0.5 -Moves -Window 480x270
 #
-# Players unlike each other: -Lag, -Jitter and -Fps give each joining game its own link (ms added each way, plus up
-# to the jitter at random: --net-lag/--net-jitter) and frame cap (--fps-cap), as comma lists in client order (a list
-# shorter than the clients repeats); -HostFps caps the host. -Realistic is a preset of 7 different players, from a
-# 144 Hz PC next door to a 20 fps laptop across an ocean (see $RealisticLag below):
+# Players unlike each other: -Lag, -Jitter, -Fps and -TickCost give each joining game its own link (ms added each way,
+# plus up to the jitter at random: --net-lag/--net-jitter), frame cap (--fps-cap) and extra tick cost (--tick-cost: a
+# CPU-bound PC), as comma lists in client order (a list shorter than the clients repeats); -HostFps caps the host.
+# -Realistic is a preset of 7 different players, from a 144 Hz PC next door to a 20 fps laptop across an ocean (see
+# $RealisticLag below):
 #   .\multi-test.ps1 -Clients 7 -Minutes 2 -Interval 0.5 -Moves -Window 480x270 -Realistic
 #
 # -ModDir is the TABMP folder (the one with the launcher exe); default: the current folder. -GameDir picks the game
@@ -45,18 +46,22 @@ param(
     [string]$Lag = "",
     [string]$Jitter = "",
     [string]$Fps = "",
+    [string]$TickCost = "",
     [int]$HostFps = 0,
     [switch]$Realistic
 )
 
-# -Realistic: one-way lag (ms), jitter (ms) and frame cap per joining game, C1..C7; the host at 60 fps.
+# -Realistic: one-way lag (ms), jitter (ms), frame cap and extra tick cost (ms) per joining game, C1..C7; the host at
+# 60 fps. C5 is the CPU-bound PC: a 25 ms tick on a 25 fps link.
 $RealisticLag = "15,40,60,90,120,150,30"
 $RealisticJitter = "5,10,15,20,30,40,10"
 $RealisticFps = "144,60,45,30,25,60,20"
+$RealisticTickCost = "0,0,0,0,25,0,0"
 if ($Realistic) {
     if ($Lag -eq "") { $Lag = $RealisticLag }
     if ($Jitter -eq "") { $Jitter = $RealisticJitter }
     if ($Fps -eq "") { $Fps = $RealisticFps }
+    if ($TickCost -eq "") { $TickCost = $RealisticTickCost }
     if ($HostFps -eq 0) { $HostFps = 60 }
 }
 
@@ -68,13 +73,14 @@ function Pick([string]$list, [int]$i) {
 }
 
 # Each game's simulated link and frame cap, by instance name.
-$profiles = @{ "H" = [pscustomobject]@{ Lag = 0; Jitter = 0; Fps = $HostFps } }
-for ($i = 1; $i -le $Clients; $i++) { $profiles["C$i"] = [pscustomobject]@{ Lag = (Pick $Lag $i); Jitter = (Pick $Jitter $i); Fps = (Pick $Fps $i) } }
+$profiles = @{ "H" = [pscustomobject]@{ Lag = 0; Jitter = 0; Fps = $HostFps; TickCost = 0 } }
+for ($i = 1; $i -le $Clients; $i++) { $profiles["C$i"] = [pscustomobject]@{ Lag = (Pick $Lag $i); Jitter = (Pick $Jitter $i); Fps = (Pick $Fps $i); TickCost = (Pick $TickCost $i) } }
 function ProfileText([string]$name) {
     $p = $profiles[$name]
     $link = if ($p.Lag -gt 0 -or $p.Jitter -gt 0) { "lag $($p.Lag)+$($p.Jitter) ms each way" } else { "no added lag" }
     $cap = if ($p.Fps -gt 0) { "$($p.Fps) fps cap" } else { "no fps cap" }
-    return "$link, $cap"
+    $cost = if ($p.TickCost -gt 0) { ", tick +$($p.TickCost) ms" } else { "" }
+    return "$link, $cap$cost"
 }
 
 $ErrorActionPreference = "Stop"
@@ -104,6 +110,7 @@ function Start-Instance([string]$name, [string[]]$roleArgs, [int]$index) {
     if ($p.Lag -gt 0) { $a += @("--net-lag", "$($p.Lag)") }
     if ($p.Jitter -gt 0) { $a += @("--net-jitter", "$($p.Jitter)") }
     if ($p.Fps -gt 0) { $a += @("--fps-cap", "$($p.Fps)") }
+    if ($p.TickCost -gt 0) { $a += @("--tick-cost", "$($p.TickCost)") }
     if ($GameDir -ne "") { $a += @("--game-dir", "`"$GameDir`"") }
     if ($Extra -ne "") { $a += $Extra.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) }
     Write-Host "Starting $name : $($a -join ' ')"
@@ -152,10 +159,10 @@ foreach ($n in $names) {
     $matched = ($ends | Where-Object { $_ -match "ALL MATCHED" }).Count
     $lines += ("  {0} ({8}): sessions {1} (all matched {2}), desyncs {3}, repairs {4}, resyncs {5}, errors {6}, connection drops {7}" -f $n, $ends.Count, $matched, $desync, $repair, $resync, $errors, $lost, (ProfileText $n))
     # how fast the game ran: the median of the stats lines while unpaused and ticking
-    $speed = @($t | Select-String "stats: logic ([\d.]+) ticks/s, ([\d.]+) fps,.*paused=False" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 })
+    $speed = @($t | Select-String "stats: logic ([\d.]+) ticks/s, ([\d.]+) fps,.*tick ([\d.]+) ms avg.*paused=False" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[3].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 })
     if ($speed.Count -gt 0) {
-        $tk = @($speed | ForEach-Object { $_[0] } | Sort-Object); $fp = @($speed | ForEach-Object { $_[1] } | Sort-Object)
-        $lines += ("      speed (median of {0} samples): {1:F1} ticks/s (30 = full speed), {2:F0} fps" -f $speed.Count, $tk[[int][Math]::Floor($tk.Count / 2)], $fp[[int][Math]::Floor($fp.Count / 2)])
+        $tk = @($speed | ForEach-Object { $_[0] } | Sort-Object); $fp = @($speed | ForEach-Object { $_[1] } | Sort-Object); $tm = @($speed | ForEach-Object { $_[2] } | Sort-Object)
+        $lines += ("      speed (median of {0} samples): {1:F1} ticks/s (30 = full speed), {2:F0} fps, tick {3:F1} ms avg" -f $speed.Count, $tk[[int][Math]::Floor($tk.Count / 2)], $fp[[int][Math]::Floor($fp.Count / 2)], $tm[[int][Math]::Floor($tm.Count / 2)])
     }
     $end = $ends | Where-Object { $_ -match "frames waiting" } | Select-Object -Last 1
     if ($end -and $end -match "(frames waiting for the other player \d+); (input delay automatic: now [^;]+)?") { $lines += "      " + (@($Matches[1], $Matches[2] | Where-Object { $_ }) -join "; ") }

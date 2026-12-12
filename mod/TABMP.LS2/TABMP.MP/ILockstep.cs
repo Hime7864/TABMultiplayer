@@ -25,6 +25,24 @@ public interface ILockstep
 	/// <summary>True if the tick is held up by another player's commands.</summary>
 	bool WaitingForPartner(long tick);
 
+	/// <summary>The input delay in ticks.</summary>
+	int Delay { get; }
+
+	/// <summary>Commits that skipped ticks (a grown delay), for the diagnostics.</summary>
+	int Gaps { get; }
+
+	/// <summary>The player numbers taking part.</summary>
+	int[] Players { get; }
+
+	/// <summary>True when the player takes part in the tick (false after its leave tick).</summary>
+	bool InAt(int player, long tick);
+
+	/// <summary>The players whose commands hold the tick back.</summary>
+	int[] WaitingFor(long tick);
+
+	/// <summary>Changes the input delay (automatic delay, or a setting).</summary>
+	void SetDelay(int delay);
+
 	/// <summary>When tick n runs, this player's commands for tick n + delay are final: returns that tick and the commands to send (tick -1 if nothing to commit).</summary>
 	(long tick, List<NetCommand> cmds) CommitFor(long tick);
 

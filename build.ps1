@@ -60,7 +60,7 @@ $zip = "dist\TABMP-$ver.zip"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force -ErrorAction Stop }
 if (Test-Path $zip) { Remove-Item $zip -Force -ErrorAction Stop }
 New-Item -ItemType Directory $out -ErrorAction Stop | Out-Null
-foreach ($f in 'They Are Billions Unofficial Multiplayer Mod.exe', 'TABMP.Multiplayer.dll', '0Harmony.dll', 'Mono.Cecil.dll') {
+foreach ($f in 'They Are Billions Unofficial Multiplayer Mod.exe', 'TABMP.Multiplayer.dll', '0Harmony.dll', 'Mono.Cecil.dll', 'TABMP.NetNext.dll') {
 	Copy-Item (Join-Path $bin $f) $out -ErrorAction Stop
 }
 Copy-Item 'mod\dist-files\*' $out -ErrorAction Stop

@@ -19,13 +19,17 @@ namespace TABMP.MP;
 ///   2. both take a field dump of every shared entity at R-1; the client's goes to the host (desync message, kind 4);
 ///   3. the host compares them, and sends the full state (StateSync, as for a start state) of every entity that differs
 ///      (plus the moving units next to them), the colony's level-state numbers and the world grid (kind 5);
-///   4. the client applies them and takes the checksum of R-1 again (kind 6). If it now equals the host's, the host
+///   4. the client applies them and takes the checksum of R-1 again (kind 6; the host took its own when it held, so
+///      the comparison doesn't need R-1 to be a checksummed tick). If it now equals the host's, the host
 ///      lets the lockstep go on (kind 7); if not - or if an entity exists on one side only, or it takes too long, or
 ///      4 repairs already succeeded in the last minute - the host falls back to the full resync (kind 8).
 /// After a repair both games rebuild the physics world at tick R and forget their recent paths, so neither carries
 /// hidden state from before the repair.
 /// The repair's two dumps also make the desync report. --no-repair turns it off (full resync, as before).
 /// Messages ride on MsgType.DesyncDump (kinds 3 to 9), so the network protocol is unchanged.
+/// 0.25.1: co-op compares checksums every N ticks (10), so "the first differing tick" is the first checksummed tick
+/// after the divergence; the repair works from whole field dumps, so the gap doesn't matter to it, and the host takes
+/// the checksum of R-1 itself (it may not be a checksummed tick).
 /// </summary>
 public sealed partial class Session
 {
@@ -234,7 +238,8 @@ public sealed partial class Session
 		{
 			return false;
 		}
-		if (Lock.NextTick != _repairR || !_myHashes.ContainsKey(_repairR - 1))
+		// 0.25.1: R-1 needn't have a checksum (co-op compares every N ticks): it is taken with the field dump.
+		if (Lock.NextTick != _repairR)
 		{
 			return false;
 		}
@@ -275,6 +280,9 @@ public sealed partial class Session
 		if (HostMode)
 		{
 			_repairMine = dump;
+			// 0.25.1: R-1 may not be a checksummed tick: take its checksum now, while both games are at the end of
+			// R-1, for the comparison with the client's checksum after the repair (kind 6)
+			_myHashes[_repairR - 1] = Checksum.Take(_repairR - 1).Hash;
 			TryRepair();
 		}
 		else

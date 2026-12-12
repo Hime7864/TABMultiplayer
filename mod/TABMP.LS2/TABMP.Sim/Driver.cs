@@ -58,6 +58,9 @@ public static class Driver
 
 	public static double ChecksumMsSum;
 
+	/// <summary>Checksums taken so far (with <see cref="ChecksumMsSum"/>, so the stats can show the cost of one).</summary>
+	public static long ChecksumsTaken;
+
 	public static long TicksTimed;
 
 	public static int LastEntityCount;
@@ -417,11 +420,20 @@ public static class Driver
 	/// <summary>The most ticks a paced game runs in one frame to catch up with its clock (a slow frame rate, a hitch).</summary>
 	private const int MaxTicksPerFrame = 4;
 
+	/// <summary>Paced games: the tick work one frame may take before its extra ticks wait for the next frame. The first
+	/// due tick always runs; this bounds only the extras. 50 ms keeps a frame at 20 fps or better, so a PC whose tick
+	/// costs 42 ms runs one tick a frame (~21 fps, as 0.24.15) instead of four (~6 fps), while one at 20 fps with 21 ms
+	/// ticks still runs the two a frame that 30 ticks/s needs.</summary>
+	private const double TickBudgetMs = 50.0;
+
 	/// <summary>This frame's tick is not the last one due: the physics step runs inline, so the next tick can run this frame too.</summary>
 	private static bool _catchingUp;
 
 	/// <summary>Test (--fps-cap): when the next frame may start (wall ms; -1 = not yet).</summary>
 	private static double _nextFrameMs = -1.0;
+
+	/// <summary>Test (--tick-cost): logged once, when the extra tick cost is first applied.</summary>
+	private static bool _tickCostLogged;
 
 	/// <summary>Test (--fps-cap N): holds the frame so the game draws at most N frames a second, as a slower PC would.</summary>
 	private static void CapFrames()
@@ -491,12 +503,22 @@ public static class Driver
 			// frame held it (and, through the lockstep, every player) to its frame rate.
 			int num = ((!instance.Unpaced) ? MaxTicksPerFrame : Math.Max(1, Config.Current.TicksPerFrame));
 			bool ran = false;
+			// Paced: the first due tick always runs; each further one only if this frame can still afford it. A PC whose
+			// tick costs more than the budget runs one tick a frame instead of four (4 x 42 ms = 6 fps); a faster one
+			// still catches up. Unpaced replays run their TicksPerFrame as before.
+			double loopStart = _wall.Elapsed.TotalMilliseconds;
 			for (int i = 0; i < num; i++)
 			{
 				if (i > 0)
 				{
 					Engine.WaitForGameLogic.Invoke(g, null);
 					if (!Session.LockstepRunning || instance.Lock == null)
+					{
+						break;
+					}
+					// _catchingUp is about ticks due, not this budget: a PC that runs one tick a frame while behind
+					// still takes the inline physics wait (Step / PhysicsBefore), so it loses no frames to deferral.
+					if (!instance.Unpaced && _wall.Elapsed.TotalMilliseconds - loopStart + AvgTickMs > TickBudgetMs)
 					{
 						break;
 					}
@@ -1660,6 +1682,7 @@ public static class Driver
 				double totalMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
 				Checksum.Snapshot snapshot = Checksum.Take(n);
 				ChecksumMsSum += stopwatch.Elapsed.TotalMilliseconds - totalMilliseconds;
+				ChecksumsTaken++;
 				if (on)
 				{
 					Profiler.Add(12, since);
@@ -1675,6 +1698,20 @@ public static class Driver
 		if (on)
 		{
 			Profiler.TickDone(num);
+		}
+		// Test (--tick-cost): a PC whose ticks are this much slower. The spin is inside the tick task, so the frame's
+		// tick budget and the stats see the cost; it touches no game state.
+		if (Config.Current.TickCost > 0)
+		{
+			if (!_tickCostLogged)
+			{
+				_tickCostLogged = true;
+				Log.Info($"TEST: each tick costs {Config.Current.TickCost} ms more");
+			}
+			double until = stopwatch.Elapsed.TotalMilliseconds + Config.Current.TickCost;
+			while (stopwatch.Elapsed.TotalMilliseconds < until)
+			{
+			}
 		}
 		LastTickMs = stopwatch.Elapsed.TotalMilliseconds;
 		AvgTickMs = AvgTickMs * 0.95 + LastTickMs * 0.05;
