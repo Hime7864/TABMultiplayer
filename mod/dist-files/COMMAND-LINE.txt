@@ -141,6 +141,11 @@ RECORDING NAMES
       --bot-interval S         seconds between the bot's actions, on average (default 3)
       --bot-minutes M          close the game M minutes after the co-op game began (the host 15 s later; 0 = never)
       --bot-seed N             the bot's random seed (default: from --instance and the clock)
+      --bot-moves              the bot only moves soldiers (the network load test: tools\multi-test.ps1 -Moves)
+  --net-lag MS               Test: this game's connections act as a slow link - MS added each way (the round trip
+                             grows by 2 x MS), in order, as on a real link.
+  --net-jitter MS            Test: with or without --net-lag, up to MS more each way, at random.
+  --fps-cap N                Test: at most N frames a second (a slower PC; the simulation runs one tick per frame).
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
 
 4. RECORD / REPLAY DETAIL (slower; for finding a desync)

@@ -414,9 +414,46 @@ public static class Driver
 		}
 	}
 
+	/// <summary>The most ticks a paced game runs in one frame to catch up with its clock (a slow frame rate, a hitch).</summary>
+	private const int MaxTicksPerFrame = 4;
+
+	/// <summary>This frame's tick is not the last one due: the physics step runs inline, so the next tick can run this frame too.</summary>
+	private static bool _catchingUp;
+
+	/// <summary>Test (--fps-cap): when the next frame may start (wall ms; -1 = not yet).</summary>
+	private static double _nextFrameMs = -1.0;
+
+	/// <summary>Test (--fps-cap N): holds the frame so the game draws at most N frames a second, as a slower PC would.</summary>
+	private static void CapFrames()
+	{
+		int cap = Config.Current.FpsCap;
+		if (cap <= 0)
+		{
+			return;
+		}
+		if (_nextFrameMs < 0.0)
+		{
+			Peer.FineTimer();
+			Log.Info($"TEST: frames capped at {cap} a second");
+		}
+		double period = 1000.0 / cap;
+		double now = _wall.Elapsed.TotalMilliseconds;
+		// after a long frame (loading) start over rather than run frames back to back to catch up
+		if (_nextFrameMs < 0.0 || now - _nextFrameMs > 4.0 * period)
+		{
+			_nextFrameMs = now;
+		}
+		if (_nextFrameMs > now)
+		{
+			Thread.Sleep((int)Math.Ceiling(_nextFrameMs - now));
+		}
+		_nextFrameMs += period;
+	}
+
 	/// <summary>Called every frame instead of the engine's game logic: session housekeeping, then as many ticks as are due (a fast replay runs several per frame).</summary>
 	public static void OnFrame(DXGame g)
 	{
+		CapFrames();
 		// 0.17.0: a native physics step started last frame is joined first. 0.17.1: its end (the new positions into the
 		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
 		// post-step positions (that showed as moving units jittering).
@@ -449,7 +486,11 @@ public static class Driver
 			{
 				return;
 			}
-			int num = ((!instance.Unpaced) ? 1 : Math.Max(1, Config.Current.TicksPerFrame));
+			// The simulation keeps its own clock, not the frame rate: a paced game runs every tick that is due this
+			// frame (up to MaxTicksPerFrame), so a PC drawing 20 frames a second still runs 30 ticks - before, one tick per
+			// frame held it (and, through the lockstep, every player) to its frame rate.
+			int num = ((!instance.Unpaced) ? MaxTicksPerFrame : Math.Max(1, Config.Current.TicksPerFrame));
+			bool ran = false;
 			for (int i = 0; i < num; i++)
 			{
 				if (i > 0)
@@ -464,6 +505,13 @@ public static class Driver
 				{
 					break;
 				}
+				ran = true;
+			}
+			// The network sends at the tick rate: what this tick committed (and everything held since the last tick)
+			// goes out now, one write per peer.
+			if (ran)
+			{
+				Peer.FlushAll();
 			}
 		}
 	}
@@ -563,6 +611,11 @@ public static class Driver
 				_accumulatorStart = totalMilliseconds - 33.333333333333336;
 				_ticksSinceAnchor = 0L;
 			}
+			_catchingUp = num - (double)_ticksSinceAnchor >= 2.0;
+		}
+		else
+		{
+			_catchingUp = false;
 		}
 		if (!ls.CanRun(i))
 		{
@@ -1172,6 +1225,15 @@ public static class Driver
 		if (async)
 		{
 			_pendingPhysicsTick = i;
+			// More ticks are due now (a slow frame rate): wait for the native step here and run the tick this frame. Its
+			// end (Post: the new positions into the units) still runs at the start of the tick task, after the tick's
+			// commands, exactly as when the tick waits for the next frame - every PC must run the same order whether it
+			// is catching up or not (Whole puts Post before the commands: a move order then read other positions).
+			if (_catchingUp)
+			{
+				PhysicsStep.Join();
+				return false;
+			}
 			// 0.17.2: the frame drawn while the native step runs still belongs to the previous tick. The engine
 			// interpolates the units it draws from the game time (DXPhysicBody.InterpolatedPosition), and with the game
 			// time already at tick i but the step's positions not in yet it extrapolated them ahead (up to 1.5 steps);

@@ -192,7 +192,7 @@ public sealed partial class Session
 		}
 		sb.Append($"state {State}, role {(Coop ? CoopRole : Cfg.Mode.ToString())}{(Party ? ", 3+ player game" : "")}, this player P{Me}, {PlayerCount} players, status \"{Status}\"\r\n");
 		sb.Append($"tick: next {(ls != null ? ls.NextTick.ToString(CultureInfo.InvariantCulture) : "-")}, paused {(paused.HasValue ? (paused.Value ? "yes" : "no") : "?")}, in a tick {(Driver.InTick ? "yes" : "no")}, waiting for the others {(Driver.Stalled ? "yes" : "no")} ({_coopStalls} frames this game)\r\n");
-		string delay = (ls is Lockstep l2) ? l2.Delay.ToString(CultureInfo.InvariantCulture) : ((ls is LockstepN ln) ? ln.Delay.ToString(CultureInfo.InvariantCulture) : "-");
+		string delay = (ls is Lockstep l2) ? l2.Delay.ToString(CultureInfo.InvariantCulture) : ((ls is LockstepHub ln) ? ln.Delay.ToString(CultureInfo.InvariantCulture) : "-");
 		sb.Append($"input delay {delay} ticks{(_auto != null ? " (automatic)" : "")}; round trip {(_rttMs < 0.0 ? "?" : _rttMs.ToString("0", CultureInfo.InvariantCulture) + " ms")}\r\n");
 		sb.Append($"checksums compared {CoopCompared} (from tick {_compareFrom}), first desync {(CoopFirstDesync < 0 ? "none" : "tick " + CoopFirstDesync)}, repair {(_repairR >= 0 ? "holding at tick " + _repairR : "none")}, resync {(_resyncAt > 0.0 ? "planned" : "none")}, resyncs this session {Resyncs}, start step {_coopWait}\r\n");
 		sb.Append($"run folder: {(IsClient ? _recDir : _runDir) ?? "-"}\r\n");

@@ -48,11 +48,11 @@ public enum MsgType : byte
 	Between = 32,
 	/// <summary>A map ping (presentation only).</summary>
 	MapPing = 35,
-	/// <summary>Commands for a tick in the 3+ player mode (relayed by the host).</summary>
+	/// <summary>Reserved: before protocol 13, a player's commands for a tick in the 3+ player mode, relayed by the host to every other player.</summary>
 	InputN = 37,
 	/// <summary>3+ player mode: the players and their numbers.</summary>
 	Roster = 38,
-	/// <summary>3+ player mode: a player left; the others go on without them.</summary>
+	/// <summary>3+ player mode: a player left (the notice; the lockstep learns it from the host's <see cref="Frame"/>).</summary>
 	Drop = 39,
 	/// <summary>A player's vote in the mayor window.</summary>
 	MayorVote = 34,
@@ -67,5 +67,9 @@ public enum MsgType : byte
 	/// <summary>Another player's mouse cursor on the map (presentation only, see TABMP.MP.Cursors).</summary>
 	Cursor = 43,
 	/// <summary>0.24.2: the game is over after a tick (tick, reason, colony; see TABMP.MP.EndGame): host to every player, a player to the host.</summary>
-	GameOver = 44
+	GameOver = 44,
+	/// <summary>3+ player mode, player to host: its new commands and the tick it is running (the host's flow control).</summary>
+	Up = 45,
+	/// <summary>3+ player mode, host to every player: the final commands of a tick (every player's) and who leaves at it.</summary>
+	Frame = 46
 }

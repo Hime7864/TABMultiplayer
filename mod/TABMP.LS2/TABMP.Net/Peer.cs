@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -28,7 +29,93 @@ public sealed class Peer : IDisposable
 
 	private readonly object _send = new object();
 
-	private readonly ConcurrentQueue<(MsgType, byte[])> _in = new ConcurrentQueue<(MsgType, byte[])>();
+	/// <summary>Received messages for the main thread, each with when it may be taken (lag clock ms; 0 without simulated lag).</summary>
+	private readonly ConcurrentQueue<(MsgType, byte[], long)> _in = new ConcurrentQueue<(MsgType, byte[], long)>();
+
+	/// <summary>
+	/// Test (--net-lag MS, --net-jitter MS): this process's connections act as a slow link. Every message received is
+	/// held for the lag plus a random part of the jitter before the session sees it, and every write waits the same
+	/// before it goes out, so the round trip grows by twice the lag. The order is kept both ways (a later message never
+	/// overtakes an earlier one, as on TCP). 0 = off.
+	/// </summary>
+	public static int LagMs, JitterMs;
+
+	private static readonly System.Diagnostics.Stopwatch _lagClock = System.Diagnostics.Stopwatch.StartNew();
+
+	[System.Runtime.InteropServices.DllImport("winmm.dll")]
+	private static extern uint timeBeginPeriod(uint ms);
+
+	private static int _fineTimer;
+
+	/// <summary>Test options (simulated lag, the frame cap): the Windows timer at 1 ms for the process, so their 1 ms waits aren't 15.6 ms.</summary>
+	public static void FineTimer()
+	{
+		if (Interlocked.Exchange(ref _fineTimer, 1) == 0)
+		{
+			timeBeginPeriod(1);
+		}
+	}
+
+	/// <summary>Simulated lag: writes waiting for their time, the thread writing them, and the latest due times each way.</summary>
+	private readonly ConcurrentQueue<(byte[], long)> _lagOut = new ConcurrentQueue<(byte[], long)>();
+
+	private long _lastInDue, _lastOutDue;
+
+	private readonly Random _rxRandom = new Random(Environment.TickCount * 31 + 1);
+
+	private readonly Random _txRandom = new Random(Environment.TickCount * 17 + 2);
+
+	/// <summary>When a message sent or received now is due, after the simulated lag, never before the previous one.</summary>
+	private static long LagDue(Random r, ref long last)
+	{
+		long due = _lagClock.ElapsedMilliseconds + LagMs + ((JitterMs > 0) ? r.Next(JitterMs + 1) : 0);
+		if (due < last)
+		{
+			due = last;
+		}
+		last = due;
+		return due;
+	}
+
+	/// <summary>Writes bytes to the connection (under <see cref="_send"/>), or with simulated lag queues a copy for the lag writer.</summary>
+	private void WriteRaw(byte[] buf, int len)
+	{
+		if (LagMs > 0 || JitterMs > 0)
+		{
+			byte[] copy = new byte[len];
+			Buffer.BlockCopy(buf, 0, copy, 0, len);
+			_lagOut.Enqueue((copy, LagDue(_txRandom, ref _lastOutDue)));
+			return;
+		}
+		_stream.Write(buf, 0, len);
+	}
+
+	/// <summary>Simulated lag: writes the queued bytes when they are due, in order.</summary>
+	private void LagWriter()
+	{
+		while (!_disposed && Connected)
+		{
+			if (_lagOut.TryPeek(out var next) && next.Item2 <= _lagClock.ElapsedMilliseconds)
+			{
+				_lagOut.TryDequeue(out next);
+				try
+				{
+					_stream.Write(next.Item1, 0, next.Item1.Length);
+				}
+				catch (Exception ex)
+				{
+					Error = "send failed: " + ex.Message;
+					if (Connected)
+					{
+						Lost = true;
+					}
+					Connected = false;
+				}
+				continue;
+			}
+			Thread.Sleep(1);
+		}
+	}
 
 	private volatile bool _disposed;
 
@@ -63,6 +150,104 @@ public sealed class Peer : IDisposable
 	public long MessagesReceived;
 
 	private volatile string _dropWhy;
+
+	/// <summary>
+	/// Sends go out at the tick rate, not the frame rate: every message is held and the held messages of all peers are
+	/// written together, one TCP write per peer (one packet on the Steam tunnel), when a tick has run
+	/// (<see cref="FlushAll"/>, so a tick's commands leave at once: 30 writes a second per peer whatever the frame rate),
+	/// or by the send clock when no tick has run for <see cref="IdleFlushMs"/> (paused, menus, waiting for a player).
+	/// Ticks start on frames, so two of them are up to a frame more than 33 ms apart: the clock waits two tick lengths so
+	/// it never writes between two running ticks. A message over <see cref="HoldMax"/> (a start state file) is written
+	/// at once, after what is held, so the order never changes.
+	/// </summary>
+	public const double IdleFlushMs = 2000.0 / 30.0;
+
+	private const int HoldMax = 64 * 1024;
+
+	/// <summary>When the held messages were last written (Stopwatch ms).</summary>
+	private static long _lastFlush;
+
+	private static readonly System.Diagnostics.Stopwatch _sendClock = System.Diagnostics.Stopwatch.StartNew();
+
+	private static Thread _sendThread;
+
+	private static readonly object _heldLock = new object();
+
+	private static readonly List<Peer> _heldPeers = new List<Peer>();
+
+	/// <summary>This peer's held messages (under <see cref="_send"/>).</summary>
+	private readonly MemoryStream _held = new MemoryStream();
+
+	/// <summary>Every connection of this process together (the network load in the stats log): messages and bytes each
+	/// way, socket writes (one per batch: the packets sent, before TCP splits large ones) and connections up now.</summary>
+	public static long TotalMessagesSent, TotalBytesSent, TotalWrites, TotalMessagesReceived, TotalBytesReceived;
+
+	public static int LiveConnections;
+
+	/// <summary>The send clock: writes what is held when nothing was written for <see cref="IdleFlushMs"/> (no tick ran).</summary>
+	private static void SendLoop()
+	{
+		while (true)
+		{
+			Thread.Sleep(2);
+			if (_sendClock.ElapsedMilliseconds - Interlocked.Read(ref _lastFlush) >= (long)IdleFlushMs)
+			{
+				FlushAll();
+			}
+		}
+	}
+
+	/// <summary>Writes every peer's held messages now, one write each (a tick has run, or the send clock).</summary>
+	public static void FlushAll()
+	{
+		Interlocked.Exchange(ref _lastFlush, _sendClock.ElapsedMilliseconds);
+		Peer[] peers;
+		lock (_heldLock)
+		{
+			if (_heldPeers.Count == 0)
+			{
+				return;
+			}
+			peers = _heldPeers.ToArray();
+			_heldPeers.Clear();
+		}
+		foreach (Peer p in peers)
+		{
+			lock (p._send)
+			{
+				p.WriteHeld();
+			}
+		}
+	}
+
+	/// <summary>Writes the held messages (under <see cref="_send"/>). A failed write marks the connection lost.</summary>
+	private void WriteHeld()
+	{
+		if (_held.Length == 0)
+		{
+			return;
+		}
+		int len = (int)_held.Length;
+		try
+		{
+			if (Connected)
+			{
+				WriteRaw(_held.GetBuffer(), len);
+				Interlocked.Increment(ref TotalWrites);
+			}
+		}
+		catch (Exception ex)
+		{
+			NetLog.SendFailed(this, (MsgType)0, len, ex.Message);
+			Error = "send failed: " + ex.Message;
+			if (Connected)
+			{
+				Lost = true;
+			}
+			Connected = false;
+		}
+		_held.SetLength(0);
+	}
 
 	public string Remote { get; private set; } = "";
 
@@ -332,6 +517,27 @@ public sealed class Peer : IDisposable
 		}
 		Error = null;
 		Connected = true;
+		Interlocked.Increment(ref LiveConnections);
+		if (LagMs > 0 || JitterMs > 0)
+		{
+			new Thread(LagWriter)
+			{
+				IsBackground = true,
+				Name = "TABMP net lag writer"
+			}.Start();
+		}
+		lock (_heldLock)
+		{
+			if (_sendThread == null)
+			{
+				_sendThread = new Thread(SendLoop)
+				{
+					IsBackground = true,
+					Name = "TABMP net send clock"
+				};
+				_sendThread.Start();
+			}
+		}
 		Thread thread = new Thread(ReadLoop);
 		thread.IsBackground = true;
 		thread.Name = "TABMP net read";
@@ -359,9 +565,11 @@ public sealed class Peer : IDisposable
 				}
 				Interlocked.Add(ref BytesReceived, num + 4);
 				Interlocked.Increment(ref MessagesReceived);
+				Interlocked.Add(ref TotalBytesReceived, num + 4);
+				Interlocked.Increment(ref TotalMessagesReceived);
 				Volatile.Write(ref _lastRx, Environment.TickCount);
 				NetLog.Received(this, item, array, num + 4);
-				_in.Enqueue((item, array));
+				_in.Enqueue((item, array, (LagMs > 0 || JitterMs > 0) ? LagDue(_rxRandom, ref _lastInDue) : 0L));
 			}
 		}
 		catch (Exception ex)
@@ -378,15 +586,17 @@ public sealed class Peer : IDisposable
 				Lost = true;
 			}
 			Connected = false;
+			Interlocked.Decrement(ref LiveConnections);
 		}
 	}
 
 	/// <summary>The next received message, if any (main thread).</summary>
 	public bool TryReceive(out MsgType type, out byte[] data)
 	{
-		if (_in.TryDequeue(out var result))
+		// simulated lag: a message waits until it is due (the ones after it wait behind it)
+		if (_in.TryPeek(out var head) && (head.Item3 == 0L || head.Item3 <= _lagClock.ElapsedMilliseconds) && _in.TryDequeue(out var result))
 		{
-			(type, data) = result;
+			(type, data, _) = result;
 			return true;
 		}
 		type = (MsgType)0;
@@ -418,10 +628,28 @@ public sealed class Peer : IDisposable
 		{
 			lock (_send)
 			{
-				_stream.Write(array, 0, array.Length);
+				if (array.Length <= HoldMax)
+				{
+					if (_held.Length == 0)
+					{
+						lock (_heldLock)
+						{
+							_heldPeers.Add(this);
+						}
+					}
+					_held.Write(array, 0, array.Length);
+				}
+				else
+				{
+					WriteHeld();
+					WriteRaw(array, array.Length);
+					Interlocked.Increment(ref TotalWrites);
+				}
 			}
 			Interlocked.Add(ref BytesSent, array.Length);
 			Interlocked.Increment(ref MessagesSent);
+			Interlocked.Add(ref TotalBytesSent, array.Length);
+			Interlocked.Increment(ref TotalMessagesSent);
 		}
 		catch (Exception ex)
 		{
@@ -464,6 +692,10 @@ public sealed class Peer : IDisposable
 	/// <summary>Closes the connection on purpose; the reason shows as its error.</summary>
 	public void Drop(string why)
 	{
+		lock (_send)
+		{
+			WriteHeld();
+		}
 		_dropWhy = why;
 		try
 		{
@@ -483,6 +715,13 @@ public sealed class Peer : IDisposable
 
 	public void Dispose()
 	{
+		if (_stream != null)
+		{
+			lock (_send)
+			{
+				WriteHeld();
+			}
+		}
 		_disposed = true;
 		try
 		{

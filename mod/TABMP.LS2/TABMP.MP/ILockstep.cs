@@ -5,8 +5,8 @@ namespace TABMP.MP;
 
 /// <summary>
 /// The lockstep: collects every player's commands per tick and tells the driver when a tick may run (when every
-/// player's commands for it are known). <see cref="Lockstep"/> is the 2-player mode, <see cref="LockstepN"/> the 3+
-/// player mode (the host relays).
+/// player's commands for it are known). <see cref="Lockstep"/> is the 2-player mode, <see cref="LockstepHub"/> the 3+
+/// player mode (the host sequences every player's commands into one frame per tick).
 /// </summary>
 public interface ILockstep
 {

@@ -9,6 +9,17 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.0 (community build). Every player needs 0.25.0.
+- Games with 3 or more players are much lighter on the network: the host now sends each player one message per
+  tick with everyone's orders, instead of passing every player's orders on to every other player. Network traffic
+  grows in step with the number of players instead of much faster.
+- In those games a slow connection no longer holds everyone up at every late message: the game waits only when a
+  player falls half a second behind. The host's input delay now adjusts itself to the players' connections.
+- The game no longer slows to the frame rate of the slowest player's PC: a PC drawing 20 frames a second still runs
+  the full 30 game ticks a second.
+- Everything for a player goes out as one packet per game tick (30 a second at most, whatever the frame rate), and
+  the Steam connection passes packets on without its 15 ms waits.
+
 TABMP 0.24.15 (community build). Every player needs 0.24.15.
 - The loading bar is one flowing liquid with a glow at its edge instead of a row of repeated pieces; the stages show
   as fine grooves, the current one faintly filled ahead of the liquid.

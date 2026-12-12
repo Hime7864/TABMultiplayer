@@ -3,6 +3,25 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.0: networking that scales with the players
+
+- **3+ player games: the host sends one frame per tick.** Before, every player's orders went to the host and the
+  host passed them on to every other player, every tick: with 8 players that was 49 messages a tick from the host,
+  with 16 it would have been 225. Now each player sends only its own orders to the host, and the host sends each
+  player one frame per tick with everyone's orders - the traffic grows in step with the number of players.
+- **No more waiting on every player at every tick.** A player waits only for the host's frames; the host runs at most
+  half a second ahead of the slowest player, so one late message no longer stalls everyone. The host's input delay is
+  automatic now (it was fixed at 100 ms in 3+ player games), set from the slowest player's round trip.
+- **The game no longer runs at the slowest player's frame rate.** A tick could only start on a drawn frame, so a PC
+  drawing 20 frames a second ran 14 ticks a second instead of 30, and every other player with it. A PC that falls
+  behind now runs the ticks due in one frame (up to 4); in a test with 8 players capped from 144 down to 20 fps, all
+  ran at the full 30 ticks a second, in sync.
+- **The network sends at the tick rate, not the frame rate.** Everything for a player is held and sent as one packet
+  right after each tick (or every 67 ms while no tick runs): at most 30 packets a second per player.
+- **The Steam connection no longer adds up to 15 ms per hop**: it checked for packets with a 1 ms sleep that Windows
+  stretched to 15.6 ms.
+- A new protocol (13): every player needs 0.25.0.
+
 ## 0.24.15: a liquid loading bar
 
 - **The loading bar is one liquid now.** It was a row of pieces, one per stage, each the same dark-to-light gradient

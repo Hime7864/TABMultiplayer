@@ -138,7 +138,7 @@ public static class Bot
 	private static void Act(Session s)
 	{
 		List<DXEntity> all = Engine.Entities(DXGame.Current).Where((DXEntity e) => e != null && !e.Disposed).ToList();
-		int roll = _r.Next(100);
+		int roll = s.Cfg.BotMoves ? 0 : _r.Next(100);
 		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : Camera(all)))));
 		if (!done)
 		{

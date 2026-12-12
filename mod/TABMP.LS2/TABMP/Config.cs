@@ -69,7 +69,7 @@ public sealed class Config
 	/// <summary>The most players a game can have (and so the most colonies, <see cref="SeedBook.MaxColonies"/>).</summary>
 	public const int MaxPlayers = 8;
 
-	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to <see cref="MaxPlayers"/> = the 3+ player mode, <see cref="TABMP.MP.LockstepN"/>).</summary>
+	/// <summary>Host: the number of players (2 = the 2-player mode, 3 to <see cref="MaxPlayers"/> = the 3+ player mode, <see cref="TABMP.MP.LockstepHub"/>).</summary>
 	public int Players = 2;
 
 	/// <summary>Full diagnostic logging (the launcher's Play turns it off; command-line runs keep it on).</summary>
@@ -330,6 +330,18 @@ public sealed class Config
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
 	public double BotInterval = 3.0;
 
+	/// <summary>The bot only moves soldiers (--bot-moves; the network load test), instead of its mix of actions.</summary>
+	public bool BotMoves;
+
+	/// <summary>Test: this game's connections act as a slow link - ms added each way, and up to this many more at random
+	/// (--net-lag, --net-jitter; <see cref="TABMP.Net.Peer.LagMs"/>). 0 = off.</summary>
+	public int NetLag;
+
+	public int NetJitter;
+
+	/// <summary>Test: at most this many frames a second (--fps-cap; a slower PC). 0 = no cap.</summary>
+	public int FpsCap;
+
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
 
@@ -493,6 +505,10 @@ public sealed class Config
 		if (k == "evenstarts") { EvenStarts = v == "1"; return; }
 		if (k == "smallquietzones") { SmallQuietZones = v == "1"; return; }
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
+		if (k == "botmoves") { BotMoves = v == "1"; return; }
+		if (k == "netlag") { int.TryParse(v, out NetLag); return; }
+		if (k == "netjitter") { int.TryParse(v, out NetJitter); return; }
+		if (k == "fpscap") { int.TryParse(v, out FpsCap); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1167,6 +1183,10 @@ public sealed class Config
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
 		A("smoothdelay", SmoothDelay.ToString(CultureInfo.InvariantCulture));
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
+		A("botmoves", BotMoves ? 1 : 0);
+		A("netlag", NetLag);
+		A("netjitter", NetJitter);
+		A("fpscap", FpsCap);
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);

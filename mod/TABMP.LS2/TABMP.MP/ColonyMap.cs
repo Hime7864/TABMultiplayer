@@ -137,11 +137,11 @@ public static class ColonyMap
 
 	/// <summary>
 	/// The player who acts alone for a colony (its mayor choice): its player with the lowest slot still in the game at the
-	/// tick being simulated (LockstepN.InAt), the same on every PC; -1 when nobody here plays it.
+	/// tick being simulated (LockstepHub.InAt), the same on every PC; -1 when nobody here plays it.
 	/// </summary>
 	public static int Lead(int colony)
 	{
-		LockstepN n = Session.Instance?.Lock as LockstepN;
+		LockstepHub n = Session.Instance?.Lock as LockstepHub;
 		long tick = TABMP.Sim.SimContext.Tick;
 		return PlayersOf(colony).Where((int p) => n == null || n.InAt(p, tick)).DefaultIfEmpty(-1).Min();
 	}

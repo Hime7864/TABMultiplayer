@@ -341,6 +341,37 @@ public static class Diag
 		Watchdog.Start(LogDir.Of(modDir), tag);
 	}
 
+	/// <summary>The network counters at the last stats line (<see cref="LogNetLoad"/>).</summary>
+	private static long _netMsgOut, _netBytesOut, _netWrites, _netMsgIn, _netBytesIn;
+
+	/// <summary>
+	/// The network load since the last stats line, all connections together: messages, socket writes (the packets sent)
+	/// and KB per second each way, and per tick run. Nothing is logged without a connection or traffic; the first call
+	/// only takes the counters (<paramref name="seconds"/> 0).
+	/// </summary>
+	private static void LogNetLoad(double seconds, long ticks)
+	{
+		long msgOut = Interlocked.Read(ref TABMP.Net.Peer.TotalMessagesSent);
+		long bytesOut = Interlocked.Read(ref TABMP.Net.Peer.TotalBytesSent);
+		long writes = Interlocked.Read(ref TABMP.Net.Peer.TotalWrites);
+		long msgIn = Interlocked.Read(ref TABMP.Net.Peer.TotalMessagesReceived);
+		long bytesIn = Interlocked.Read(ref TABMP.Net.Peer.TotalBytesReceived);
+		long dMsgOut = msgOut - _netMsgOut, dBytesOut = bytesOut - _netBytesOut, dWrites = writes - _netWrites;
+		long dMsgIn = msgIn - _netMsgIn, dBytesIn = bytesIn - _netBytesIn;
+		_netMsgOut = msgOut;
+		_netBytesOut = bytesOut;
+		_netWrites = writes;
+		_netMsgIn = msgIn;
+		_netBytesIn = bytesIn;
+		int live = Volatile.Read(ref TABMP.Net.Peer.LiveConnections);
+		if (seconds <= 0.0 || (live == 0 && dMsgOut == 0 && dMsgIn == 0))
+		{
+			return;
+		}
+		string perTick = (ticks > 0) ? $"; per tick: sent {(double)dMsgOut / ticks:F1} msg / {(double)dBytesOut / ticks:F0} B in {(double)dWrites / ticks:F1} writes, received {(double)dMsgIn / ticks:F1} msg / {(double)dBytesIn / ticks:F0} B" : "";
+		Log.Info($"net: {live} connection(s); sent {dMsgOut / seconds:F1} msg/s in {dWrites / seconds:F1} writes/s, {dBytesOut / 1024.0 / seconds:F2} KB/s; received {dMsgIn / seconds:F1} msg/s, {dBytesIn / 1024.0 / seconds:F2} KB/s" + perTick);
+	}
+
 	/// <summary>The diagnostics thread: title every second, engine check after 20 s, stats every 10 s, game log copy every 30 s.</summary>
 	private static void Loop()
 	{
@@ -405,6 +436,11 @@ public static class Diag
 								LogBurst(num12 - num);
 							}
 							num = num12;
+							LogNetLoad(num11, s.Ticks - sample.Ticks);
+						}
+						else
+						{
+							LogNetLoad(0.0, 0L);
 						}
 						sample = s;
 						flag = true;

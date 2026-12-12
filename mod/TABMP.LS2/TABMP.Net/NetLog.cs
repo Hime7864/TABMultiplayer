@@ -536,11 +536,21 @@ public static class NetLog
 				long tick = r.I64();
 				return $"for t{tick}: " + Commands(ref r);
 			}
-			case MsgType.InputN:
+			case MsgType.Up:
 			{
-				int player = r.U8();
 				long tick = r.I64();
-				return $"P{player} for t{tick}: " + Commands(ref r);
+				return $"running t{tick}: " + Commands(ref r);
+			}
+			case MsgType.Frame:
+			{
+				long tick = r.I64();
+				int n = r.U8();
+				string leave = "";
+				for (int i = 0; i < n; i++)
+				{
+					leave += $" P{r.U8()}";
+				}
+				return $"t{tick}" + ((n > 0) ? $" (leaving:{leave})" : "") + ": " + Commands(ref r);
 			}
 			case MsgType.PauseState:
 				return r.Bool() ? "paused" : "unpaused";
@@ -571,7 +581,7 @@ public static class NetLog
 			case MsgType.MapPing:
 				return $"P{r.U8()} at ({r.F32():0},{r.F32():0})";
 			case MsgType.Drop:
-				return $"P{r.U8()} dropped after t{r.I64()}";
+				return $"P{r.U8()} left (host at t{r.I64()})";
 			case MsgType.GameOver:
 			{
 				long tick = r.I64();

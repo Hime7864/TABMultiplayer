@@ -23,7 +23,7 @@ namespace TABMP.MP;
 /// The multiplayer session: one per game run, owning everything between the game and the lockstep. It is a partial
 /// class: this file holds the session itself; Repair.cs (desync repair) and GenTest.cs (map test) add to it.
 /// <para>Modes (<see cref="Config.Mode"/>): <b>Host</b> and <b>Join</b> are co-op (2 players over one <see cref="Peer"/>;
-/// with 3+ players the host runs a "party" of <see cref="PartyPeer"/>s and <see cref="LockstepN"/>); <b>Record</b> plays
+/// with 3+ players the host runs a "party" of <see cref="PartyPeer"/>s and <see cref="LockstepHub"/>); <b>Record</b> plays
 /// single-player through the lockstep and writes the commands to a run folder; <b>Replay</b> loads a recording and runs
 /// it again, comparing every tick's checksum with the recorded ones (the determinism test harness).</para>
 /// <para>Life of a co-op game: the host starts or loads a game; when the level is ready it saves it, reloads that save
@@ -163,8 +163,39 @@ public sealed partial class Session
 
 	private double _rttMs = -1.0;
 
-	/// <summary>The automatic input delay (null when it's off or in a 3+ player game).</summary>
+	/// <summary>The automatic input delay (null when it's off).</summary>
 	private AutoDelay _auto;
+
+	/// <summary>The lockstep's input delay in ticks (0 without a lockstep).</summary>
+	private int LockDelay => (Lock is Lockstep l) ? l.Delay : ((Lock as LockstepHub)?.Delay ?? 0);
+
+	/// <summary>Commits (2 players) or frames (3+) that skipped ticks: the sender's delay grew.</summary>
+	private int LockGaps => (Lock is Lockstep l) ? l.Gaps : ((Lock as LockstepHub)?.Gaps ?? 0);
+
+	private void SetLockDelay(int d)
+	{
+		if (Lock is Lockstep l)
+		{
+			l.SetDelay(d);
+		}
+		else
+		{
+			(Lock as LockstepHub)?.SetDelay(d);
+		}
+	}
+
+	/// <summary>Feeds a round trip to the automatic delay and applies the delay it asks for (3+ players: the host's, from
+	/// the slowest player's round trip - its frames go to every player directly).</summary>
+	private void AutoDelayAdjust(double roundTrip)
+	{
+		int delay = LockDelay;
+		int d = _auto.OnRoundTrip(roundTrip, Now);
+		if (d != delay)
+		{
+			SetLockDelay(d);
+			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * 33.333333333333336:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : ""));
+		}
+	}
 
 	/// <summary>Times this game waited for the other player's input since the last ping (reported to the other player).</summary>
 	private int _waitEpisodes;
@@ -567,7 +598,7 @@ public sealed partial class Session
 			{
 				return 2;
 			}
-			LockstepN obj = Lock as LockstepN;
+			LockstepHub obj = Lock as LockstepHub;
 			if (obj == null)
 			{
 				return _roster.Length;
@@ -766,6 +797,14 @@ public sealed partial class Session
 	/// </summary>
 	private void CoopInit()
 	{
+		// test: a slow link (simulated lag on this game's connections)
+		Peer.LagMs = Math.Max(0, Cfg.NetLag);
+		Peer.JitterMs = Math.Max(0, Cfg.NetJitter);
+		if (Peer.LagMs > 0 || Peer.JitterMs > 0)
+		{
+			Peer.FineTimer();
+			Log.Info($"TEST: simulated network lag {Peer.LagMs} ms each way + up to {Peer.JitterMs} ms jitter");
+		}
 		// the launcher's map preview makes the map and closes: no network
 		if (!string.IsNullOrEmpty(Cfg.MapPreview))
 		{
@@ -1232,7 +1271,8 @@ public sealed partial class Session
 				}
 				_waitStart = -1.0;
 			}
-			if (State == SessionState.Running && _peer.Connected && Now - _lastPing > (double)((_auto != null) ? 500 : 2000))
+			// 3+ players: waits for the host's frames go to the host's automatic delay the same way.
+			if (State == SessionState.Running && _peer.Connected && Now - _lastPing > (double)((_auto != null || Party) ? 500 : 2000))
 			{
 				_lastPing = Now;
 				int ep = (AutoQuiet ? 0 : _waitEpisodes);
@@ -1534,12 +1574,18 @@ public sealed partial class Session
 				}
 			}
 			break;
-		case MsgType.InputN:
+		// 3+ players: the host's frame for a tick (who leaves at it, every player's commands)
+		case MsgType.Frame:
 		{
-			int player3 = r.ReadByte();
-			long tick2 = r.ReadInt64();
-			List<NetCommand> cmds2 = NetCommand.ReadList(r);
-			(Lock as LockstepN)?.ReceiveFrom(player3, tick2, cmds2);
+			long ftick = r.ReadInt64();
+			int nLeave = r.ReadByte();
+			int[] leaving = new int[nLeave];
+			for (int i = 0; i < nLeave; i++)
+			{
+				leaving[i] = r.ReadByte();
+			}
+			List<NetCommand> fcmds = NetCommand.ReadList(r);
+			(Lock as LockstepHub)?.ReceiveFrame(ftick, leaving, fcmds);
 			break;
 		}
 		case MsgType.Roster:
@@ -1566,10 +1612,10 @@ public sealed partial class Session
 		}
 		case MsgType.Drop:
 		{
+			// the lockstep learns of the leave from the host's frames; this is the notice
 			int player4 = r.ReadByte();
 			long num10 = r.ReadInt64();
-			(Lock as LockstepN)?.Drop(player4, num10);
-			CoopNote($"{Pings.NameOf(player4)} left: dropped after tick {num10}");
+			CoopNote($"{Pings.NameOf(player4)} left (host at tick {num10})");
 			ShowNotice(Pings.NameOf(player4) + " left - the game continues without them", 10000);
 			break;
 		}
@@ -1652,19 +1698,15 @@ public sealed partial class Session
 		}
 		// Round trips: sent while the automatic delay is quiet don't count (they measure the stall, not the network).
 		case MsgType.Pong:
+		{
 			double pingSent = r.ReadDouble();
 			_rttMs = Now - pingSent;
-			if (_auto != null && Lock is Lockstep lockstep && State == SessionState.Running && !AutoQuiet && pingSent > _autoQuietUntil)
+			if (_auto != null && Lock != null && State == SessionState.Running && !AutoQuiet && pingSent > _autoQuietUntil)
 			{
-				int delay = lockstep.Delay;
-				int num6 = _auto.OnRoundTrip(_rttMs, Now);
-				if (num6 != delay)
-				{
-					lockstep.SetDelay(num6);
-					Log.Info($"Input delay (auto): {delay} -> {num6} ticks ({(double)num6 * 33.333333333333336:0} ms); round trip {_rttMs:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for the other player's waits" : ""));
-				}
+				AutoDelayAdjust(_rttMs);
 			}
 			break;
+		}
 		// "process exit" on a running game: the other player's game closed (e.g. crashed) - keep the game and wait for it.
 		case MsgType.Bye:
 		{
@@ -1979,37 +2021,44 @@ public sealed partial class Session
 		{
 			AutoSaveReset();
 		}
-		bool flag = !Party && (IsClient ? (Get("autodelay") == "1") : Cfg.AutoDelay);
+		// 3+ players: only the host has a delay (its frames' lead); a player sends its commands at once.
+		bool flag = IsClient ? (!Party && Get("autodelay") == "1") : Cfg.AutoDelay;
 		_auto = (flag ? new AutoDelay(_cDelay, Now) : null);
 		_waitEpisodes = 0;
 		_waitStart = -1.0;
-		if (_auto != null && Lock is Lockstep lockstep && lockstep.Delay != _auto.Current)
+		if (_auto != null && LockDelay != _auto.Current)
 		{
-			lockstep.SetDelay(_auto.Current);
+			SetLockDelay(_auto.Current);
 		}
 		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
 	}
 
-	/// <summary>Sends this player's commands for a tick (2 players: Input; 3+: InputN with the player number, relayed by the host).</summary>
+	/// <summary>
+	/// Sends what the lockstep committed. 2 players: this player's commands for a tick (Input). 3+ players: the host's
+	/// frame for a tick to every player (Frame), or a player's new commands and the tick it is running to the host (Up).
+	/// </summary>
 	private void CoopSendInput(long tick, List<NetCommand> cmds)
 	{
 		if (Party)
 		{
-			int me = Me;
 			if (HostMode)
 			{
-				PartyBroadcast(MsgType.InputN, delegate(BinaryWriter w)
+				int[] leaving = (Lock as LockstepHub)?.LeavingAt(tick) ?? new int[0];
+				PartyBroadcast(MsgType.Frame, delegate(BinaryWriter w)
 				{
-					w.Write((byte)me);
 					w.Write(tick);
+					w.Write((byte)leaving.Length);
+					foreach (int p in leaving)
+					{
+						w.Write((byte)p);
+					}
 					NetCommand.WriteList(w, cmds);
 				});
 			}
 			else
 			{
-				_peer?.Send(MsgType.InputN, delegate(BinaryWriter w)
+				_peer?.Send(MsgType.Up, delegate(BinaryWriter w)
 				{
-					w.Write((byte)me);
 					w.Write(tick);
 					NetCommand.WriteList(w, cmds);
 				});
@@ -2279,11 +2328,12 @@ public sealed partial class Session
 			array[0] = $"session ended ({arg}) at tick {((@lock != null) ? new long?(@lock.NextTick - 1) : null)}: {CoopCompared} ticks compared, ";
 			array[1] = ((CoopFirstDesync < 0) ? "ALL MATCHED" : $"first desync at tick {CoopFirstDesync}");
 			array[2] = $"; frames waiting for the other player {_coopStalls}; ";
-			array[3] = ((_auto != null && Lock is Lockstep lockstep) ? $"input delay automatic: now {lockstep.Delay} ticks ({(double)lockstep.Delay * 33.333333333333336:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other player's changes seen {lockstep.Gaps}; " : "");
+			array[3] = ((_auto != null && Lock != null) ? $"input delay automatic: now {LockDelay} ticks ({(double)LockDelay * 33.333333333333336:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other players' changes seen {LockGaps}; " : "");
 			array[4] = "round trip ";
 			array[5] = ((_rttMs < 0.0) ? "?" : (_rttMs.ToString("0") + " ms"));
 			array[6] = "; ";
-			array[7] = $"sent {_peer?.MessagesSent} messages / {(_peer?.BytesSent ?? 0) / 1024} KB, received {_peer?.MessagesReceived} / {(_peer?.BytesReceived ?? 0) / 1024} KB";
+			// every connection of this process (3+ players: the host has one per player)
+			array[7] = $"sent {Interlocked.Read(ref Peer.TotalMessagesSent)} messages / {Interlocked.Read(ref Peer.TotalBytesSent) / 1024} KB in {Interlocked.Read(ref Peer.TotalWrites)} writes, received {Interlocked.Read(ref Peer.TotalMessagesReceived)} / {Interlocked.Read(ref Peer.TotalBytesReceived) / 1024} KB";
 			CoopNote(string.Concat(array));
 			if (_runDir != null)
 			{
@@ -3518,7 +3568,7 @@ public sealed partial class Session
 		}
 		foreach (PartyPeer item4 in InGame)
 		{
-			if (Now - item4.LastPing > 2000.0)
+			if (Now - item4.LastPing > ((_auto != null) ? 500.0 : 2000.0))
 			{
 				item4.LastPing = Now;
 				PartySendTo(item4, MsgType.Ping, delegate(BinaryWriter w)
@@ -3609,21 +3659,14 @@ public sealed partial class Session
 			pp.Loaded = true;
 			Log.Info("Co-op: " + pp.Label + " has loaded the start state");
 			break;
-		case MsgType.InputN:
+		// A player's new commands and the tick it is running: into the host's next frame (sent to every player from there).
+		case MsgType.Up:
 		{
-			r.ReadByte();
-			long tick = r.ReadInt64();
+			long ranTo = r.ReadInt64();
 			List<NetCommand> cmds = NetCommand.ReadList(r);
 			if (pp.InGame)
 			{
-				(Lock as LockstepN)?.ReceiveFrom(pp.Slot, tick, cmds);
-				int slot2 = pp.Slot;
-				PartyBroadcast(MsgType.InputN, delegate(BinaryWriter w)
-				{
-					w.Write((byte)slot2);
-					w.Write(tick);
-					NetCommand.WriteList(w, cmds);
-				}, pp);
+				(Lock as LockstepHub)?.ReceiveFrom(pp.Slot, ranTo, cmds);
 			}
 			break;
 		}
@@ -3671,11 +3714,37 @@ public sealed partial class Session
 			{
 				w.Write(t);
 			});
+			// how often the player waited for the host's frames: one more tick of lead for them
+			if (r.Remaining() >= 4)
+			{
+				int waits = r.ReadInt32();
+				if (!AutoQuiet)
+				{
+					_auto?.OnPartnerWaits(waits, Now);
+				}
+			}
 			break;
 		}
+		// The host's frames go to every player directly: its delay covers the slowest player's round trip.
 		case MsgType.Pong:
-			pp.Rtt = Now - r.ReadDouble();
+		{
+			double sent = r.ReadDouble();
+			pp.Rtt = Now - sent;
+			double worst = 0.0;
+			foreach (PartyPeer q in InGame)
+			{
+				if (q.Rtt > worst)
+				{
+					worst = q.Rtt;
+				}
+			}
+			_rttMs = worst;
+			if (_auto != null && Lock != null && State == SessionState.Running && !AutoQuiet && sent > _autoQuietUntil)
+			{
+				AutoDelayAdjust(worst);
+			}
 			break;
+		}
 		case MsgType.Bye:
 			PartyLost(pp, "left (" + Secure.Str(r) + ")");
 			break;
@@ -3808,17 +3877,18 @@ public sealed partial class Session
 		{
 			NetLog.Dump("connection-lost", pp.Label + " " + why);
 		}
-		if (pp.InGame && State == SessionState.Running && Lock is LockstepN lockstepN)
+		if (pp.InGame && State == SessionState.Running && Lock is LockstepHub hub)
 		{
-			long t = lockstepN.Committed(pp.Slot);
-			lockstepN.Drop(pp.Slot, t);
+			// the next frame tells every player the tick from which the game goes on without them
+			hub.Leave(pp.Slot);
+			long t = hub.NextTick;
 			int slot = pp.Slot;
 			PartyBroadcast(MsgType.Drop, delegate(BinaryWriter w)
 			{
 				w.Write((byte)slot);
 				w.Write(t);
 			});
-			CoopNote($"{pp.Label} {why}: dropped after tick {t}; {lockstepN.Players.Length} players continue");
+			CoopNote($"{pp.Label} {why}: leaves with the host's next frame (host at tick {t}); {hub.Players.Length} players continue");
 			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
 		}
 		else
@@ -3997,7 +4067,7 @@ public sealed partial class Session
 		{
 			return "";
 		}
-		int[] array = ((Lock is LockstepN lockstepN) ? lockstepN.Players.ToArray() : (Party ? _roster : new int[2] { 0, 1 }));
+		int[] array = ((Lock is LockstepHub hub) ? hub.Players : (Party ? _roster : new int[2] { 0, 1 }));
 		StringBuilder stringBuilder = new StringBuilder();
 		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
 		stringBuilder.Append('\n');
@@ -4339,7 +4409,7 @@ public sealed partial class Session
 	/// <summary>Host: this game's players for the teams' decision (slot, name, the colour picked in the lobby).</summary>
 	private List<ColonyMap.Seat> MapSeats()
 	{
-		int[] players = ((Lock is LockstepN lockstepN) ? lockstepN.Players : (Coop ? new int[2] { 0, 1 } : new int[1] { Me }));
+		int[] players = ((Lock is LockstepHub hub) ? hub.Players : (Coop ? new int[2] { 0, 1 } : new int[1] { Me }));
 		return players.Select((int p) => new ColonyMap.Seat(p, ColonyMap.Norm(PlayerNameOf(p)), (p == Me) ? Cfg.Color : (_wantColors.TryGetValue(p, out var c) ? c : (-1)))).ToList();
 	}
 
@@ -5597,7 +5667,7 @@ public sealed partial class Session
 		}
 		else
 		{
-			ILockstep lockstep = new LockstepN(Me, delay, 0L, _roster);
+			ILockstep lockstep = new LockstepHub(Me, HostMode, delay, 0L, _roster);
 			@lock = lockstep;
 		}
 		Lock = @lock;
@@ -6341,6 +6411,8 @@ public sealed partial class Session
 		{
 			End(reason);
 		}
+		// the goodbye and the last logs are held for the send clock: out now, before the process ends
+		Peer.FlushAll();
 	}
 
 	/// <summary>Finishes the replay without exiting (the game is already closing).</summary>

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Steamworks;
 
@@ -184,8 +185,19 @@ internal static class SteamTunnelNative
 		return port;
 	}
 
+	/// <summary>Sets the Windows timer to 1 ms for the process (the default is 15.6 ms).</summary>
+	[DllImport("winmm.dll")]
+	private static extern uint timeBeginPeriod(uint ms);
+
+	/// <summary>
+	/// Starts the poll thread. Steam's P2P API has nothing to block on, so the poll sleeps 1 ms when nothing came - but at
+	/// Windows' default timer a 1 ms sleep lasts up to 15.6 ms, which every packet waited for on every hop (a commit
+	/// between two joining players crosses the host's tunnel and the receiver's). The timer is set to 1 ms for the rest
+	/// of the process, which the tunnel lives for.
+	/// </summary>
 	private static void StartPoll()
 	{
+		timeBeginPeriod(1);
 		_poll = new Thread(PollLoop)
 		{
 			IsBackground = true,

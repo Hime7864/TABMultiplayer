@@ -91,7 +91,7 @@ public sealed partial class Session
 	{
 		try
 		{
-			if (lockstep is LockstepN n)
+			if (lockstep is LockstepHub n)
 			{
 				int[] waiting = n.WaitingFor(lockstep.NextTick);
 				if (waiting != null && waiting.Length == 1)

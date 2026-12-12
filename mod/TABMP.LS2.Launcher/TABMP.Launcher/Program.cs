@@ -480,6 +480,18 @@ internal static class Program
 			case "--zombie-extras":
 				config.ZombieExtras = ((next().ToLowerInvariant() == "vanilla") ? 1 : 0);
 				break;
+			case "--bot-moves":
+				config.BotMoves = true;
+				break;
+			case "--net-lag":
+				int.TryParse(next(), out config.NetLag);
+				break;
+			case "--net-jitter":
+				int.TryParse(next(), out config.NetJitter);
+				break;
+			case "--fps-cap":
+				int.TryParse(next(), out config.FpsCap);
+				break;
 			case "--bot-interval":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.BotInterval);
 				break;
