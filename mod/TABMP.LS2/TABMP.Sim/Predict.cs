@@ -17,7 +17,7 @@ namespace TABMP.Sim;
 /// near-point formation offset, assigned farthest-first to the nearest remaining unit, adjusted for the grid), and the
 /// unit's speed and the tick the order will run at are recorded.
 /// <para>Only the drawing moves: the offset is added to the renderer's per-object pixel corners
-/// (<see cref="DXObject.PreComputeGeometryMatrixes"/>, called on the render thread) after the object's state has been
+/// (<see cref="DXObject.PreComputeMatrixes"/>, called on the render thread) after the object's state has been
 /// computed, so the simulation's position, cell, scene-object area and the renderer's own culling area are never
 /// touched. The angle is set for the frame and restored by <see cref="Smooth"/>. A CSprite whose drawn facing no
 /// longer matches its scene object's FlipX has its cached atlas image dropped, so the game's own refresh sets FlipX,
@@ -191,9 +191,11 @@ public static class Predict
 
 	private static bool _setupTried;
 
-	private static int _recorded, _matched, _unmatched, _errors, _reported;
+	private static int _recorded, _matched, _unmatched, _shifted, _errors, _reported;
 
 	private static double _lastReport;
+
+	private static bool _offsetPatched;
 
 	/// <summary>Game types and methods the formation assignment needs.</summary>
 	private static Type _commandableType;
@@ -236,19 +238,21 @@ public static class Predict
 		Setup();
 		try
 		{
-			MethodInfo method = AccessTools.Method(typeof(DXObject), "PreComputeGeometryMatrixes");
+			MethodInfo method = AccessTools.Method(typeof(DXObject), "PreComputeMatrixes");
 			if (method == null)
 			{
-				Log.Warn("Predict moves: DXObject.PreComputeGeometryMatrixes not found - not patched");
+				Log.Warn("Predict moves: DXObject.PreComputeMatrixes not found - not patched");
 			}
 			else
 			{
 				h.Patch(method, null, new HarmonyMethod(typeof(Predict), nameof(Geometry_Postfix)));
+				_offsetPatched = true;
+				Log.Info("Predict moves: renderer offset patched (DXObject.PreComputeMatrixes)");
 			}
 		}
 		catch (Exception e)
 		{
-			Log.Warn("Predict moves: renderer offset not patched: " + e.Message);
+			Log.Warn("Predict moves: renderer offset not patched (DXObject.PreComputeMatrixes): " + e.Message);
 		}
 		try
 		{
@@ -729,12 +733,12 @@ public static class Predict
 					return _all.Count > 0;
 				}
 			}
-			int total = _recorded + _matched + _unmatched + _errors;
+			int total = _recorded + _matched + _unmatched + _shifted + _errors;
 			if (total != _reported && now - _lastReport >= 10000.0)
 			{
 				_lastReport = now;
 				_reported = total;
-				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_errors} errors");
+				Log.Info($"Predict moves: {_recorded} unit orders predicted, {_matched} met their order, {_unmatched} faded without one, {_shifted} object draws shifted, {_errors} errors");
 			}
 			lock (_lock)
 			{
@@ -882,12 +886,13 @@ public static class Predict
 	}
 
 	/// <summary>
-	/// The renderer's per-object pixel corners: adds the predicted scene offset there, on the render thread only.
-	/// The object's stored position/area (which simulation components read) is never touched.
+	/// After <see cref="DXObject.PreComputeMatrixes"/>: adds the predicted scene offset to the per-object pixel
+	/// corners, on the render thread only. The object's stored position/area (which simulation components read) is
+	/// never touched.
 	/// </summary>
 	private static void Geometry_Postfix(DXObject __instance)
 	{
-		if (_draw.Count == 0)
+		if (_draw.Count == 0 || !__instance.PreComputedVisible)
 		{
 			return;
 		}
@@ -930,6 +935,7 @@ public static class Predict
 				points[i].X += dx;
 				points[i].Y += dy;
 			}
+			_shifted++;
 		}
 		catch
 		{
@@ -995,6 +1001,12 @@ public static class Predict
 	internal static void OpenFrame()
 	{
 		_draw.Clear();
+		if (!_offsetPatched)
+		{
+			_frameId++;
+			_frame = true;
+			return;
+		}
 		lock (_lock)
 		{
 			for (int i = 0; i < _all.Count; i++)

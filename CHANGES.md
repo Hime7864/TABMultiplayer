@@ -3,6 +3,15 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.6: units move at the click
+
+- **Your units are drawn moving at the click**, while the order itself waits for its tick. In 0.25.4 and 0.25.5 this
+  head start never took effect (the drawing hook failed to install); only the turn and the walk frames did.
+- Each unit heads for the spot the game will send it to. When the order runs, the real unit catches up while the
+  drawn one keeps moving forward, at the same pace at any frame rate.
+- Only the drawing moves. `--no-predict-moves` turns it off.
+- The log's "Predict moves" line now counts the object draws it shifted.
+
 ## 0.25.5: units turn and walk at the click, force start, older versions
 
 - **Units turn smoothly at the click** instead of snapping to the target and back. The drawn turn goes the same way
@@ -11,7 +20,7 @@ Every player in a game needs the same version, and each release below refuses pl
 - **Units start their walk at the click:** a standing unit shows its walk frames while its order waits for its tick.
 - **Sprites no longer face the wrong way** when a unit turns across the mirror line without its picture changing.
 - Known: the drawn head start (units drawn moving before their order runs) is not active in this version or in
-  0.25.4; only the turn and the walk frames are.
+  0.25.4; only the turn and the walk frames are. 0.25.6 turns it on.
 - **Force start:** the party's host can start without the players who aren't ready. They get Join game and enter the
   running game.
 - **Install another version:** Steam & tools > Updates lists the published releases, older ones included, to go back
