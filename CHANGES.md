@@ -3,6 +3,17 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.2: a lighter game tick
+
+- **Each game tick costs about a third less** on a big map (measured on a 124,000-entity save: about 25 ms of tick
+  work down to about 18.5): the units' update now uses up to 12 of a PC's cores instead of 4, and the animation step
+  the tick did for every unit is left to the moment the game needs it. The game's results don't change: a recording
+  made before replays identically, tick for tick.
+- **A PC that waits no longer stalls on the physics step.** A PC held up by a slow player, or too slow to run two
+  ticks in a frame, waited for the physics in place instead of drawing meanwhile.
+- The logs show where each tick's time goes (a "tick parts" line every 10 seconds) and the local scenery count, for
+  bug reports about a slow game.
+
 ## 0.25.1: a slow PC no longer drops to a slideshow, mayor votes stay in sync
 
 - **A PC that can't keep up keeps its frame rate.** 0.25.0 let a PC that fell behind run up to 4 game ticks in one

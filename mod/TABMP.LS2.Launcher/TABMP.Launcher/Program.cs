@@ -222,6 +222,7 @@ internal static class Program
 			config.ZombieExtras = config2.ZombieExtras;
 			config.ChecksumInterval = config2.ChecksumInterval;
 			config.ChecksumIntervalForced = config2.ChecksumIntervalForced;
+			config.BenchSeconds = config2.BenchSeconds;
 		}
 		bool flag2 = false;
 		string text12 = null;
@@ -499,6 +500,10 @@ internal static class Program
 				break;
 			case "--tick-cost":
 				int.TryParse(next(), out config.TickCost);
+				break;
+			case "--bench":
+				int.TryParse(next(), out config.BenchSeconds);
+				config.BenchSeconds = Math.Max(0, config.BenchSeconds);
 				break;
 			case "--checksum-interval":
 			{

@@ -9,6 +9,11 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.2 (community build). Every player needs 0.25.2.
+- The game's tick is about a third lighter on big maps: the units' update uses more of a PC's cores (up to 12), so a
+  slower PC holds the game back less. The game itself plays exactly the same.
+- A PC waiting for a slower player keeps drawing smoothly instead of stalling on the physics step.
+
 TABMP 0.25.1 (community build). Every player needs 0.25.1.
 - A PC that can't keep up with the game no longer drops to a few frames a second: it draws as smoothly as in 0.24.15
   (the game still runs at the slowest PC's pace).

@@ -239,7 +239,7 @@ RECORDING NAMES
                               the host's recording folder).
   --uneven-physics            Test (A/B): the smooth drawing uses the actual times of the physics steps (before 0.10.18),
                              which fall alternately 67 and 100 ms apart in co-op. Only the drawing changes.
-  --threads N                This PC's worker threads for the multi-core simulation (default: 4, at most cores - 2).
+  --threads N                This PC's worker threads for the multi-core simulation (default: cores - 2, at most 12).
   --tiles CELLSxK            Test: the tile layout: tiles of CELLS cells in a K x K colouring (default 16x3; 0.10.10 to
                              0.10.12 used 32x2). Tiles of one colour are (K-1) x CELLS cells apart.
   --order-free               Test: the order-independent updates (work in progress). Changes the simulation slightly,

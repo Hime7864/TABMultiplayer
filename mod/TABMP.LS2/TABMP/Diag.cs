@@ -390,6 +390,20 @@ public static class Diag
 		int num9 = 0;
 		int num10 = 0;
 		long num17 = 0L;
+		double num18 = 0.0;
+		double num19 = 0.0;
+		double num20 = 0.0;
+		double num21 = 0.0;
+		double num22 = 0.0;
+		double num23 = 0.0;
+		double num24 = 0.0;
+		double num25 = 0.0;
+		double num26 = 0.0;
+		double num27 = 0.0;
+		double num28 = 0.0;
+		double num29 = 0.0;
+		long num30 = 0L;
+		long num31 = 0L;
 		while (!_stop)
 		{
 			Thread.Sleep(1000);
@@ -424,6 +438,22 @@ public static class Diag
 								long dChecks = checksumsTaken - num17;
 								string checksumText = (dChecks > 0) ? $"checksum {(Driver.ChecksumMsSum - num7) / dChecks:F2} ms per check, every {Config.Current.ChecksumInterval} ticks" : "no checksum taken";
 								Log.Info($"stats+: tick {(Driver.TickMsSum - num5) / num16:F1} ms avg / {Driver.MaxTickMs:F0} ms max over {num16:F0} ticks " + $"(of it: waiting for the frame's scene update {(Driver.LockWaitMs - num6) / num16:F1} ms, {checksumText}); " + $"frames waiting for the other player +{stallFrames - num4}; GCs gen0 +{num13 - num8}, gen1 +{num14 - num9}, gen2 +{num15 - num10}; cores {Environment.ProcessorCount}" + ((TABMP.Sim.PhysicsStep.AsyncSteps > 0) ? $"; physics step on its own thread {TABMP.Sim.PhysicsStep.AsyncStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TABMP.Sim.PhysicsStep.AsyncSteps:F1} ms avg ({TABMP.Sim.PhysicsStep.AsyncSteps} steps; frames waited {TABMP.Sim.PhysicsStep.AsyncWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in all)" : "") + TABMP.Sim.Smooth.StatsText());
+								double frames = s.Frames - sample.Frames;
+								Log.Info($"tick parts (ms avg): systems {(Driver.PhaseSystemsMs - num18) / num16:F2}, local {(Driver.PhaseLocalMs - num19) / num16:F2} ({(Driver.PhaseLocalEntities - num30) / num16:F0} ents, {(Driver.PhaseLocalPlain - num31) / num16:F0} plain), tiles {(Driver.PhaseTilesMs - num20) / num16:F2}, shared {(Driver.PhaseSharedMs - num21) / num16:F2}, sprites {(Driver.PhaseSpritesMs - num22) / num16:F2}, event {(Driver.PhaseEventMs - num23) / num16:F2}, finish {(Driver.PhaseFinishMs - num24) / num16:F2}, paths {(Driver.PhasePathsMs - num25) / num16:F2}, interp {(Driver.PhaseInterpMs - num26) / num16:F2}, after {(Driver.PhaseAfterMs - num27) / num16:F2}, checksum {(Driver.PhaseChecksumMs - num28) / num16:F2}; physics wait {((frames > 0.0) ? (Driver.PhasePhysicsWaitMs - num29) / frames : 0.0):F1} ms/frame");
+								num18 = Driver.PhaseSystemsMs;
+								num19 = Driver.PhaseLocalMs;
+								num20 = Driver.PhaseTilesMs;
+								num21 = Driver.PhaseSharedMs;
+								num22 = Driver.PhaseSpritesMs;
+								num23 = Driver.PhaseEventMs;
+								num24 = Driver.PhaseFinishMs;
+								num25 = Driver.PhasePathsMs;
+								num26 = Driver.PhaseInterpMs;
+								num27 = Driver.PhaseAfterMs;
+								num28 = Driver.PhaseChecksumMs;
+								num29 = Driver.PhasePhysicsWaitMs;
+								num30 = Driver.PhaseLocalEntities;
+								num31 = Driver.PhaseLocalPlain;
 							}
 							num3 = ticksTimed;
 							num5 = Driver.TickMsSum;

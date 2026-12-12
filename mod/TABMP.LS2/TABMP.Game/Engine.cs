@@ -100,6 +100,10 @@ public static class Engine
 	[ThreadStatic]
 	private static TInfo _lastI;
 
+	/// <summary>This thread's copy of the type cache (types are immutable, so each worker can read its own).</summary>
+	[ThreadStatic]
+	private static Dictionary<Type, TInfo> _tinfoLocal;
+
 	/// <summary>Cache of the handler lists, rebuilt when an entity's event changes; cleared now and then (<see cref="FastTick"/>).</summary>
 	private static readonly ConcurrentDictionary<DXEntity, HEntry> _handlers = new ConcurrentDictionary<DXEntity, HEntry>(new RefEq());
 
@@ -113,9 +117,10 @@ public static class Engine
 	public static readonly MethodInfo WaitForGameLogic = AccessTools.Method(typeof(DXGame), "WaitForGameLogic");
 
 	/// <summary>
-	/// Sets a unit's sprite animation progress (CSprite.float_0) for this tick. The game did this when drawing a frame,
-	/// but game logic reads it (e.g. "has the attack animation reached the hit"), so it must be set in the tick, from game
-	/// time: progress = SpriteAnimation.method_0(GameTimeInt - TimeAnimationStart).
+	/// Sets a unit's sprite animation progress (CSprite.float_0) for this tick when the lazy reads aren't available
+	/// (see <see cref="SpriteAnim.SkipTickWrite"/>). The game did this when drawing a frame, but game logic reads it
+	/// (e.g. "has the attack animation reached the hit"), so it must come from game time:
+	/// progress = SpriteAnimation.method_0(GameTimeInt - TimeAnimationStart).
 	/// </summary>
 	private static void SpriteProgress(DXEntity e)
 	{
@@ -128,6 +133,12 @@ public static class Engine
 	private static void SpriteProgressZX(DXEntity e)
 	{
 		if (_progressBroken)
+		{
+			return;
+		}
+		// SpriteAnim replaces every game read of the field with the same computation at read time: while the lockstep
+		// runs, setting it here as well is redundant.
+		if (SpriteAnim.SkipTickWrite)
 		{
 			return;
 		}
@@ -177,6 +188,13 @@ public static class Engine
 		}
 	}
 
+	/// <summary>The float's bits: a plain entity's LastH is refreshed only when it differs, exactly (no +0 / -0 or NaN rewrite).</summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static unsafe bool SameBits(float a, float b)
+	{
+		return *(int*)&a == *(int*)&b;
+	}
+
 	/// <summary>The same as a compiled expression (no reflection per call).</summary>
 	private static Action<DXEntity, int> BuildFastSprite()
 	{
@@ -199,15 +217,24 @@ public static class Engine
 		{
 			return _lastI;
 		}
-		if (!_tinfo.TryGetValue(t, out var value))
+		Dictionary<Type, TInfo> local = _tinfoLocal;
+		if (local == null)
 		{
-			MethodInfo method = t.GetMethod("OnUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-			value = new TInfo
+			local = (_tinfoLocal = new Dictionary<Type, TInfo>());
+		}
+		if (!local.TryGetValue(t, out var value))
+		{
+			if (!_tinfo.TryGetValue(t, out value))
 			{
-				IsZX = Hud.ZXEntityType.IsAssignableFrom(t)
-			};
-			value.Plain = !value.IsZX && method != null && method.DeclaringType == typeof(DXEntity);
-			_tinfo.TryAdd(t, value);
+				MethodInfo method = t.GetMethod("OnUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+				value = new TInfo
+				{
+					IsZX = Hud.ZXEntityType.IsAssignableFrom(t)
+				};
+				value.Plain = !value.IsZX && method != null && method.DeclaringType == typeof(DXEntity);
+				_tinfo.TryAdd(t, value);
+			}
+			local[t] = value;
 		}
 		_lastT = t;
 		_lastI = value;
@@ -267,6 +294,12 @@ public static class Engine
 		return value;
 	}
 
+	/// <summary>The entity's runtime type is a game unit (ZXEntity), from the type cache.</summary>
+	public static bool IsUnit(DXEntity e)
+	{
+		return Info(e.GetType()).IsZX;
+	}
+
 	/// <summary>A plain entity (no update of its own, no handlers): just the bookkeeping. False if it needs the full update.</summary>
 	public static bool TryPlainUpdate(DXEntity e)
 	{
@@ -274,7 +307,11 @@ public static class Engine
 		{
 			return false;
 		}
-		e.LastH = _h(e);
+		float h = _h(e);
+		if (!SameBits(e.LastH, h))
+		{
+			e.LastH = h;
+		}
 		return true;
 	}
 
@@ -285,7 +322,11 @@ public static class Engine
 		Action action = _eventOnUpdateEnt(e);
 		if (tInfo.Plain && action == null)
 		{
-			e.LastH = _h(e);
+			float h = _h(e);
+			if (!SameBits(e.LastH, h))
+			{
+				e.LastH = h;
+			}
 			PlainSkipped++;
 			return;
 		}
@@ -323,7 +364,11 @@ public static class Engine
 			Action action = _eventOnUpdateEnt(e);
 			if (tInfo.Plain && action == null)
 			{
-				e.LastH = _h(e);
+				float h = _h(e);
+				if (!SameBits(e.LastH, h))
+				{
+					e.LastH = h;
+				}
 				Profiler.Entity(e, shared, Profiler.T - t, 0L, 0L, 0L, 0);
 				return;
 			}

@@ -112,6 +112,9 @@ public sealed class Boot : MarshalByRefObject
 			{
 				InstallHarness(game, config);
 			}
+			// --bench: the measurement of the game's logic, in plain or record mode (after the harness, which needs the
+			// name map first; plain mode initialises it itself).
+			Bench.Install(game, config);
 		}
 		catch (Exception ex)
 		{

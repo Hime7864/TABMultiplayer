@@ -3052,7 +3052,9 @@ public sealed partial class Session
 			}
 			return;
 		}
-		if (_autoDone || Cfg.Mode != Mode.Host || State != 0)
+		// The automatic start is the host's job in co-op; --bench also starts a recording by itself (there is no host
+		// there, and a plain game has no session at all - Bench drives that one).
+		if (_autoDone || (Cfg.Mode != Mode.Host && !(Bench.Enabled && Cfg.Mode == Mode.Record)) || State != 0)
 		{
 			return;
 		}
@@ -4295,6 +4297,10 @@ public sealed partial class Session
 	public void Pump()
 	{
 		Diag.Heartbeat();
+		if (Bench.Enabled)
+		{
+			Bench.Frame();
+		}
 		RenderHealthy();
 		if (Coop)
 		{

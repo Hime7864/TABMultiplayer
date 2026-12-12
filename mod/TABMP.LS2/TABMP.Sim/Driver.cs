@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using DXVision;
@@ -35,6 +37,15 @@ public static class Driver
 
 	private static readonly Stopwatch _wall = Stopwatch.StartNew();
 
+	/// <summary>Milliseconds per <see cref="Stopwatch"/> timestamp.</summary>
+	private static readonly double _msPerTimestamp = 1000.0 / Stopwatch.Frequency;
+
+	/// <summary>Milliseconds since a <see cref="Stopwatch.GetTimestamp"/> reading (the per-phase timing, always on).</summary>
+	private static double Since(long timestamp)
+	{
+		return (Stopwatch.GetTimestamp() - timestamp) * _msPerTimestamp;
+	}
+
 	/// <summary>Wall time of the last tick start (the smooth drawing interpolates from it).</summary>
 	public static double VisualWallMs;
 
@@ -60,6 +71,37 @@ public static class Driver
 
 	/// <summary>Checksums taken so far (with <see cref="ChecksumMsSum"/>, so the stats can show the cost of one).</summary>
 	public static long ChecksumsTaken;
+
+	/// <summary>Per-phase tick time in ms, always on (cheap timestamp deltas; Diag shows the averages every 10 s).</summary>
+	public static double PhaseSystemsMs;
+
+	public static double PhaseLocalMs;
+
+	public static double PhaseTilesMs;
+
+	public static double PhaseSharedMs;
+
+	public static double PhaseSpritesMs;
+
+	public static double PhaseEventMs;
+
+	public static double PhaseFinishMs;
+
+	public static double PhasePathsMs;
+
+	public static double PhaseInterpMs;
+
+	public static double PhaseAfterMs;
+
+	public static double PhaseChecksumMs;
+
+	/// <summary>The inline physics wait in <see cref="PhysicsBefore"/> (the native step joined instead of overlapping the frame).</summary>
+	public static double PhasePhysicsWaitMs;
+
+	/// <summary>Entities updated in the tick's local pass, and how many of them were plain scenery (no update of their own).</summary>
+	public static long PhaseLocalEntities;
+
+	public static long PhaseLocalPlain;
 
 	public static long TicksTimed;
 
@@ -224,6 +266,8 @@ public static class Driver
 
 	private static int[] _chunkLocalN = new int[0];
 
+	private static int[] _chunkPlainN = new int[0];
+
 	private static List<DXEntity> _classifyList;
 
 	private static int _classifyCount;
@@ -237,17 +281,22 @@ public static class Driver
 		DXEntity[] array2 = _chunkLocal[ci] ?? (_chunkLocal[ci] = new DXEntity[2048]);
 		int num3 = 0;
 		int num4 = 0;
+		int plain = 0;
 		List<DXEntity> classifyList = _classifyList;
 		for (int j = num; j < num2 && j < classifyList.Count; j++)
 		{
 			DXEntity dXEntity = classifyList[j];
 			if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
 			{
-				if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
+				if (Engine.IsUnit(dXEntity) && !SimContext.IsPrivate(dXEntity.ID))
 				{
 					array[num3++] = dXEntity;
 				}
-				else if (!Engine.TryPlainUpdate(dXEntity))
+				else if (Engine.TryPlainUpdate(dXEntity))
+				{
+					plain++;
+				}
+				else
 				{
 					array2[num4++] = dXEntity;
 				}
@@ -255,6 +304,7 @@ public static class Driver
 		}
 		_chunkSharedN[ci] = num3;
 		_chunkLocalN[ci] = num4;
+		_chunkPlainN[ci] = plain;
 	};
 
 	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
@@ -352,6 +402,11 @@ public static class Driver
 		TicksRun = 0L;
 		RegisterSharedRandoms();
 		Canonical.Apply(g);
+		if (Session.Instance?.Coop == true)
+		{
+			LogGraphicsSettings(g);
+		}
+		LogLocalEntities(g);
 		Trace.Enabled = Config.Current.Verbose || Config.Current.DrawTrace;
 		RenderCheck.Every = (Config.Current.Verbose ? 15 : 0);
 		Trace.Clear();
@@ -376,6 +431,82 @@ public static class Driver
 		Log.Info($"Driver begin at GameTime {g.GameTime:0.###}");
 		LevelStats.Begin();
 		SimContext.ResetIdTrace();
+	}
+
+	/// <summary>The game's current configuration object (its graphics settings), or null if this build's game type isn't there.</summary>
+	private static object GameConfiguration(DXGame g)
+	{
+		try
+		{
+			PropertyInfo property = g.GetType().GetProperty("Configuration", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			return property?.GetValue(g, null);
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	/// <summary>A named setting of the game's configuration as text; "unknown" if this build doesn't have it.</summary>
+	private static string ConfigurationValue(object configuration, string name)
+	{
+		try
+		{
+			object value = configuration?.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(configuration, null);
+			return (value == null) ? "unknown" : value.ToString();
+		}
+		catch
+		{
+			return "unknown";
+		}
+	}
+
+	/// <summary>Co-op: log once the graphics settings that make this PC's local scenery (grass, trees, effects). It is
+	/// what the other PCs don't have and what this one spends its tick time on.</summary>
+	private static void LogGraphicsSettings(DXGame g)
+	{
+		object configuration = GameConfiguration(g);
+		if (configuration == null)
+		{
+			Log.Info("Graphics: unknown (the game's configuration isn't there)");
+			return;
+		}
+		Log.Info($"Graphics: grass quality {ConfigurationValue(configuration, "GrassQuality")}, shader quality {ConfigurationValue(configuration, "ShaderQuality")}, texture quality {ConfigurationValue(configuration, "TextureQuality")}");
+	}
+
+	/// <summary>Diagnostics: this PC's local entities - the ones the driver doesn't share or checksum (private ids,
+	/// and anything that isn't a ZX entity: scenery and effects) - and the five most common of their types. Logged
+	/// once at lockstep begin, next to the canonical order line, to explain a PC's extra entities and tick cost.</summary>
+	private static void LogLocalEntities(DXGame g)
+	{
+		try
+		{
+			int local = 0;
+			int shared = 0;
+			Dictionary<string, int> byType = new Dictionary<string, int>();
+			foreach (DXEntity entity in Engine.Entities(g))
+			{
+				if (entity == null || entity.Disposed || Engine.FreeingToPool(entity))
+				{
+					continue;
+				}
+				if (Hud.ZXEntityType.IsInstanceOfType(entity) && !SimContext.IsPrivate(entity.ID))
+				{
+					shared++;
+					continue;
+				}
+				local++;
+				string type = G.ReadableTypeName(entity.GetType()) ?? entity.GetType().Name;
+				byType.TryGetValue(type, out int count);
+				byType[type] = count + 1;
+			}
+			string top = string.Join(", ", byType.OrderByDescending((KeyValuePair<string, int> kv) => kv.Value).ThenBy((KeyValuePair<string, int> kv) => kv.Key, StringComparer.Ordinal).Take(5).Select((KeyValuePair<string, int> kv) => kv.Key + " " + kv.Value));
+			Log.Info((top.Length == 0) ? $"Local entities: 0, shared {shared}" : $"Local entities: {local} ({top}), shared {shared}");
+		}
+		catch (Exception e)
+		{
+			Log.Warn("Local entities: " + e.Message);
+		}
 	}
 
 	/// <summary>The engine's and game's global DXRandoms: their draws in a tick come from the session's main stream.</summary>
@@ -428,6 +559,10 @@ public static class Driver
 
 	/// <summary>This frame's tick is not the last one due: the physics step runs inline, so the next tick can run this frame too.</summary>
 	private static bool _catchingUp;
+
+	/// <summary>Wall time this frame's tick loop began (<see cref="OnFrame"/>): the tick budget, and whether the inline
+	/// physics wait would leave time for the next tick.</summary>
+	private static double _tickLoopStartMs;
 
 	/// <summary>Test (--fps-cap): when the next frame may start (wall ms; -1 = not yet).</summary>
 	private static double _nextFrameMs = -1.0;
@@ -506,7 +641,7 @@ public static class Driver
 			// Paced: the first due tick always runs; each further one only if this frame can still afford it. A PC whose
 			// tick costs more than the budget runs one tick a frame instead of four (4 x 42 ms = 6 fps); a faster one
 			// still catches up. Unpaced replays run their TicksPerFrame as before.
-			double loopStart = _wall.Elapsed.TotalMilliseconds;
+			_tickLoopStartMs = _wall.Elapsed.TotalMilliseconds;
 			for (int i = 0; i < num; i++)
 			{
 				if (i > 0)
@@ -516,9 +651,9 @@ public static class Driver
 					{
 						break;
 					}
-					// _catchingUp is about ticks due, not this budget: a PC that runs one tick a frame while behind
-					// still takes the inline physics wait (Step / PhysicsBefore), so it loses no frames to deferral.
-					if (!instance.Unpaced && _wall.Elapsed.TotalMilliseconds - loopStart + AvgTickMs > TickBudgetMs)
+					// _catchingUp is about ticks due, not this budget; PhysicsBefore makes this same budget check (and
+					// whether the next tick can run) before it joins the native physics step inline.
+					if (!instance.Unpaced && _wall.Elapsed.TotalMilliseconds - _tickLoopStartMs + AvgTickMs > TickBudgetMs)
 					{
 						break;
 					}
@@ -655,7 +790,7 @@ public static class Driver
 		Stalled = false;
 		// 0.17.0: tick i's physics (the canonical rebuild when due, then its steps) runs now, before its commands. With
 		// async physics the native step runs on a worker thread during this frame and the tick starts next frame.
-		if (_physicsDoneFor != i && PhysicsBefore(g, s, i))
+		if (_physicsDoneFor != i && PhysicsBefore(g, s, ls, i))
 		{
 			return false;
 		}
@@ -1085,7 +1220,7 @@ public static class Driver
 	}
 
 	/// <summary>Classifies the entity list on worker threads, collects the shared units in list order, then updates the local entities.</summary>
-	private static void LocalPassParallel(List<DXEntity> ents, int count)
+	private static int LocalPassParallel(List<DXEntity> ents, int count, out int plain)
 	{
 		int num = (count + 2048 - 1) / 2048;
 		if (_chunkShared.Length < num)
@@ -1094,6 +1229,7 @@ public static class Driver
 			Array.Resize(ref _chunkLocal, num);
 			Array.Resize(ref _chunkSharedN, num);
 			Array.Resize(ref _chunkLocalN, num);
+			Array.Resize(ref _chunkPlainN, num);
 		}
 		_classifyList = ents;
 		_classifyCount = count;
@@ -1109,8 +1245,11 @@ public static class Driver
 				array[j] = null;
 			}
 		}
+		int numLocal = 0;
+		plain = 0;
 		for (int k = 0; k < num; k++)
 		{
+			plain += _chunkPlainN[k];
 			DXEntity[] array2 = _chunkLocal[k];
 			int num3 = _chunkLocalN[k];
 			for (int l = 0; l < num3; l++)
@@ -1120,9 +1259,11 @@ public static class Driver
 				if (!dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
 				{
 					Update(dXEntity);
+					numLocal++;
 				}
 			}
 		}
+		return numLocal;
 	}
 
 	/// <summary>The tick whose physics has run (rebuild and steps); -1 for none.</summary>
@@ -1172,7 +1313,7 @@ public static class Driver
 	/// error in the sum), each with its own reseed (0x5150000). The last step's native part runs on a worker thread when
 	/// async physics is on (paced games); then this returns true and the tick waits for the next frame.
 	/// </summary>
-	private static bool PhysicsBefore(DXGame g, Session s, long i)
+	private static bool PhysicsBefore(DXGame g, Session s, ILockstep ls, long i)
 	{
 		bool on = Profiler.On;
 		long since = (on ? Profiler.T : 0);
@@ -1251,9 +1392,15 @@ public static class Driver
 			// end (Post: the new positions into the units) still runs at the start of the tick task, after the tick's
 			// commands, exactly as when the tick waits for the next frame - every PC must run the same order whether it
 			// is catching up or not (Whole puts Post before the commands: a move order then read other positions).
-			if (_catchingUp)
+			// Wait only when this frame will really run another tick: 2+ ticks are due, the tick budget leaves room for
+			// this one and the next (OnFrame's check after each tick is elapsed + AvgTickMs, and this tick hasn't run
+			// yet), and the lockstep can run the next tick now. Otherwise the async path lets the native step overlap
+			// the frame's drawing and the tick starts next frame (a PC that is always behind then pays no inline wait).
+			if (_catchingUp && _wall.Elapsed.TotalMilliseconds - _tickLoopStartMs + 2.0 * AvgTickMs <= TickBudgetMs && ls.CanRun(i + 1))
 			{
+				long t1 = Stopwatch.GetTimestamp();
 				PhysicsStep.Join();
+				PhasePhysicsWaitMs += Since(t1);
 				return false;
 			}
 			// 0.17.2: the frame drawn while the native step runs still belongs to the previous tick. The engine
@@ -1381,6 +1528,7 @@ public static class Driver
 		Profiler.BeginTick(n);
 		long num = (on ? Profiler.T : 0);
 		long since = num;
+		long t0;
 		lock (DXGame.SyncLogic)
 		{
 			LockWaitMs += stopwatch.Elapsed.TotalMilliseconds;
@@ -1410,6 +1558,7 @@ public static class Driver
 							Profiler.Add(0, since0);
 						}
 					}
+					t0 = Stopwatch.GetTimestamp();
 					List<DXSystem> list = Engine.Systems(g);
 					for (int i = 0; i < list.Count; i++)
 					{
@@ -1432,11 +1581,16 @@ public static class Driver
 							}
 						}
 					}
+					PhaseSystemsMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(1, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
+					long plain0 = Engine.PlainSkipped;
+					int localTicked = 0;
+					int plainTicked = 0;
 					List<DXEntity> list2 = Engine.Entities(g);
 					int num2 = (LastEntityCount = list2.Count);
 					// Local entities (effects, scenery) update in list order; shared units are collected and updated below.
@@ -1449,7 +1603,7 @@ public static class Driver
 					bool flag = _orderMode == 3;
 					if (flag && Engine.Fast && !Profiler.Sample)
 					{
-						LocalPassParallel(list2, num2);
+						localTicked = LocalPassParallel(list2, num2, out plainTicked);
 					}
 					else
 					{
@@ -1458,22 +1612,31 @@ public static class Driver
 							DXEntity dXEntity = list2[j];
 							if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
 							{
-								if (!SimContext.IsPrivate(dXEntity.ID) && Hud.ZXEntityType.IsInstanceOfType(dXEntity))
+								if (Engine.IsUnit(dXEntity) && !SimContext.IsPrivate(dXEntity.ID))
 								{
 									_shared.Add(dXEntity);
 								}
 								else
 								{
 									Update(dXEntity);
+									localTicked++;
 								}
 							}
 						}
 					}
+					if (!flag)
+					{
+						plainTicked = (int)(Engine.PlainSkipped - plain0);
+					}
+					PhaseLocalPlain += plainTicked;
+					PhaseLocalEntities += localTicked;
+					PhaseLocalMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(2, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
 					if (flag)
 					{
 						BuildTiles(n);
@@ -1482,12 +1645,14 @@ public static class Driver
 					{
 						_shared.Sort(_byId);
 					}
+					PhaseTilesMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(4, since);
 						since = Profiler.T;
 					}
 					// The shared units' updates: by tile in parallel, or one by one in id (or test) order.
+					t0 = Stopwatch.GetTimestamp();
 					int[] array = OrderFor(n, _shared.Count);
 					bool on2 = OrderFree.On;
 					if (on2)
@@ -1529,11 +1694,13 @@ public static class Driver
 					{
 						OrderFree.EndPhase();
 					}
+					PhaseSharedMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(3, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
 					if (flag)
 					{
 						// The sprite steps the game did per frame (SpritePull), now per tick.
@@ -1543,11 +1710,13 @@ public static class Driver
 					{
 						SpritePull.Run(_shared);
 					}
+					PhaseSpritesMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(5, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
 					SimContext.Reseed(3890675712uL, 0uL);
 					try
 					{
@@ -1557,11 +1726,13 @@ public static class Driver
 					{
 						Log.Error("EventOnUpdate", e2);
 					}
+					PhaseEventMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(6, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
 					for (int l = 0; l < list.Count; l++)
 					{
 						DXSystem dXSystem2 = list[l];
@@ -1583,6 +1754,7 @@ public static class Driver
 							}
 						}
 					}
+					PhaseFinishMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(7, since);
@@ -1591,12 +1763,15 @@ public static class Driver
 					g.IAIteration++;
 					g.IAIterationInt++;
 					// Path requests made during the tick are solved now, in request order.
+					t0 = Stopwatch.GetTimestamp();
 					Paths.Process();
+					PhasePathsMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(8, since);
 						since = Profiler.T;
 					}
+					t0 = Stopwatch.GetTimestamp();
 					if (flag)
 					{
 						RunPass(n, _tileInterp, near: true);
@@ -1605,6 +1780,7 @@ public static class Driver
 					{
 						InterpolatePositions(_shared);
 					}
+					PhaseInterpMs += Since(t0);
 					if (on)
 					{
 						Profiler.Add(9, since);
@@ -1657,6 +1833,7 @@ public static class Driver
 					Engine.SetLastTimeIAUpdate(DXHelper_Environment.Ticks);
 				}
 			}
+			t0 = Stopwatch.GetTimestamp();
 			TicksRun++;
 			Ownership.AfterTick(n);
 			Telescope.AfterTick();
@@ -1664,6 +1841,7 @@ public static class Driver
 			WaveSplit.AfterTick(n);
 			Mayors.ColonyTick(n);
 			TeamHud.AfterTick(n);
+			PhaseAfterMs += Since(t0);
 			if (Trace.Enabled && _detail)
 			{
 				Trace.TickTrace tickTrace = Trace.Get(n);
@@ -1679,9 +1857,11 @@ public static class Driver
 				{
 					since = Profiler.T;
 				}
+				long t1 = Stopwatch.GetTimestamp();
 				double totalMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
 				Checksum.Snapshot snapshot = Checksum.Take(n);
 				ChecksumMsSum += stopwatch.Elapsed.TotalMilliseconds - totalMilliseconds;
+				PhaseChecksumMs += Since(t1);
 				ChecksumsTaken++;
 				if (on)
 				{

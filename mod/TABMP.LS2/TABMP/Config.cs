@@ -355,6 +355,9 @@ public sealed class Config
 	/// <summary>Test: every tick costs this many ms more (--tick-cost; a CPU-bound PC). 0 = off.</summary>
 	public int TickCost;
 
+	/// <summary>Test (--bench): load --load-save by itself, measure the game logic for this many seconds and close (0 = off).</summary>
+	public int BenchSeconds;
+
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
 
@@ -411,8 +414,8 @@ public sealed class Config
 	/// <summary>The mod's folder (set by <see cref="Boot"/>).</summary>
 	public string ModDir = "";
 
-	/// <summary>The default worker thread count: cores - 2, from 1 to 4.</summary>
-	public static int AutoThreads => Math.Max(1, Math.Min(4, Environment.ProcessorCount - 2));
+	/// <summary>The default worker thread count: cores - 2, from 1 to 12.</summary>
+	public static int AutoThreads => Math.Max(1, Math.Min(12, Environment.ProcessorCount - 2));
 
 	/// <summary>True when tick <paramref name="t"/> gets the detail / field dump (--detail-window and --fields-every).</summary>
 	public bool InDetailWindow(long t)
@@ -544,6 +547,7 @@ public sealed class Config
 		if (k == "netjitter") { int.TryParse(v, out NetJitter); return; }
 		if (k == "fpscap") { int.TryParse(v, out FpsCap); return; }
 		if (k == "tickcost") { int.TryParse(v, out TickCost); return; }
+		if (k == "benchseconds") { int.TryParse(v, out BenchSeconds); BenchSeconds = Math.Max(0, BenchSeconds); return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1228,6 +1232,7 @@ public sealed class Config
 		A("netjitter", NetJitter);
 		A("fpscap", FpsCap);
 		A("tickcost", TickCost);
+		A("benchseconds", BenchSeconds);
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);
