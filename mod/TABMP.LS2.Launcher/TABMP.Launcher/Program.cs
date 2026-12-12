@@ -530,6 +530,9 @@ internal static class Program
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;
+			case "--no-predict-moves":
+				config.PredictMoves = false;
+				break;
 			case "--no-multicore":
 				config.MultiCore = false;
 				break;

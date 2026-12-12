@@ -9,6 +9,13 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.3 (community build). Every player needs 0.25.3.
+- Less input delay: the automatic delay follows the connection and no longer creeps up to 400 ms after a lag spike
+  or a slow PC.
+- Your own units start turning and moving the moment you right-click (drawing only; the order still runs at the same
+  time on every PC). --no-predict-moves turns it off.
+- A network panel at the top left shows ping, delay, game speed and traffic; Ctrl+Shift+N hides or shows it.
+
 TABMP 0.25.2 (community build). Every player needs 0.25.2.
 - The game's tick is about a third lighter on big maps: the units' update uses more of a PC's cores (up to 12), so a
   slower PC holds the game back less. The game itself plays exactly the same.

@@ -263,6 +263,9 @@ public sealed class Config
 	/// <summary>An order's marker and voice play at the click, not when the order runs a few ticks later. Presentation only.</summary>
 	public bool InstantFeedback = true;
 
+	/// <summary>This player's units are drawn starting to move at the click, before the order runs a few ticks later. Presentation only.</summary>
+	public bool PredictMoves = true;
+
 	/// <summary>Automatic input delay from the measured round trip (<see cref="TABMP.MP.AutoDelay"/>).</summary>
 	public bool AutoDelay = true;
 
@@ -525,6 +528,7 @@ public sealed class Config
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "smoothdelay") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out SmoothDelay); return; }
+		if (k == "predictmoves") { PredictMoves = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
@@ -1283,6 +1287,7 @@ public sealed class Config
 		A("smooth", Smooth ? 1 : 0);
 		A("evenphysics", EvenPhysics ? 1 : 0);
 		A("instantfeedback", InstantFeedback ? 1 : 0);
+		A("predictmoves", PredictMoves ? 1 : 0);
 		A("autodelay", AutoDelay ? 1 : 0);
 		A("tilecells", TileCells);
 		A("tilecolours", TileColours);

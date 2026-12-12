@@ -190,6 +190,34 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>The last measured round trip to the other player (a 3+ player: the host), -1 = none yet (for the network panel).</summary>
+	internal double RoundTripMs => _rttMs;
+
+	/// <summary>The lockstep's input delay in ticks (for the network panel).</summary>
+	internal int InputDelayTicks => LockDelay;
+
+	/// <summary>True when the input delay is automatic (for the network panel).</summary>
+	internal bool InputDelayAuto => _auto != null;
+
+	/// <summary>The players of this 3+ game and their last round trip, slowest first (at most 7; for the network panel).</summary>
+	internal List<(string name, double ms)> PartyRoundTrips()
+	{
+		List<(string name, double ms)> list = new List<(string name, double ms)>();
+		foreach (PartyPeer p in InGame)
+		{
+			if (p.Rtt >= 0.0)
+			{
+				list.Add((PlayerNameOf(p.Slot) ?? p.Label, p.Rtt));
+			}
+		}
+		list.Sort((a, b) => b.ms.CompareTo(a.ms));
+		if (list.Count > 7)
+		{
+			list.RemoveRange(7, list.Count - 7);
+		}
+		return list;
+	}
+
 	/// <summary>Feeds a round trip to the automatic delay and applies the delay it asks for (3+ players: the host's, from
 	/// the slowest player's round trip - its frames go to every player directly).</summary>
 	private void AutoDelayAdjust(double roundTrip)
@@ -199,15 +227,84 @@ public sealed partial class Session
 		if (d != delay)
 		{
 			SetLockDelay(d);
-			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * 33.333333333333336:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : ""));
+			int ignored = _auto.TakeIgnoredWaits();
+			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * 33.333333333333336:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : "") + ((ignored > 0) ? $", {ignored} waits ignored as CPU (a slow PC, not the link)" : ""));
 		}
 	}
+
+	/// <summary>Updates this PC's tick rate (ticks a second, measured only while it isn't waiting for the other player, so
+	/// a wait doesn't make it look slow) and the other player's, for telling a slow PC from a slow link.</summary>
+	private void TrackTickRate()
+	{
+		if (State != SessionState.Running || Lock == null || DXGame.Current == null || DXGame.Current.Paused || !InLevel() || AutoQuiet)
+		{
+			_rateWindowAt = -1.0;   // a pause or a repair: start the window over
+			_rateMs = 0.0;
+			_rateTicks = 0L;
+			return;
+		}
+		double now = Now;
+		long ticks = Lock.NextTick;
+		if (_rateWindowAt < 0.0)
+		{
+			_rateWindowAt = now;
+			_rateLastAt = now;
+			_rateLastTick = ticks;
+			_rateMs = 0.0;
+			_rateTicks = 0L;
+			return;
+		}
+		double dt = now - _rateLastAt;
+		_rateLastAt = now;
+		if (!Driver.Stalled)
+		{
+			_rateMs += dt;
+			_rateTicks += ticks - _rateLastTick;
+		}
+		_rateLastTick = ticks;
+		if (now - _rateWindowAt >= 1000.0)
+		{
+			// A window that was mostly waiting says nothing about this PC's speed: keep the last good value.
+			if (_rateMs >= 500.0)
+			{
+				_tickRate = (double)_rateTicks * 1000.0 / _rateMs;
+			}
+			_rateWindowAt = now;
+			_rateTicks = 0L;
+			_rateMs = 0.0;
+		}
+	}
+
+	/// <summary>True when the other player's last reported tick rate (under 2 s old) says it was running slow.</summary>
+	private bool PartnerSlow => _peerRate >= 0.0 && Now - _peerRateAt < 2000.0 && _peerRate < AutoDelay.SlowTicks;
 
 	/// <summary>Times this game waited for the other player's input since the last ping (reported to the other player).</summary>
 	private int _waitEpisodes;
 
+	/// <summary>Waits left out because this PC or the other was slow (CPU, not the link), reported with the ping for the log.</summary>
+	private int _waitIgnored;
+
 	/// <summary>When the current wait for the other player started (-1 = not waiting).</summary>
 	private double _waitStart = -1.0;
+
+	/// <summary>This PC's tick rate over the last second, measured only while it wasn't waiting for the other player (so a
+	/// wait doesn't make it look slow). 30 until the first window is in.</summary>
+	private double _tickRate = 30.0;
+
+	private double _rateWindowAt = -1.0;
+
+	private double _rateLastAt;
+
+	private long _rateLastTick;
+
+	private long _rateTicks;
+
+	private double _rateMs;
+
+	/// <summary>The other player's tick rate as last reported (-1 = none yet), and when.</summary>
+	private double _peerRate = -1.0;
+
+	private double _peerRateAt = -1.0;
 
 	private string _peerVersion = "";
 
@@ -1022,6 +1119,10 @@ public sealed partial class Session
 	private void CoopPump()
 	{
 		GameLogs.Frame(HostMode, GameLogSend);
+		if (State == SessionState.Running && Lock != null)
+		{
+			TrackTickRate();
+		}
 		if (HostMode && Now - _statusAt > 1000.0)
 		{
 			_statusAt = Now;
@@ -1268,6 +1369,8 @@ public sealed partial class Session
 				BeginReplay();
 			}
 			// Wait episodes (waits over 50 ms) are counted and sent with the ping: the other player's automatic delay uses them.
+			// A wait caused by a slow PC rather than the link isn't counted: this PC behind its tick clock (under 28 ticks a
+			// second while it wasn't waiting), or the other player running that slow (its rate comes with its ping).
 			bool flag4 = State == SessionState.Running && Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick);
 			if (flag4 && _waitStart < 0.0)
 			{
@@ -1277,7 +1380,14 @@ public sealed partial class Session
 			{
 				if (Now - _waitStart > 50.0)
 				{
-					_waitEpisodes++;
+					if (_tickRate < AutoDelay.SlowTicks || PartnerSlow)
+					{
+						_waitIgnored++;
+					}
+					else
+					{
+						_waitEpisodes++;
+					}
 				}
 				_waitStart = -1.0;
 			}
@@ -1286,11 +1396,16 @@ public sealed partial class Session
 			{
 				_lastPing = Now;
 				int ep = (AutoQuiet ? 0 : _waitEpisodes);
+				int ignored = (AutoQuiet ? 0 : _waitIgnored);
 				_waitEpisodes = 0;
+				_waitIgnored = 0;
+				float rate = (float)_tickRate;
 				_peer.Send(MsgType.Ping, delegate(BinaryWriter w)
 				{
 					w.Write(Now);
 					w.Write(ep);
+					w.Write(ignored);
+					w.Write(rate);
 				});
 			}
 			if (State == SessionState.Running && Driver.Stalled)
@@ -1706,17 +1821,35 @@ public sealed partial class Session
 		case MsgType.Ping:
 		{
 			double t = r.ReadDouble();
+			int waits = 0;
+			int ignored = 0;
+			float rate = -1f;
+			if (r.Remaining() >= 4)
+			{
+				waits = r.ReadInt32();
+			}
+			if (r.Remaining() >= 4)
+			{
+				ignored = r.ReadInt32();
+			}
+			if (r.Remaining() >= 4)
+			{
+				rate = r.ReadSingle();
+			}
+			float mine = (float)_tickRate;
 			_peer.Send(MsgType.Pong, delegate(BinaryWriter w)
 			{
 				w.Write(t);
+				w.Write(mine);
 			});
-			if (r.BaseStream.Position + 4 <= r.BaseStream.Length)
+			if (rate >= 0f)
 			{
-				int waits = r.ReadInt32();
-				if (!AutoQuiet)
-				{
-					_auto?.OnPartnerWaits(waits, Now);
-				}
+				_peerRate = rate;
+				_peerRateAt = Now;
+			}
+			if (!AutoQuiet)
+			{
+				_auto?.OnPartnerWaits(waits, ignored, rate, Now);
 			}
 			break;
 		}
@@ -1724,6 +1857,11 @@ public sealed partial class Session
 		case MsgType.Pong:
 		{
 			double pingSent = r.ReadDouble();
+			if (r.Remaining() >= 4)
+			{
+				_peerRate = r.ReadSingle();
+				_peerRateAt = Now;
+			}
 			_rttMs = Now - pingSent;
 			if (_auto != null && Lock != null && State == SessionState.Running && !AutoQuiet && pingSent > _autoQuietUntil)
 			{
@@ -2049,7 +2187,14 @@ public sealed partial class Session
 		bool flag = IsClient ? (!Party && Get("autodelay") == "1") : Cfg.AutoDelay;
 		_auto = (flag ? new AutoDelay(_cDelay, Now) : null);
 		_waitEpisodes = 0;
+		_waitIgnored = 0;
 		_waitStart = -1.0;
+		_peerRate = -1.0;
+		_peerRateAt = -1.0;
+		_tickRate = 30.0;
+		_rateWindowAt = -1.0;
+		_rateMs = 0.0;
+		_rateTicks = 0L;
 		if (_auto != null && LockDelay != _auto.Current)
 		{
 			SetLockDelay(_auto.Current);
@@ -3612,9 +3757,13 @@ public sealed partial class Session
 			if (Now - item4.LastPing > ((_auto != null) ? 500.0 : 2000.0))
 			{
 				item4.LastPing = Now;
+				float rate = (float)_tickRate;
 				PartySendTo(item4, MsgType.Ping, delegate(BinaryWriter w)
 				{
 					w.Write(Now);
+					w.Write(0);   // only the host has a delay here, so its own waits aren't reported
+					w.Write(0);
+					w.Write(rate);
 				});
 			}
 		}
@@ -3769,18 +3918,31 @@ public sealed partial class Session
 		case MsgType.Ping:
 		{
 			double t = r.ReadDouble();
+			int waits = 0;
+			int ignored = 0;
+			float rate = -1f;
+			if (r.Remaining() >= 4)
+			{
+				waits = r.ReadInt32();
+			}
+			if (r.Remaining() >= 4)
+			{
+				ignored = r.ReadInt32();
+			}
+			if (r.Remaining() >= 4)
+			{
+				rate = r.ReadSingle();
+			}
+			float mine = (float)_tickRate;
 			PartySendTo(pp, MsgType.Pong, delegate(BinaryWriter w)
 			{
 				w.Write(t);
+				w.Write(mine);
 			});
-			// how often the player waited for the host's frames: one more tick of lead for them
-			if (r.Remaining() >= 4)
+			// how often the player waited for the host's frames: one more tick of lead for them (unless the player was slow)
+			if (!AutoQuiet)
 			{
-				int waits = r.ReadInt32();
-				if (!AutoQuiet)
-				{
-					_auto?.OnPartnerWaits(waits, Now);
-				}
+				_auto?.OnPartnerWaits(waits, ignored, rate, Now);
 			}
 			break;
 		}

@@ -3,6 +3,19 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.3: a snappier co-op, a network panel
+
+- **Less input delay.** The automatic delay crept up to its 400 ms maximum: it added time for every wait, even when
+  the wait was a slow PC rather than the connection, and one lag spike held it high for a minute. It now follows the
+  round trip of the last few seconds (ignoring the odd spike), counts only waits caused by the connection, and comes
+  back down within a few seconds. On a 115-155 ms round trip it stays at 4-5 ticks (130-170 ms).
+- **Your units start moving at the click.** A move or attack order still runs at the same moment on every PC, but your
+  own units are drawn turning and setting off toward the target right away, then ease into their real position when
+  the order runs. Only the drawing changes. `--no-predict-moves` turns it off.
+- **Network panel** (top left in a co-op game): ping to each player, the input delay, the game speed, this PC's time
+  per tick and fps, and the traffic, with the waiting player shown when the game waits. **Ctrl+Shift+N** hides or
+  shows it.
+
 ## 0.25.2: a lighter game tick
 
 - **Each game tick costs about a third less** on a big map (measured on a 124,000-entity save: about 25 ms of tick

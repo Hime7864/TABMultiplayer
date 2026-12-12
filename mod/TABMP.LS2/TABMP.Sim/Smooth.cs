@@ -13,7 +13,8 @@ namespace TABMP.Sim;
 /// units would move in 30-a-second steps. Just before the engine draws a frame (its visible-cells update), the game
 /// time is moved forward by the wall time since the last tick (at most one tick) and every moving unit's drawn position
 /// comes from its physics body's interpolation; after the frame, <see cref="End"/> puts every position, cell and time
-/// back exactly. Only the drawing sees the in-between state - never the simulation.
+/// back exactly. Only the drawing sees the in-between state - never the simulation. The same save and restore lends
+/// <see cref="Predict"/> its click-time move drawing (the position, cell and angle it changes for the frame).
 /// </summary>
 public static class Smooth
 {
@@ -34,6 +35,9 @@ public static class Smooth
 	private static PointF[] _pos = new PointF[0];
 
 	private static Point[] _cell = new Point[0];
+
+	/// <summary>The moving units' angles, restored after the frame (a predicted unit is turned toward its target for it).</summary>
+	private static float[] _angle = new float[0];
 
 	private static int _n;
 
@@ -172,6 +176,7 @@ public static class Smooth
 	public static void Patch(Harmony h)
 	{
 		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(Smooth), "Begin_Prefix"));
+		Predict.Patch(h);
 	}
 
 	/// <summary>Before the frame is drawn: saves the state and moves the drawing time forward (see the class summary).</summary>
@@ -180,22 +185,32 @@ public static class Smooth
 		try
 		{
 			DelayKey();
-			if (_open || !On || !Session.LockstepRunning)
+			if (_open)
 			{
+				return;
+			}
+			if (!On || !Session.LockstepRunning)
+			{
+				// no frame is drawn with the positions saved: a prediction must not be applied
+				Predict.Stop();
 				return;
 			}
 			Session instance = Session.Instance;
 			if (instance == null || instance.Unpaced || Driver.InTick)
 			{
+				Predict.Suspend();
 				return;
 			}
 			DXGame current = DXGame.Current;
 			if (current == null || !(DXScene.Current?.RootObject is DXIsometricGridObject))
 			{
+				Predict.Suspend();
 				return;
 			}
+			// a click's move is drawn at once; it needs the positions saved even when the drawing is not moving forward
+			bool predicting = Predict.OnFrameStart(current.Paused);
 			double num = (_lastOffset = ((!current.Paused) ? Math.Max(0.0, Math.Min(MaxOffset, (Driver.WallMs - Driver.VisualWallMs) * Math.Max(0.0, current.GameSpeed))) : _lastOffset));
-			if (num < 0.25)
+			if (num < 0.25 && !predicting)
 			{
 				return;
 			}
@@ -206,6 +221,7 @@ public static class Smooth
 				_ents = new DXEntity[count + 4096];
 				_pos = new PointF[_ents.Length];
 				_cell = new Point[_ents.Length];
+				_angle = new float[_ents.Length];
 			}
 			int num2 = 0;
 			for (int i = 0; i < count; i++)
@@ -230,6 +246,7 @@ public static class Smooth
 					_ents[num2] = dXEntity;
 					_pos[num2] = _position(dXEntity);
 					_cell[num2] = _cellRef(dXEntity);
+					_angle[num2] = dXEntity.Angle;
 					num2++;
 				}
 			}
@@ -240,6 +257,10 @@ public static class Smooth
 			_savedBody = DXPhysicWorld.TimeBodyPosition;
 			_savedFactor = DXPhysicWorld.FactorTimeForInterpolation;
 			_open = true;
+			if (predicting)
+			{
+				Predict.OpenFrame();
+			}
 			current.GameTime = _savedTime + num;
 			if (EvenPhysics && _savedBody != _savedLast)
 			{
@@ -267,6 +288,11 @@ public static class Smooth
 				}
 				DXPhysicWorld.FactorTimeForInterpolation = 0.012;
 			}
+			if (predicting)
+			{
+				// after the save above, so End puts the simulation's angle back before any tick
+				Predict.ApplyFacing();
+			}
 			Frames++;
 		}
 		catch (Exception e)
@@ -287,8 +313,10 @@ public static class Smooth
 	{
 		if (!_open)
 		{
+			Predict.CloseFrame();
 			return;
 		}
+		Predict.CloseFrame();
 		try
 		{
 			DXGame current = DXGame.Current;
@@ -297,6 +325,7 @@ public static class Smooth
 				DXEntity instance = _ents[i];
 				_position(instance) = _pos[i];
 				_cellRef(instance) = _cell[i];
+				instance.Angle = _angle[i];
 				_ents[i] = null;
 			}
 			_n = 0;

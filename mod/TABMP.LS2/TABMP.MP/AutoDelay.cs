@@ -1,19 +1,17 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace TABMP.MP;
 
 /// <summary>
-/// The automatic input delay: each PC sets its own delay from the measured round trip to the other player. The
-/// delay needed is about half the round trip (the commit's trip one way) plus one tick plus a 10 ms margin, taken at
-/// the 90th percentile of the last 20 round trips so occasional spikes are covered. It goes up at once, and down one
-/// tick at a time only after the lower value has been enough for 8 s. If the other player reports having to wait for
-/// this PC's commands, a bonus tick is added (up to 4, each one decays after 15 s). The first 5 s are ignored.
-/// mc29: one hitch no longer sets the delay - the single highest of the recent round trips is never the one used
-/// (it takes two), a rise is at most 2 ticks per measurement, the first 10 s are ignored, and it comes down a tick
-/// every 4 s (was 8 s) once the lower value is enough. (A 3 -> 11 tick jump on a start-up hitch took over a minute
-/// to come back.)
+/// The automatic input delay: each PC sets its own delay from the measured round trip to the other player. The delay
+/// needed is about half the round trip (the commit's trip one way) plus one tick plus a 10 ms margin, taken at the
+/// 90th percentile of the last 3 s of round trips after dropping the two highest, so one hitch or a short burst doesn't
+/// hold the delay up. It goes up at once (at most 2 ticks per measurement, and only on a measurement that is itself
+/// high), and comes down one tick every 1.5 s once the lower value has been enough. If the other player reports having
+/// to wait for this PC's commands, a bonus tick is added (up to 2, each one decays after 5 s); waits that were a slow
+/// PC rather than the link (either side under <see cref="SlowTicks"/> ticks a second) don't count. The first 10 s are
+/// ignored.
 /// </summary>
 public sealed class AutoDelay
 {
@@ -22,9 +20,33 @@ public sealed class AutoDelay
 
 	public const int Max = 12;
 
+	/// <summary>A PC running below this many ticks a second is behind its tick clock (30 a second less about 2), so a
+	/// wait it reports is its own CPU, not the link.</summary>
+	public const double SlowTicks = 28.0;
+
 	private const double TickMs = 33.333333333333336;
 
-	private readonly List<double> _rtt = new List<double>();
+	/// <summary>How far back the round trips are looked at (about 6 samples at the 500 ms ping).</summary>
+	private const double WindowMs = 3000.0;
+
+	/// <summary>The most round trips kept (a bound if the pings come faster than expected).</summary>
+	private const int MaxSamples = 12;
+
+	/// <summary>The highest round trips ignored before taking the percentile: one or two pings can't move it.</summary>
+	private const int TrimHigh = 2;
+
+	/// <summary>How long the lower value has to be enough before the delay comes down a tick.</summary>
+	private const double DecayMs = 1500.0;
+
+	/// <summary>How long a bonus tick lasts after the waits that added it.</summary>
+	private const double BonusDecayMs = 5000.0;
+
+	/// <summary>The most bonus ticks the other player's waits can add.</summary>
+	private const int BonusMax = 2;
+
+	private readonly List<(double ms, double at)> _rtt = new List<(double, double)>();
+
+	private double _now;
 
 	private int _bonus;
 
@@ -41,7 +63,11 @@ public sealed class AutoDelay
 
 	public int Changes;
 
+	/// <summary>The 90th percentile of the recent round trips after the two highest were dropped (-1 = not measured yet).</summary>
 	public double P90 = -1.0;
+
+	/// <summary>Waits left out as CPU since the last delay change (for the log).</summary>
+	private int IgnoredWaits;
 
 	private long _tickSum;
 
@@ -51,6 +77,7 @@ public sealed class AutoDelay
 
 	private readonly double _start;
 
+	/// <summary>Measurements ignored while the delay was warming up.</summary>
 	public int Ignored;
 
 	public double Average
@@ -69,56 +96,82 @@ public sealed class AutoDelay
 
 	public AutoDelay(int start, double now)
 	{
-		Current = Math.Max(2, Math.Min(12, start));
+		Current = Math.Max(Min, Math.Min(Max, start));
 		Lowest = (Highest = Current);
 		_start = now;
+		_now = now;
+	}
+
+	/// <summary>The round trips of the last 3 s (newest last).</summary>
+	private List<double> Recent()
+	{
+		double since = _now - WindowMs;
+		List<double> list = new List<double>();
+		foreach ((double ms, double at) item in _rtt)
+		{
+			if (item.at >= since)
+			{
+				list.Add(item.ms);
+			}
+		}
+		return list;
 	}
 
 	/// <summary>The delay the measurements ask for.</summary>
 	public int Wanted()
 	{
-		if (_rtt.Count < 6)
+		List<double> recent = Recent();
+		if (recent.Count < 5)
 		{
 			return Current;
 		}
-		List<double> list = _rtt.OrderBy((double x) => x).ToList();
-		P90 = list[Math.Min(list.Count - 2, (int)Math.Ceiling(0.9 * (double)(list.Count - 1)))];
-		int num = (int)Math.Ceiling((P90 / 2.0 + 33.333333333333336 + 10.0) / 33.333333333333336);
-		return Math.Max(2, Math.Min(12, num + _bonus));
+		recent.Sort();
+		int kept = recent.Count - TrimHigh;
+		if (kept < 1)
+		{
+			return Current;
+		}
+		// The 90th percentile of what is left after the highest one or two samples are dropped.
+		P90 = recent[Math.Min(kept - 1, (int)Math.Ceiling(0.9 * (double)(kept - 1)))];
+		int ticks = (int)Math.Ceiling((P90 / 2.0 + TickMs + 10.0) / TickMs);
+		return Math.Max(Min, Math.Min(Max, ticks + _bonus));
 	}
 
 	/// <summary>Adds a round-trip measurement and returns the delay to use now.</summary>
 	public int OnRoundTrip(double ms, double now)
 	{
-		if (now - _start < 10000.0)
+		_now = now;
+		if (now - _start < WarmUpMs)
 		{
 			Ignored++;
 			return Current;
 		}
-		_rtt.Add(ms);
-		if (_rtt.Count > 20)
+		_rtt.Add((ms, now));
+		while (_rtt.Count > 0 && (_rtt[0].at < now - WindowMs || _rtt.Count > MaxSamples))
 		{
 			_rtt.RemoveAt(0);
 		}
-		if (_bonus > 0 && now - _bonusAt > 15000.0)
+		if (_bonus > 0 && now - _bonusAt > BonusDecayMs)
 		{
 			_bonus--;
 			_bonusAt = now;
 		}
-		int num = Wanted();
-		int current = Current;
-		if (num > Current)
+		int wanted = Wanted();
+		int before = Current;
+		if (wanted > Current && ms >= P90)
 		{
-			Current = Math.Min(num, Current + 2);
+			// Rise at once, but never more than 2 ticks for one measurement, and only when this measurement is itself
+			// high (the older high samples still in the window don't keep adding ticks).
+			Current = Math.Min(wanted, Current + 2);
 			_lowerSince = -1.0;
 		}
-		else if (num < Current)
+		else if (wanted < Current)
 		{
 			if (_lowerSince < 0.0)
 			{
 				_lowerSince = now;
 			}
-			else if (now - _lowerSince > 4000.0)
+			else if (now - _lowerSince >= DecayMs)
 			{
 				Current--;
 				_lowerSince = now;
@@ -128,7 +181,7 @@ public sealed class AutoDelay
 		{
 			_lowerSince = -1.0;
 		}
-		if (Current != current)
+		if (Current != before)
 		{
 			Changes++;
 			Lowest = Math.Min(Lowest, Current);
@@ -137,17 +190,33 @@ public sealed class AutoDelay
 		return Current;
 	}
 
-	/// <summary>The other player had to wait for this PC's commands <paramref name="episodes"/> times since their last ping: one more bonus tick.</summary>
-	public void OnPartnerWaits(int episodes, double now)
+	/// <summary>The other player had to wait for this PC's commands <paramref name="episodes"/> times since their last ping
+	/// (<paramref name="ignored"/> of their waits were left out as CPU); a wait report is ignored when the other player's
+	/// <paramref name="rate"/> says it was running slow.</summary>
+	public void OnPartnerWaits(int episodes, int ignored, double rate, double now)
 	{
-		if (episodes > 0 && !(now - _start < 10000.0))
+		if (rate >= 0.0 && rate < SlowTicks)
 		{
-			if (_bonus < 4)
+			IgnoredWaits += episodes + ignored;
+			return;
+		}
+		IgnoredWaits += ignored;
+		if (episodes > 0 && now - _start >= WarmUpMs)
+		{
+			if (_bonus < BonusMax)
 			{
 				_bonus++;
 			}
 			_bonusAt = now;
 		}
+	}
+
+	/// <summary>The waits left out as CPU since the last call (for the delay-change log).</summary>
+	public int TakeIgnoredWaits()
+	{
+		int n = IgnoredWaits;
+		IgnoredWaits = 0;
+		return n;
 	}
 
 	/// <summary>Counts the delay of each tick, for the average.</summary>
