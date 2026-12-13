@@ -549,10 +549,6 @@ public static class Patches
 		{
 			TilePhase.Patch(_h);
 		});
-		P("Smooth movement between ticks", delegate
-		{
-			Smooth.Patch(_h);
-		});
 		// 0.20.1: a farm's dropped crops leave the world grid in the tick, not when their fade-out ends (see Crops).
 		if (Config.Current == null || Config.Current.CropFix)
 		{
@@ -899,7 +895,6 @@ public static class Patches
 		{
 			return true;
 		}
-		Smooth.End();
 		// the save pictures' offscreen frames (SaveShots): no ticks, the sim never sees their camera
 		if (SaveShots.Capturing)
 		{
@@ -1742,7 +1737,6 @@ public static class Patches
 				hudSnapshot.Extra |= 256;
 			}
 			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
-			Predict.Record(hudSnapshot);
 			Blackbox.Crumb($"captured an order (right click) -> {hudSnapshot.Target.Pos}, target {hudSnapshot.Target.Entity:X}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured HudRightClick " + hudSnapshot);
 			(AccessTools.Field(Hud.HudType, G.OrigFieldName("Class54", "dxselectorByArea_0")).GetValue(__instance) as DXSelectorByArea)?.Hide();
@@ -1808,7 +1802,6 @@ public static class Patches
 				hudSnapshot.Extra |= 256;
 			}
 			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
-			Predict.Record(hudSnapshot);
 			Blackbox.Crumb($"captured an order (minimap right click) -> {p}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured a minimap right click " + hudSnapshot);
 		}

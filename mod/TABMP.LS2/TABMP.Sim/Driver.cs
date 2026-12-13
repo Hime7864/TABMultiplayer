@@ -46,9 +46,6 @@ public static class Driver
 		return (Stopwatch.GetTimestamp() - timestamp) * _msPerTimestamp;
 	}
 
-	/// <summary>Wall time of the last tick start (the smooth drawing interpolates from it).</summary>
-	public static double VisualWallMs;
-
 	/// <summary>Pacing: wall time of the anchor and ticks run since, so ticks run at 30 per second of wall time.</summary>
 	private static double _accumulatorStart = -1.0;
 
@@ -306,8 +303,6 @@ public static class Driver
 		_chunkLocalN[ci] = num4;
 		_chunkPlainN[ci] = plain;
 	};
-
-	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
 
 	private static int ThreadsWanted
 	{
@@ -824,11 +819,6 @@ public static class Driver
 		double num2 = _baseGameTime + (double)i * 33.333333333333336;
 		g.GameTime = num2;
 		DXGame.LastGameTimeIAUpdate = num2;
-		// 0.17.4: the drawing's clock (Smooth) counts from when the tick was due, not when it ran. A tick whose async
-		// physics step made it a frame late otherwise drew a frame behind, then jumped ahead: a hitch at every physics
-		// step, seen as jitter on fast units. Never more than 20 ms before now (after a stall, no jump forward).
-		double wallNow = _wall.Elapsed.TotalMilliseconds;
-		VisualWallMs = ((!s.Unpaced && _accumulatorStart >= 0.0) ? Math.Max(_accumulatorStart + (double)_ticksSinceAnchor * 33.333333333333336, wallNow - 20.0) : wallNow);
 		since = (Profiler.On ? Profiler.T : 0);
 		List<NetCommand> list = ls.Take(i);
 		s.OnTickCommands(i, list);

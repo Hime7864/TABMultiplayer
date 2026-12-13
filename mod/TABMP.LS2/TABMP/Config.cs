@@ -261,20 +261,8 @@ public sealed class Config
 	/// <summary>Host / record: the multi-core simulation (tiles updated in parallel). Clients and replays follow the recording.</summary>
 	public bool MultiCore;
 
-	/// <summary>Frames show units between ticks (interpolated) instead of in 30-a-second steps. Drawing only.</summary>
-	public bool Smooth = true;
-
-	/// <summary>The smooth drawing assumes evenly spaced physics steps. Drawing only.</summary>
-	public bool EvenPhysics = true;
-
 	/// <summary>An order's marker and voice play at the click, not when the order runs a few ticks later. Presentation only.</summary>
 	public bool InstantFeedback = true;
-
-	/// <summary>This player's units are drawn starting to move at the click, before the order runs a few ticks later. Presentation only.</summary>
-	public bool PredictMoves = true;
-
-	/// <summary>Automatic input delay from the measured round trip (<see cref="TABMP.MP.AutoDelay"/>).</summary>
-	public bool AutoDelay = true;
 
 	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
 	public bool ClearPools = true;
@@ -340,10 +328,6 @@ public sealed class Config
 	/// The simulation is the same either way.</summary>
 	public bool AsyncPhysics = true;
 
-	/// <summary>0.17.6: ms the between-ticks drawing runs behind the newest physics position (--smooth-delay); -1 = automatic
-	/// (33 with async physics, 0 without). Ctrl+Shift+M cycles it in game.</summary>
-	public double SmoothDelay = -1.0;
-
 	/// <summary>The bot's average seconds between actions (--bot-interval).</summary>
 	public double BotInterval = 3.0;
 
@@ -393,7 +377,7 @@ public sealed class Config
 	/// <summary>Replay: follow the recorded camera.</summary>
 	public bool CameraFollow = true;
 
-	/// <summary>CPU core mask (0 = all).</summary>
+	/// <summary>Test (--affinity): this run's CPU core mask (0 = no pinning). Not saved, so a test's mask never pins a later game.</summary>
 	public long Affinity;
 
 	/// <summary>Replay as fast as possible (--slow = 30 ticks/s).</summary>
@@ -418,14 +402,14 @@ public sealed class Config
 	/// <summary>Replay: show the result in a message box at the end.</summary>
 	public bool ResultDialog = true;
 
-	/// <summary>The input delay in ticks (a command runs this many ticks after it is given); the start value with AutoDelay.</summary>
+	/// <summary>The input delay in ticks (a command runs this many ticks after it is given): the automatic delay's start value.</summary>
 	public int InputDelay = 2;
 
 	/// <summary>The mod's folder (set by <see cref="Boot"/>).</summary>
 	public string ModDir = "";
 
-	/// <summary>The default worker thread count: physical cores - 1 (for the render thread), from 1 to 12.</summary>
-	public static int AutoThreads => Math.Max(1, Math.Min(12, Hardware.Cores - 1));
+	/// <summary>The worker thread count: one per logical processor. The threads aren't pinned: Windows spreads them over the cores.</summary>
+	public static int AutoThreads => Environment.ProcessorCount;
 
 	/// <summary>True when tick <paramref name="t"/> gets the detail / field dump (--detail-window and --fields-every).</summary>
 	public bool InDetailWindow(long t)
@@ -534,8 +518,6 @@ public sealed class Config
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
-		if (k == "smoothdelay") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out SmoothDelay); return; }
-		if (k == "predictmoves") { PredictMoves = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
@@ -599,12 +581,6 @@ public sealed class Config
 				if (k == "nostop")
 				{
 					NoStop = v == "1";
-				}
-				break;
-			case 's':
-				if (k == "smooth")
-				{
-					Smooth = v != "0";
 				}
 				break;
 			case 'm':
@@ -743,12 +719,6 @@ public sealed class Config
 					MultiCore = v == "1";
 				}
 				break;
-			case 'a':
-				if (k == "autodelay")
-				{
-					AutoDelay = v != "0";
-				}
-				break;
 			case 'b':
 			case 'c':
 			case 'e':
@@ -773,16 +743,9 @@ public sealed class Config
 				}
 				break;
 			case 't':
-				if (!(k == "affinity"))
+				if (k == "detailto")
 				{
-					if (k == "detailto")
-					{
-						long.TryParse(v, out DetailTo);
-					}
-				}
-				else
-				{
-					long.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out Affinity);
+					long.TryParse(v, out DetailTo);
 				}
 				break;
 			case 'r':
@@ -1099,12 +1062,6 @@ public sealed class Config
 					UpdateOrder = v ?? "";
 				}
 				break;
-			case 'p':
-				if (k == "evenphysics")
-				{
-					EvenPhysics = v != "0";
-				}
-				break;
 			case 'c':
 				if (k == "tilecolours")
 				{
@@ -1180,7 +1137,6 @@ public sealed class Config
 		A("window", Window);
 		A("monitor", Monitor);
 		A("camerajitter", CameraJitter);
-		A("affinity", Affinity.ToString("X"));
 		A("fast", Fast ? 1 : 0);
 		A("quitatend", QuitAtEnd ? 1 : 0);
 		A("resultdialog", ResultDialog ? 1 : 0);
@@ -1237,7 +1193,6 @@ public sealed class Config
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
-		A("smoothdelay", SmoothDelay.ToString(CultureInfo.InvariantCulture));
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);
 		A("netnext", NetNext ? 1 : 0);
@@ -1293,11 +1248,7 @@ public sealed class Config
 		A("orderfree", OrderFree ? 1 : 0);
 		A("parallel", Parallel);
 		A("multicore", MultiCore ? 1 : 0);
-		A("smooth", Smooth ? 1 : 0);
-		A("evenphysics", EvenPhysics ? 1 : 0);
 		A("instantfeedback", InstantFeedback ? 1 : 0);
-		A("predictmoves", PredictMoves ? 1 : 0);
-		A("autodelay", AutoDelay ? 1 : 0);
 		A("tilecells", TileCells);
 		A("tilecolours", TileColours);
 		A("clearpools", ClearPools ? 1 : 0);
@@ -1380,10 +1331,6 @@ public sealed class Config
 		if (Parallel > 1)
 		{
 			stringBuilder.Append($" parallel={Parallel}");
-		}
-		if (!Smooth)
-		{
-			stringBuilder.Append(" nosmooth");
 		}
 		if (TileCells > 0 || TileColours > 0)
 		{

@@ -42,9 +42,6 @@ internal sealed class UiContext
 
 	public static readonly string[] BandNames = { "None", "Half", "Normal", "1.5x", "Double", "Triple" };
 
-	/// <summary>The thread counts offered for the multi-core simulation (0 = automatic).</summary>
-	public static readonly int[] ThreadChoices = { 0, 2, 3, 4, 6, 8 };
-
 	/// <summary>The window sizes offered ("" = the game's setting).</summary>
 	public static readonly string[] Windows = { "", "1280x720", "1600x900", "1920x1080" };
 

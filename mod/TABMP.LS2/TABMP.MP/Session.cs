@@ -163,7 +163,7 @@ public sealed partial class Session
 
 	private double _rttMs = -1.0;
 
-	/// <summary>The automatic input delay (null when it's off).</summary>
+	/// <summary>The automatic input delay (null for a 3+ player, whose commands go out at once: the host's delay applies).</summary>
 	private AutoDelay _auto;
 
 	/// <summary>The lockstep's input delay in ticks (0 without a lockstep).</summary>
@@ -2197,8 +2197,7 @@ public sealed partial class Session
 			AutoSaveReset();
 		}
 		// 3+ players: only the host has a delay (its frames' lead); a player sends its commands at once.
-		bool flag = IsClient ? (!Party && Get("autodelay") == "1") : Cfg.AutoDelay;
-		_auto = (flag ? new AutoDelay(_cDelay, Now) : null);
+		_auto = ((IsClient && Party) ? null : new AutoDelay(_cDelay, Now));
 		_waitEpisodes = 0;
 		_waitIgnored = 0;
 		_waitStart = -1.0;
@@ -4969,7 +4968,7 @@ public sealed partial class Session
 		}
 		if (cfg.Parallel > 0)
 		{
-			list.Add("--threads");
+			list.Add("--parallel");
 			list.Add(cfg.Parallel.ToString(CultureInfo.InvariantCulture));
 		}
 		if (!string.IsNullOrEmpty(cfg.Window))
@@ -5020,15 +5019,6 @@ public sealed partial class Session
 			list.Add("--detail-window");
 			list.Add(cfg.DetailFrom.ToString(CultureInfo.InvariantCulture));
 			list.Add(cfg.DetailTo.ToString(CultureInfo.InvariantCulture));
-		}
-		if (cfg.InputDelay != 2)
-		{
-			list.Add("--delay");
-			list.Add(cfg.InputDelay.ToString(CultureInfo.InvariantCulture));
-		}
-		if (cfg.AutoDelay)
-		{
-			list.Add("--auto-delay");
 		}
 		string text = TABMP.ModInfo.LauncherPath(cfg.ModDir);
 		string text2 = string.Join(" ", list);
@@ -5215,7 +5205,6 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("seed", seed.ToString("X16")),
 			new KeyValuePair<string, string>("nextid", nextId.ToString(CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("delay", delay.ToString()),
-			new KeyValuePair<string, string>("autodelay", Cfg.AutoDelay ? "1" : "0"),
 			new KeyValuePair<string, string>("checksum", Cfg.ChecksumInterval.ToString(CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("loadhash", _loadHash.ToString("X16")),
 			new KeyValuePair<string, string>("loadids", _loadIds.ToString()),
@@ -6469,7 +6458,6 @@ public sealed partial class Session
 		_report.AppendLine($"  energy checks from the paused frame loop skipped: {Patches.PausedEnergyChecksSkipped}");
 		_report.AppendLine($"  path finders reset for the session: {Paths.FindersReset} (the rebuilt engine also clears them when their markers wrap)");
 		_report.AppendLine(string.Format("  on-screen effect blocks run in visual scope: {0} ({1})", Patches.GatesOpened, string.Join(", ", Patches.GateMethods)));
-		_report.AppendLine("  smooth frames (drawn between ticks): " + (Cfg.Smooth ? string.Format("{0} frames, {1} skipped (an entity without a template), even physics timing {2}", Smooth.Frames, Smooth.Skipped, Cfg.EvenPhysics ? "on" : "off") : "off"));
 		_report.AppendLine("  instant order feedback (marker and voice at the click): " + (Cfg.InstantFeedback ? $"{Feedback.Count} orders" : "off"));
 		if (OrderFree.On || !string.IsNullOrEmpty(Cfg.UpdateOrder))
 		{

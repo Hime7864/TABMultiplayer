@@ -64,33 +64,26 @@
 				</StackPanel>
 			</Border>
 
-			<Grid>
-				<Grid.ColumnDefinitions>
-					<ColumnDefinition Width="*"/>
-					<ColumnDefinition Width="16"/>
-					<ColumnDefinition Width="*"/>
-				</Grid.ColumnDefinitions>
-				<Border Style="{StaticResource Card}">
-					<StackPanel>
-						<TextBlock Text="Display" Style="{StaticResource H2}" Margin="0,0,0,14"/>
-						<TextBlock Text="Window" Style="{StaticResource Caption}"/>
-						<ComboBox x:Name="OWindow" SelectionChanged="Changed"/>
-						<TextBlock Text="Monitor" Style="{StaticResource Caption}" Margin="0,14,0,6"/>
-						<ComboBox x:Name="OMonitor" SelectionChanged="Changed"/>
-					</StackPanel>
-				</Border>
-				<Border Grid.Column="2" Style="{StaticResource Card}">
-					<StackPanel>
-						<TextBlock Text="Connection and performance" Style="{StaticResource H2}" Margin="0,0,0,14"/>
-						<TextBlock Text="Input delay" Style="{StaticResource Caption}"/>
-						<ComboBox x:Name="ODelay" SelectionChanged="Changed"
-								ToolTip="How long commands wait before they run on every PC. Automatic: each PC adjusts its own, in 33 ms steps (67-400 ms), to the connection. The fixed ones: larger is smoother when the players are far apart."/>
-						<TextBlock Text="Threads on this PC" Style="{StaticResource Caption}" Margin="0,14,0,6"/>
-						<ComboBox x:Name="OThreads" SelectionChanged="Changed"/>
-						<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="The multi-core simulation's worker threads; Auto suits most PCs."/>
-					</StackPanel>
-				</Border>
-			</Grid>
+			<Border Style="{StaticResource Card}">
+				<StackPanel>
+					<TextBlock Text="Display" Style="{StaticResource H2}" Margin="0,0,0,14"/>
+					<Grid>
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*"/>
+							<ColumnDefinition Width="16"/>
+							<ColumnDefinition Width="*"/>
+						</Grid.ColumnDefinitions>
+						<StackPanel>
+							<TextBlock Text="Window" Style="{StaticResource Caption}"/>
+							<ComboBox x:Name="OWindow" SelectionChanged="Changed"/>
+						</StackPanel>
+						<StackPanel Grid.Column="2">
+							<TextBlock Text="Monitor" Style="{StaticResource Caption}"/>
+							<ComboBox x:Name="OMonitor" SelectionChanged="Changed"/>
+						</StackPanel>
+					</Grid>
+				</StackPanel>
+			</Border>
 
 			<Border Style="{StaticResource Card}">
 				<StackPanel>

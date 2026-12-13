@@ -197,7 +197,6 @@ internal static class Program
 			config.HarmonyEngine = config2.HarmonyEngine;
 			config.CameraJitter = config2.CameraJitter;
 			config.CameraFollow = config2.CameraFollow;
-			config.Affinity = config2.Affinity;
 			config.Players = config2.Players;
 			config.AutoResync = config2.AutoResync;
 			config.OrderMarkers = config2.OrderMarkers;
@@ -373,15 +372,6 @@ internal static class Program
 			case "--multicore":
 				config.MultiCore = true;
 				break;
-			case "--no-smooth":
-				config.Smooth = false;
-				break;
-			case "--smooth":
-				config.Smooth = true;
-				break;
-			case "--uneven-physics":
-				config.EvenPhysics = false;
-				break;
 			case "--test-desync":
 				config.TestDesync = int.Parse(next());
 				break;
@@ -432,10 +422,6 @@ internal static class Program
 				break;
 			case "--no-async-physics":
 				config.AsyncPhysics = false;
-				break;
-			case "--smooth-delay":
-				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.SmoothDelay);
-				config.SmoothDelay = Math.Max(-1.0, Math.Min(83.0, config.SmoothDelay));
 				break;
 			case "--map-scale":
 				double.TryParse(next(), NumberStyles.Float, CultureInfo.InvariantCulture, out config.MapScale);
@@ -530,14 +516,8 @@ internal static class Program
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;
-			case "--no-predict-moves":
-				config.PredictMoves = false;
-				break;
 			case "--no-multicore":
 				config.MultiCore = false;
-				break;
-			case "--threads":
-				int.TryParse(next(), out config.Parallel);
 				break;
 			case "--tiles":
 			{
@@ -718,13 +698,6 @@ internal static class Program
 				break;
 			case "--camera-base":
 				config.CameraFollow = false;
-				break;
-			case "--delay":
-				int.TryParse(next(), out config.InputDelay);
-				config.AutoDelay = false;
-				break;
-			case "--auto-delay":
-				config.AutoDelay = true;
 				break;
 			case "--compare":
 				text12 = next();

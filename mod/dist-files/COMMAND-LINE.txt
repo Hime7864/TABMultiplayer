@@ -19,7 +19,7 @@ HOW TO RUN
   - With --auto, a run does exactly what its options say: everything about the run itself (mode, quick start,
     field dumps, profile, players, end-test keys, ...) starts from the defaults, whatever the launcher used last.
     Only your own settings come from TABMP.ini: player name, game options (markers, pings), window
-    size and monitor, port, input delay and engine. Give an option to override any of them.
+    size and monitor, port and engine. Give an option to override any of them.
   - Command-line runs always have the full diagnostic logging on (the launcher's Play turns it off).
 
 WHERE THINGS GO
@@ -67,14 +67,10 @@ RECORDING NAMES
 3. CO-OP
 --------------------------------------------------------------------------------------------------------------
   --players N                Host: 2 = the 2-player mode (default), 3 to 8 = the 3+ player mode (8 at most).
-  --delay N                  A fixed input delay in ticks (3 = LAN, 6 = internet, 9 = long distance; 30 ticks = 1 s).
-                             Without it (and in the launcher's "Automatic"), the host's co-op games adjust it.
   --from-menu launcher       Internal: the game closes and opens the launcher window again with this (the game's
                              TABMP launcher entry, after a co-op game started from the launcher, a Steam invite).
   --party-return LOBBY HOST  Internal: with --from-menu, after Continue at a co-op game's end: the launcher joins that
                              Steam party again (its host gets it back; if it closed, the host makes a new one).
-  --auto-delay               Automatic input delay (the default since 0.10.21; after --delay N it starts at N ticks):
-                             each PC sets its own from the measured round trip, in 1-tick (33 ms) steps, 2..12 ticks.
   --quick-start              The game starts with 20000 gold, all technologies, 999 of everything else, building, training
                              and research 5x faster, and early waves (testing).
   --quick-start-no-research  The quick start without research: no technologies are researched (to test research).
@@ -188,24 +184,16 @@ RECORDING NAMES
   --parallel [N]             Test: update the units tile by tile on N worker threads (default: cores - 2); implies
                              --update-order tiles. Changes the simulation (new unit ids are given by tile), so compare
                              with other tile runs, not with a recording made without it.
-  --multicore                Host / record: the multi-core simulation (launcher: Game options > Performance). The
+  --multicore                Host / record: the multi-core simulation, on one worker thread per logical processor. The
                              co-op client and replays follow the recording's choice by themselves.
-  --no-smooth                Frames show units and animations in the 30-a-second tick steps (before 0.10.16), instead of
-                             where they are between ticks (launcher: Game options > Performance). Only the drawing changes.
   --no-instant-feedback       Test (A/B): your orders' marker and unit voice play when the order runs (a few ticks after
                               the click, as before 0.10.20) instead of at the click. Only the presentation changes.
-  --no-predict-moves          Test (A/B): your units are drawn starting to move only when the order runs, not at the
-                              click (as before this version). Only the presentation changes; it is off anyway with
-                              --no-smooth or in a replay.
   --no-resync-resume          After a resync, wait for a player to unpause (before 0.11.2) instead of resuming by
                               itself after a 3 s countdown.
   --no-crossplay             Test (A/B): refuse a game between the GOG and the Steam build (before 0.14.0). GOG/Steam
                               cross-play is on by default since 0.14.6; one side with this switch is enough to refuse.
   --no-async-physics         Test (A/B): run the physics step inside the tick's thread instead of on its own thread
                              while the frame draws (0.17.0). The simulation is the same either way.
-  --smooth-delay <ms>        Test (A/B): how far behind the newest physics position moving units are drawn (0.17.6;
-                             default automatic: 33 with async physics, 0 without). More: no overshoot when fast units
-                             turn, but they glide. Ctrl+Shift+M cycles 0 / 8 / 16 / 25 / 33 in game. Display only.
   --no-steam-physics-path     Test (A/B), Steam build: don't show the physics DLL's integrity check the real
                               TheyAreBillions.exe (before 0.13.10). The check then reads the launcher, fails, and
                               slows or breaks the physics after about 2 minutes (a desync in co-op).
@@ -240,9 +228,6 @@ RECORDING NAMES
   --test-desync N             Test (0.11.1): the joining player's game moves one zombie a little after tick N, so the
                               two games go out of step - to check the automatic desync report (desync-report-*.txt in
                               the host's recording folder).
-  --uneven-physics            Test (A/B): the smooth drawing uses the actual times of the physics steps (before 0.10.18),
-                             which fall alternately 67 and 100 ms apart in co-op. Only the drawing changes.
-  --threads N                This PC's worker threads for the multi-core simulation (default: cores - 2, at most 12).
   --tiles CELLSxK            Test: the tile layout: tiles of CELLS cells in a K x K colouring (default 16x3; 0.10.10 to
                              0.10.12 used 32x2). Tiles of one colour are (K-1) x CELLS cells apart.
   --order-free               Test: the order-independent updates (work in progress). Changes the simulation slightly,

@@ -179,8 +179,6 @@ internal sealed class MainForm : Form
 
 	private ComboBox _players;
 
-	private ComboBox _delay;
-
 	private ComboBox _window;
 
 	private ComboBox _joinAddr;
@@ -232,11 +230,6 @@ internal sealed class MainForm : Form
 	private DarkCheck _oSound;
 
 	private NumericUpDown _oSecs;
-
-	private ComboBox _oThreads;
-
-	/// <summary>The thread counts offered for the multi-core simulation (0 = automatic).</summary>
-	private static readonly int[] ThreadChoices = new int[6] { 0, 2, 3, 4, 6, 8 };
 
 	// ---- Diagnostics page
 	private DarkCheck _dCoop;
@@ -1541,14 +1534,8 @@ internal sealed class MainForm : Form
 		};
 		Theme.Tip.SetToolTip(_port, "The port the other players connect to - the only one to forward on your router (TCP).");
 		hp.Controls.Add(_port);
-		hp.Controls.Add(Theme.L("Connection", 318, 46, Theme.Small, Theme.Sub));
-		_delay = Theme.Combo(318, 64, 190);
-		_delay.Items.AddRange(new object[4] { "Automatic input delay", "LAN (100 ms input delay)", "Internet (200 ms)", "Long distance (300 ms)" });
-		_delay.SelectedIndex = ((_s.Delay > 0) ? ((_s.Delay >= 9) ? 3 : ((_s.Delay < 6) ? 1 : 2)) : 0);
-		Theme.Tip.SetToolTip(_delay, "How long commands wait before they run on every PC. Automatic: each PC adjusts its own, in 33 ms steps (67-400 ms), to the connection. The fixed ones: larger is smoother when the players are far apart.");
-		hp.Controls.Add(_delay);
-		hp.Controls.Add(Theme.L("Game password (optional)", 524, 46, Theme.Small, Theme.Sub, 172));
-		_hostPw = Theme.Box(_s.HostPassword, 524, 64, 172);
+		hp.Controls.Add(Theme.L("Game password (optional)", 318, 46, Theme.Small, Theme.Sub, 172));
+		_hostPw = Theme.Box(_s.HostPassword, 318, 64, 172);
 		_hostPw.MaxLength = 64;
 		_hostPw.TextChanged += delegate
 		{
@@ -2104,7 +2091,6 @@ internal sealed class MainForm : Form
 		_s.Players = _players.SelectedIndex + 2;
 		_s.Port = (int)_port.Value;
 		_s.JoinPort = (int)_joinPort.Value;
-		_s.Delay = ((_delay.SelectedIndex == 3) ? 9 : ((_delay.SelectedIndex == 2) ? 6 : ((_delay.SelectedIndex == 1) ? 3 : 0)));
 		_s.QuickStart = _dCoopQuick.Checked;
 		_s.QuickNoResearch = _dCoopQuickNoResearch.Checked;
 		_s.AutoResync = true;   // 0.14.8: always on (the checkbox is gone)
@@ -2117,7 +2103,6 @@ internal sealed class MainForm : Form
 		_s.ShowPings = _oPings.Checked;
 		_s.PingSound = _oSound.Checked;
 		_s.PingSeconds = (int)_oSecs.Value;
-		_s.Threads = ThreadChoices[Math.Max(0, _oThreads.SelectedIndex)];
 		_s.CoopDiagnostics = _dCoop.Checked;
 		_s.EndTestKeys = _dEnd.Checked;
 		_s.AutoClean = _dAuto.Checked;
@@ -2149,7 +2134,7 @@ internal sealed class MainForm : Form
 		return n.Length == 0 ? null : n;
 	}
 
-	/// <summary>Puts the settings every mode shares (name, display options, window, engine, threads) into a config.</summary>
+	/// <summary>Puts the settings every mode shares (name, display options, window, engine) into a config.</summary>
 	internal static void ApplyOptions(Config c, LauncherSettings _s)
 	{
 		// With Steam the in-game name is always the Steam name; custom names are only for players without Steam (GOG)
@@ -2170,8 +2155,6 @@ internal sealed class MainForm : Form
 		c.WindowPos = "";
 		c.Engine = _s.Engine;
 		c.Instance = "";
-		c.Parallel = _s.Threads;
-		c.Smooth = true;
 	}
 
 	/// <summary>The launch button: checks the name, game folder and choices, then closes with the host or join config.</summary>
@@ -2228,8 +2211,6 @@ internal sealed class MainForm : Form
 		c.Port = (_s.Hosting ? _s.Port : _s.JoinPort);
 		c.Players = _s.Players;
 		c.Color = _s.Color;
-		c.InputDelay = ((_s.Delay > 0) ? _s.Delay : 3);
-		c.AutoDelay = _s.Delay <= 0;
 		c.QuickStart = _s.Hosting && (_s.QuickStart || _s.QuickNoResearch);
 		c.QuickTechs = !_s.QuickNoResearch;
 		c.MultiCore = _s.Hosting;
@@ -2292,21 +2273,7 @@ internal sealed class MainForm : Form
 			panel2.Controls.Add(value);
 		}
 		panel.Controls.Add(panel2);
-		Panel panel3 = Theme.CardPanel("Performance", 28, 396, 712, 88);
-		panel3.Controls.Add(Theme.L("Threads on this PC", 16, 50, Theme.Body, Theme.Sub));
-		_oThreads = Theme.Combo(170, 47, 150);
-		int[] threadChoices = ThreadChoices;
-		for (int i = 0; i < threadChoices.Length; i++)
-		{
-			int num = threadChoices[i];
-			_oThreads.Items.Add((num == 0) ? $"Auto ({Config.AutoThreads})" : num.ToString());
-		}
-		_oThreads.SelectedIndex = Math.Max(0, Array.IndexOf(ThreadChoices, _s.Threads));
-		Theme.Tip.SetToolTip(_oThreads, $"How many worker threads this PC uses for the multi-core simulation ({Environment.ProcessorCount} cores here).\nThe game is the same with any number; more than 4 rarely helps and leaves fewer cores for drawing.");
-		panel3.Controls.Add(_oThreads);
-		panel3.Controls.Add(Theme.L("(the multi-core simulation's worker threads; Auto suits most PCs)", 332, 52, Theme.Small, Theme.Sub, 360));
-		panel.Controls.Add(panel3);
-		Panel panel4 = Theme.CardPanel("Controls (co-op)", 28, 496, 712, 288);
+		Panel panel4 = Theme.CardPanel("Controls (co-op)", 28, 396, 712, 288);
 		int num2 = 46;
 		(string, string)[] array2 = new(string, string)[8]
 		{

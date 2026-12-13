@@ -29,9 +29,6 @@ internal sealed class LauncherSettings
 
 	public int JoinPort = 27077;
 
-	/// <summary>Input delay in ticks: 0 = automatic, else 3, 6 or 9 (100, 200, 300 ms).</summary>
-	public int Delay;
-
 	/// <summary>The monitor to open the game on (0 = the game's choice).</summary>
 	public int Monitor;
 
@@ -176,12 +173,6 @@ internal sealed class LauncherSettings
 	/// <summary>Not used any more: a host always runs the multi-core simulation (kept so the file keeps its key).</summary>
 	public bool MultiCore;
 
-	/// <summary>Worker threads for the multi-core simulation (0 = automatic).</summary>
-	public int Threads;
-
-	/// <summary>Not used any more: smooth frames between ticks are always on.</summary>
-	public bool Smooth = true;
-
 	/// <summary>The recent hosts, newest first.</summary>
 	public IEnumerable<string> RecentHosts => Recent.Split(new char[1] { ';' }, StringSplitOptions.RemoveEmptyEntries);
 
@@ -231,9 +222,6 @@ internal sealed class LauncherSettings
 				case "joinport":
 					launcherSettings.JoinPort = I(27077);
 					break;
-				case "inputdelay":
-					launcherSettings.Delay = I(0);
-					break;
 				case "monitor":
 					launcherSettings.Monitor = I(0);
 					break;
@@ -254,12 +242,6 @@ internal sealed class LauncherSettings
 					break;
 				case "multicore":
 					launcherSettings.MultiCore = B();
-					break;
-				case "smooth":
-					launcherSettings.Smooth = B();
-					break;
-				case "threads":
-					launcherSettings.Threads = I(0);
 					break;
 				case "autoresync":
 					launcherSettings.AutoResync = B();
@@ -434,7 +416,6 @@ internal sealed class LauncherSettings
 			"color=" + Color,
 			"port=" + Port,
 			"joinport=" + JoinPort,
-			"inputdelay=" + Delay,
 			"monitor=" + Monitor,
 			"join=" + JoinAddress,
 			"recent=" + Recent,
@@ -442,8 +423,6 @@ internal sealed class LauncherSettings
 			"quickstart=" + b(QuickStart),
 			"quicknoresearch=" + b(QuickNoResearch),
 			"multicore=" + b(MultiCore),
-			"threads=" + Threads,
-			"smooth=" + b(Smooth),
 			"autoresync=" + b(AutoResync),
 			"showmovemarkers=" + b(ShowMoveMarkers),
 			"showbuildmarkers=" + b(ShowBuildMarkers),

@@ -4,7 +4,7 @@ using System.Windows.Controls;
 
 namespace TABMP.Launcher.Ui;
 
-/// <summary>The Options page (<see cref="MainForm"/>'s BuildOptions, plus the window, monitor and input delay from its Play page).</summary>
+/// <summary>The Options page (<see cref="MainForm"/>'s BuildOptions, plus the window and monitor from its Play page).</summary>
 internal partial class OptionsPage : UserControl, IPage
 {
 	private readonly LauncherWindow _w;
@@ -27,15 +27,6 @@ internal partial class OptionsPage : UserControl, IPage
 		{
 			OMonitor.Items.Add("Monitor " + i);
 		}
-		foreach (string s in new[] { "Automatic input delay", "LAN (100 ms input delay)", "Internet (200 ms)", "Long distance (300 ms)" })
-		{
-			ODelay.Items.Add(s);
-		}
-		foreach (int n in UiContext.ThreadChoices)
-		{
-			OThreads.Items.Add(n == 0 ? $"Auto ({Config.AutoThreads})" : n.ToString());
-		}
-		OThreads.ToolTip = $"How many worker threads this PC uses for the multi-core simulation ({Environment.ProcessorCount} cores here). The game is the same with any number; more than 4 rarely helps and leaves fewer cores for drawing.";
 		Keys.ItemsSource = new[]
 		{
 			Tuple.Create("Shift + middle mouse button", "Ping the map (or the minimap) for everyone."),
@@ -68,8 +59,6 @@ internal partial class OptionsPage : UserControl, IPage
 			ONetLog.IsChecked = S.NetLog;
 			OWindow.SelectedIndex = Math.Max(0, Array.IndexOf(UiContext.Windows, S.Window));
 			OMonitor.SelectedIndex = Math.Max(0, Math.Min(8, S.Monitor));
-			ODelay.SelectedIndex = S.Delay > 0 ? (S.Delay >= 9 ? 3 : S.Delay < 6 ? 1 : 2) : 0;
-			OThreads.SelectedIndex = Math.Max(0, Array.IndexOf(UiContext.ThreadChoices, S.Threads));
 		}
 		finally
 		{
@@ -109,14 +98,6 @@ internal partial class OptionsPage : UserControl, IPage
 		S.NetLog = ONetLog.IsChecked == true;
 		S.Window = UiContext.Windows[Math.Max(0, OWindow.SelectedIndex)];
 		S.Monitor = Math.Max(0, OMonitor.SelectedIndex);
-		S.Delay = ODelay.SelectedIndex switch
-		{
-			3 => 9,
-			2 => 6,
-			1 => 3,
-			_ => 0
-		};
-		S.Threads = UiContext.ThreadChoices[Math.Max(0, OThreads.SelectedIndex)];
 		Update();
 	}
 

@@ -361,12 +361,7 @@ public static class Replay
 			else
 			{
 				Hud.RightClick.Invoke(obj, new object[1]);
-				if (own)
-				{
-					// this player's own order ran: the drawn move prediction stops and eases into the real position
-					Predict.OnOrderRun(s, SimContext.Tick);
-				}
-				else
+				if (!own)
 				{
 					OrderMarkers.OnRightClick(player, s, game);
 				}

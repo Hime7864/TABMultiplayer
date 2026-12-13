@@ -3,6 +3,21 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.11: units drawn on the tick, automatic input delay and threads
+
+- **No more drawing ahead of the game.** The move prediction (your units drawn moving at the click, before their
+  order's tick) and the smoothed drawing between ticks are gone: units are drawn where the game has them, 30 times a
+  second. `--no-smooth`, `--smooth`, `--smooth-delay`, `--uneven-physics` and `--no-predict-moves` are gone, and
+  Ctrl+Shift+M no longer changes a drawing delay.
+- **The input delay is always automatic.** The launcher's input delay choice (LAN / Internet / Long distance) is gone,
+  and so are `--delay` and `--auto-delay`: the delay always follows the connection.
+- **The simulation runs one worker thread per logical processor** (12 on a 6-core / 12-thread CPU, was 5), not pinned
+  to any core: Windows spreads them. The launcher's "Threads on this PC" choice and `--threads` are gone, and with them
+  the Options page's "Connection and performance" card and the Classic launcher's Performance card. A resync's state
+  capture uses all logical processors but one again.
+- **A test's CPU mask no longer sticks:** `--affinity` applies to its own run only. It is no longer saved, so it can't
+  pin a later game to some cores.
+
 ## 0.25.10: the simulation no longer starves the renderer
 
 - **CPU threads: the simulation now runs on the physical cores** (minus one, for the renderer) instead of the logical

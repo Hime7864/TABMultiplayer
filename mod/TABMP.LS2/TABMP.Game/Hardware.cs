@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace TABMP.Game;
 
-/// <summary>This PC's CPU: the physical core count (SMT threads don't add throughput for our kind of work).</summary>
+/// <summary>This PC's CPU for the logs: its physical cores next to the logical processors the simulation's threads follow.</summary>
 public static class Hardware
 {
 	[StructLayout(LayoutKind.Sequential)]

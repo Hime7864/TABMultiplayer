@@ -40,7 +40,7 @@ public interface ILockstep
 	/// <summary>The players whose commands hold the tick back.</summary>
 	int[] WaitingFor(long tick);
 
-	/// <summary>Changes the input delay (automatic delay, or a setting).</summary>
+	/// <summary>Changes the input delay (the automatic delay).</summary>
 	void SetDelay(int delay);
 
 	/// <summary>When tick n runs, this player's commands for tick n + delay are final: returns that tick and the commands to send (tick -1 if nothing to commit).</summary>
