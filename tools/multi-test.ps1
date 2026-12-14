@@ -23,6 +23,9 @@
 # (logs\TABMP_host_woven_H.log, logs\TABMP_join_woven_C1.log, ...). The summary is printed and written to
 # logs\multi-test-<time>.txt. Every game closes itself after -Minutes (the host 15 s after the others).
 #
+# -Reconnect S: S seconds after the first joining game (C1) began playing, it is closed (as a crash would) and started
+# again; the summary says whether it came back into the game (the host resyncs it).
+#
 # Deadlines (a run never hangs): every game must be playing (ticking) within -LoadMinutes of the start; a game whose
 # log stops (no stats line for -FrozenSeconds) is frozen; a lost game (GAME OVER) or an unloadable save ends the run
 # at once; and the whole run ends -Minutes + 5 minutes after the start at the latest. A run ended by any of these
@@ -56,7 +59,8 @@ param(
     [int]$HostFps = 0,
     [switch]$Realistic,
     [double]$LoadMinutes = 5,
-    [int]$FrozenSeconds = 60
+    [int]$FrozenSeconds = 60,
+    [int]$Reconnect = 0
 )
 
 # -Realistic: one-way lag (ms), jitter (ms), frame cap and extra tick cost (ms) per joining game, C1..C7; the host at
@@ -170,16 +174,29 @@ $stopWhy = $null
 $stopNote = $null
 Write-Host "Waiting for the games to finish (at most until $($limit.ToString('HH:mm:ss')); every game playing by $($loadLimit.ToString('HH:mm:ss')))..."
 $playing = @{}
+$playingSince = @{}
+$reconnectNote = $null
 while (($procs | Where-Object { -not $_.HasExited }).Count -gt 0) {
     Start-Sleep -Seconds 5
     $now = Get-Date
     if ($now -ge $limit) { $stopWhy = "deadline"; $stopNote = "the run passed its deadline ($Minutes + 5 minutes)"; break }
+    # -Reconnect: C1 is closed once and started again
+    if ($Reconnect -gt 0 -and -not $reconnectNote -and $playingSince["C1"] -and ($now - $playingSince["C1"]).TotalSeconds -ge $Reconnect) {
+        Write-Host "Reconnect test: closing C1 (PID $($procs[1].Id)) and starting it again"
+        Stop-Process -Id $procs[1].Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 5
+        $procs[1] = Start-Instance "C1" @("--join", "localhost:$Port") 1
+        $reconnectNote = "RECONNECT: C1 closed at $($now.ToString('HH:mm:ss')) and started again"
+        $reconnectAt = Get-Date
+        $playing["C1"] = $false
+        continue
+    }
     foreach ($n in $names) {
         $f = LogOf $n
         if ($null -eq $f) { continue }
         $text = Read-Shared $f.FullName
         if ($null -eq $text) { continue }
-        if (-not $playing[$n] -and $text -match "stats: logic [1-9][\d.]* ticks/s.*paused=False") { $playing[$n] = $true }
+        if (-not $playing[$n] -and $text -match "stats: logic [1-9][\d.]* ticks/s.*paused=False") { $playing[$n] = $true; if (-not $playingSince[$n]) { $playingSince[$n] = $now } }
         if ($text.Contains("GAME OVER after tick")) { $stopWhy = "game-over"; $stopNote = "the game was lost ($n's log: GAME OVER)" }
         $proc = $procs[[array]::IndexOf($names, $n)]
         $last = Get-LastStamp $text
@@ -221,6 +238,17 @@ if ($stopWhy) {
     $lines += "STOPPED: $stopNote"
     foreach ($s in $shots) { $lines += "  picture: $s" }
     $problems++
+}
+if ($reconnectNote) {
+    # back in the game: C1's new log played again (ticks while unpaused), and the host's log saw it come back
+    $c1 = LogOf "C1"
+    $c1Text = if ($c1) { Read-Shared $c1.FullName } else { $null }
+    $back = $c1Text -and ($c1Text -match "stats: logic [1-9][\d.]* ticks/s.*paused=False")
+    $hostLog = LogOf "H"
+    $hostText = if ($hostLog) { Read-Shared $hostLog.FullName } else { "" }
+    $resyncs = ([regex]::Matches($hostText, "RESYNC #")).Count
+    $lines += $reconnectNote + "; " + $(if ($back) { "it came back into the game and played" } else { "it did NOT play again" }) + " (host resyncs: $resyncs)"
+    if (-not $back) { $problems++ }
 }
 foreach ($n in $names) {
     $role = if ($n -eq "H") { "host" } else { "join" }
