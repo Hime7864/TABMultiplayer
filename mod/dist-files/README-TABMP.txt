@@ -15,9 +15,10 @@ https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https:
 
 TABMP 0.26.0 (community build). Every player needs 0.26.0.
 - Co-op without the lockstep: every PC runs the game's own update on all its cores, the host's game leads and sends
-  the others what they need to follow it. Nobody waits for the slowest PC, and the tick takes about half as long.
+  the others what they need to follow it; the tick takes about half as long. The host's player has no input delay;
+  the game waits for a PC only when it falls well behind.
 - Units keep the same random choices and ids on every PC (a shared seed), so the games stay close between the host's
-  corrections.
+  corrections, also over a slow connection.
 - --lockstep keeps the old way.
 
 TABMP 0.25.14 (community build). Every player needs 0.25.14.

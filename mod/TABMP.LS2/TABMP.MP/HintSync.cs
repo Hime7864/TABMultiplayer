@@ -508,6 +508,11 @@ public static class HintSync
 			_heardTick = -1L;
 			_heardAt = 0.0;
 		}
+		lock (_acks)
+		{
+			_acks.Clear();
+		}
+		HeldBack = 0L;
 		_bufferTicks = BufferMin;
 		_lateItems = 0;
 		_lateWorst = 0;
@@ -617,6 +622,14 @@ public static class HintSync
 				Arrived(tick);
 			}
 		}
+		else if (type == MsgType.HintAck && Host)
+		{
+			long at = r.ReadInt64();
+			lock (_acks)
+			{
+				_acks[fromPlayer] = (at, NowMs);
+			}
+		}
 		else if (type == MsgType.Hints && !Host)
 		{
 			byte[] data = r.ReadBytes((int)len);
@@ -626,6 +639,57 @@ public static class HintSync
 			Arrived(tick);
 		}
 	}
+
+	/// <summary>Host: each joining player's last reported tick, and when it came (this PC's clock, ms).</summary>
+	private static readonly Dictionary<int, (long tick, double at)> _acks = new Dictionary<int, (long, double)>();
+
+	/// <summary>
+	/// How far (ticks) a joining PC's game may trail the host's - beyond its buffer and the network's delay - before the
+	/// host holds back: a PC that can't keep up isn't left minutes behind (its player's orders would take that long).
+	/// </summary>
+	private const int TrailLimit = 20;
+
+	/// <summary>Frames the host's tick waited for a trailing player.</summary>
+	public static long HeldBack;
+
+	/// <summary>
+	/// Host, before each tick: false (the tick waits) while the slowest joining PC heard of in the last 5 s trails by
+	/// more than its report interval, the network's delay, its buffer and <see cref="TrailLimit"/> - the game then goes
+	/// at that PC's pace. A PC that keeps up never holds the host.
+	/// </summary>
+	public static bool HostMayRun(long tick)
+	{
+		if (!On || !Host || _solo)
+		{
+			return true;
+		}
+		double now = NowMs;
+		long slowest = long.MaxValue;
+		lock (_acks)
+		{
+			foreach (var kv in _acks)
+			{
+				if (now - kv.Value.at < 5000.0 && kv.Value.tick < slowest)
+				{
+					slowest = kv.Value.tick;
+				}
+			}
+		}
+		if (slowest == long.MaxValue)
+		{
+			return true;
+		}
+		double allowed = slowest + AckTicks + (_s?.RoundTripMs ?? 0.0) / Driver.TickMs + BufferMax + TrailLimit;
+		if (tick <= allowed)
+		{
+			return true;
+		}
+		HeldBack++;
+		return false;
+	}
+
+	/// <summary>A joining PC reports its tick every this many ticks.</summary>
+	private const int AckTicks = 15;
 
 	/// <summary>The host's newest tick heard of (frames and commands), and when (this PC's clock, ms).</summary>
 	private static long _heardTick = -1L;
@@ -756,7 +820,7 @@ public static class HintSync
 		_workTicks = 0;
 		if (Host)
 		{
-			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}");
+			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}; {HeldBack} frames waited for a trailing player");
 		}
 		else
 		{
@@ -1509,6 +1573,13 @@ public static class HintSync
 		}
 		// what came from the host for this tick and before, in its order (later ticks wait: this PC runs behind the host)
 		FollowHostClock(tick, now);
+		if (tick % AckTicks == 0)
+		{
+			_s.HintSendUp(MsgType.HintAck, delegate(BinaryWriter w)
+			{
+				w.Write(tick);
+			});
+		}
 		int frames = 0;
 		while (_inbound.TryPeek(out var head) && head.tick <= tick && _inbound.TryDequeue(out var item))
 		{

@@ -8,22 +8,27 @@ Every player in a game needs the same version, and each release below refuses pl
 - **A new way to play together (the default):** up to 0.25.14 every PC ran the same deterministic tick and the players
   compared checksums: every unit updated in one fixed order on every PC, which took about twice as long as the game's
   own update, and every game waited for the slowest. Now every PC runs the game's own update on all its cores:
-  - the commands go through the host: it runs each at its next tick and passes it on to every player, who runs it as
-    it arrives;
+  - the commands go through the host: it runs each at its next tick and passes it on to every player with that tick.
+    A joining game runs a few ticks behind the host's (as far as the network needs) and runs each command, and
+    applies each of the host's hints, at the host's own tick, so a slow link no longer pulls the games apart: with
+    120 ms of lag the joining game corrected 818 positions in 3 minutes (2 of them jumps) instead of 7,330 (1,345
+    jumps). The host's player has no input delay; a joining player's orders take the round trip plus about 100 ms;
   - the host sends what the other games need to follow it, 10 times a second: unit positions (closely near a
     player's units and buildings, elsewhere only when a unit is well off), life and deaths, units made and lost,
     buildings infected, building progress and the stocks, and every 60 s a round of every unit as a safety net. A
     joining game takes no damage and infects no building of its own: life, deaths and infections come from the host,
     and so does the end of the game.
-  - a joining game carries the host's positions forward by the tick or two between them, and a unit that drifted
-    slides back over a few ticks instead of hopping.
+  - a unit that drifted slides back over a few ticks instead of hopping.
+  - a joining PC that can't keep up isn't left behind: the host's game waits for it once it trails by more than about
+    a second and a half (the lockstep waited at every hitch). A host and a joining PC that can only do 10 ticks a
+    second: both ran at 10.5 ticks a second, 3 ticks apart.
 - **The randomness stays shared:** each unit draws its random numbers from a stream of its own (the game's shared seed
   and the unit's id, counting its own draws, whatever thread or order it updates in), and a new unit's id comes from
   its maker's stream. A zombie's roaming, a wave's spawns, the zombies an infected building raises, a trained soldier
   or a placed building come out the same on every PC wherever the games agree, and the host's hints only correct what
   drifts. The same new map and bots, with and without the shared streams: 13,910 position corrections in 3 minutes
-  without, 1,431 with (-90%), 774 with the carried-forward positions. On a big late game: 911 corrections in 3
-  minutes, about 5 a second for 32,000 units.
+  without, 1,431 with (-90%). On a big late game: 297 corrections in 3 minutes, under 2 a second for 32,000 units
+  (56,754 before the shared streams and the host's timing).
 - **Faster:** on a big late game (The Deep Forest, 124,000 entities) the tick takes 9.6 ms instead of 17.6 ms, and at
   60 fps the game uses 3.5 logical processors instead of 5.1 (-31%). The game alone doesn't hold full speed on that
   map (0.76x: its physics thread falls behind); the mod's tick holds 30 ticks a second. A host and a joining game on

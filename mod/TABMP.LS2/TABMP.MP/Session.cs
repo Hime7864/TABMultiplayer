@@ -2042,6 +2042,7 @@ public sealed partial class Session
 		// 0.26.0: the hint sync (a 2-player host: from the joining player; a joining player: from the host)
 		case MsgType.HintCmd:
 		case MsgType.Hints:
+		case MsgType.HintAck:
 			if (State == SessionState.Running)
 			{
 				HintSync.OnMessage(type, r, HostMode ? 1 : 0);
@@ -3937,8 +3938,9 @@ public sealed partial class Session
 			}
 			break;
 		}
-		// 0.26.0: the hint sync - a player's command: it runs at the host's next tick and goes to every player
+		// 0.26.0: the hint sync - a player's command: it runs at the host's next tick and goes to every player; a player's tick
 		case MsgType.HintCmd:
+		case MsgType.HintAck:
 			if (pp.InGame && State == SessionState.Running)
 			{
 				HintSync.OnMessage(type, r, pp.Slot);

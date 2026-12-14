@@ -79,5 +79,7 @@ public enum MsgType : byte
 	/// <summary>0.26.0, the hint sync: a player's command (player to host), or a command the host relays to every player.</summary>
 	HintCmd = 49,
 	/// <summary>0.26.0, the hint sync, host to every player: what changed in the host's game (see TABMP.MP.HintSync).</summary>
-	Hints = 50
+	Hints = 50,
+	/// <summary>0.26.0, the hint sync, a player to the host: the tick its game is at (twice a second).</summary>
+	HintAck = 51
 }

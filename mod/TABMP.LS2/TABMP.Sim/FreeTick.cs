@@ -207,6 +207,13 @@ public static partial class Driver
 			Stalled = false;
 			return false;
 		}
+		// the hint sync's host: a joining PC that trails far behind holds the game (pacing restarts when it caught up)
+		if (!HintSync.HostMayRun(i))
+		{
+			_accumulatorStart = -1.0;
+			Stalled = true;
+			return false;
+		}
 		double now = _wall.Elapsed.TotalMilliseconds;
 		if (_accumulatorStart < 0.0)
 		{
