@@ -13,6 +13,13 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.26.1 (community build). Every player needs 0.26.1.
+- 0.25.14 is the last stable version: 0.26.0's co-op plays worse. The Play page shows a banner with a button that
+  goes back to 0.25.14 (your settings, saves and maps stay).
+- Delete no longer destroys your own buildings after a double click on another player's building.
+- A joining player's buildings no longer vanish a few seconds after they were placed.
+- Zombies no longer seem to teleport when they come to attack.
+
 TABMP 0.26.0 (community build). Every player needs 0.26.0.
 - Co-op without the lockstep: every PC runs the game's own update on all its cores, the host's game leads and sends
   the others what they need to follow it; the tick takes about half as long. The host's player has no input delay;

@@ -56,6 +56,10 @@ public static class Builds
 	/// <summary>True while the game's Build placement method is running on this thread (used by the Build-command patch in Patches).</summary>
 	public static bool InPlace => _inPlace > 0;
 
+	/// <summary>Replayed placements that placed their building, or began clearing its site for it (the game places it
+	/// once the site is clear): <see cref="Replay"/> compares it before and after a placement order.</summary>
+	public static int Placed;
+
 	/// <summary>Hooks the placement method, the error sound (to detect failures) and adds finalizers that log exceptions from replayed commands.</summary>
 	public static void Patch(Harmony h)
 	{
@@ -302,6 +306,10 @@ public static class Builds
 				DXEntity item = tuple.blocker;
 				bool item2 = tuple.retries;
 				flag = item != null && !item2;
+				if (item != null && item2)
+				{
+					Placed++;
+				}
 				Log.Info("Build placement " + __2?.Name + ": " + ((item == null) ? "not placed" : (item2 ? "site being cleared, retried later" : $"site occupied by {G.ReadableTypeName(item.GetType())}#{item.ID:X} {item.CellArea} (target {_targetArea.Invoke(__1, null)})")));
 			}
 			catch (Exception ex)
@@ -315,6 +323,7 @@ public static class Builds
 		}
 		if (_replay && __result is DXEntity dXEntity)
 		{
+			Placed++;
 			if (_placedTick != SimContext.Tick)
 			{
 				_placedTick = SimContext.Tick;

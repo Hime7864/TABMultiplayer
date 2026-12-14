@@ -67,12 +67,16 @@ public static class HintSync
 	private const float DriftTolerance = 0.45f;
 
 	/// <summary>A drift bigger than this (cells) is a jump, not a slide.</summary>
-	private const float SnapDistance = 5f;
+	private const float SnapDistance = 10f;
 
-	/// <summary>A correction slides over this many ticks (2 from <see cref="FastSlideDistance"/> cells on).</summary>
+	/// <summary>
+	/// A correction slides over at least this many ticks, and at most <see cref="SlideStep"/> cells a tick: a zombie
+	/// that roamed off while far from every player and came to attack slid back 2 to 5 cells in 2 ticks, or jumped
+	/// from 5 cells on - it looked like a teleport.
+	/// </summary>
 	private const int SlideTicks = 5;
 
-	private const float FastSlideDistance = 2f;
+	private const float SlideStep = 0.35f;
 
 	/// <summary>Ticks between the host's frame and this PC beyond which the positions aren't carried forward further.</summary>
 	private const int MaxLagTicks = 6;
@@ -104,7 +108,7 @@ public static class HintSync
 			E = e,
 			Dx = dx,
 			Dy = dy,
-			Left = ((d >= FastSlideDistance) ? 2 : SlideTicks)
+			Left = Math.Max(SlideTicks, (int)Math.Ceiling(d / SlideStep))
 		};
 		if (_slideAt.TryGetValue(e, out var i))
 		{
@@ -177,7 +181,7 @@ public static class HintSync
 
 	// ---- statistics (logged every 10 s) ----
 
-	public static long FramesSent, FramesApplied, BytesSent, BytesReceived, CmdsRelayed, CmdsRun;
+	public static long FramesSent, FramesApplied, BytesSent, BytesReceived, CmdsRelayed, CmdsRefused, CmdsRun;
 
 	public static long Spawns, Gones, Deads, MovesSent, LivesSent, BuildsSent;
 
@@ -288,6 +292,9 @@ public static class HintSync
 
 	private static Func<DXEntity, DXComponent> _getBuildable;
 
+	/// <summary>Makes an entity a player's (team Player, relation Friend), as the game's placement does.</summary>
+	private static Action<DXEntity> _makePlayers;
+
 	private static Func<object, float> _buildGet;
 
 	private static Action<object, float> _buildSet;
@@ -363,8 +370,18 @@ public static class HintSync
 			_pendingSet = Setter<int>(G.F("ZX.Components.CLife::int_1"));
 			_deathDone = Getter<bool>(G.F("ZX.Components.CLife::bool_2"));
 			ParameterExpression te = Expression.Parameter(typeof(DXEntity), "e");
-			MethodInfo teamGet = Hud.ZXEntityType.GetProperty("Team", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetGetMethod(nonPublic: true);
+			PropertyInfo teamProp = Hud.ZXEntityType.GetProperty("Team", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			MethodInfo teamGet = teamProp.GetGetMethod(nonPublic: true);
 			_team = Expression.Lambda<Func<DXEntity, int>>(Expression.Convert(Expression.Call(Expression.Convert(te, Hud.ZXEntityType), teamGet), typeof(int)), te).Compile();
+			// a player's entity made from a hint is the player's, as the game's own placement makes it
+			PropertyInfo relationProp = Hud.ZXEntityType.GetProperty("Relation", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			object teamPlayer = Enum.Parse(teamProp.PropertyType, "Player");
+			object relationFriend = Enum.Parse(relationProp.PropertyType, "Friend");
+			_makePlayers = delegate(DXEntity e)
+			{
+				teamProp.SetValue(e, teamPlayer);
+				relationProp.SetValue(e, relationFriend);
+			};
 			Type buildable = G.T("ZX.Components.CBuildable");
 			_getBuildable = ComponentGetter(buildable);
 			// BuildingFactor's field (the property clamps; the field is what the update reads)
@@ -528,7 +545,7 @@ public static class HintSync
 		_slideAt.Clear();
 		_frameLag = 0;
 		_lastHostTick = -1L;
-		FramesSent = FramesApplied = BytesSent = BytesReceived = CmdsRelayed = CmdsRun = 0L;
+		FramesSent = FramesApplied = BytesSent = BytesReceived = CmdsRelayed = CmdsRefused = CmdsRun = 0L;
 		Spawns = Gones = Deads = MovesSent = LivesSent = BuildsSent = 0L;
 		Adopted = Created = CreateFailed = Corrected = Jumped = LifeSet = Killed = Disposed = ProvRemoved = CensusExtra = CensusMissing = Confirmed = TookOver = SteppedAside = Infections = 0L;
 		while (_infected.TryDequeue(out _))
@@ -567,7 +584,7 @@ public static class HintSync
 	/// Host: the commands it runs at <paramref name="tick"/> (its own and the players', in its order) go to every joining
 	/// PC with that tick, which runs them at the same tick of its own game (see <see cref="FollowerBeforeTick"/>).
 	/// </summary>
-	public static void RelayCommands(List<NetCommand> cmds, long tick)
+	private static void RelayCommands(List<NetCommand> cmds, long tick)
 	{
 		if (!On || _s == null || cmds.Count == 0)
 		{
@@ -584,6 +601,28 @@ public static class HintSync
 		}
 		_s.HintBroadcast(MsgType.HintCmd, payload);
 		CmdsRelayed += cmds.Count;
+	}
+
+	/// <summary>
+	/// The host ran this tick's commands: every joining PC runs the ones its game carried out at this same tick of its
+	/// game. One that did nothing here (<see cref="NetCommand.Refused"/>: a building it didn't place, an order its colony
+	/// couldn't afford) isn't sent: a joining PC's colony may look richer for a moment, and it placed buildings that the
+	/// host never confirmed and that vanished 3 s later.
+	/// </summary>
+	public static void AfterCommands(List<NetCommand> cmds, long tick)
+	{
+		if (!On || !Host || _solo || cmds.Count == 0)
+		{
+			return;
+		}
+		List<NetCommand> pass = cmds;
+		int refused = cmds.Count((NetCommand c) => c.Refused);
+		if (refused > 0)
+		{
+			CmdsRefused += refused;
+			pass = cmds.Where((NetCommand c) => !c.Refused).ToList();
+		}
+		RelayCommands(pass, tick);
 	}
 
 	/// <summary>A joining player: its own command goes to the host (it runs here when the host relays it back).</summary>
@@ -855,7 +894,7 @@ public static class HintSync
 		_workTicks = 0;
 		if (Host)
 		{
-			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}; {HeldBack} frames waited for a trailing player; {Returned} units came back to the game's list");
+			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed} (refused here, kept back {CmdsRefused}); {HeldBack} frames waited for a trailing player; {Returned} units came back to the game's list");
 			if (_returnedTypes.Count > 0)
 			{
 				Log.Info("hints: units that left the game's list and came back, by type: " + string.Join(", ", _returnedTypes.OrderByDescending((KeyValuePair<string, int> kv) => kv.Value).Take(8).Select((KeyValuePair<string, int> kv) => kv.Key + " " + kv.Value)));
@@ -1309,8 +1348,9 @@ public static class HintSync
 				}
 				Infections += infected.Count;
 			}
-			// the colonies' stocks, once a second
-			if (tick / StockTicks != (tick - FrameTicks) / StockTicks)
+			// the colonies' stocks: in the frame after any change (a joining PC decides on its orders' costs with them:
+			// a colony that looked richer there placed buildings the host couldn't afford), and once a second
+			if (ReadStockValues() || tick / StockTicks != (tick - FrameTicks) / StockTicks)
 			{
 				WriteStocks(w);
 			}
@@ -1415,16 +1455,42 @@ public static class HintSync
 		return states;
 	}
 
-	private static void WriteStocks(BinaryWriter w)
+	/// <summary>Host: the colonies' stocks now (-1 for a colony without a state), colony by colony.</summary>
+	private static int[] _stocks = new int[0];
+
+	/// <summary>Host: reads the colonies' stocks into <see cref="_stocks"/>; true if they changed since the last read.</summary>
+	private static bool ReadStockValues()
 	{
 		List<object> states = ColonyStates();
-		w.Write((byte)states.Count);
+		int n = states.Count * _stockFields.Length;
+		bool changed = n != _stocks.Length;
+		if (changed)
+		{
+			_stocks = new int[n];
+		}
 		for (int p = 0; p < states.Count; p++)
 		{
 			for (int k = 0; k < _stockFields.Length; k++)
 			{
-				w.Write((states[p] == null) ? (-1) : ((int)_stockFields[k].GetValue(states[p])));
+				int v = (states[p] == null) ? (-1) : ((int)_stockFields[k].GetValue(states[p]));
+				int at = p * _stockFields.Length + k;
+				if (_stocks[at] != v)
+				{
+					_stocks[at] = v;
+					changed = true;
+				}
 			}
+		}
+		return changed;
+	}
+
+	/// <summary>The stocks last read (<see cref="ReadStockValues"/>): the colony count, then each colony's.</summary>
+	private static void WriteStocks(BinaryWriter w)
+	{
+		w.Write((byte)(_stocks.Length / Math.Max(1, _stockFields.Length)));
+		foreach (int v in _stocks)
+		{
+			w.Write(v);
 		}
 	}
 
@@ -1883,7 +1949,7 @@ public static class HintSync
 			e = Adopt(t, id, x, y);
 			if (e == null)
 			{
-				e = Create(g, t, id, x, y);
+				e = Create(g, t, id, x, y, owner);
 			}
 		}
 		if (e == null)
@@ -1963,8 +2029,9 @@ public static class HintSync
 		}
 	}
 
-	/// <summary>Makes the host's unit here (from its template), with the host's id.</summary>
-	private static DXEntity Create(DXGame g, Type t, ulong id, float x, float y)
+	/// <summary>Makes the host's unit here (from its template), with the host's id; a player's (owner &gt;= 0) is the
+	/// player's before it joins the scene (what looks at it then - colours, the colony's lists - sees its colony).</summary>
+	private static DXEntity Create(DXGame g, Type t, ulong id, float x, float y, int owner)
 	{
 		try
 		{
@@ -1984,6 +2051,14 @@ public static class HintSync
 			e.ID = id;
 			e.HashCode = hash;
 			e.Position = new PointF(x, y);
+			if (owner >= 0)
+			{
+				_makePlayers(e);
+				if (Ownership.On)
+				{
+					Ownership.Set(id, owner);
+				}
+			}
 			e.InvokeAddToScene(null);
 			_hostMade[id] = NowMs;
 			Created++;

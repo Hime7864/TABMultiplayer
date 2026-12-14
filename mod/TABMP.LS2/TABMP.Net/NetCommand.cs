@@ -21,6 +21,10 @@ public sealed class NetCommand
 
 	public byte[] Data;
 
+	/// <summary>Not sent: the hint sync's host ran it and its game refused it (a building not placed, a unit it couldn't
+	/// afford), so the joining players don't run it (see <see cref="TABMP.MP.HintSync.AfterCommands"/>).</summary>
+	public bool Refused;
+
 	public void Write(BinaryWriter w)
 	{
 		w.Write(Player);

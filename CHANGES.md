@@ -3,6 +3,25 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.26.1: back to 0.25.14, the last stable version; Delete, vanishing buildings and teleporting zombies fixed
+
+- **0.25.14 is the last stable version:** 0.26.0's co-op plays worse than 0.25.14's. A version newer than the last
+  stable one now shows a banner at the top of the Play page with a button that goes back to it: the launcher
+  downloads 0.25.14, checks it against the checksum it carries, replaces its files and restarts (settings, saves and
+  maps stay). "Not now" hides the banner until the launcher starts again.
+- **Delete no longer destroys your own buildings** when you meant another player's: a double click (or Ctrl+click)
+  on another player's building selects every building of its type, theirs were refused, so all of your own of that
+  type stayed selected and Delete destroyed them. A click on another player's entity now only clears your selection.
+  (0.25.x has the same fault.)
+- **A joining player's buildings no longer vanish:** the host now passes on only the orders its game carried out. A
+  joining PC's colony could look richer for a moment (the stocks came once a second, and a placement the host
+  refused was refunded there), so it placed buildings the host never had, and they vanished 3 s later (12 tent
+  houses in a 6-minute game). The stocks now come in the hint after every change.
+- **Zombies no longer seem to teleport when they come to attack:** a zombie far from every player is hinted only when
+  it is 3 cells off, so one that came to attack was corrected by up to several cells - in 2 ticks, or with a jump from
+  5 cells on. A correction now slides at up to 0.35 cells a tick, and jumps only from 10 cells.
+- Players need 0.26.1 (0.26.0 is refused); players on 0.25.14 play together as before.
+
 ## 0.26.0: co-op without the lockstep - the host's game leads, nobody waits for the slowest PC
 
 - **A new way to play together (the default):** up to 0.25.14 every PC ran the same deterministic tick and the players

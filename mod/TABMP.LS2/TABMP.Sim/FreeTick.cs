@@ -289,6 +289,8 @@ public static partial class Driver
 		}
 		if (list.Count > 0)
 		{
+			// the host: on to the joining players, the ones its game carried out
+			HintSync.AfterCommands(list, i);
 			FreeDeferred += Deferred.RunDueFree(i);
 		}
 		Perf.Add(Perf.F.TickCommands, tcmd);
