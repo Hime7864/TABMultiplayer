@@ -3,17 +3,25 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
-## 0.25.16: the players' units move at the frame rate
+## 0.25.16: the players' units move at the frame rate, your move orders answer at the click
 
 - **Your units are drawn at your frame rate, not the tick rate.** Each PC draws the players' units (soldiers, heroes,
   workers) between the game's ticks, so their walking, turning and animation move on every frame drawn instead of in
   steps of a tick (33 ms at 30 ticks a second, 67 ms at 15), at any tick rate the host sets. Their life bars, and the
   camera that follows a unit, go with them. A walking unit's speed is drawn even: before, it moved a quarter to half a
   physics step each tick.
+- **Your move orders answer at the click.** A right click that moves your units (on the ground or on a friendly unit)
+  starts them walking at once, before the order runs in the game a few ticks later. They take the route the game will
+  give them (its formation slots and its own path search), at their own speed and turn rate, with their walk
+  animation. Once the order runs they stay ahead of the real units by the delay at the same pace: no burst of speed to
+  catch up, never pulled back. They stop where the game stops them and the real units walk into them. When the game's
+  route differs (another slot, a detour, a push), the difference fades in a fraction of a second instead of jumping.
+  Attacks, Shift-queued orders, picking up and entering are not predicted. How it works and what it's based on:
+  [docs/move-prediction.md](docs/move-prediction.md). `--no-predict-moves` turns it off.
 - **Drawing only.** The game itself is unchanged and every player's game stays the same: a unit is drawn between where
-  the last two ticks had it (one tick behind, as the game draws its projectiles), and nothing is drawn before its order
-  runs (no prediction, no rubber band). When the next tick is late, the unit keeps walking and its animation keeps
-  playing for up to half a tick or two frames (35 ms at most, a few pixels); it doesn't turn past the latest tick.
+  the last two ticks had it (one tick behind, as the game draws its projectiles), or ahead of it while your move order
+  is on its way. When the next tick is late, the unit keeps walking and its animation keeps playing for up to half a
+  tick or two frames (35 ms at most, a few pixels); it doesn't turn past the latest tick.
 - Zombies are still drawn on the ticks. `--no-client-sim` draws the players' units on the ticks too, as before. The
   performance panel (Ctrl+Shift+L) shows the cost: "players' units between ticks" in the frame, "client sim" in the
   tick.

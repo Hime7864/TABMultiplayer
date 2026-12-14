@@ -527,6 +527,9 @@ internal static class Program
 			case "--no-client-sim":
 				config.ClientSim = false;
 				break;
+			case "--no-predict-moves":
+				config.PredictMoves = false;
+				break;
 			case "--no-multicore":
 				config.MultiCore = false;
 				break;

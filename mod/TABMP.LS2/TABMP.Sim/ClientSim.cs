@@ -26,11 +26,13 @@ namespace TABMP.Sim;
 /// reads the units: ticks, saves) every value is put back exactly. A frame past the latest tick (the next one is late,
 /// e.g. while its physics step runs on its own thread) continues the last tick's movement and animation for up to half
 /// a tick or two frames (at most <see cref="MaxAheadMs"/>), as the engine's own drawing does; the facing doesn't turn
-/// past the latest tick. Nothing is predicted: no order is drawn before its tick, so the only correction is the few ms
-/// of movement a late tick's frames ran on.</para>
+/// past the latest tick. This drawing between ticks predicts nothing: the only correction it makes is the few ms of
+/// movement a late tick's frames ran on.</para>
+/// <para>This player's move orders are also drawn at the click, before they run: the move prediction
+/// (ClientSim.Predict.cs).</para>
 /// <para>--no-client-sim draws the units on the ticks, as up to 0.25.15.</para>
 /// </summary>
-public static class ClientSim
+public static partial class ClientSim
 {
 	/// <summary>A copy of the game's SpriteAnimation (a struct), kept without boxing it at every tick.</summary>
 	private sealed class Box<T>
@@ -90,6 +92,11 @@ public static class ClientSim
 		public int SaveStart;
 
 		public object SaveAnim;
+
+		/// <summary>The unit's move prediction (null: none), and the last walk it was seen in (box), for its predictions.</summary>
+		public Pred P;
+
+		public object MoveAnim;
 	}
 
 	/// <summary>The engine's physics step, 1/12 s of game time.</summary>
@@ -224,6 +231,7 @@ public static class ClientSim
 		_newBox = Expression.Lambda<Func<object>>(Expression.New(boxType)).Compile();
 		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(ClientSim), "Begin_Prefix"));
 		_ready = true;
+		PatchPredict(spriteType, anim, boxType, boxValue);
 		// The life bar finds its unit's position as the frame draws, after End: it takes the drawn one.
 		try
 		{
@@ -268,6 +276,7 @@ public static class ClientSim
 		Snaps = 0L;
 		_on = _ready && !_broken && (Config.Current?.ClientSim ?? true);
 		Log.Info(_on ? "Client simulation: the players' units are drawn at the frame rate, between the last two ticks" : ("Client simulation: off" + (_broken ? " (it failed earlier)" : (_ready ? " (--no-client-sim)" : " (not installed)"))));
+		ResetPredict();
 	}
 
 	/// <summary>
@@ -283,6 +292,7 @@ public static class ClientSim
 		try
 		{
 			long gen = ++_gen;
+			_tickN = n;
 			double t = g.GameTime;
 			// the latest physics step's positions belong to its own time: the even path through them at this tick
 			float u = (float)Math.Max(0.0, Math.Min(1.0, (t - DXPhysicWorld.LastGameTimeUpdatePhysics) / PhysicsMs));
@@ -388,6 +398,7 @@ public static class ClientSim
 			}
 			_animToBox(sprite, tr.Anim1);
 			tr.Start1 = _getStart(sprite);
+			LearnMoveAnim(tr, e);
 		}
 		tr.Gen = gen;
 	}
@@ -433,6 +444,8 @@ public static class ClientSim
 		}
 		double tickMs = Driver.TickMs;
 		double now = Driver.WallMs;
+		// the wall time since the last frame: the predictions walk by it (none while paused; a hitch counts as 100 ms)
+		double frameDt = 0.0;
 		if (_lastFrameMs >= 0.0)
 		{
 			double dt = now - _lastFrameMs;
@@ -440,6 +453,7 @@ public static class ClientSim
 			{
 				_frameMs = (_frameMs <= 0.0) ? dt : (_frameMs * 0.9 + dt * 0.1);
 			}
+			frameDt = g.Paused ? 0.0 : Math.Max(0.0, Math.Min(100.0, dt));
 		}
 		_lastFrameMs = now;
 		// ticks since the latest tick was due: the frame shows the tick before it and this much of the way on (1 = the
@@ -474,6 +488,8 @@ public static class ClientSim
 		bool before = a < 1.0;
 		// the sprite's animation start moves by this, so its animation is at the frame's time
 		int shift = g.GameTimeInt - (int)Math.Floor(_tickTime + (a - 1.0) * tickMs);
+		// this player's move orders: the predicted units' drawn state for this frame (ClientSim.Predict.cs)
+		PredictFrame(g, now, frameDt, f, before);
 		RectangleF cam = scene.CameraArea;
 		cam.Inflate(CameraMargin, CameraMargin);
 		for (int i = 0; i < _tracks.Count; i++)
@@ -488,9 +504,10 @@ public static class ClientSim
 			{
 				continue;
 			}
+			Pred pred = tr.P;
 			PointF p0 = tr.P0;
 			PointF p1 = tr.P1;
-			PointF at = tr.Jump ? p1 : new PointF(p0.X + (p1.X - p0.X) * f, p0.Y + (p1.Y - p0.Y) * f);
+			PointF at = (pred != null) ? pred.Drawn : (tr.Jump ? p1 : new PointF(p0.X + (p1.X - p0.X) * f, p0.Y + (p1.Y - p0.Y) * f));
 			if (!cam.Contains(DXWorldGrid.ScenePointFromWorldPoint(at)))
 			{
 				continue;
@@ -522,23 +539,36 @@ public static class ClientSim
 				body.LastPositionComputed = at;
 				body.PositionComputed = at;
 			}
-			// the facing: turned between the two ticks, never past the latest
+			// the facing: turned between the two ticks, never past the latest (a prediction's own)
 			float angle = tr.A1;
-			if (before && !tr.Snap)
+			if (pred != null)
+			{
+				angle = pred.Angle;
+			}
+			else if (before && !tr.Snap)
 			{
 				angle = Wrap(tr.A0 + Turn(tr.A0, tr.A1) * f);
 			}
 			e.Angle = angle;
-			// the animation at the frame's time: the tick before's when the latest tick started another one
+			// the animation at the frame's time: the tick before's when the latest tick started another one (a
+			// prediction's walk or stance on its own clock)
 			if (sprite != null)
 			{
-				int start = tr.SaveStart;
-				if (before && tr.Start0 != tr.Start1)
+				if (pred != null && pred.Pose != null)
 				{
-					_boxToAnim(sprite, tr.Anim0);
-					start = tr.Start0;
+					_boxToAnim(sprite, pred.Pose);
+					_setStart(sprite, g.GameTimeInt - pred.PoseElapsed);
 				}
-				_setStart(sprite, start + shift);
+				else
+				{
+					int start = tr.SaveStart;
+					if (before && tr.Start0 != tr.Start1)
+					{
+						_boxToAnim(sprite, tr.Anim0);
+						start = tr.Start0;
+					}
+					_setStart(sprite, start + shift);
+				}
 			}
 			_drawn[e] = (tr.Id, at);
 		}

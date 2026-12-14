@@ -365,6 +365,11 @@ public static class Replay
 				{
 					OrderMarkers.OnRightClick(player, s, game);
 				}
+				else
+				{
+					// this player's move prediction follows the real units from now on
+					ClientSim.OrderRan(s, SimContext.Tick);
+				}
 			}
 		}
 		catch (Exception ex)

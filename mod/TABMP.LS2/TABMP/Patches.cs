@@ -1766,6 +1766,7 @@ public static class Patches
 				hudSnapshot.Extra |= 256;
 			}
 			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
+			ClientSim.Order(hudSnapshot);
 			Blackbox.Crumb($"captured an order (right click) -> {hudSnapshot.Target.Pos}, target {hudSnapshot.Target.Entity:X}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured HudRightClick " + hudSnapshot);
 			(AccessTools.Field(Hud.HudType, G.OrigFieldName("Class54", "dxselectorByArea_0")).GetValue(__instance) as DXSelectorByArea)?.Hide();
@@ -1831,6 +1832,7 @@ public static class Patches
 				hudSnapshot.Extra |= 256;
 			}
 			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
+			ClientSim.Order(hudSnapshot);
 			Blackbox.Crumb($"captured an order (minimap right click) -> {p}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured a minimap right click " + hudSnapshot);
 		}

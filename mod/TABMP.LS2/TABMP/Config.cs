@@ -268,6 +268,10 @@ public sealed class Config
 	/// --no-client-sim: on the ticks). Drawing only.</summary>
 	public bool ClientSim = true;
 
+	/// <summary>0.25.16: this player's move orders are drawn at the click, before they run (the move prediction,
+	/// ClientSim.Predict.cs; --no-predict-moves: when they run). Drawing only.</summary>
+	public bool PredictMoves = true;
+
 	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
 	public bool ClearPools = true;
 
@@ -540,6 +544,7 @@ public sealed class Config
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "clientsim") { ClientSim = v != "0"; return; }
+		if (k == "predictmoves") { PredictMoves = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
@@ -1217,6 +1222,7 @@ public sealed class Config
 		A("bot", Bot ? 1 : 0);
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
 		A("clientsim", ClientSim ? 1 : 0);
+		A("predictmoves", PredictMoves ? 1 : 0);
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);
 		A("netnext", NetNext ? 1 : 0);

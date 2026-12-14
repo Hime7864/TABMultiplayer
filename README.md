@@ -144,6 +144,8 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 - **Staying in sync:** if the games ever drift apart, the host repairs the difference in place. If that fails, it
   saves the game state and sends it to the others again.
 - **Seeing your partner:** their order markers, building placements ("ghosts") and map pings in their colour.
+- **Responsive units:** units are drawn at your frame rate, and your move orders answer at the click instead of a few
+  ticks later (see [docs/move-prediction.md](docs/move-prediction.md)).
 - **Larger maps:** options for map size, how many zombies the map gets and which types (see
   [docs/map-size-and-zombies.md](docs/map-size-and-zombies.md)).
 - **The launcher:** it remembers your settings and keeps a list of the maps you've played; the Classic launcher
@@ -221,7 +223,7 @@ mod/dist-files/           files shipped with the release
 tools/MakeRefs/           build tool: makes the engine (and Steamworks.NET) to compile against from your game
 tools/multi-test.ps1      multi-player stability test: a host and several joining games played by the test bot
 tools/zombie-test.ps1     zombie population test: the same map with every combination of the larger-map options
-docs/                     player-facing write-ups (larger maps and zombie scaling)
+docs/                     player-facing write-ups (larger maps and zombie scaling, move prediction)
 ```
 
 ## Bug reports
