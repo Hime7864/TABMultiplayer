@@ -30,13 +30,12 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private bool _versionsLoading;
 
-	private bool _installing;
-
 	public ToolsPage(LauncherWindow w)
 	{
 		_w = w;
 		InitializeComponent();
 		_w.LaunchOptionsChanged += OnLaunchOptionsChanged;
+		_w.InstallingChanged += UpdateVersionInstall;
 		Bind();
 	}
 
@@ -221,8 +220,8 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private void UpdateVersionInstall()
 	{
-		VersionInstall.IsEnabled = !_installing && VersionBox.SelectedItem is VersionChoice choice && choice.CanInstall;
-		StableList.IsEnabled = !_installing;
+		VersionInstall.IsEnabled = !_w.Installing && VersionBox.SelectedItem is VersionChoice choice && choice.CanInstall;
+		StableList.IsEnabled = !_w.Installing;
 	}
 
 	private void VersionInstall_Click(object sender, RoutedEventArgs e)
@@ -241,32 +240,12 @@ internal partial class ToolsPage : UserControl, IPage
 		}
 	}
 
-	/// <summary>
-	/// Installs a release from the version list or a stable version's button (an older one included) after the
-	/// launcher's confirm: the update flow's download, checksum, file swap and restart.
-	/// </summary>
+	/// <summary>A release from the version list or a stable version's button (an older one included), after the confirm.</summary>
 	private async void Install(VersionChoice choice)
 	{
-		if (_installing || !choice.CanInstall)
+		if (choice.CanInstall)
 		{
-			return;
-		}
-		Updater.Release r = choice.Release;
-		string v = r.Version.ToString(3);
-		Version current = Updater.Parse(ModInfo.Version);
-		bool older = current != null && r.Version < current;
-		string text = (r.Stable ? v + " is a stable version. " : "") + "Every player in a game needs the same version.\n\nThe launcher downloads it from GitHub, checks it, replaces its files and restarts. Your settings, saves, maps and recordings stay" + (older ? " (a recording made with a newer version may not play in " + v + ").\n\nTo come back to the newest version: Steam & tools > Updates > Check now, then Install update." : ".");
-		if (!await _w.Confirm((older ? "Go back to TABMP " : "Install TABMP ") + v + "?", text, "Install", "Cancel"))
-		{
-			return;
-		}
-		_installing = true;
-		UpdateVersionInstall();
-		string err = await _w.InstallRelease(r, canRetryUpdate: false);
-		_installing = false;
-		if (err != null)
-		{
-			UpdateVersionInstall();
+			await _w.InstallVersion(choice.Release);
 		}
 	}
 

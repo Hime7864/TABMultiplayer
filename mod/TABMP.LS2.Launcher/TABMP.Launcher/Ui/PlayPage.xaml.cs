@@ -344,11 +344,13 @@ internal partial class PlayPage : UserControl, IPage
 		};
 		Ctx.SetupChanged += OnSetupChanged;
 		_w.LaunchOptionsChanged += CheckLaunchOptions;
+		_w.InstallingChanged += ShowStableBanner;
 		Bind();
 		FetchPublicIp();
 		UpdateMe();
 		RefreshParty();
 		CheckLaunchOptions();
+		ShowStableBanner();
 	}
 
 	public void Detach()
@@ -358,6 +360,7 @@ internal partial class PlayPage : UserControl, IPage
 		_fwTimer.Stop();
 		Ctx.SetupChanged -= OnSetupChanged;
 		_w.LaunchOptionsChanged -= CheckLaunchOptions;
+		_w.InstallingChanged -= ShowStableBanner;
 	}
 
 	// ---------------------------------------------------------------- binding
@@ -1048,6 +1051,45 @@ internal partial class PlayPage : UserControl, IPage
 			return;
 		}
 		_w.Finish(Ctx.SinglePlayerConfig(), steamParty: false);
+	}
+
+	// ---------------------------------------------------------------- the last stable version's banner
+
+	/// <summary>The banner was closed with "Not now": it stays away until the launcher starts again.</summary>
+	private bool _stableBannerHidden;
+
+	/// <summary>
+	/// A version newer than the last stable one (<see cref="Updater.AdvisedStable"/>) shows a banner that takes the
+	/// player back to it in one click (the confirm, then the install and the restart). Needs no network to show.
+	/// </summary>
+	private void ShowStableBanner()
+	{
+		Updater.Release stable = Updater.AdvisedStable();
+		Fx.Show(StableBanner, stable != null && !_stableBannerHidden);
+		if (stable == null)
+		{
+			return;
+		}
+		string v = stable.Version.ToString(3);
+		StableBannerTitle.Text = "TABMP " + ModInfo.Version + " isn't stable: go back to " + v;
+		StableBannerText.Text = v + " is the last stable version, and it plays better. Every player in a game needs the same version; your settings, saves and maps stay.";
+		StableBannerGo.Content = _w.Installing ? "Installing..." : "Go back to " + v;
+		StableBannerGo.IsEnabled = !_w.Installing;
+		StableBannerGo.Tag = stable;
+	}
+
+	private async void StableBannerGo_Click(object sender, RoutedEventArgs e)
+	{
+		if (StableBannerGo.Tag is Updater.Release stable)
+		{
+			await _w.InstallVersion(stable);
+		}
+	}
+
+	private void StableBannerHide_Click(object sender, RoutedEventArgs e)
+	{
+		_stableBannerHidden = true;
+		Fx.Show(StableBanner, false);
 	}
 
 	// ---------------------------------------------------------------- Steam's launch options banner

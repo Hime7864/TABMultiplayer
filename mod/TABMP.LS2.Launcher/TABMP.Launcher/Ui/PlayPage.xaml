@@ -190,6 +190,26 @@
 			<!-- Header -->
 			<TextBlock Text="Play" Style="{StaticResource H1}" Margin="0,0,0,18"/>
 
+			<!-- This version is newer than the last stable one: go back to it -->
+			<Border x:Name="StableBanner" Style="{StaticResource Banner}" Visibility="Collapsed">
+				<Grid>
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="Auto"/>
+						<ColumnDefinition Width="*"/>
+						<ColumnDefinition Width="Auto"/>
+					</Grid.ColumnDefinitions>
+					<TextBlock Style="{StaticResource Icon}" Text="&#xE7BA;" FontSize="20" Foreground="{StaticResource WarnBrush}" Margin="0,0,14,0" VerticalAlignment="Top"/>
+					<StackPanel Grid.Column="1">
+						<TextBlock x:Name="StableBannerTitle" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+						<TextBlock x:Name="StableBannerText" Style="{StaticResource Hint}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+					</StackPanel>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+						<Button Content="Not now" Style="{StaticResource GhostButton}" Click="StableBannerHide_Click"/>
+						<Button x:Name="StableBannerGo" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="StableBannerGo_Click"/>
+					</StackPanel>
+				</Grid>
+			</Border>
+
 			<!-- Steam unavailable -->
 			<Border x:Name="SteamBanner" Style="{StaticResource Banner}" Visibility="Collapsed">
 				<Grid>

@@ -1209,22 +1209,53 @@ internal partial class LauncherWindow : Window
 	{
 		Updater.Release r = _update;
 		string notes = r == null ? "" : ReleaseNotes.Plain(r.Notes);
-		if (r == null || !await Confirm("Install TABMP " + r.Version.ToString(3) + "?", (notes.Length > 0 ? "What changed:\n" + notes + "\n\n" : "") + "The launcher downloads it from GitHub, checks it, replaces its files (your settings, logs, recordings and maps stay) and restarts. Every player needs the same version.\n\nRelease page: " + r.Page, "Install", "Not now"))
+		if (r == null || Installing || !await Confirm("Install TABMP " + r.Version.ToString(3) + "?", (notes.Length > 0 ? "What changed:\n" + notes + "\n\n" : "") + "The launcher downloads it from GitHub, checks it, replaces its files (your settings, logs, recordings and maps stay) and restarts. Every player needs the same version.\n\nRelease page: " + r.Page, "Install", "Not now") || Installing)
 		{
 			return;
 		}
 		await InstallRelease(r, canRetryUpdate: true);
 	}
 
+	/// <summary>A release is being installed: the pages keep their install buttons off (<see cref="InstallingChanged"/>).</summary>
+	public bool Installing { get; private set; }
+
+	public event Action InstallingChanged;
+
+	private void SetInstalling(bool on)
+	{
+		Installing = on;
+		InstallingChanged?.Invoke();
+	}
+
 	/// <summary>
-	/// Downloads and installs a release (the newer one, or another version picked on the Tools page) with the update
-	/// area's progress, then restarts the launcher. Returns null when it restarted, else why it wasn't installed.
-	/// <paramref name="canRetryUpdate"/>: an update that failed still offers itself again (the version picker re-enables
-	/// its own button).
+	/// Installs another version (an older one included: the Tools page's list and stable versions, the Play page's
+	/// banner) after the player confirms; see <see cref="InstallRelease"/>.
+	/// </summary>
+	public async Task InstallVersion(Updater.Release r)
+	{
+		if (Installing)
+		{
+			return;
+		}
+		string v = r.Version.ToString(3);
+		Version current = Updater.Parse(ModInfo.Version);
+		bool older = current != null && r.Version < current;
+		string text = (r.Stable ? v + " is a stable version. " : "") + "Every player in a game needs the same version.\n\nThe launcher downloads it from GitHub, checks it, replaces its files and restarts. Your settings, saves, maps and recordings stay" + (older ? " (a recording made with a newer version may not play in " + v + ").\n\nTo come back to the newest version: Steam & tools > Updates > Check now, then Install update." : ".");
+		if (await Confirm((older ? "Go back to TABMP " : "Install TABMP ") + v + "?", text, "Install", "Cancel") && !Installing)
+		{
+			await InstallRelease(r, canRetryUpdate: false);
+		}
+	}
+
+	/// <summary>
+	/// Downloads and installs a release (the newer one, or another version) with the update area's progress, then
+	/// restarts the launcher. Returns null when it restarted, else why it wasn't installed.
+	/// <paramref name="canRetryUpdate"/>: an update that failed still offers itself again.
 	/// </summary>
 	public async Task<string> InstallRelease(Updater.Release r, bool canRetryUpdate)
 	{
 		Ctx.SaveSettings();
+		SetInstalling(true);
 		UpdateInstall.IsEnabled = false;
 		Tools.SetUpdateStatus("Installing TABMP " + r.Version.ToString(3) + "...", Fx.Sub, busy: true);
 		string err = await Task.Run(delegate
@@ -1247,6 +1278,7 @@ internal partial class LauncherWindow : Window
 		});
 		if (err != null)
 		{
+			SetInstalling(false);
 			UpdateInstall.IsEnabled = true;
 			if (canRetryUpdate)
 			{

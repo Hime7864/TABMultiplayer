@@ -198,6 +198,21 @@ internal static class Updater
 		return releases.OrderByDescending((Release r) => r.Version).ThenByDescending((Release r) => r.PublishedAt).ToList();
 	}
 
+	/// <summary>
+	/// The last stable version (the newest pin) when this launcher's version is newer than it, so not a stable one:
+	/// the version to go back to. Null when this version is the last stable one or older.
+	/// </summary>
+	public static Release AdvisedStable()
+	{
+		(string version, string sha256) = StablePins[0];
+		Version current = Parse(TABMP.ModInfo.Version);
+		if (current == null || current <= Parse(version))
+		{
+			return null;
+		}
+		return Pinned(version, sha256);
+	}
+
 	/// <summary>A stable version's release from its pin alone: the zip's address on GitHub and the pinned checksum.</summary>
 	private static Release Pinned(string version, string sha256)
 	{
