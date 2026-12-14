@@ -56,13 +56,31 @@ public static class TilePhase
 
 	public static long ParallelColours;
 
-	/// <summary>For the performance panel: batches run, the time the tick thread spent in them, and the time the workers
-	/// spent running their jobs (Stopwatch ticks).</summary>
-	public static long Batches;
+	/// <summary>The work the workers do, for the performance panel's split.</summary>
+	public enum Pass
+	{
+		/// <summary>Sorting the entity list into shared units, local entities and plain scenery (the tick's start).</summary>
+		Classify,
+		/// <summary>Putting each tile's units in id order.</summary>
+		Sort,
+		/// <summary>The shared units' updates, colour by colour.</summary>
+		Units,
+		/// <summary>The sprite steps (SpritePull).</summary>
+		Sprites,
+		/// <summary>The units' positions from their physics bodies.</summary>
+		Positions,
+		/// <summary>The checksum's rows.</summary>
+		Checksum,
+		Count
+	}
 
-	public static long BatchTicks;
+	/// <summary>For the performance panel, per pass: batches run, the time the calling thread spent in them, and the time
+	/// the workers spent running their jobs (Stopwatch ticks).</summary>
+	public static readonly long[] PassBatches = new long[(int)Pass.Count];
 
-	public static long JobTicks;
+	public static readonly long[] PassTicks = new long[(int)Pass.Count];
+
+	public static readonly long[] PassJobTicks = new long[(int)Pass.Count];
 
 	private static Thread[] _workers = new Thread[0];
 
@@ -84,6 +102,9 @@ public static class TilePhase
 		public int Next;
 
 		public int Left;
+
+		/// <summary>The <see cref="Pass"/> the jobs' time is counted under.</summary>
+		public int Pass;
 
 		public volatile Exception Failure;
 	}
@@ -261,7 +282,7 @@ public static class TilePhase
 			{
 				b.Failure = failure;
 			}
-			Interlocked.Add(ref JobTicks, Stopwatch.GetTimestamp() - t);
+			Interlocked.Add(ref PassJobTicks[b.Pass], Stopwatch.GetTimestamp() - t);
 			if (Interlocked.Decrement(ref b.Left) == 0)
 			{
 				lock (_doneGate)
@@ -299,7 +320,7 @@ public static class TilePhase
 	/// than there are jobs. The calling thread runs no job (its thread-static game state stays its own): after a short
 	/// spin it sleeps until the last job is done.
 	/// </summary>
-	public static void ParallelFor(int count, Action<int> body, int threads)
+	public static void ParallelFor(int count, Action<int> body, int threads, Pass pass)
 	{
 		if (count <= 0)
 		{
@@ -311,7 +332,8 @@ public static class TilePhase
 		{
 			Job = body,
 			Count = count,
-			Left = count
+			Left = count,
+			Pass = (int)pass
 		};
 		_batch = b;
 		Interlocked.Increment(ref _gen);
@@ -341,8 +363,8 @@ public static class TilePhase
 				}
 			}
 		}
-		BatchTicks += Stopwatch.GetTimestamp() - start;
-		Batches++;
+		PassTicks[(int)pass] += Stopwatch.GetTimestamp() - start;
+		PassBatches[(int)pass]++;
 		if (b.Failure != null)
 		{
 			throw new InvalidOperationException("work on a sim worker thread failed", b.Failure);
@@ -350,7 +372,7 @@ public static class TilePhase
 	}
 
 	/// <summary>Runs one colour's tiles in parallel, then advances the id counter and runs the captured operations in rank order.</summary>
-	public static void RunColour(Tile[] tiles, int count, int[] runOrder, DXEntity[] ents, Action<DXEntity> update, int threads)
+	public static void RunColour(Tile[] tiles, int count, int[] runOrder, DXEntity[] ents, Action<DXEntity> update, int threads, Pass pass)
 	{
 		if (count == 0)
 		{
@@ -371,7 +393,7 @@ public static class TilePhase
 		_ents = ents;
 		_update = update;
 		int num = Math.Min(_workers.Length, count);
-		ParallelFor(count, _tileJob, threads);
+		ParallelFor(count, _tileJob, threads, pass);
 		ColoursRun++;
 		if (num > 1)
 		{

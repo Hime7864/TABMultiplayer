@@ -337,35 +337,9 @@ public static class Driver
 	private static readonly Action<int> _classify = delegate(int ci)
 	{
 		int num = ci * 2048;
-		int num2 = Math.Min(_classifyCount, num + 2048);
-		DXEntity[] array = _chunkShared[ci] ?? (_chunkShared[ci] = new DXEntity[2048]);
-		DXEntity[] array2 = _chunkLocal[ci] ?? (_chunkLocal[ci] = new DXEntity[2048]);
-		int num3 = 0;
-		int num4 = 0;
-		int plain = 0;
-		List<DXEntity> classifyList = _classifyList;
-		for (int j = num; j < num2 && j < classifyList.Count; j++)
-		{
-			DXEntity dXEntity = classifyList[j];
-			if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
-			{
-				if (Engine.IsUnit(dXEntity) && !SimContext.IsPrivate(dXEntity.ID))
-				{
-					array[num3++] = dXEntity;
-				}
-				else if (Engine.TryPlainUpdate(dXEntity))
-				{
-					plain++;
-				}
-				else
-				{
-					array2[num4++] = dXEntity;
-				}
-			}
-		}
-		_chunkSharedN[ci] = num3;
-		_chunkLocalN[ci] = num4;
-		_chunkPlainN[ci] = plain;
+		DXEntity[] shared = _chunkShared[ci] ?? (_chunkShared[ci] = new DXEntity[2048]);
+		DXEntity[] local = _chunkLocal[ci] ?? (_chunkLocal[ci] = new DXEntity[2048]);
+		Engine.ClassifyChunk(_classifyList, num, Math.Min(_classifyCount, num + 2048), shared, local, out _chunkSharedN[ci], out _chunkLocalN[ci], out _chunkPlainN[ci]);
 	};
 
 	private static int ThreadsWanted
@@ -710,6 +684,12 @@ public static class Driver
 			{
 				if (i > 0)
 				{
+					// 0.25.14: a paced frame waits for the tick it just started only when the next one is already due.
+					// Before, it always waited (then found no tick due), so the frame never drew while a tick ran.
+					if (!instance.Unpaced && !TickDue())
+					{
+						break;
+					}
 					long tw = Perf.T;
 					Engine.WaitForGameLogic.Invoke(g, null);
 					Perf.Add(Perf.F.TickWait, tw);
@@ -740,6 +720,12 @@ public static class Driver
 				Perf.Add(Perf.F.Flush, t);
 			}
 		}
+	}
+
+	/// <summary>Paced: the next tick is due by the clock (<see cref="Step"/>'s pacing test, which also runs it).</summary>
+	private static bool TickDue()
+	{
+		return _accumulatorStart < 0.0 || (double)_ticksSinceAnchor < (_wall.Elapsed.TotalMilliseconds - _accumulatorStart) / 33.333333333333336;
 	}
 
 	/// <summary>The entities the field dump covers this tick: the player's own, plus (--fields-active) every unit that moved.</summary>
@@ -1241,7 +1227,7 @@ public static class Driver
 		{
 			_tileEnts[_tileFill[_tileOf[num15]]++] = _shared[num15];
 		}
-		TilePhase.ParallelFor(_allCount, _sortTile, ThreadsWanted);
+		TilePhase.ParallelFor(_allCount, _sortTile, ThreadsWanted, TilePhase.Pass.Sort);
 		_tilesEnts = count;
 		_tilesTick = tick;
 	}
@@ -1250,7 +1236,7 @@ public static class Driver
 	/// Runs <paramref name="body"/> on every shared unit, colour by colour; the tiles of one colour run in parallel
 	/// (<see cref="TilePhase.RunColour"/>). The test orders reverse or shuffle the tiles within a colour - the result must not change.
 	/// </summary>
-	private static void RunPass(long tick, Action<DXEntity> body, bool near = false)
+	private static void RunPass(long tick, Action<DXEntity> body, TilePhase.Pass pass, bool near = false)
 	{
 		TilePhase.Tile[][] array = (near ? _groupTiles : _colourTiles);
 		int[] array2 = (near ? _groupCount : _colourCount);
@@ -1288,7 +1274,7 @@ public static class Driver
 					_runOrder[num7] = num8;
 				}
 			}
-			TilePhase.RunColour(array[i], num, _runOrder, _tileEnts, body, ThreadsWanted);
+			TilePhase.RunColour(array[i], num, _runOrder, _tileEnts, body, ThreadsWanted, pass);
 		}
 	}
 
@@ -1315,7 +1301,7 @@ public static class Driver
 		}
 		_classifyList = ents;
 		_classifyCount = count;
-		TilePhase.ParallelFor(num, _classify, ThreadsWanted);
+		TilePhase.ParallelFor(num, _classify, ThreadsWanted, TilePhase.Pass.Classify);
 		_classifyList = null;
 		for (int i = 0; i < num; i++)
 		{
@@ -1587,7 +1573,8 @@ public static class Driver
 	/// <summary>The tick task's entry point.</summary>
 	private static void RunTick(DXGame g, long n)
 	{
-		Perf.NoteThread(Perf.RoleTick);
+		// the tick's own CPU time (it runs on a pool thread, which also runs other work between ticks)
+		long cpu = Perf.ThreadCpu();
 		InTick = true;
 		try
 		{
@@ -1596,6 +1583,7 @@ public static class Driver
 		finally
 		{
 			InTick = false;
+			Perf.TickCpu += Perf.ThreadCpu() - cpu;
 		}
 	}
 
@@ -1757,7 +1745,7 @@ public static class Driver
 					}
 					if (flag)
 					{
-						RunPass(n, _tileUpdate);
+						RunPass(n, _tileUpdate, TilePhase.Pass.Units);
 					}
 					else
 					{
@@ -1801,7 +1789,7 @@ public static class Driver
 					if (flag)
 					{
 						// The sprite steps the game did per frame (SpritePull), now per tick.
-						RunPass(n, SpritePull.OneAction, near: true);
+						RunPass(n, SpritePull.OneAction, TilePhase.Pass.Sprites, near: true);
 					}
 					else
 					{
@@ -1875,7 +1863,7 @@ public static class Driver
 					t0 = Stopwatch.GetTimestamp();
 					if (flag)
 					{
-						RunPass(n, _tileInterp, near: true);
+						RunPass(n, _tileInterp, TilePhase.Pass.Positions, near: true);
 					}
 					else
 					{

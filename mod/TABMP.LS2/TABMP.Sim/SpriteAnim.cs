@@ -40,7 +40,28 @@ public static class SpriteAnim
 
 	public static string SiteNames = "";
 
-	public static long Reads;
+	/// <summary>Reads so far (for the report). Counted per thread: one counter written by every worker made their cores
+	/// pass its cache line back and forth on each read (before 0.25.14).</summary>
+	public static long Reads
+	{
+		get
+		{
+			long n = 0L;
+			lock (_readCounters)
+			{
+				foreach (long[] c in _readCounters)
+				{
+					n += c[0];
+				}
+			}
+			return n;
+		}
+	}
+
+	[ThreadStatic]
+	private static long[] _reads;
+
+	private static readonly List<long[]> _readCounters = new List<long[]>();
 
 	private static readonly object _init = new object();
 
@@ -204,7 +225,16 @@ public static class SpriteAnim
 		{
 			return (float)_progress.GetValue(sprite);
 		}
-		Reads++;
+		long[] reads = _reads;
+		if (reads == null)
+		{
+			reads = (_reads = new long[1]);
+			lock (_readCounters)
+			{
+				_readCounters.Add(reads);
+			}
+		}
+		reads[0]++;
 		Func<object, int, float> fast = _fastProgress;
 		if (fast == null && Engine.Fast && !_fastBroken)
 		{

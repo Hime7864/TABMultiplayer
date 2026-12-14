@@ -254,7 +254,7 @@ public static class Checksum
 		_fillList = list;
 		try
 		{
-			TilePhase.ParallelFor(num, _fillChunk, TilePhase.Threads);
+			TilePhase.ParallelFor(num, _fillChunk, TilePhase.Threads, TilePhase.Pass.Checksum);
 		}
 		finally
 		{

@@ -13,6 +13,11 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.14 (community build). Every player needs 0.25.14.
+- Frames no longer wait for each tick to finish before drawing (only when catching up), as up to 0.24.15.
+- The performance panel (Ctrl+Shift+L) splits the worker threads' time by pass and shows the tick's own CPU.
+- A little less CPU in the tick: cheaper entity sorting, no counter shared by the worker threads.
+
 TABMP 0.25.13 (community build). Every player needs 0.25.13.
 - Ctrl+Shift+L shows a performance panel: what each part of the frame and of the tick costs, the CPU by thread, and
   the costliest systems and unit types (also written to the log every 10 s while it shows).

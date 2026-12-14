@@ -403,36 +403,89 @@ public static class Ownership
 		}
 	}
 
-	/// <summary>Player entities without an owner take the nearest owned command center's. Returns how many.</summary>
+	/// <summary>Per entity type for <see cref="Adopt"/>: bit 1 a game unit type (ZXEntity), bit 2 a command center.</summary>
+	private static readonly Dictionary<Type, int> _kinds = new Dictionary<Type, int>();
+
+	private static readonly List<DXEntity> _ccs = new List<DXEntity>();
+
+	private static readonly List<DXEntity> _orphans = new List<DXEntity>();
+
+	/// <summary>
+	/// Player entities without an owner take the nearest owned command center's. Returns how many. 0.25.14: one walk over
+	/// the entity list with the type tests cached per type (was a LINQ pass for the command centers, then a second walk
+	/// testing each entity's type name and type), some 77,000 entities every 30 ticks. The same entities, the same order,
+	/// the same owners.
+	/// </summary>
 	private static int Adopt(List<DXEntity> all)
 	{
-		List<DXEntity> list = all.Where((DXEntity e) => IsCC(e) && Of(e) >= 0).ToList();
-		if (list.Count == 0)
+		lock (_kinds)
 		{
-			return 0;
-		}
-		int num = 0;
-		foreach (DXEntity item in all)
-		{
-			if (item == null || item.Disposed || _owner.ContainsKey(item.ID) || !IsPlayers(item))
+			_ccs.Clear();
+			_orphans.Clear();
+			Type lastT = null;
+			int kind = 0;
+			for (int i = 0; i < all.Count; i++)
 			{
-				continue;
-			}
-			DXEntity dXEntity = null;
-			double num2 = double.MaxValue;
-			foreach (DXEntity item2 in list)
-			{
-				double num3 = (double)(item2.CellX - item.CellX) * (double)(item2.CellX - item.CellX) + (double)(item2.CellY - item.CellY) * (double)(item2.CellY - item.CellY);
-				if (num3 < num2)
+				DXEntity e = all[i];
+				if (e == null || e.Disposed)
 				{
-					num2 = num3;
-					dXEntity = item2;
+					continue;
+				}
+				Type t = e.GetType();
+				if ((object)t != lastT)
+				{
+					if (!_kinds.TryGetValue(t, out kind))
+					{
+						kind = (Hud.ZXEntityType.IsAssignableFrom(t) ? 1 : 0) | ((t.Name == "CommandCenter") ? 2 : 0);
+						_kinds[t] = kind;
+					}
+					lastT = t;
+				}
+				if (kind == 0)
+				{
+					continue;
+				}
+				bool owned = _owner.ContainsKey(e.ID);
+				if ((kind & 2) != 0 && owned)
+				{
+					_ccs.Add(e);
+				}
+				// IsPlayers, its tests in the same order
+				if ((kind & 1) != 0 && !owned && !SimContext.IsPrivate(e.ID) && Team(e) == 0)
+				{
+					_orphans.Add(e);
 				}
 			}
-			Set(item.ID, Of(dXEntity));
-			num++;
+			if (_ccs.Count == 0)
+			{
+				return 0;
+			}
+			int num = 0;
+			foreach (DXEntity item in _orphans)
+			{
+				// an entity listed twice: the first one set its id's owner
+				if (_owner.ContainsKey(item.ID))
+				{
+					continue;
+				}
+				DXEntity dXEntity = null;
+				double num2 = double.MaxValue;
+				foreach (DXEntity item2 in _ccs)
+				{
+					double num3 = (double)(item2.CellX - item.CellX) * (double)(item2.CellX - item.CellX) + (double)(item2.CellY - item.CellY) * (double)(item2.CellY - item.CellY);
+					if (num3 < num2)
+					{
+						num2 = num3;
+						dXEntity = item2;
+					}
+				}
+				Set(item.ID, Of(dXEntity));
+				num++;
+			}
+			_ccs.Clear();
+			_orphans.Clear();
+			return num;
 		}
-		return num;
 	}
 
 	/// <summary>After every tick (both PCs): every 30 ticks, owners for player entities without one; every 900, entries of

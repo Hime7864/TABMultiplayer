@@ -50,12 +50,14 @@ public static class Perf
 		Count
 	}
 
-	/// <summary>Thread roles for the panel's CPU split.</summary>
+	/// <summary>Thread roles for the panel's CPU split (the tick runs on a pool thread among other work: it is measured
+	/// itself, <see cref="TickCpu"/>).</summary>
 	public const int RoleMain = 1;
 
 	public const int RoleWorker = 2;
 
-	public const int RoleTick = 3;
+	/// <summary>The ticks' own CPU time on their thread, summed (100 ns units, <see cref="ThreadCpu"/>).</summary>
+	public static long TickCpu;
 
 	/// <summary>Each frame part's Stopwatch ticks, summed since the start.</summary>
 	public static readonly long[] Frame = new long[(int)F.Count];
@@ -92,6 +94,20 @@ public static class Perf
 
 	[DllImport("kernel32.dll")]
 	private static extern uint GetCurrentThreadId();
+
+	[DllImport("kernel32.dll")]
+	private static extern IntPtr GetCurrentThread();
+
+	[DllImport("kernel32.dll")]
+	private static extern bool GetThreadTimes(IntPtr thread, out long creation, out long exit, out long kernel, out long user);
+
+	/// <summary>The calling thread's CPU time so far (kernel + user, 100 ns units; Windows updates it at its clock tick,
+	/// so one short stretch reads coarse, a second of them averages out).</summary>
+	public static long ThreadCpu()
+	{
+		GetThreadTimes(GetCurrentThread(), out _, out _, out long kernel, out long user);
+		return kernel + user;
+	}
 
 	public static long T => Stopwatch.GetTimestamp();
 

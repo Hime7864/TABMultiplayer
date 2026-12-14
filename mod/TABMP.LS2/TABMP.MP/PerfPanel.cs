@@ -85,11 +85,13 @@ internal static class PerfPanel
 
 		public long Units;
 
-		public long Batches;
+		public readonly long[] PassBatches = new long[(int)TilePhase.Pass.Count];
 
-		public long BatchTicks;
+		public readonly long[] PassTicks = new long[(int)TilePhase.Pass.Count];
 
-		public long JobTicks;
+		public readonly long[] PassJobs = new long[(int)TilePhase.Pass.Count];
+
+		public long TickCpu;
 
 		public long PhysSteps;
 
@@ -206,9 +208,7 @@ internal static class PerfPanel
 			LocalEnts = Driver.PhaseLocalEntities,
 			LocalPlain = Driver.PhaseLocalPlain,
 			Units = Driver.PhaseSharedUnits,
-			Batches = TilePhase.Batches,
-			BatchTicks = TilePhase.BatchTicks,
-			JobTicks = TilePhase.JobTicks,
+			TickCpu = Perf.TickCpu,
 			PhysSteps = PhysicsStep.AsyncSteps,
 			PhysTicks = PhysicsStep.AsyncStepTicks,
 			Gc0 = GC.CollectionCount(0),
@@ -217,6 +217,9 @@ internal static class PerfPanel
 			Sampled = Perf.SampledTicks
 		};
 		Array.Copy(Perf.Frame, snap.Frame, snap.Frame.Length);
+		Array.Copy(TilePhase.PassBatches, snap.PassBatches, snap.PassBatches.Length);
+		Array.Copy(TilePhase.PassTicks, snap.PassTicks, snap.PassTicks.Length);
+		Array.Copy(TilePhase.PassJobTicks, snap.PassJobs, snap.PassJobs.Length);
 		Driver.ReadPhases(snap.Tick);
 		if (_proc == null)
 		{
@@ -227,10 +230,10 @@ internal static class PerfPanel
 		return snap;
 	}
 
-	/// <summary>CPU seconds since the last call by thread role (index: other 0, main, sim workers, tick).</summary>
+	/// <summary>CPU seconds since the last call by thread role (index: other 0, main, sim workers).</summary>
 	private static double[] ThreadCpu()
 	{
-		double[] byRole = new double[4];
+		double[] byRole = new double[3];
 		Dictionary<uint, int> roles = Perf.Roles();
 		HashSet<int> seen = new HashSet<int>();
 		foreach (ProcessThread pt in _proc.Threads)
@@ -243,7 +246,7 @@ internal static class PerfPanel
 				if (_threadCpu.TryGetValue(id, out double last))
 				{
 					roles.TryGetValue((uint)id, out int role);
-					byRole[(role >= 0 && role < 4) ? role : 0] += Math.Max(0.0, total - last);
+					byRole[(role >= 0 && role < byRole.Length) ? role : 0] += Math.Max(0.0, total - last);
 				}
 				_threadCpu[id] = total;
 			}
@@ -303,15 +306,18 @@ internal static class PerfPanel
 			return Perf.Ms(cur.Frame[(int)part] - a.Frame[(int)part]) / frames;
 		}
 		Add("Performance, last second (Ctrl+Shift+L hides)", HudArt.LAccent);
-		// CPU: the process, and by thread
+		// CPU: the process, and by thread. The tick runs on a pool thread that runs other work too, so it is measured
+		// itself; the physics step's own thread is busy for its step's time.
 		double busy = (cur.Cpu - a.Cpu) / secs;
 		double main = cpuBy[Perf.RoleMain] / secs;
 		double workers = cpuBy[Perf.RoleWorker] / secs;
-		double tick = cpuBy[Perf.RoleTick] / secs;
-		double other = Math.Max(0.0, busy - main - workers - tick);
+		double tick = (cur.TickCpu - a.TickCpu) / 1E7 / secs;
+		double physicsStep = Perf.Ms(cur.PhysTicks - a.PhysTicks) / 1000.0 / secs;
+		double rest = Math.Max(0.0, busy - main - workers - tick - physicsStep);
 		int cores = Environment.ProcessorCount;
 		Add($"CPU {busy:0.0} of {cores} logical processors busy", Share(busy, cores));
-		Add($"  sim workers {workers:0.0}, main thread {main:0.0}, tick thread {tick:0.0}, other threads {other:0.0}", HudArt.LText);
+		Add($"  sim workers {workers:0.0}, the tick {tick:0.0}, main thread {main:0.0}, physics step {physicsStep:0.0}", HudArt.LText);
+		Add($"  the rest {rest:0.0}: the engine's per-frame work on pool threads, sound, network, garbage collection", Share(rest, busy));
 		Add($"  garbage collections a second: {(cur.Gc0 - a.Gc0) / secs:0.0} small, {(cur.Gc1 - a.Gc1) / secs:0.0} medium, {(cur.Gc2 - a.Gc2) / secs:0.0} full; heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB", HudArt.LText);
 		// the frame (main thread)
 		double frame = F(Perf.F.Frame);
@@ -385,11 +391,28 @@ internal static class PerfPanel
 		}
 		double lockWait = (cur.LockWaitMs - a.LockWaitMs) / ticks;
 		Add($"  waiting for the frame {lockWait:0.00}, untimed {Math.Max(0.0, tickMs - timed - lockWait):0.00}", Share(lockWait, tickMs));
-		// the worker threads and the native physics step
-		double batches = (double)(cur.Batches - a.Batches) / ticks;
-		double inBatches = Perf.Ms(cur.BatchTicks - a.BatchTicks) / ticks;
-		double jobs = Perf.Ms(cur.JobTicks - a.JobTicks) / ticks;
-		Add($"WORKERS {TilePhase.Threads}: {batches:0} batches a tick, {inBatches:0.00} ms of the tick in them, {jobs:0.00} ms of CPU in their jobs", HudArt.LAccent);
+		// the worker threads, by pass: the tick's time in each and the workers' CPU in its jobs
+		long batches = 0L;
+		double inBatches = 0.0;
+		double jobs = 0.0;
+		for (int p = 0; p < (int)TilePhase.Pass.Count; p++)
+		{
+			batches += cur.PassBatches[p] - a.PassBatches[p];
+			inBatches += Perf.Ms(cur.PassTicks[p] - a.PassTicks[p]) / ticks;
+			jobs += Perf.Ms(cur.PassJobs[p] - a.PassJobs[p]) / ticks;
+		}
+		Add($"WORKERS {TilePhase.Threads}: {(double)batches / ticks:0} batches a tick, {inBatches:0.00} ms of the tick in them, {jobs:0.00} ms of CPU in their jobs", HudArt.LAccent);
+		for (int p = 0; p < (int)TilePhase.Pass.Count; p++)
+		{
+			if (cur.PassBatches[p] == a.PassBatches[p])
+			{
+				continue;
+			}
+			double wall = Perf.Ms(cur.PassTicks[p] - a.PassTicks[p]) / ticks;
+			double cpu = Perf.Ms(cur.PassJobs[p] - a.PassJobs[p]) / ticks;
+			string busyThreads = (wall > 0.0) ? $" ({cpu / wall:0.0} threads busy)" : "";
+			Add($"  {PassName((TilePhase.Pass)p)} {wall:0.00} ms of the tick, {cpu:0.00} ms of CPU{busyThreads}", Share(cpu, jobs));
+		}
 		long steps = cur.PhysSteps - a.PhysSteps;
 		if (steps > 0)
 		{
@@ -419,6 +442,27 @@ internal static class PerfPanel
 			}
 		}
 		Finish(used);
+	}
+
+	private static string PassName(TilePhase.Pass pass)
+	{
+		switch (pass)
+		{
+		case TilePhase.Pass.Classify:
+			return "sorting the entity list (units, effects, scenery)";
+		case TilePhase.Pass.Sort:
+			return "units in id order per tile";
+		case TilePhase.Pass.Units:
+			return "unit updates";
+		case TilePhase.Pass.Sprites:
+			return "sprite steps";
+		case TilePhase.Pass.Positions:
+			return "positions";
+		case TilePhase.Pass.Checksum:
+			return "checksum";
+		default:
+			return pass.ToString();
+		}
 	}
 
 	/// <summary>Hides the lines left over and sizes the panel.</summary>

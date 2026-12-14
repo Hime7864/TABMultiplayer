@@ -3,6 +3,22 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
+
+- **Frames don't wait for every tick:** since 0.25.0 a frame that started a tick waited for it to finish before it
+  drew, so drawing never overlapped the tick (the performance panel showed it as "waiting for the last tick"). A frame
+  now waits only when another tick is already due (catching up); otherwise it draws while the tick runs, as up to
+  0.24.15.
+- **Performance panel:** the worker threads' time is split by pass (sorting the entity list, tile order, unit updates,
+  sprite steps, positions, checksum), each with its share of the tick, its CPU time and how many threads were busy. The
+  CPU line shows the tick's own CPU and the physics step's; "the rest" is mostly the engine's per-frame work on pool
+  threads, sound, network and garbage collection.
+- **Less CPU in the tick:** the tick sorts its entities (some 77,000 in a big game) with one type lookup each instead of
+  two; the sprite animation reads are counted per thread instead of on one counter every worker wrote; on maps with two
+  or more command centers, the ownership check every 30 ticks walks the entity list once instead of twice.
+
+The game plays out the same.
+
 ## 0.25.13: a performance panel (Ctrl+Shift+L), where to put the mod
 
 - **Performance panel:** Ctrl+Shift+L in any running game shows what each part of the frame and of the tick costs,

@@ -217,11 +217,20 @@ public static class Engine
 		{
 			return _lastI;
 		}
-		Dictionary<Type, TInfo> local = _tinfoLocal;
-		if (local == null)
-		{
-			local = (_tinfoLocal = new Dictionary<Type, TInfo>());
-		}
+		TInfo value = Lookup(LocalTypes(), t);
+		_lastT = t;
+		_lastI = value;
+		return value;
+	}
+
+	/// <summary>This thread's copy of the type cache.</summary>
+	private static Dictionary<Type, TInfo> LocalTypes()
+	{
+		return _tinfoLocal ?? (_tinfoLocal = new Dictionary<Type, TInfo>());
+	}
+
+	private static TInfo Lookup(Dictionary<Type, TInfo> local, Type t)
+	{
 		if (!local.TryGetValue(t, out var value))
 		{
 			if (!_tinfo.TryGetValue(t, out value))
@@ -236,9 +245,66 @@ public static class Engine
 			}
 			local[t] = value;
 		}
-		_lastT = t;
-		_lastI = value;
 		return value;
+	}
+
+	/// <summary>
+	/// The tick's classify pass over list[from, to) (a worker thread): the shared units (game units with a shared id) go
+	/// to <paramref name="shared"/>, plain entities (no update of their own, no handlers) get their only bookkeeping now
+	/// (LastH, as <see cref="EntityUpdateFast"/>), the others go to <paramref name="local"/>, each in list order. One type
+	/// lookup per entity, the last type kept in locals (before 0.25.14: two lookups through thread-statics per entity,
+	/// for some 77,000 entities a tick).
+	/// </summary>
+	public static void ClassifyChunk(List<DXEntity> list, int from, int to, DXEntity[] shared, DXEntity[] local, out int nShared, out int nLocal, out int nPlain)
+	{
+		Dictionary<Type, TInfo> types = LocalTypes();
+		Type lastT = null;
+		TInfo info = null;
+		int ns = 0;
+		int nl = 0;
+		int np = 0;
+		for (int j = from; j < to && j < list.Count; j++)
+		{
+			DXEntity e = list[j];
+			if (e == null || e.Disposed || _freeing(e))
+			{
+				continue;
+			}
+			Type t = e.GetType();
+			if ((object)t != lastT)
+			{
+				info = Lookup(types, t);
+				lastT = t;
+			}
+			if (info.IsZX)
+			{
+				// a game unit: shared, or this PC's own (a plain type is never a game unit)
+				if (SimContext.IsPrivate(e.ID))
+				{
+					local[nl++] = e;
+				}
+				else
+				{
+					shared[ns++] = e;
+				}
+			}
+			else if (info.Plain && _eventOnUpdateEnt(e) == null)
+			{
+				float h = _h(e);
+				if (!SameBits(e.LastH, h))
+				{
+					e.LastH = h;
+				}
+				np++;
+			}
+			else
+			{
+				local[nl++] = e;
+			}
+		}
+		nShared = ns;
+		nLocal = nl;
+		nPlain = np;
 	}
 
 	/// <summary>Called every tick: drops the handler cache when it has grown well past the entity count, or every minute.</summary>
@@ -298,21 +364,6 @@ public static class Engine
 	public static bool IsUnit(DXEntity e)
 	{
 		return Info(e.GetType()).IsZX;
-	}
-
-	/// <summary>A plain entity (no update of its own, no handlers): just the bookkeeping. False if it needs the full update.</summary>
-	public static bool TryPlainUpdate(DXEntity e)
-	{
-		if (!Info(e.GetType()).Plain || _eventOnUpdateEnt(e) != null)
-		{
-			return false;
-		}
-		float h = _h(e);
-		if (!SameBits(e.LastH, h))
-		{
-			e.LastH = h;
-		}
-		return true;
 	}
 
 	/// <summary>One entity's update in a tick: sprite progress, then OnUpdate and each update handler, each with its own reseed.</summary>
