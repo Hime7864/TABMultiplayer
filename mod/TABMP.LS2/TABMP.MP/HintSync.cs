@@ -665,6 +665,8 @@ public static class HintSync
 		}
 		double now = NowMs;
 		long slowest = long.MaxValue;
+		int who = -1;
+		double heardAt = 0.0;
 		lock (_acks)
 		{
 			foreach (var kv in _acks)
@@ -672,6 +674,8 @@ public static class HintSync
 				if (now - kv.Value.at < 5000.0 && kv.Value.tick < slowest)
 				{
 					slowest = kv.Value.tick;
+					who = kv.Key;
+					heardAt = kv.Value.at;
 				}
 			}
 		}
@@ -685,7 +689,23 @@ public static class HintSync
 			return true;
 		}
 		HeldBack++;
+		if (now - _heldLoggedAt >= 5000.0)
+		{
+			_heldLoggedAt = now;
+			Log.Info($"Hint sync: waiting for player {who} - its game reported tick {slowest} {now - heardAt:0} ms ago, this game is at {tick} (it may run to {allowed:0})");
+		}
 		return false;
+	}
+
+	private static double _heldLoggedAt = -1e9;
+
+	/// <summary>Host: a player left (their game isn't waited for any more).</summary>
+	public static void Forget(int player)
+	{
+		lock (_acks)
+		{
+			_acks.Remove(player);
+		}
 	}
 
 	/// <summary>A joining PC reports its tick every this many ticks.</summary>
@@ -744,7 +764,9 @@ public static class HintSync
 		{
 			return;
 		}
-		double host = heard + Math.Min(MaxLagTicks, (now - at) / Driver.TickMs);
+		// nothing new for a while (the host paused, the link stalled): no carrying on - its next tick may be a while away
+		double since = now - at;
+		double host = heard + ((since <= 300.0) ? (since / Driver.TickMs) : 0.0);
 		double err = host - _bufferTicks - tick;
 		if (Math.Abs(err) > 1.0)
 		{

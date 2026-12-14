@@ -35,6 +35,9 @@ Every player in a game needs the same version, and each release below refuses pl
   one PC: 30 ticks a second each on that map, where the lockstep managed 10.7.
 - **Network:** the host sends each joining player about 15 KB/s in a big game (124,000 entities) and 3 to 14 KB/s in
   a new one; a joining player sends only its commands.
+- **Pauses:** the host sends its resulting pause state back to every player, the one who paused too, so a pause and an
+  unpause that cross (two players at once, or a save's own unpause) end the same on every PC; before, one game could
+  stay paused while the others ran on.
 - `--lockstep` (or `--sync lockstep`) keeps the old way; the host's choice applies to every player.
 - Players need 0.26.0 (0.25.x is refused).
 
@@ -43,8 +46,8 @@ start, a log that stops, a lost game, or the run's own deadline), take a picture
 the test save aside for the run (the game deletes a survival save when the game is lost). `--save-as NAME` saves a
 loaded game under another name (a renamed save file doesn't load); `--no-defeat` keeps a game going when a command
 center falls (long runs on a save whose colonies are about to fall); `--free-draws local` and `--free-id-trace`
-measure and compare the shared streams. The test bot's host game now closes at its time also after the joining games
-closed theirs.
+measure and compare the shared streams. The test bot also pauses the game now and then (1 to 3 s), and its host game
+closes at its time also after the joining games closed theirs.
 
 ## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
 

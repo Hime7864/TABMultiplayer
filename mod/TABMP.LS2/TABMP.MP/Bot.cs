@@ -84,6 +84,18 @@ public static class Bot
 			}
 			double now = _clock.Elapsed.TotalMilliseconds;
 			Mayors.BotVote(_r);
+			if (_unpauseAt >= 0.0 && now >= _unpauseAt)
+			{
+				_unpauseAt = -1.0;
+				if (DXGame.Current != null && DXGame.Current.Paused)
+				{
+					PauseGate.AsPlayer(delegate
+					{
+						DXGame.Current.Paused = false;
+					});
+					Log.Info("Bot: unpaused the game after its pause (as Space does)");
+				}
+			}
 			// A co-op game starts paused until a player presses Space: the host's bot does, once (later pauses are left alone).
 			if (s.HostMode && !_unpaused && now >= 3000.0 && DXGame.Current != null && DXGame.Current.Paused)
 			{
@@ -129,17 +141,37 @@ public static class Bot
 		Log.Info("Bot: on (seed " + seed + ")");
 	}
 
-	/// <summary>One action: move soldiers 30 %, build 30 %, train / research 15 %, a minimap right click 10 %, a save 5 %, camera 10 %.</summary>
+	/// <summary>One action: move soldiers 30 %, build 30 %, train / research 15 %, a minimap right click 10 %, a save 5 %, camera 7 %, a pause of 1 to 3 s 3 %.</summary>
 	private static void Act(Session s)
 	{
 		List<DXEntity> all = Engine.Entities(DXGame.Current).Where((DXEntity e) => e != null && !e.Disposed).ToList();
 		int roll = s.Cfg.BotMoves ? 0 : _r.Next(100);
-		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : Camera(all)))));
+		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : ((roll < 97) ? Camera(all) : Pause())))));
 		if (!done)
 		{
 			// Nothing to do for that action (no soldiers yet, nothing affordable...): move the camera instead.
 			Camera(all);
 		}
+	}
+
+	/// <summary>When the bot's own pause ends (its clock, ms; -1: none).</summary>
+	private static double _unpauseAt = -1.0;
+
+	/// <summary>Pauses the game as a player's Space does, for 1 to 3 s.</summary>
+	private static bool Pause()
+	{
+		if (DXGame.Current == null || DXGame.Current.Paused)
+		{
+			return false;
+		}
+		PauseGate.AsPlayer(delegate
+		{
+			DXGame.Current.Paused = true;
+		});
+		_unpauseAt = _clock.Elapsed.TotalMilliseconds + 1000.0 + _r.Next(2000);
+		Count("pause");
+		Log.Info("Bot: paused the game (as Space does)");
+		return true;
 	}
 
 	private static void Count(string what)

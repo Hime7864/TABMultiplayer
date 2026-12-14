@@ -1852,11 +1852,23 @@ public sealed partial class Session
 			{
 				Log.Info("Co-op: the other player's " + (flag ? "pause" : "unpause") + " ignored (the game has ended here)");
 			}
-			else if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
+			else
 			{
-				_autoResumeAt = 0.0;
-				SetLocalPaused(flag);
-				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
+				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
+				{
+					_autoResumeAt = 0.0;
+					SetLocalPaused(flag);
+					ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
+				}
+				// 0.26.0: the host's state goes back to the player: a pause and an unpause that crossed end the same on both
+				if (HostMode && Lock != null && DXGame.Current != null)
+				{
+					bool state = DXGame.Current.Paused;
+					_peer?.Send(MsgType.PauseState, delegate(BinaryWriter w)
+					{
+						w.Write(state);
+					});
+				}
 			}
 			break;
 		}
@@ -3979,15 +3991,18 @@ public sealed partial class Session
 			bool paused = r.ReadBoolean();
 			if (!EndGame.Active)
 			{
-				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
-				{
-					w.Write(paused);
-				}, pp);
 				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != paused)
 				{
 					SetLocalPaused(paused);
 					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000, "pause");
 				}
+				// 0.26.0: the host's resulting state goes to every player, the sender too: pauses and unpauses that crossed
+				// (two players at once) end the same on every PC
+				bool state = (Lock != null && DXGame.Current != null) ? DXGame.Current.Paused : paused;
+				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
+				{
+					w.Write(state);
+				});
 			}
 			break;
 		}
@@ -4178,6 +4193,8 @@ public sealed partial class Session
 			return;
 		}
 		Log.Info("Co-op: " + pp.Label + " " + why);
+		// 0.26.0: the hint sync's host doesn't wait for a player who left
+		HintSync.Forget(pp.Slot);
 		if (pp.InGame && why.Contains("lost") && !EndGame.Active)
 		{
 			NetLog.Dump("connection-lost", pp.Label + " " + why);
