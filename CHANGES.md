@@ -3,6 +3,37 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.26.0: co-op without the lockstep - the host's game leads, nobody waits for the slowest PC
+
+- **A new way to play together (the default):** up to 0.25.14 every PC ran the same deterministic tick and the players
+  compared checksums: every unit updated in one fixed order on every PC, which took about twice as long as the game's
+  own update, and every game waited for the slowest. Now every PC runs the game's own update on all its cores:
+  - the commands go through the host: it runs each at its next tick and passes it on to every player, who runs it as
+    it arrives;
+  - the host sends what the other games need to follow it, 10 times a second: unit positions (closely near a
+    player's units and buildings, elsewhere only when a unit is well off), life and deaths, units made and lost,
+    building progress and the stocks, and every 30 s a round of every unit as a safety net. A joining game takes no
+    damage of its own: life and deaths come from the host.
+- **The randomness stays shared:** each unit draws its random numbers from a stream of its own (the game's shared seed
+  and the unit's id, counting its own draws, whatever thread or order it updates in), and a new unit's id comes from
+  its maker's stream. A zombie's roaming, a wave's spawns, a trained soldier or a placed building come out the same on
+  every PC wherever the games agree, and the host's hints only correct what drifts: on a big late game the joining
+  game corrected about 5 positions a second instead of 560.
+- **Faster:** on a big late game (The Deep Forest, 124,000 entities) the tick takes 9.6 ms instead of 17.6 ms, and at
+  60 fps the game uses 3.5 logical processors instead of 5.1 (-31%). The game alone doesn't hold full speed on that
+  map (0.76x: its physics thread falls behind); the mod's tick holds 30 ticks a second. A host and a joining game on
+  one PC: 30 ticks a second each on that map, where the lockstep managed 10.7.
+- **Network:** the host sends each joining player about 15 to 30 KB/s in a big game; a joining player sends only its
+  commands.
+- `--lockstep` (or `--sync lockstep`) keeps the old way; the host's choice applies to every player.
+- Players need 0.26.0 (0.25.x is refused).
+
+For testers: the multi-player test and the benchmark stop a run that hangs (a game not playing 5 minutes after the
+start, a log that stops, a lost game, or the run's own deadline), take a picture of every game window first, and keep
+the test save aside for the run (the game deletes a survival save when the game is lost). `--save-as NAME` saves a
+loaded game under another name (a renamed save file doesn't load). The test bot's host game now closes at its time
+also after the joining games closed theirs.
+
 ## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
 
 - **Frames don't wait for every tick:** since 0.25.0 a frame that started a tick waited for it to finish before it

@@ -45,7 +45,8 @@ public static class OutsideTouch
 	{
 		get
 		{
-			if (!_busy && SimContext.Active && (!SimContext.InSim || SimContext.InVisual))
+			// the free simulation (hint sync) has nothing to keep apart: the engine's own threads touch the world as usual
+			if (!_busy && SimContext.Active && !SimContext.Free && (!SimContext.InSim || SimContext.InVisual))
 			{
 				return Session.LockstepRunning;
 			}

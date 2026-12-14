@@ -67,6 +67,14 @@ RECORDING NAMES
 3. CO-OP
 --------------------------------------------------------------------------------------------------------------
   --players N                Host: 2 = the 2-player mode (default), 3 to 8 = the 3+ player mode (8 at most).
+  --sync hints|lockstep      Host: how the players' games stay together (0.26.0). hints (the default): the host's game
+                             leads; every game runs the game's own update on all cores, the commands go through the
+                             host, and the host sends what the others need to follow it (positions, life, units made
+                             and lost, building progress, stocks). lockstep: every game runs the same deterministic
+                             tick and the players compare checksums (as up to 0.25.14; its tick takes about twice
+                             as long). The joining players take the host's choice. --record runs the lockstep tick
+                             unless --sync hints is given (then the free tick, for measuring it: not replayable).
+  --lockstep                 The same as --sync lockstep.
   --from-menu launcher       Internal: the game closes and opens the launcher window again with this (the game's
                              TABMP launcher entry, after a co-op game started from the launcher, a Steam invite).
   --party-return LOBBY HOST  Internal: with --from-menu, after Continue at a co-op game's end: the launcher joins that
@@ -147,6 +155,13 @@ RECORDING NAMES
                              a co-op game, 1 when recording; anything else is ignored). The host decides - a joining
                              player and a replay use the host's / the recording's value.
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
+  --bench N                  Test, with --load-save: load the save by itself, measure the game logic for N seconds
+                             (after 10 s), write logs\bench-<plain|record|free>-<engine>.txt and close
+                             (tools\bench.ps1 in the source runs the variants one after another).
+  --save-as NAME             Test, with --record --bench N --load-save OTHER: save the loaded game under NAME with the
+                             game's own save, then close. A save's file belongs to its name (a renamed .zxsav doesn't
+                             load): this makes a copy under another name, e.g. to rebuild a test save the game deleted
+                             after a lost game.
 
 4. RECORD / REPLAY DETAIL (slower; for finding a desync)
 --------------------------------------------------------------------------------------------------------------

@@ -75,5 +75,9 @@ public enum MsgType : byte
 	/// <summary>--netnext: a player's commit or watermark for a future tick, to the host.</summary>
 	NetCommit = 47,
 	/// <summary>--netnext: the host's batch of new commits/watermarks for every player.</summary>
-	NetBatch = 48
+	NetBatch = 48,
+	/// <summary>0.26.0, the hint sync: a player's command (player to host), or a command the host relays to every player.</summary>
+	HintCmd = 49,
+	/// <summary>0.26.0, the hint sync, host to every player: what changed in the host's game (see TABMP.MP.HintSync).</summary>
+	Hints = 50
 }

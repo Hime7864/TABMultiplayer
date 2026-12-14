@@ -137,6 +137,8 @@ public static class TilePhase
 
 	public static bool InTile => _cur != null;
 
+	private static bool _countNoted;
+
 	public static int Threads { get; private set; }
 
 	/// <summary>In a tile: the tile's next id (see the class summary). False outside a tile.</summary>
@@ -204,7 +206,14 @@ public static class TilePhase
 		}
 		if (_workers.Length != 0)
 		{
-			throw new InvalidOperationException("the worker count can't change in a session");
+			// The workers are made once per process; the work-stealing batches run on any number of them (and no result
+			// depends on how many), so a later caller asking for another count shares the ones there are.
+			if (!_countNoted)
+			{
+				_countNoted = true;
+				Log.Info($"Tile updates: keeping the {_workers.Length} worker threads (asked for {n})");
+			}
+			return;
 		}
 		_workers = new Thread[n];
 		for (int i = 0; i < n; i++)

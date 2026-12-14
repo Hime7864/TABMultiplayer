@@ -119,7 +119,8 @@ internal sealed class SimHooks : DXSimHooks
 
 	public override bool FindPath(DXWorldGrid.PathFindingRequest request, bool highPriority)
 	{
-		if (!SimContext.InSim || !SimContext.Active)
+		// the free simulation leaves path finding to the engine's own threads
+		if (!SimContext.InSim || !SimContext.Active || SimContext.Free)
 		{
 			Interlocked.Increment(ref Paths.OutsideRequests);
 			return false;

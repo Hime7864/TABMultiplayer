@@ -40,6 +40,21 @@ public static class Diag
 		public long Ticks;
 
 		public int Frames;
+
+		/// <summary>The process's CPU time in seconds, every thread (with <see cref="Wall"/>: logical processors busy).</summary>
+		public double Cpu;
+	}
+
+	private static readonly Process _self = Process.GetCurrentProcess();
+
+	/// <summary>The process's CPU time in seconds so far, every thread.</summary>
+	public static double ProcessCpuSeconds()
+	{
+		lock (_self)
+		{
+			_self.Refresh();
+			return _self.TotalProcessorTime.TotalSeconds;
+		}
 	}
 
 	private static Config _cfg;
@@ -265,6 +280,7 @@ public static class Diag
 			return false;
 		}
 		s.Wall = _clock.Elapsed.TotalSeconds;
+		s.Cpu = ProcessCpuSeconds();
 		s.Ticks = (long)_fIA.GetValue(value);
 		s.GameTime = (double)_pGameTime.GetValue(value);
 		object value2 = _pScene.GetValue(value);
@@ -425,7 +441,7 @@ public static class Diag
 						{
 							double num11 = s.Wall - sample.Wall;
 							long num12 = Interlocked.Read(ref _exTotal);
-							Log.Info($"stats: logic {(double)(s.Ticks - sample.Ticks) / num11:F1} ticks/s, {(double)(s.Frames - sample.Frames) / num11:F1} fps, " + $"game time x{(s.GameTime - sample.GameTime) / 1000.0 / num11:F2} of wall, tick {s.Ticks}, entities {entities}, " + $"tick {Driver.AvgTickMs:F1} ms avg, paused={paused}, exceptions {num12} (+{num12 - num}), managed heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB");
+							Log.Info($"stats: logic {(double)(s.Ticks - sample.Ticks) / num11:F1} ticks/s, {(double)(s.Frames - sample.Frames) / num11:F1} fps, " + $"game time x{(s.GameTime - sample.GameTime) / 1000.0 / num11:F2} of wall, tick {s.Ticks}, entities {entities}, " + $"tick {Driver.AvgTickMs:F1} ms avg, paused={paused}, exceptions {num12} (+{num12 - num}), managed heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB, cpu {(s.Cpu - sample.Cpu) / num11:F2} of {Environment.ProcessorCount}");
 							long ticksTimed = Driver.TicksTimed;
 							long checksumsTaken = Driver.ChecksumsTaken;
 							int num13 = GC.CollectionCount(0);

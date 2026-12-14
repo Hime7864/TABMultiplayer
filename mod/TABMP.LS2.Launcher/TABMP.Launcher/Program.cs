@@ -475,6 +475,14 @@ internal static class Program
 			case "--netnext":
 				config.NetNext = true;
 				break;
+			case "--sync":
+				config.Sync = Config.NormSync(next());
+				config.SyncForced = true;
+				break;
+			case "--lockstep":
+				config.Sync = "lockstep";
+				config.SyncForced = true;
+				break;
 			case "--net-lag":
 				int.TryParse(next(), out config.NetLag);
 				break;
@@ -490,6 +498,9 @@ internal static class Program
 			case "--bench":
 				int.TryParse(next(), out config.BenchSeconds);
 				config.BenchSeconds = Math.Max(0, config.BenchSeconds);
+				break;
+			case "--save-as":
+				config.BenchSaveAs = next() ?? "";
 				break;
 			case "--checksum-interval":
 			{

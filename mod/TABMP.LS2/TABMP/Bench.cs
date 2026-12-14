@@ -148,6 +148,9 @@ public static class Bench
 
 	private static double _sSystems, _sLocal, _sTiles, _sShared, _sSprites, _sEvent, _sFinish, _sPaths, _sInterp, _sAfter, _sChecksum, _sPhysicsWait, _sLockWait;
 
+	/// <summary>The process's CPU seconds at the window's start (every thread: the logic, drawing, physics, the rest).</summary>
+	private static double _sCpu;
+
 	/// <summary>True while a --bench run is measuring (the session pumps <see cref="Frame"/> in record mode).</summary>
 	public static bool Enabled => _active;
 
@@ -594,6 +597,54 @@ public static class Bench
 		}
 	}
 
+	/// <summary>
+	/// --save-as: saves the loaded game under the given name with the game's own save (Class39.method_25, as a player's
+	/// Save), waits until the file is written (its size steady for 3 s, 60 s at most) and closes.
+	/// </summary>
+	private static void SaveAsAndClose(DXGame game)
+	{
+		string name = _cfg.BenchSaveAs;
+		_state = 9;
+		try
+		{
+			G.M("Class39::method_25").Invoke(game, new object[4] { name, null, false, true });
+			Log.Info("Bench: saved the game as \"" + name + "\" (--save-as)");
+		}
+		catch (Exception e)
+		{
+			Fail("saving as \"" + name + "\" failed", e);
+			return;
+		}
+		string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "They Are Billions", "Saves", name + ".zxsav");
+		new Thread((ThreadStart)delegate
+		{
+			Stopwatch sw = Stopwatch.StartNew();
+			long last = -1L;
+			double steadySince = 0.0;
+			while (sw.Elapsed.TotalSeconds < 60.0)
+			{
+				Thread.Sleep(500);
+				long size = (File.Exists(path) ? new FileInfo(path).Length : (-1));
+				if (size != last)
+				{
+					last = size;
+					steadySince = sw.Elapsed.TotalSeconds;
+				}
+				else if (size > 0 && sw.Elapsed.TotalSeconds - steadySince >= 3.0)
+				{
+					Log.Info($"Bench: \"{name}\" written ({size} bytes) - closing");
+					Environment.Exit(0);
+				}
+			}
+			Log.Error("Bench: \"" + name + "\" wasn't written in 60 s - closing");
+			Environment.Exit(2);
+		})
+		{
+			IsBackground = true,
+			Name = "TABMP save-as"
+		}.Start();
+	}
+
 	/// <summary>Record mode: the session starts the recording by itself; the window opens once its lockstep runs.</summary>
 	private static void FrameRecord(DXGame game)
 	{
@@ -608,6 +659,11 @@ public static class Bench
 			}
 			if (!Session.LockstepRunning || !InLevel())
 			{
+				return;
+			}
+			if (!string.IsNullOrEmpty(_cfg.BenchSaveAs))
+			{
+				SaveAsAndClose(game);
 				return;
 			}
 			// The session's own save/reload before this point paused the game on purpose (the start state must be
@@ -840,6 +896,7 @@ public static class Bench
 		_sFallbackUs = Interlocked.Read(ref _fallbackUs);
 		_sIA = game.IAIteration;
 		_sFrames = Frames();
+		_sCpu = Diag.ProcessCpuSeconds();
 		if (!_taskPatched && _totalLogic != null)
 		{
 			try
@@ -857,6 +914,7 @@ public static class Bench
 		_sTickMsSum = Driver.TickMsSum;
 		_sTicksTimed = Driver.TicksTimed;
 		_sFrames = Frames();
+		_sCpu = Diag.ProcessCpuSeconds();
 		_sSystems = Driver.PhaseSystemsMs;
 		_sLocal = Driver.PhaseLocalMs;
 		_sTiles = Driver.PhaseTilesMs;
@@ -967,7 +1025,7 @@ public static class Bench
 	/// <summary>The keys every bench file has, in the same order (the comparison script reads them by name).</summary>
 	private static void WriteCommon(StringBuilder text, double elapsed, int entities, int frames, double msPerUpdate, long updates, long iterations, long entityUpdates)
 	{
-		text.AppendLine("mode=" + (_record ? "record" : "plain"));
+		text.AppendLine("mode=" + ModeName());
 		text.AppendLine("engine=" + EngineName());
 		text.AppendLine("save=" + _cfg.HostSave);
 		text.AppendLine("seconds=" + elapsed.ToString("F1", CultureInfo.InvariantCulture));
@@ -978,13 +1036,15 @@ public static class Bench
 		text.AppendLine("updates with entity work=" + entityUpdates);
 		text.AppendLine("fps=" + (frames / elapsed).ToString("F1", CultureInfo.InvariantCulture));
 		text.AppendLine("cores=" + Environment.ProcessorCount);
+		// The whole process (logic, drawing, physics, sound, the GC): what Task Manager shows, in logical processors.
+		text.AppendLine("cpu=" + ((Diag.ProcessCpuSeconds() - _sCpu) / elapsed).ToString("F2", CultureInfo.InvariantCulture));
 	}
 
 	/// <summary>Writes the file, logs the summary and closes the game.</summary>
 	private static void Finish(StringBuilder text, string summary)
 	{
 		_done = true;
-		string path = LogDir.File(_cfg.ModDir, "bench-" + (_record ? "record" : "plain") + "-" + EngineName() + ".txt");
+		string path = LogDir.File(_cfg.ModDir, "bench-" + ModeName() + "-" + EngineName() + ".txt");
 		try
 		{
 			File.WriteAllText(path, text.ToString());
@@ -996,6 +1056,16 @@ public static class Bench
 		}
 		Log.Info("Bench: " + summary);
 		Environment.Exit(0);
+	}
+
+	/// <summary>plain (the game's own logic), record (the lockstep tick) or free (0.26.0: the hint sync's free tick).</summary>
+	private static string ModeName()
+	{
+		if (!_record)
+		{
+			return "plain";
+		}
+		return SimContext.Free ? "free" : "record";
 	}
 
 	private static string EngineName()

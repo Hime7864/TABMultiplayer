@@ -68,6 +68,10 @@ public static class Bot
 			{
 				Init(s);
 			}
+			if (CloseCheck(s))
+			{
+				return;
+			}
 			if (!Session.LockstepRunning)
 			{
 				return;
@@ -79,15 +83,6 @@ public static class Bot
 				Log.Info($"Bot: started (one action every ~{s.Cfg.BotInterval:0.#} s" + ((s.Cfg.BotMinutes > 0.0) ? $", closing after {s.Cfg.BotMinutes:0.#} min" : "") + ")");
 			}
 			double now = _clock.Elapsed.TotalMilliseconds;
-			if (s.Cfg.BotMinutes > 0.0 && !_exiting)
-			{
-				double end = s.Cfg.BotMinutes * 60000.0 + (s.HostMode ? 15000.0 : 0.0);
-				if (now >= end)
-				{
-					Finish(s);
-					return;
-				}
-			}
 			Mayors.BotVote(_r);
 			// A co-op game starts paused until a player presses Space: the host's bot does, once (later pauses are left alone).
 			if (s.HostMode && !_unpaused && now >= 3000.0 && DXGame.Current != null && DXGame.Current.Paused)
@@ -384,6 +379,20 @@ public static class Bot
 			}
 		}
 		return new Point(-1, -1);
+	}
+
+	/// <summary>
+	/// Closes the game once its time is up (--bot-minutes from the first game's start; the host 15 s later). Also called
+	/// while no game runs: the host's game waits for joining players who closed theirs otherwise. True if closing.
+	/// </summary>
+	public static bool CloseCheck(Session s)
+	{
+		if (_clock.IsRunning && s.Cfg.BotMinutes > 0.0 && !_exiting && _clock.Elapsed.TotalMilliseconds >= s.Cfg.BotMinutes * 60000.0 + (s.HostMode ? 15000.0 : 0.0))
+		{
+			Finish(s);
+			return true;
+		}
+		return false;
 	}
 
 	/// <summary>Logs what the bot did and closes the game (--bot-minutes).</summary>

@@ -13,6 +13,13 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.26.0 (community build). Every player needs 0.26.0.
+- Co-op without the lockstep: every PC runs the game's own update on all its cores, the host's game leads and sends
+  the others what they need to follow it. Nobody waits for the slowest PC, and the tick takes about half as long.
+- Units keep the same random choices and ids on every PC (a shared seed), so the games stay close between the host's
+  corrections.
+- --lockstep keeps the old way.
+
 TABMP 0.25.14 (community build). Every player needs 0.25.14.
 - Frames no longer wait for each tick to finish before drawing (only when catching up), as up to 0.24.15.
 - The performance panel (Ctrl+Shift+L) splits the worker threads' time by pass and shows the tick's own CPU.

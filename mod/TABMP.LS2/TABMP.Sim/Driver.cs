@@ -24,7 +24,7 @@ namespace TABMP.Sim;
 /// then the state checksum. Because the order, the time and every random number are fixed, every PC computes the
 /// same state.
 /// </summary>
-public static class Driver
+public static partial class Driver
 {
 	/// <summary>30 ticks per second of game time.</summary>
 	public const double TickMs = 33.333333333333336;
@@ -638,7 +638,12 @@ public static class Driver
 		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
 		// post-step positions (that showed as moving units jittering).
 		long t = Perf.T;
-		PhysicsStep.Join();
+		// 0.26.0: the free simulation joins the step only when a tick is due (StepFree): a frame without a tick draws
+		// while the native step runs on.
+		if (!SimContext.Free || TickDue() || !Session.LockstepRunning)
+		{
+			PhysicsStep.Join();
+		}
 		Perf.Add(Perf.F.PhysicsJoin, t);
 		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
 		{
@@ -704,7 +709,7 @@ public static class Driver
 						break;
 					}
 				}
-				if (!Step(g, instance, @lock))
+				if (!(SimContext.Free ? StepFree(g, instance, @lock) : Step(g, instance, @lock)))
 				{
 					break;
 				}
@@ -1408,7 +1413,8 @@ public static class Driver
 				try
 				{
 					// The physics space's internal order differs between a fresh load and a long-running game: rebuild it in canonical order.
-					if (i == 0L || i == RebuildPhysicsAt)
+					// (The free simulation too, once at the start: a freshly built space steps faster than a loaded one.)
+					if (i == 0L || (!SimContext.Free && i == RebuildPhysicsAt))
 					{
 						PhysicsRebuild.Run();
 					}

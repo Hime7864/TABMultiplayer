@@ -23,6 +23,12 @@ public static class Deferred
 		public Action Action;
 
 		public bool Visual;
+
+		/// <summary>The free simulation: who added it (the updating entity's id, or the work's stream key) and the
+		/// how-manyth of its adds - the same on every PC whatever thread or order the adds came in.</summary>
+		public ulong FreeKey;
+
+		public long FreeSeq;
 	}
 
 	private static readonly object _lock = new object();
@@ -69,6 +75,13 @@ public static class Deferred
 
 	private static void AddNow(Action a, long tick, bool visual)
 	{
+		ulong freeKey = 0uL;
+		long freeSeq = 0L;
+		if (SimContext.Free && !visual && SimContext.InSim)
+		{
+			freeKey = SimContext.FreeCreatorKey();
+			freeSeq = SimContext.FreeNextDeferredSeq();
+		}
 		lock (_lock)
 		{
 			_items.Add(new Item
@@ -76,7 +89,9 @@ public static class Deferred
 				Tick = tick,
 				Seq = _seq++,
 				Action = a,
-				Visual = visual
+				Visual = visual,
+				FreeKey = freeKey,
+				FreeSeq = freeSeq
 			});
 		}
 	}
@@ -142,6 +157,82 @@ public static class Deferred
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// 0.26.0, the free simulation: runs every action due at or before <paramref name="tick"/>, in simulation scope, in
+	/// the order of who added it and its add count (the entity updates that add them run in parallel, so the order they
+	/// came in differs per PC); each runs on its adder's deferred stream, so what it makes gets the same ids on every PC.
+	/// Actions added while running that are due wait for the next call. Returns how many ran.
+	/// </summary>
+	public static int RunDueFree(long tick)
+	{
+		List<Item> due = null;
+		lock (_lock)
+		{
+			int keep = 0;
+			for (int i = 0; i < _items.Count; i++)
+			{
+				Item item = _items[i];
+				if (item.Tick <= tick)
+				{
+					(due ?? (due = new List<Item>())).Add(item);
+				}
+				else
+				{
+					_items[keep++] = item;
+				}
+			}
+			if (due == null)
+			{
+				return 0;
+			}
+			_items.RemoveRange(keep, _items.Count - keep);
+		}
+		if (due.Count > 1)
+		{
+			due.Sort(delegate(Item x, Item y)
+			{
+				int c = x.Tick.CompareTo(y.Tick);
+				if (c == 0)
+				{
+					c = x.FreeKey.CompareTo(y.FreeKey);
+				}
+				if (c == 0)
+				{
+					c = x.FreeSeq.CompareTo(y.FreeSeq);
+				}
+				return (c != 0) ? c : x.Seq.CompareTo(y.Seq);
+			});
+		}
+		using (SimContext.Enter())
+		{
+			foreach (Item item in due)
+			{
+				if (item.Visual)
+				{
+					SimContext.EnterVisual();
+				}
+				SimContext.FreeEnterContext(0xDEF0000000000000uL ^ (item.FreeKey * 11400714819323198485uL));
+				try
+				{
+					item.Action();
+				}
+				catch (Exception e)
+				{
+					Log.Error("Deferred action failed", e);
+				}
+				finally
+				{
+					SimContext.FreeLeave();
+					if (item.Visual)
+					{
+						SimContext.ExitVisual();
+					}
+				}
+			}
+		}
+		return due.Count;
 	}
 
 	public static void Clear()

@@ -72,6 +72,202 @@ public static class SimContext
 	/// <summary>The lockstep is running (false while loading or before the start).</summary>
 	public static bool Active;
 
+	/// <summary>
+	/// 0.26.0: the free simulation of the hint sync. The update order isn't fixed (every entity in parallel, as the game
+	/// does it) and nothing is checksummed, but the game's randomness and its new ids are still the players' shared ones,
+	/// so the PCs' games agree wherever their states agree:
+	/// <list type="bullet">
+	/// <item>Random draws come from a stream of the entity that is updating (or of the system, command or deferred work
+	/// that runs), seeded by the session seed and the entity's id, that counts its own draws - not the tick or the order:
+	/// a zombie that decides to roam takes the same roaming target on every PC, whenever and on whichever thread it decides.</item>
+	/// <item>A new entity's id comes from the same stream (its maker's id and how many it made), so the zombies a wave
+	/// makes, a soldier trained or a building placed get the same id on every PC: the host's hint finds them already there.</item>
+	/// </list>
+	/// Path finding is left to the engine's own threads.
+	/// </summary>
+	public static volatile bool Free;
+
+	/// <summary>A free-simulation stream: its key (the session seed and its owner), the draws and ids it gave.</summary>
+	private sealed class FreeStream
+	{
+		public ulong Owner;
+
+		public long Epoch;
+
+		public ulong Key;
+
+		public long Draws;
+
+		public long Ids;
+
+		public long Deferred;
+	}
+
+	/// <summary>Each entity's stream (weak: it goes with the entity).</summary>
+	private static readonly ConditionalWeakTable<DXEntity, FreeStream> _entityStreams = new ConditionalWeakTable<DXEntity, FreeStream>();
+
+	/// <summary>The streams of the work that isn't an entity's (systems, commands, deferred work) by key.</summary>
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, FreeStream> _ctxStreams = new System.Collections.Concurrent.ConcurrentDictionary<ulong, FreeStream>();
+
+	[ThreadStatic]
+	private static DXEntity _freeEntity;
+
+	[ThreadStatic]
+	private static ulong _freeCtx;
+
+	[ThreadStatic]
+	private static FreeStream _freeStream;
+
+	/// <summary>The last id this thread gave from a stream (an effect that took it gives it back).</summary>
+	[ThreadStatic]
+	private static ulong _freeLastId;
+
+	/// <summary>A new free-simulation session: every stream starts again (the PCs start from the same state).</summary>
+	public static void FreeReset()
+	{
+		_ctxStreams.Clear();
+		// the entity streams are weak; an entity's own stream restarts when its id changes (see Stream())
+		FreeResetEpoch++;
+	}
+
+	private static long FreeResetEpoch;
+
+	/// <summary>The free simulation: the following draws and ids are this entity's (until the next Free* call on this thread).</summary>
+	public static void FreeEnterEntity(DXEntity e)
+	{
+		_freeEntity = e;
+		_freeStream = null;
+	}
+
+	/// <summary>The free simulation: the following draws and ids belong to this piece of work (a system, a command...).</summary>
+	public static void FreeEnterContext(ulong key)
+	{
+		_freeEntity = null;
+		_freeCtx = key;
+		_freeStream = null;
+	}
+
+	public static void FreeLeave()
+	{
+		_freeEntity = null;
+		_freeCtx = 0uL;
+		_freeStream = null;
+	}
+
+	private static FreeStream Stream()
+	{
+		FreeStream s = _freeStream;
+		if (s != null)
+		{
+			return s;
+		}
+		DXEntity e = _freeEntity;
+		if (e != null)
+		{
+			s = _entityStreams.GetValue(e, (DXEntity _) => new FreeStream());
+			ulong id = e.ID;
+			// a new stream, an entity that took another id (a joining PC adopting it as the host's), or a new session
+			long epoch = FreeResetEpoch;
+			if (s.Owner != id || s.Key == 0uL || s.Epoch != epoch)
+			{
+				s.Owner = id;
+				s.Epoch = epoch;
+				s.Key = Mix(SessionSeed ^ (id * 15485907386658061715uL)) | 1uL;
+				s.Draws = 0L;
+				s.Ids = 0L;
+				s.Deferred = 0L;
+			}
+		}
+		else
+		{
+			ulong ctx = _freeCtx;
+			s = _ctxStreams.GetOrAdd(ctx, (ulong k) => new FreeStream
+			{
+				Owner = k,
+				Key = Mix(SessionSeed ^ (k * 11562461410679940143uL) ^ 0x5EED5EED5EED5EEDuL) | 1uL
+			});
+		}
+		_freeStream = s;
+		return s;
+	}
+
+	/// <summary>The next draw of the current free-simulation stream.</summary>
+	private static uint FreeDraw()
+	{
+		FreeStream s = Stream();
+		ulong n = (ulong)Interlocked.Increment(ref s.Draws);
+		return (uint)(Mix(s.Key ^ (n * 11400714819323198485uL)) >> 32);
+	}
+
+	/// <summary>The next id of the current free-simulation stream: 61 bits of its hash, below every band.</summary>
+	private static ulong FreeId(out FreeStream s)
+	{
+		s = Stream();
+		ulong k = (ulong)Interlocked.Increment(ref s.Ids);
+		ulong h = Mix(s.Key ^ 0xA5A5A5A5A5A5A5A5uL ^ (k * 13787848793156543929uL));
+		ulong hi = (h >> 33) & 0x3FFFFFFFuL;
+		ulong lo = h & 0x7FFFFFFFuL;
+		if (hi == 0uL && lo == 0uL)
+		{
+			lo = 1uL;
+		}
+		return (hi << 32) | lo;
+	}
+
+	/// <summary>
+	/// An entity that isn't a unit (an effect: the camera decides whether one is made) took the last id of its stream:
+	/// the id is given back to the stream (so the units made after it get the ids they get on the other PCs) and the
+	/// effect gets a local one. False if that id wasn't the last this thread gave.
+	/// </summary>
+	public static bool FreeGiveBack(ulong id, out ulong local)
+	{
+		local = 0uL;
+		FreeStream s = _freeStream;
+		if (!Free || id == 0uL || id != _freeLastId || s == null)
+		{
+			return false;
+		}
+		_freeLastId = 0uL;
+		Interlocked.Decrement(ref s.Ids);
+		local = NewLocalId();
+		return true;
+	}
+
+	/// <summary>A new id from this PC's local band (never shared).</summary>
+	public static ulong NewLocalId()
+	{
+		lock (_idLock)
+		{
+			return ((ulong)LocalHi << 32) | (ulong)(++_localId & 0x7FFFFFFF);
+		}
+	}
+
+	/// <summary>The free simulation: who is acting on this thread (the updating entity's id, or the work's stream key).</summary>
+	public static ulong FreeCreatorKey()
+	{
+		DXEntity e = _freeEntity;
+		return (e != null) ? e.ID : _freeCtx;
+	}
+
+	/// <summary>The free simulation: the current stream's next deferred-work number (its adds, in its own order).</summary>
+	public static long FreeNextDeferredSeq()
+	{
+		return Interlocked.Increment(ref Stream().Deferred);
+	}
+
+	/// <summary>A seed for a DXRandom made without one in the free simulation (from the current stream).</summary>
+	public static int FreeSeed()
+	{
+		return (int)(FreeDraw() >> 1);
+	}
+
+	/// <summary>
+	/// 0.26.0, hint sync on a joining PC: the host's game is the reference. A unit this PC's own simulation makes is
+	/// provisional until the host's hint confirms it (normally it has the same id there, see <see cref="Free"/>); one the
+	/// host never confirms is taken away (TABMP.MP.HintSync).
+	/// </summary>
+	public static volatile bool Follower;
+
 	[ThreadStatic]
 	/// <summary>Visual scope nesting on this thread.</summary>
 	private static int _visual;
@@ -201,7 +397,8 @@ public static class SimContext
 
 	/// <summary>
 	/// Makes this thread's DXRandom.Global and the AI behaviours' global random the fixed shared instances, so code that
-	/// keeps a reference to them sees the same object every tick.
+	/// keeps a reference to them sees the same object every tick. (Their own generators never run in a tick: every draw
+	/// on them is replaced, so threads sharing one is safe.)
 	/// </summary>
 	private static void EnsureRng()
 	{
@@ -305,6 +502,18 @@ public static class SimContext
 			value = 0u;
 			return false;
 		}
+		if (Free)
+		{
+			// a generator of its own (seeded by the game, or from the stream when it was made) runs as it is; the shared
+			// ones (DXRandom.Global, the behaviours', the helpers') draw from the updating entity's stream
+			if (inst != _rng && !IsShared(inst))
+			{
+				value = 0u;
+				return false;
+			}
+			value = FreeDraw();
+			return true;
+		}
 		if (inst != _rng && !IsShared(inst) && _native.TryGetValue(inst, out var value2))
 		{
 			if (value2.Ctx != _ctxKey)
@@ -331,7 +540,7 @@ public static class SimContext
 	/// <summary>Registers a DXRandom made in a tick with its own seed: it gets its own deterministic stream.</summary>
 	public static void MarkNative(DXRandom r, int seed)
 	{
-		if (_depth > 0 && r != null && r != _rng)
+		if (_depth > 0 && !Free && r != null && r != _rng)
 		{
 			NativeState value = _native.GetValue(r, (DXRandom _) => new NativeState());
 			value.Seed = Mix((ulong)((uint)seed * -7046029254386353131L + 7146057691288625177L));
@@ -387,7 +596,19 @@ public static class SimContext
 			}
 			uint result;
 			long n;
-			if (_depth > 0 && _visual == 0)
+			if (_depth > 0 && _visual == 0 && Free)
+			{
+				// 0.26.0: the free simulation's ids: the maker's stream (the same on every PC that makes the same thing)
+				ulong id = FreeId(out _);
+				_freeLastId = id;
+				if (TABMP.MP.Ownership.On)
+				{
+					TABMP.MP.Ownership.Created(id);
+				}
+				result = (uint)(id >> 32);
+				n = (long)(id & 0x7FFFFFFFuL);
+			}
+			else if (_depth > 0 && _visual == 0)
 			{
 				result = 2147483646u;
 				// In the multi-core simulation, tile workers take ids from per-tile ranges (deterministic whatever thread runs a tile).
@@ -400,7 +621,8 @@ public static class SimContext
 				{
 					TABMP.MP.Ownership.Created(((ulong)result << 32) | (ulong)(n & 0x7FFFFFFF));
 				}
-				if (IdTraceLogged < 3000)
+				// (the free simulation's ids need no tracing: nothing compares them with another PC's)
+				if (IdTraceLogged < 3000 && !Free)
 				{
 					Config current = Config.Current;
 					if (current == null || current.Diagnostics)

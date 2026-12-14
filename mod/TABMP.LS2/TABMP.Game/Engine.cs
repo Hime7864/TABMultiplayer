@@ -401,6 +401,57 @@ public static class Engine
 		e.LastH = _h(e);
 	}
 
+	/// <summary>
+	/// 0.26.0, the free simulation (hint sync): one entity's update exactly as the engine's own logic task runs it
+	/// (OnUpdate, then its update event in one call), with the tick's sprite progress; no handler split, no reseeds.
+	/// False for a plain entity (nothing to update but its LastH). Thread-safe: any worker can run any entity.
+	/// </summary>
+	public static bool EntityUpdateFree(DXEntity e)
+	{
+		int kind = FreeKind(e);
+		if (kind == 0)
+		{
+			return false;
+		}
+		EntityUpdateFreeBody(e, kind == 2);
+		return true;
+	}
+
+	/// <summary>
+	/// The free tick's first look at an entity: 0 = plain (no update of its own and no handlers; its only bookkeeping,
+	/// LastH, is done here), 1 = a local entity with an update (effects, animated scenery), 2 = a game unit (ZXEntity).
+	/// </summary>
+	public static int FreeKind(DXEntity e)
+	{
+		TInfo tInfo = Info(e.GetType());
+		if (tInfo.IsZX)
+		{
+			return 2;
+		}
+		if (tInfo.Plain && _eventOnUpdateEnt(e) == null)
+		{
+			float h = _h(e);
+			if (!SameBits(e.LastH, h))
+			{
+				e.LastH = h;
+			}
+			return 0;
+		}
+		return 1;
+	}
+
+	/// <summary>The free tick's update of a non-plain entity (see <see cref="FreeKind"/>).</summary>
+	public static void EntityUpdateFreeBody(DXEntity e, bool unit)
+	{
+		if (unit)
+		{
+			SpriteProgressZX(e);
+		}
+		_onUpdate(e);
+		_eventOnUpdateEnt(e)?.Invoke();
+		e.LastH = _h(e);
+	}
+
 	/// <summary>The same with timing for --profile.</summary>
 	public static void EntityUpdateProfiled(DXEntity e, bool shared)
 	{

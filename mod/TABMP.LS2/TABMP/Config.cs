@@ -337,6 +337,22 @@ public sealed class Config
 	/// <summary>Use the redesigned TABMP.NetNext lockstep/watermark core for 3+ player games (--netnext).</summary>
 	public bool NetNext;
 
+	/// <summary>
+	/// 0.26.0: how a co-op game stays together (--sync hints|lockstep, --lockstep). "hints" (the default): every PC runs the
+	/// game's own fast, multi-core simulation; the players send only their commands and inputs, and the host sends
+	/// movement hints (positions, life, units made and lost) that keep the other games on its course
+	/// (<see cref="TABMP.MP.HintSync"/>). "lockstep": the deterministic lockstep (every PC computes the same ticks; about
+	/// three times the CPU per tick). The host's choice is the game's. A recording (record/replay) is always lockstep
+	/// unless --sync hints is given (then it can't be replayed: --bench uses it to time the free tick).
+	/// </summary>
+	public string Sync = "hints";
+
+	/// <summary>--sync / --lockstep was given (a recording follows it only then).</summary>
+	public bool SyncForced;
+
+	/// <summary>The co-op game uses the hint sync (see <see cref="Sync"/>).</summary>
+	public bool Hints => Sync == "hints";
+
 	/// <summary>Test: this game's connections act as a slow link - ms added each way, and up to this many more at random
 	/// (--net-lag, --net-jitter; <see cref="TABMP.Net.Peer.LagMs"/>). 0 = off.</summary>
 	public int NetLag;
@@ -351,6 +367,13 @@ public sealed class Config
 
 	/// <summary>Test (--bench): load --load-save by itself, measure the game logic for this many seconds and close (0 = off).</summary>
 	public int BenchSeconds;
+
+	/// <summary>
+	/// Test (--save-as NAME, with --bench and --record): once the loaded game runs, save it under this name with the
+	/// game's own save and close, instead of measuring. A save's file is tied to its name (renaming the file breaks it):
+	/// this is how a copy under another name is made, e.g. to rebuild a test save the game deleted after a lost game.
+	/// </summary>
+	public string BenchSaveAs = "";
 
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
@@ -436,6 +459,13 @@ public sealed class Config
 	public static bool ValidChecksumInterval(int n)
 	{
 		return n > 0 && 30 % n == 0;
+	}
+
+	/// <summary>The sync mode from user text: "lockstep" (or "ls"), anything else "hints".</summary>
+	public static string NormSync(string v)
+	{
+		v = (v ?? "").Trim().ToLowerInvariant();
+		return (v == "lockstep" || v == "ls" || v == "deterministic") ? "lockstep" : "hints";
 	}
 
 	/// <summary>The engine name from user text ("weave" = woven, "orig" = original; anything else = rebuilt).</summary>
@@ -536,11 +566,14 @@ public sealed class Config
 		if (k == "botinterval") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotInterval); return; }
 		if (k == "botmoves") { BotMoves = v == "1"; return; }
 		if (k == "netnext") { NetNext = v == "1"; return; }
+		if (k == "sync") { Sync = NormSync(v); return; }
+		if (k == "syncforced") { SyncForced = v == "1"; return; }
 		if (k == "netlag") { int.TryParse(v, out NetLag); return; }
 		if (k == "netjitter") { int.TryParse(v, out NetJitter); return; }
 		if (k == "fpscap") { int.TryParse(v, out FpsCap); return; }
 		if (k == "tickcost") { int.TryParse(v, out TickCost); return; }
 		if (k == "benchseconds") { int.TryParse(v, out BenchSeconds); BenchSeconds = Math.Max(0, BenchSeconds); return; }
+		if (k == "benchsaveas") { BenchSaveAs = v; return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1196,11 +1229,14 @@ public sealed class Config
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);
 		A("netnext", NetNext ? 1 : 0);
+		A("sync", Sync);
+		A("syncforced", SyncForced ? 1 : 0);
 		A("netlag", NetLag);
 		A("netjitter", NetJitter);
 		A("fpscap", FpsCap);
 		A("tickcost", TickCost);
 		A("benchseconds", BenchSeconds);
+		A("benchsaveas", BenchSaveAs);
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);

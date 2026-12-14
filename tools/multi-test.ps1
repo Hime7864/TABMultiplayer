@@ -21,8 +21,13 @@
 # -ModDir is the TABMP folder (the one with the launcher exe); default: the current folder. -GameDir picks the game
 # for every instance (default: the mod folder's own TABMP_gamedir.txt). Each instance gets its own log
 # (logs\TABMP_host_woven_H.log, logs\TABMP_join_woven_C1.log, ...). The summary is printed and written to
-# logs\multi-test-<time>.txt. Every game closes itself after -Minutes (the host 15 s after the others); the script
-# waits up to 5 minutes more, then closes any that are left.
+# logs\multi-test-<time>.txt. Every game closes itself after -Minutes (the host 15 s after the others).
+#
+# Deadlines (a run never hangs): every game must be playing (ticking) within -LoadMinutes of the start; a game whose
+# log stops (no stats line for -FrozenSeconds) is frozen; a lost game (GAME OVER) or an unloadable save ends the run
+# at once; and the whole run ends -Minutes + 5 minutes after the start at the latest. A run ended by any of these
+# takes a picture of every game window first (logs\shot-<time>-<why>-<game>.png) and adds each game's last log lines
+# to the summary.
 #
 # Several copies of the game on one PC are heavy: 1 host + 3 joining games need a fast CPU and about 8 GB of free
 # memory. Fewer clients, a smaller -Window or a longer -Interval make it lighter.
@@ -41,6 +46,7 @@ param(
     [int]$Port = 27077,
     [string]$Window = "640x360",
     [switch]$NoQuickStart,
+    [string]$Save = "",
     [double]$MapScale = 1,
     [string]$Extra = "",
     [string]$Lag = "",
@@ -48,7 +54,9 @@ param(
     [string]$Fps = "",
     [string]$TickCost = "",
     [int]$HostFps = 0,
-    [switch]$Realistic
+    [switch]$Realistic,
+    [double]$LoadMinutes = 5,
+    [int]$FrozenSeconds = 60
 )
 
 # -Realistic: one-way lag (ms), jitter (ms), frame cap and extra tick cost (ms) per joining game, C1..C7; the host at
@@ -84,6 +92,7 @@ function ProfileText([string]$name) {
 }
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "test-common.ps1")
 $exe = Join-Path $ModDir "They Are Billions Unofficial Multiplayer Mod.exe"
 if (-not (Test-Path $exe)) { throw "The launcher isn't in $ModDir (use -ModDir)." }
 if ($Clients -lt 1 -or $Clients -gt 7) { throw "-Clients must be 1 to 7 (8 players at most)." }
@@ -117,10 +126,23 @@ function Start-Instance([string]$name, [string[]]$roleArgs, [int]$index) {
     return Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $ModDir -PassThru
 }
 
-$hostArgs = @("--host", "$Port", "--players", "$players", "--new-game", "--map", "$Map", "--days", "$Days", "--infected", "$Infected")
-if ($Seed -ne 0) { $hostArgs += @("--seed", "$Seed") }
-if ($MapScale -ne 1) { $hostArgs += @("--map-scale", ([string]$MapScale).Replace(",", ".")) }
-if (-not $NoQuickStart) { $hostArgs += "--quick-start" }
+if ($Save -ne "") {
+    # -Save: the host loads this save (a big late game, for the CPU comparisons) instead of making a new map
+    $hostArgs = @("--host", "$Port", "--players", "$players", "--load-save", "`"$Save`"")
+} else {
+    $hostArgs = @("--host", "$Port", "--players", "$players", "--new-game", "--map", "$Map", "--days", "$Days", "--infected", "$Infected")
+    if ($Seed -ne 0) { $hostArgs += @("--seed", "$Seed") }
+    if ($MapScale -ne 1) { $hostArgs += @("--map-scale", ([string]$MapScale).Replace(",", ".")) }
+    if (-not $NoQuickStart) { $hostArgs += "--quick-start" }
+}
+
+# -Save: the game deletes a survival save when the game is lost (a colony overrun in a test), so the save's files are
+# kept aside for the run and put back after it: every run starts from the same save.
+$saveBackup = $null
+if ($Save -ne "") {
+    $saveBackup = Join-Path $logs "save-backup"
+    Backup-Save $Save $saveBackup
+}
 
 $procs = @()
 $procs += Start-Instance "H" $hostArgs 0
@@ -130,20 +152,76 @@ for ($i = 1; $i -le $Clients; $i++) {
     Start-Sleep -Seconds 3
 }
 
-# The games close themselves after -Minutes once the game has begun; loading takes a while, so wait generously.
-$limit = $started.AddMinutes($Minutes + 10)
-Write-Host "Waiting for the games to finish (at most until $($limit.ToString('HH:mm:ss')))..."
-while ((Get-Date) -lt $limit -and ($procs | Where-Object { -not $_.HasExited }).Count -gt 0) {
+$shots = @()
+
+# Each game's log (by instance name).
+$names = @("H") + (1..$Clients | ForEach-Object { "C$_" })
+function LogOf([string]$n) {
+    $role = if ($n -eq "H") { "host" } else { "join" }
+    $f = Get-ChildItem $logs -Filter "TABMP_${role}_*_$n.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($null -eq $f -or $f.LastWriteTime -lt $started) { return $null }
+    return $f
+}
+
+# The games close themselves after -Minutes once the game has begun; the deadlines above end a run that can't.
+$limit = $started.AddMinutes($Minutes + 5)
+$loadLimit = $started.AddMinutes($LoadMinutes)
+$stopWhy = $null
+$stopNote = $null
+Write-Host "Waiting for the games to finish (at most until $($limit.ToString('HH:mm:ss')); every game playing by $($loadLimit.ToString('HH:mm:ss')))..."
+$playing = @{}
+while (($procs | Where-Object { -not $_.HasExited }).Count -gt 0) {
     Start-Sleep -Seconds 5
+    $now = Get-Date
+    if ($now -ge $limit) { $stopWhy = "deadline"; $stopNote = "the run passed its deadline ($Minutes + 5 minutes)"; break }
+    foreach ($n in $names) {
+        $f = LogOf $n
+        if ($null -eq $f) { continue }
+        $text = Read-Shared $f.FullName
+        if ($null -eq $text) { continue }
+        if (-not $playing[$n] -and $text -match "stats: logic [1-9][\d.]* ticks/s.*paused=False") { $playing[$n] = $true }
+        if ($text.Contains("GAME OVER after tick")) { $stopWhy = "game-over"; $stopNote = "the game was lost ($n's log: GAME OVER)" }
+        $proc = $procs[[array]::IndexOf($names, $n)]
+        $last = Get-LastStamp $text
+        if ($last -and -not $proc.HasExited -and ($now - $last).TotalSeconds -gt $FrozenSeconds) {
+            $stopWhy = "frozen"; $stopNote = "$n's log stopped $([int]($now - $last).TotalSeconds) s ago (frozen)"
+        }
+    }
+    $zx = Get-ChildItem $logs -Filter "ZXLog_host_*_H.txt" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($zx) {
+        $zt = Read-Shared $zx.FullName
+        if ($zt -and $zx.LastWriteTime -ge $started -and $zt.Contains("Gamesave Invalid")) { $stopWhy = "save-invalid"; $stopNote = "the host couldn't load the save (Gamesave Invalid)" }
+    }
+    if (-not $stopWhy -and $now -ge $loadLimit) {
+        $notYet = @($names | Where-Object { -not $playing[$_] })
+        if ($notYet.Count -gt 0) { $stopWhy = "load-deadline"; $stopNote = "not playing $LoadMinutes minutes after the start: $($notYet -join ', ')" }
+    }
+    if ($stopWhy) {
+        if ($stopWhy -eq "game-over") { Start-Sleep -Seconds 5 }
+        break
+    }
+}
+if ($stopWhy) {
+    Write-Host "STOPPED: $stopNote"
+    $shots = @(Save-Shots $procs $names $stopWhy $logs)
 }
 $left = $procs | Where-Object { -not $_.HasExited }
 foreach ($p in $left) { Write-Host "Closing PID $($p.Id) (still running)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+$saveNote = $null
+if ($saveBackup) {
+    Start-Sleep -Seconds 1
+    $saveNote = Restore-Save $Save $saveBackup
+}
 
 # Summary from each instance's log.
 $lines = @("TABMP multi-player test, $($started.ToString('yyyy-MM-dd HH:mm:ss')): 1 host + $Clients joining, $Minutes min, bot every ~$Interval s$(if ($Moves) { ' (moves only)' }), map x$MapScale")
 $netRows = @()
 $problems = 0
-$names = @("H") + (1..$Clients | ForEach-Object { "C$_" })
+if ($stopWhy) {
+    $lines += "STOPPED: $stopNote"
+    foreach ($s in $shots) { $lines += "  picture: $s" }
+    $problems++
+}
 foreach ($n in $names) {
     $role = if ($n -eq "H") { "host" } else { "join" }
     $log = Get-ChildItem $logs -Filter "TABMP_${role}_*_$n.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -158,11 +236,23 @@ foreach ($n in $names) {
     $ends = $t | Select-String "session ended" | ForEach-Object { $_.Line }
     $matched = ($ends | Where-Object { $_ -match "ALL MATCHED" }).Count
     $lines += ("  {0} ({8}): sessions {1} (all matched {2}), desyncs {3}, repairs {4}, resyncs {5}, errors {6}, connection drops {7}" -f $n, $ends.Count, $matched, $desync, $repair, $resync, $errors, $lost, (ProfileText $n))
+    $over = ($t | Select-String "GAME OVER after tick" | Select-Object -First 1).Line
+    if ($over) { $lines += "      " + ($over -replace "^.*\] ", "") }
     # how fast the game ran: the median of the stats lines while unpaused and ticking
     $speed = @($t | Select-String "stats: logic ([\d.]+) ticks/s, ([\d.]+) fps,.*tick ([\d.]+) ms avg.*paused=False" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[3].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 })
     if ($speed.Count -gt 0) {
         $tk = @($speed | ForEach-Object { $_[0] } | Sort-Object); $fp = @($speed | ForEach-Object { $_[1] } | Sort-Object); $tm = @($speed | ForEach-Object { $_[2] } | Sort-Object)
         $lines += ("      speed (median of {0} samples): {1:F1} ticks/s (30 = full speed), {2:F0} fps, tick {3:F1} ms avg" -f $speed.Count, $tk[[int][Math]::Floor($tk.Count / 2)], $fp[[int][Math]::Floor($fp.Count / 2)], $tm[[int][Math]::Floor($tm.Count / 2)])
+    }
+    # the process's CPU (0.26.0 stats lines: "cpu X of N" logical processors), while unpaused and ticking
+    $cpu = @($t | Select-String "stats: logic ([\d.]+) ticks/s.*paused=False.*, cpu ([\d.]+) of" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 } | ForEach-Object { $_[1] } | Sort-Object)
+    if ($cpu.Count -gt 0) {
+        $lines += ("      cpu (median of {0} samples): {1:F2} logical processors busy" -f $cpu.Count, $cpu[[int][Math]::Floor($cpu.Count / 2)])
+    }
+    # 0.26.0: the hint sync's own lines (host: what it sent; joining: what it applied, its corrections), the last ones
+    foreach ($what in @("\] hints: (host|joining)", "\] hints: corrections by type", "\] hints: own units taken away")) {
+        $hint = ($t | Select-String $what | Select-Object -Last 1).Line
+        if ($hint) { $lines += "      " + ($hint -replace "^.*\] hints: ", "hints: ") }
     }
     $end = $ends | Where-Object { $_ -match "frames waiting" } | Select-Object -Last 1
     if ($end -and $end -match "(frames waiting for the other player \d+); (input delay automatic: now [^;]+)?") { $lines += "      " + (@($Matches[1], $Matches[2] | Where-Object { $_ }) -join "; ") }
@@ -179,6 +269,11 @@ foreach ($n in $names) {
         $lines += ("      net (median of {0} samples, {1} connection(s)): sent {2:F1} msg/s in {3:F1} writes/s, {4:F2} KB/s; received {5:F1} msg/s, {6:F2} KB/s; per tick sent {7:F1} msg / {8:F0} B in {9:F1} writes, received {10:F1} msg / {11:F0} B" -f $row.Samples, $row.Conns, $row.MsgOut, $row.WritesOut, $row.KBOut, $row.MsgIn, $row.KBIn, $row.MsgOutTick, $row.BOutTick, $row.WritesTick, $row.MsgInTick, $row.BInTick)
     } else { $lines += "      net: no samples while the game ran" }
     foreach ($e in ($t | Select-String "\[ERR\]" | Select-Object -First 3)) { $lines += "      " + $e.Line }
+    if ($stopWhy) {
+        # what each game was doing when the run was stopped
+        $lines += "      last log lines:"
+        foreach ($l in ($t | Where-Object { $_ -notmatch "\] (net|stats\+|tick parts): " } | Select-Object -Last 12)) { $lines += "        " + $l }
+    }
     $problems += $desync + $errors
 }
 $clientRows = @($netRows | Where-Object { $_.Name -ne "H" })
@@ -189,6 +284,7 @@ if ($clientRows.Count -gt 0) {
         ($clientRows | Measure-Object KBOut -Average).Average, ($clientRows | Measure-Object WritesOut -Average).Average, ($clientRows | Measure-Object KBIn -Average).Average,
         ($clientRows | Measure-Object MsgOutTick -Average).Average, ($clientRows | Measure-Object BOutTick -Average).Average, ($clientRows | Measure-Object MsgInTick -Average).Average, ($clientRows | Measure-Object BInTick -Average).Average)
 }
+if ($saveNote) { $lines += $saveNote }
 $lines += if ($problems -eq 0) { "RESULT: OK" } else { "RESULT: $problems problem(s) - see the logs above" }
 $out = Join-Path $logs ("multi-test-" + $started.ToString("yyyyMMdd-HHmmss") + ".txt")
 $lines | Set-Content -Path $out -Encoding UTF8
