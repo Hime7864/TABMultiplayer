@@ -6493,6 +6493,7 @@ public sealed partial class Session
 		_report.AppendLine($"  path finders reset for the session: {Paths.FindersReset} (the rebuilt engine also clears them when their markers wrap)");
 		_report.AppendLine(string.Format("  on-screen effect blocks run in visual scope: {0} ({1})", Patches.GatesOpened, string.Join(", ", Patches.GateMethods)));
 		_report.AppendLine("  instant order feedback (marker and voice at the click): " + (Cfg.InstantFeedback ? $"{Feedback.Count} orders" : "off"));
+		_report.AppendLine("  players' units drawn between ticks (client simulation): " + ClientSim.Summary);
 		if (OrderFree.On || !string.IsNullOrEmpty(Cfg.UpdateOrder))
 		{
 			_report.AppendLine("  update order: " + (string.IsNullOrEmpty(Cfg.UpdateOrder) ? "by id" : Cfg.UpdateOrder) + ((Driver.TilesUsed > 0) ? $" ({Driver.TileCells}-cell tiles: {Driver.TilesUsed} with units on the last tick, most in one tile {Driver.TileMax}; {TilePhase.Threads} worker thread(s), {TilePhase.ParallelColours} of {TilePhase.ColoursRun} colours run on more than one; {TilePhase.OpsCaptured} writes done in tile order after their colour)" : "") + "; order-free " + (OrderFree.On ? $"on: {OrderFree.Recorded} hits/heals from other entities during the update phase, {OrderFree.Hidden} held back from the target's update of the same tick; {OrderFree.NoiseReads} noise-layer reads from the tick's copy" : "off"));

@@ -524,6 +524,9 @@ internal static class Program
 			case "--no-instant-feedback":
 				config.InstantFeedback = false;
 				break;
+			case "--no-client-sim":
+				config.ClientSim = false;
+				break;
 			case "--no-multicore":
 				config.MultiCore = false;
 				break;

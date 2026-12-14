@@ -264,6 +264,10 @@ public sealed class Config
 	/// <summary>An order's marker and voice play at the click, not when the order runs a few ticks later. Presentation only.</summary>
 	public bool InstantFeedback = true;
 
+	/// <summary>0.25.16: each PC draws the players' units between ticks, at its frame rate (<see cref="TABMP.Sim.ClientSim"/>;
+	/// --no-client-sim: on the ticks). Drawing only.</summary>
+	public bool ClientSim = true;
+
 	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
 	public bool ClearPools = true;
 
@@ -535,6 +539,7 @@ public sealed class Config
 		if (k == "crossplay") { CrossPlay = v != "0"; return; }
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
+		if (k == "clientsim") { ClientSim = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
 		if (k == "zombietypes") { int.TryParse(v, out ZombieTypes); return; }
@@ -1211,6 +1216,7 @@ public sealed class Config
 		A("crossplay", CrossPlay ? 1 : 0);
 		A("bot", Bot ? 1 : 0);
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
+		A("clientsim", ClientSim ? 1 : 0);
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);
 		A("netnext", NetNext ? 1 : 0);

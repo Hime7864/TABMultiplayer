@@ -3,6 +3,21 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.16: the players' units move at the frame rate
+
+- **Your units are drawn at your frame rate, not the tick rate.** Each PC draws the players' units (soldiers, heroes,
+  workers) between the game's ticks, so their walking, turning and animation move on every frame drawn instead of in
+  steps of a tick (33 ms at 30 ticks a second, 67 ms at 15), at any tick rate the host sets. Their life bars, and the
+  camera that follows a unit, go with them. A walking unit's speed is drawn even: before, it moved a quarter to half a
+  physics step each tick.
+- **Drawing only.** The game itself is unchanged and every player's game stays the same: a unit is drawn between where
+  the last two ticks had it (one tick behind, as the game draws its projectiles), and nothing is drawn before its order
+  runs (no prediction, no rubber band). When the next tick is late, the unit keeps walking and its animation keeps
+  playing for up to half a tick or two frames (35 ms at most, a few pixels); it doesn't turn past the latest tick.
+- Zombies are still drawn on the ticks. `--no-client-sim` draws the players' units on the ticks too, as before. The
+  performance panel (Ctrl+Shift+L) shows the cost: "players' units between ticks" in the frame, "client sim" in the
+  tick.
+
 ## 0.25.15: the host sets the tick rate, the launcher's way back to stable versions
 
 0.26.0 and 0.26.1 (the free-tick co-op) are withdrawn: this version plays like 0.25.14, with these additions.

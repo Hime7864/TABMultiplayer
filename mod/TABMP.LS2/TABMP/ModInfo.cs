@@ -6,7 +6,7 @@ namespace TABMP;
 public static class ModInfo
 {
 	/// <summary>The mod version. Both players must run the same one (checked when they connect).</summary>
-	public const string Version = "0.25.15";
+	public const string Version = "0.25.16";
 
 	/// <summary>A test build: the launcher's Play page then offers to go back to the last stable version
 	/// (Updater.AdvisedStable). Off for a release that plays like the stable ones.</summary>

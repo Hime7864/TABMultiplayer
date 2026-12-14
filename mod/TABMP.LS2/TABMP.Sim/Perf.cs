@@ -47,6 +47,10 @@ public static class Perf
 		SyncHint,
 		NetPanel,
 		Panel,
+		/// <summary>0.25.16: the players' units put in their drawing state before the engine's scene update, and back after
+		/// it (<see cref="ClientSim"/>; both outside the mod's hook).</summary>
+		ClientSimDraw,
+		ClientSimRestore,
 		Count
 	}
 

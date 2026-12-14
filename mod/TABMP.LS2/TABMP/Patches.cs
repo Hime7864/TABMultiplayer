@@ -554,6 +554,11 @@ public static class Patches
 		{
 			TilePhase.Patch(_h);
 		});
+		// 0.25.16: the players' units are drawn between ticks, at the frame rate (drawing only).
+		P("Client simulation of the players' units", delegate
+		{
+			ClientSim.Patch(_h);
+		});
 		// 0.20.1: a farm's dropped crops leave the world grid in the tick, not when their fade-out ends (see Crops).
 		if (Config.Current == null || Config.Current.CropFix)
 		{
@@ -896,6 +901,9 @@ public static class Patches
 	/// <summary>Replaces the engine's per-frame game logic with the lockstep driver (it runs the ticks that are due).</summary>
 	internal static bool UpdateGameLogic_Prefix(DXGame __instance)
 	{
+		// 0.25.16: the frame's scene update is over: the players' units take back their own state before anything
+		// (a tick, a save) reads them.
+		ClientSim.End();
 		if (!MP)
 		{
 			return true;

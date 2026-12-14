@@ -67,6 +67,14 @@ public static class Driver
 
 	private static long _ticksSinceAnchor;
 
+	/// <summary>Wall time on the pacing clock (ms).</summary>
+	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
+
+	/// <summary>0.25.16: when the last tick started was due on the pacing clock (<see cref="WallMs"/>), not when it ran (a
+	/// tick whose physics step ran on its own thread starts a frame late): the players' units are drawn between ticks
+	/// from it (<see cref="ClientSim"/>).</summary>
+	public static double LastTickDueMs;
+
 	/// <summary>Timing statistics (logged by Diag every 10 s).</summary>
 	public static long TicksRun;
 
@@ -104,6 +112,9 @@ public static class Driver
 
 	public static double PhaseInterpMs;
 
+	/// <summary>0.25.16: the players' units' drawn state recorded for the frames (<see cref="ClientSim.AfterTick"/>).</summary>
+	public static double PhaseClientSimMs;
+
 	public static double PhaseAfterMs;
 
 	public static double PhaseChecksumMs;
@@ -133,10 +144,10 @@ public static class Driver
 	public static long PhaseSharedUnits;
 
 	/// <summary>The tick's timed parts in order, for the performance panel (<see cref="ReadPhases"/> gives their sums).</summary>
-	internal static readonly string[] PhaseNames = new string[18]
+	internal static readonly string[] PhaseNames = new string[19]
 	{
 		"physics end", "systems start", "local entities", "unit tiles", "units", "sprites", "game event", "systems finish", "pathfinding", "positions",
-		"trace", "owners", "telescope", "colonies", "waves", "mayors", "team panel", "checksum"
+		"client sim", "trace", "owners", "telescope", "colonies", "waves", "mayors", "team panel", "checksum"
 	};
 
 	/// <summary>The sums of <see cref="PhaseNames"/>' parts in ms since the start.</summary>
@@ -152,14 +163,15 @@ public static class Driver
 		into[7] = PhaseFinishMs;
 		into[8] = PhasePathsMs;
 		into[9] = PhaseInterpMs;
-		into[10] = PhaseTraceMs;
-		into[11] = PhaseOwnersMs;
-		into[12] = PhaseTelescopeMs;
-		into[13] = PhaseColoniesMs;
-		into[14] = PhaseWavesMs;
-		into[15] = PhaseMayorsMs;
-		into[16] = PhaseTeamMs;
-		into[17] = PhaseChecksumMs;
+		into[10] = PhaseClientSimMs;
+		into[11] = PhaseTraceMs;
+		into[12] = PhaseOwnersMs;
+		into[13] = PhaseTelescopeMs;
+		into[14] = PhaseColoniesMs;
+		into[15] = PhaseWavesMs;
+		into[16] = PhaseMayorsMs;
+		into[17] = PhaseTeamMs;
+		into[18] = PhaseChecksumMs;
 	}
 
 	/// <summary>Adds the time since <paramref name="since"/> to <paramref name="sum"/> and returns now.</summary>
@@ -433,6 +445,7 @@ public static class Driver
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
 		PhysicsStep.Reset();
+		ClientSim.Reset();
 		// A native fault disables the canonical rebuild only for the session it happened in.
 		PhysicsRebuild.Faulted = false;
 		_physicsDoneFor = -1L;
@@ -944,6 +957,7 @@ public static class Driver
 		}
 		Perf.Add(Perf.F.TickCommands, tcmd);
 		_ticksSinceAnchor++;
+		LastTickDueMs = (!s.Unpaced && _accumulatorStart >= 0.0) ? (_accumulatorStart + (double)(_ticksSinceAnchor - 1) * TickMs) : _wall.Elapsed.TotalMilliseconds;
 		// The tick runs as the engine's logic task, so the frame's drawing can overlap it (the engine waits for it before it reads state).
 		Task task = Task.Factory.StartNew(delegate
 		{
@@ -1896,6 +1910,10 @@ public static class Driver
 						Profiler.Add(9, since);
 						since = Profiler.T;
 					}
+					// 0.25.16: the players' units' drawn state at this tick, for the frames until the next (ClientSim).
+					t0 = Stopwatch.GetTimestamp();
+					ClientSim.AfterTick(g, n);
+					PhaseClientSimMs += Since(t0);
 					long tt = Stopwatch.GetTimestamp();
 					if (flag)
 					{

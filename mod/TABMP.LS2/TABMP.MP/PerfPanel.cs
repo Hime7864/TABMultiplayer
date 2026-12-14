@@ -333,7 +333,9 @@ internal static class PerfPanel
 		{
 			Add("  " + text, Share((ms.Length == 0) ? 0.0 : ms.Max(), frame));
 		}
-		Part("engine: scene, drawing, waiting for the tick", Math.Max(0.0, frame - hook));
+		double clientSim = F(Perf.F.ClientSimDraw) + F(Perf.F.ClientSimRestore);
+		Part("engine: scene, drawing, waiting for the tick", Math.Max(0.0, frame - hook - clientSim));
+		Part("players' units between ticks", clientSim);
 		Part("physics step wait", F(Perf.F.PhysicsJoin));
 		double net = F(Perf.F.Network);
 		double colonies = F(Perf.F.Colonies);
