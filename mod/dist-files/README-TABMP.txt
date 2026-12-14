@@ -15,11 +15,13 @@ https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https:
 
 TABMP 0.25.16 (community build). Every player needs 0.25.16.
 - The players' units (soldiers, heroes, workers) are drawn at your frame rate: their walking, turning and animation
-  no longer move in steps of a tick, at any tick rate. Drawing only: the game is the same for every player
-  (--no-client-sim draws them on the ticks). Zombies are still drawn on the ticks.
+  no longer move in steps of a tick, at any tick rate. Drawing only: the game is the same for every player. Zombies
+  are still drawn on the ticks.
 - Your move orders answer at the click: the units set off at once along the route the game will give them, stay
   ahead of the real units by the delay at their own pace, and stop where the game stops them (--no-predict-moves:
   they set off when the order runs). Attacks and Shift-queued orders are not predicted.
+- The host turns both on or off for every player: "Client simulation" under the tick rate on the Play page (Off: the
+  units are drawn on the ticks, as up to 0.25.15). --no-client-sim turns it off on one PC.
 
 TABMP 0.25.15 (community build). Every player needs 0.25.15. It plays like 0.25.14 (0.26.0 and 0.26.1 are withdrawn).
 - Tick rate: the host sets how many times a second the game updates, 15 to 90 (30 is the game's own), with the slider

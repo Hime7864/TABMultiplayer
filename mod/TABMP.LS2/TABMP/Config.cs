@@ -264,12 +264,18 @@ public sealed class Config
 	/// <summary>An order's marker and voice play at the click, not when the order runs a few ticks later. Presentation only.</summary>
 	public bool InstantFeedback = true;
 
-	/// <summary>0.25.16: each PC draws the players' units between ticks, at its frame rate (<see cref="TABMP.Sim.ClientSim"/>;
-	/// --no-client-sim: on the ticks). Drawing only.</summary>
+	/// <summary>0.25.16: the client simulation, the host's game rule (the launcher's Play page, next to the tick rate): each
+	/// PC draws the players' units between ticks at its frame rate and its player's move orders at the click
+	/// (<see cref="TABMP.Sim.ClientSim"/>). A joining player's game and a replay take the host's / recording's (the start
+	/// state's header). Drawing only.</summary>
 	public bool ClientSim = true;
 
+	/// <summary>0.25.16: --no-client-sim, this PC only (A/B test, for this launch): the units are drawn on the ticks whatever
+	/// the host's rule, and the others aren't told.</summary>
+	public bool NoClientSim;
+
 	/// <summary>0.25.16: this player's move orders are drawn at the click, before they run (the move prediction,
-	/// ClientSim.Predict.cs; --no-predict-moves: when they run). Drawing only.</summary>
+	/// ClientSim.Predict.cs; --no-predict-moves, for this launch: when they run). Drawing only.</summary>
 	public bool PredictMoves = true;
 
 	/// <summary>Empty the game's object pools at the start (pooled objects keep state from before). *Forced = given on the command line, so a replay doesn't take the recording's choice.</summary>
@@ -544,6 +550,7 @@ public sealed class Config
 		if (k == "bot") { Bot = v == "1"; return; }
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "clientsim") { ClientSim = v != "0"; return; }
+		if (k == "noclientsim") { NoClientSim = v == "1"; return; }
 		if (k == "predictmoves") { PredictMoves = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
@@ -1222,6 +1229,7 @@ public sealed class Config
 		A("bot", Bot ? 1 : 0);
 		A("asyncphysics", AsyncPhysics ? 1 : 0);
 		A("clientsim", ClientSim ? 1 : 0);
+		A("noclientsim", NoClientSim ? 1 : 0);
 		A("predictmoves", PredictMoves ? 1 : 0);
 		A("botinterval", BotInterval.ToString(CultureInfo.InvariantCulture));
 		A("botmoves", BotMoves ? 1 : 0);

@@ -228,8 +228,9 @@ internal sealed class UiContext
 	/// </summary>
 	public string HostGameSummary()
 	{
-		// 0.25.15: the tick rate when it isn't the game's own (the party sees the host's rule with the game)
-		return GameSummary() + (S.TickRate != Config.DefaultTickRate ? " · " + S.TickRate + " ticks/s" : "");
+		// 0.25.15: the tick rate when it isn't the game's own (the party sees the host's rule with the game); 0.25.16: the
+		// client simulation when it's off
+		return GameSummary() + (S.TickRate != Config.DefaultTickRate ? " · " + S.TickRate + " ticks/s" : "") + (S.ClientSim ? "" : " · client simulation off");
 	}
 
 	private string GameSummary()

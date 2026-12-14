@@ -169,6 +169,10 @@ internal static class Program
 		}
 		string text11 = Config.DefaultPath(text);
 		Config config = Config.Load(text11);
+		// 0.25.16: these A/B switches hold for the launch they're given on (the saved config would keep them otherwise,
+		// with no way back in the launcher)
+		config.NoClientSim = false;
+		config.PredictMoves = true;
 		// --auto: the command line alone decides the test settings; the ones saved by the launcher are reset to their defaults.
 		if (args.Any((string x) => x.Equals("--auto", StringComparison.OrdinalIgnoreCase)))
 		{
@@ -525,7 +529,7 @@ internal static class Program
 				config.InstantFeedback = false;
 				break;
 			case "--no-client-sim":
-				config.ClientSim = false;
+				config.NoClientSim = true;
 				break;
 			case "--no-predict-moves":
 				config.PredictMoves = false;

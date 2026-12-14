@@ -2237,6 +2237,8 @@ internal sealed class MainForm : Form
 		c.BandDensity = _s.BandDensity;
 		// 0.25.15: the host's game rule (a joining player's game runs the host's, from the start state's header)
 		c.TickRate = _s.TickRate;
+		// 0.25.16: the host's game rule too (drawing only), from the same header
+		c.ClientSim = _s.ClientSim;
 		c.ColonyExtras = _s.ColonyExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;

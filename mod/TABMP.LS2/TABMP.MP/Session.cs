@@ -5193,6 +5193,11 @@ public sealed partial class Session
 			{
 				"tickrate",
 				Driver.TickRate.ToString(CultureInfo.InvariantCulture)
+			},
+			{
+				// 0.25.16: the host's game rule (drawing only): the players' units at the frame rate, move orders at the click
+				"clientsim",
+				Cfg.ClientSim ? "1" : "0"
 			}
 		});
 		_w = new RunWriter(_runDir, commands: true);
@@ -5925,6 +5930,16 @@ public sealed partial class Session
 		if (Driver.TickRate != Config.DefaultTickRate)
 		{
 			Log.Info($"Tick rate: {Driver.TickRate} a second, as {(IsClient ? "the host" : "the recording")}");
+		}
+		// 0.25.16: the client simulation, the host's / recording's rule (a recording made before it was one: this PC's)
+		string clientSim = Get("clientsim");
+		if (!string.IsNullOrEmpty(clientSim))
+		{
+			Cfg.ClientSim = clientSim != "0";
+			if (!Cfg.ClientSim)
+			{
+				Log.Info($"Client simulation: off, as {(IsClient ? "the host" : "the recording")}");
+			}
 		}
 		if (!string.IsNullOrEmpty(_orderExplicit))
 		{

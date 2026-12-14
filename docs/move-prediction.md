@@ -66,7 +66,8 @@ Age of Empires' developers measured how much of this players notice: 250 ms of c
 | Lead | At most the latency plus 300 ms of walking. |
 | A correction | Fades in 0.1 to 0.35 s and never jumps. A jump of 3 cells or more means the unit was moved: the prediction ends. |
 | An order that never runs | 12 ticks after its tick, the unit fades back to the real one. |
-| The game | Unchanged. Only the drawing changes, so every player's game and the replays stay the same. `--no-predict-moves` turns it off. |
+| The game | Unchanged. Only the drawing changes, so every player's game and the replays stay the same. |
+| Turning it off | The host's "Client simulation" switch, under the tick rate on the Play page, turns it off for every player, along with the drawing at the frame rate. `--no-predict-moves` turns off only the prediction, on one PC. |
 
 The session report has a line for it: the orders and units predicted, the lead when the orders ran, the latency
 learned, the corrections and their average size, and orders that never ran.

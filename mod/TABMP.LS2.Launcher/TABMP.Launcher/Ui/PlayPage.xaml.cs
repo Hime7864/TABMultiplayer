@@ -347,6 +347,8 @@ internal partial class PlayPage : UserControl, IPage
 		_w.InstallingChanged += ShowStableBanner;
 		PartyGame.TickRateChanged += OnTickRate;
 		DirectGame.TickRateChanged += OnTickRate;
+		PartyGame.ClientSimChanged += OnClientSim;
+		DirectGame.ClientSimChanged += OnClientSim;
 		Bind();
 		FetchPublicIp();
 		UpdateMe();
@@ -435,6 +437,8 @@ internal partial class PlayPage : UserControl, IPage
 		DirectGame.ShowTeams(ownTeams);
 		DirectGame.ShowTickRate(S.TickRate);
 		PartyGame.ShowTickRate(S.TickRate);
+		DirectGame.ShowClientSim(S.ClientSim);
+		PartyGame.ShowClientSim(S.ClientSim);
 		if (SteamService.Available && SteamParty.InParty && !SteamParty.IsHost)
 		{
 			IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
@@ -1204,6 +1208,17 @@ internal partial class PlayPage : UserControl, IPage
 		if (S.TickRate != rate)
 		{
 			S.TickRate = rate;
+			Ctx.RaiseSetupChanged();
+		}
+	}
+
+	/// <summary>The host's client simulation switch: a game rule every player's game takes; the party sees "client
+	/// simulation off" in the game's summary.</summary>
+	private void OnClientSim(bool on)
+	{
+		if (S.ClientSim != on)
+		{
+			S.ClientSim = on;
 			Ctx.RaiseSetupChanged();
 		}
 	}

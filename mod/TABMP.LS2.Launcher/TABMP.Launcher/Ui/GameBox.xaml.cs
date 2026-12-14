@@ -21,8 +21,13 @@ internal partial class GameBox : UserControl
 	/// <summary>The host moved the tick rate slider (ticks a second).</summary>
 	public event Action<int> TickRateChanged;
 
-	/// <summary>The slider is being set from the settings, not moved by the player.</summary>
+	/// <summary>The host switched the client simulation on or off (every player's game takes it).</summary>
+	public event Action<bool> ClientSimChanged;
+
+	/// <summary>The slider / the switch is being set from the settings, not moved by the player.</summary>
 	private bool _settingTick;
+
+	private bool _settingSim;
 
 	public GameBox()
 	{
@@ -40,7 +45,8 @@ internal partial class GameBox : UserControl
 		Summary.ToolTip = text;
 		Summary.Foreground = warn ? Fx.Warn : Fx.Text;
 		Actions.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
-		// the tick rate is the host's game rule: a party member's game runs the host's (shown in its summary)
+		// the tick rate and the client simulation are the host's game rules: a party member's game runs the host's (shown
+		// in its summary)
 		TickRow.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
 		if (shot != _shot || shotCaption != _shotCaption)
 		{
@@ -83,6 +89,36 @@ internal partial class GameBox : UserControl
 	private static string TickLabel(int rate)
 	{
 		return rate + " ticks/s" + (rate == Config.DefaultTickRate ? " (game's own)" : "");
+	}
+
+	/// <summary>The host's client simulation on the switch.</summary>
+	public void ShowClientSim(bool on)
+	{
+		_settingSim = true;
+		try
+		{
+			(on ? SimOn : SimOff).IsChecked = true;
+		}
+		finally
+		{
+			_settingSim = false;
+		}
+		SimText.Text = SimLabel(on);
+	}
+
+	private static string SimLabel(bool on)
+	{
+		return on ? "Units drawn at your frame rate, moving at the click" : "Units drawn on the ticks, moving when the order runs";
+	}
+
+	private void Sim_Checked(object sender, RoutedEventArgs e)
+	{
+		bool on = sender == SimOn;
+		SimText.Text = SimLabel(on);
+		if (!_settingSim)
+		{
+			ClientSimChanged?.Invoke(on);
+		}
 	}
 
 	private void TickSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

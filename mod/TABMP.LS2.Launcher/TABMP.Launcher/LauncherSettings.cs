@@ -153,6 +153,10 @@ internal sealed class LauncherSettings
 	/// game runs (Config.TickRate).</summary>
 	public int TickRate = Config.DefaultTickRate;
 
+	/// <summary>0.25.16: the host's client simulation (the players' units drawn at the frame rate, move orders at the
+	/// click): a game rule every player's game takes (Config.ClientSim).</summary>
+	public bool ClientSim = true;
+
 	public bool ColonyExtras = true;
 
 	public bool SeedRandom = true;
@@ -360,6 +364,9 @@ internal sealed class LauncherSettings
 				case "tickrate":
 					launcherSettings.TickRate = Config.ClampTickRate(I(Config.DefaultTickRate));
 					break;
+				case "clientsim":
+					launcherSettings.ClientSim = B();
+					break;
 				case "colonyextras":
 					launcherSettings.ColonyExtras = B();
 					break;
@@ -469,6 +476,7 @@ internal sealed class LauncherSettings
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
 			"tickrate=" + TickRate,
+			"clientsim=" + b(ClientSim),
 			"colonyextras=" + b(ColonyExtras),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,

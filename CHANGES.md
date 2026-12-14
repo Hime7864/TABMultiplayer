@@ -17,14 +17,17 @@ Every player in a game needs the same version, and each release below refuses pl
   catch up, never pulled back. They stop where the game stops them and the real units walk into them. When the game's
   route differs (another slot, a detour, a push), the difference fades in a fraction of a second instead of jumping.
   Attacks, Shift-queued orders, picking up and entering are not predicted. How it works and what it's based on:
-  [docs/move-prediction.md](docs/move-prediction.md). `--no-predict-moves` turns it off.
+  [docs/move-prediction.md](docs/move-prediction.md). `--no-predict-moves` turns it off on one PC, for that launch.
+- **The host turns both on or off:** "Client simulation: On / Off", under the tick rate on the Play page. Like the tick
+  rate it's a game rule: every player's game takes the host's choice, and the party sees "client simulation off" in the
+  game's summary. Off draws the units as up to 0.25.15: on the ticks, setting off when the order runs.
+  `--no-client-sim` turns it off on one PC only, for that launch.
 - **Drawing only.** The game itself is unchanged and every player's game stays the same: a unit is drawn between where
   the last two ticks had it (one tick behind, as the game draws its projectiles), or ahead of it while your move order
   is on its way. When the next tick is late, the unit keeps walking and its animation keeps playing for up to half a
   tick or two frames (35 ms at most, a few pixels); it doesn't turn past the latest tick.
-- Zombies are still drawn on the ticks. `--no-client-sim` draws the players' units on the ticks too, as before. The
-  performance panel (Ctrl+Shift+L) shows the cost: "players' units between ticks" in the frame, "client sim" in the
-  tick.
+- Zombies are still drawn on the ticks. The performance panel (Ctrl+Shift+L) shows the cost: "players' units between
+  ticks" in the frame, "client sim" in the tick.
 
 ## 0.25.15: the host sets the tick rate, the launcher's way back to stable versions
 

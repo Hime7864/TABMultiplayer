@@ -30,7 +30,9 @@ namespace TABMP.Sim;
 /// movement a late tick's frames ran on.</para>
 /// <para>This player's move orders are also drawn at the click, before they run: the move prediction
 /// (ClientSim.Predict.cs).</para>
-/// <para>--no-client-sim draws the units on the ticks, as up to 0.25.15.</para>
+/// <para>On or off is the host's game rule (<see cref="Config.ClientSim"/>: the launcher's Client simulation switch,
+/// next to the tick rate; a joining player's game takes it from the start state's header). Off, or --no-client-sim on one
+/// PC: the units are drawn on the ticks, as up to 0.25.15.</para>
 /// </summary>
 public static partial class ClientSim
 {
@@ -143,7 +145,10 @@ public static partial class ClientSim
 
 	private static bool _broken;
 
-	/// <summary>On for this session (<see cref="Reset"/>): --no-client-sim not given and nothing failed.</summary>
+	/// <summary>Why it is off this session (for the log and the report; empty when on).</summary>
+	private static string _offReason = "";
+
+	/// <summary>On for this session (<see cref="Reset"/>): the game's rule (the host's), --no-client-sim not given here and nothing failed.</summary>
 	private static bool _on;
 
 	private static readonly Dictionary<DXEntity, Track> _map = new Dictionary<DXEntity, Track>(RefEq.Instance);
@@ -195,7 +200,7 @@ public static partial class ClientSim
 		{
 			if (!_on)
 			{
-				return _broken ? "off (it failed, see the log)" : "off";
+				return "off" + _offReason;
 			}
 			if (Frames == 0)
 			{
@@ -274,8 +279,13 @@ public static partial class ClientSim
 		MostUnits = 0;
 		Jumps = 0L;
 		Snaps = 0L;
-		_on = _ready && !_broken && (Config.Current?.ClientSim ?? true);
-		Log.Info(_on ? "Client simulation: the players' units are drawn at the frame rate, between the last two ticks" : ("Client simulation: off" + (_broken ? " (it failed earlier)" : (_ready ? " (--no-client-sim)" : " (not installed)"))));
+		// the game's rule (the host's, or the recording's), unless this PC was started with --no-client-sim
+		Config cfg = Config.Current;
+		bool rule = cfg?.ClientSim ?? true;
+		bool here = !(cfg?.NoClientSim ?? false);
+		_on = _ready && !_broken && rule && here;
+		_offReason = _broken ? " (it failed, see the log)" : (!_ready ? " (not installed)" : (!here ? " (--no-client-sim on this PC)" : (!rule ? " (the host's choice for this game)" : "")));
+		Log.Info(_on ? "Client simulation: the players' units are drawn at the frame rate, between the last two ticks" : ("Client simulation: off" + _offReason));
 		ResetPredict();
 	}
 
@@ -725,5 +735,6 @@ public static partial class ClientSim
 		}
 		_broken = true;
 		_on = false;
+		_offReason = " (it failed, see the log)";
 	}
 }

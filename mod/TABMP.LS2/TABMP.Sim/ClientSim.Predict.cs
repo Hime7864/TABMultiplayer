@@ -356,6 +356,9 @@ public static partial class ClientSim
 
 	private static bool _predictOn;
 
+	/// <summary>Why prediction is off this session (the log and the report; empty when on).</summary>
+	private static string _predictOffReason = "";
+
 	private static Func<Dictionary<int, uint[,]>> _grids;
 
 	private static Func<DXEntity, object> _movable;
@@ -411,7 +414,7 @@ public static partial class ClientSim
 		{
 			if (!_predictOn)
 			{
-				return _predictReady ? "off" : "off (not installed)";
+				return "off" + _predictOffReason;
 			}
 			string lead = (PredLeadSamples > 0) ? $"{PredLeadSum / PredLeadSamples:0.00} cells ahead when the orders ran" : "no order ran yet";
 			string corr = (PredCorrections > 0) ? $", {PredCorrections} corrections of {PredCorrectionSum / PredCorrections:0.00} cells on average" : ", no correction";
@@ -506,7 +509,8 @@ public static partial class ClientSim
 		PredLeadSum = 0.0;
 		PredLeadSamples = 0L;
 		_predictOn = _on && _predictReady && (Config.Current?.PredictMoves ?? true);
-		Log.Info(_predictOn ? "Move prediction: this player's move orders are drawn at the click" : ("Move prediction: off" + (_predictReady ? (_on ? " (--no-predict-moves)" : " (the drawing between ticks is off)") : " (not installed)")));
+		_predictOffReason = !_predictReady ? " (not installed)" : (!_on ? " (the client simulation is off)" : (_predictOn ? "" : " (--no-predict-moves)"));
+		Log.Info(_predictOn ? "Move prediction: this player's move orders are drawn at the click" : ("Move prediction: off" + _predictOffReason));
 	}
 
 	/// <summary>
@@ -517,7 +521,7 @@ public static partial class ClientSim
 	{
 		try
 		{
-			if (!_predictOn || s == null || s.Selection == null || s.Selection.Length == 0 || (s.Extra & 7) != 0)
+			if (!_predictOn || !_on || s == null || s.Selection == null || s.Selection.Length == 0 || (s.Extra & 7) != 0)
 			{
 				return;
 			}
@@ -636,6 +640,7 @@ public static partial class ClientSim
 			// a bug here must not take the drawing between ticks with it: the predictions end, the units are drawn as
 			// they are
 			_predictOn = false;
+			_predictOffReason = " (it failed, see the log)";
 			for (int i = 0; i < _tracks.Count; i++)
 			{
 				_tracks[i].P = null;
