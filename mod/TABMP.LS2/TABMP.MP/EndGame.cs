@@ -370,7 +370,16 @@ public static class EndGame
 			long last = (instance.Lock?.NextTick ?? 0L) - 1;
 			if (last >= _remoteTick)
 			{
-				Log.Warn($"Game over: this game reached tick {_remoteTick} without ending by itself - it ends as {_remoteFrom}'s did");
+				string reached = $"Game over: this game reached tick {_remoteTick} without ending by itself - it ends as {_remoteFrom}'s did";
+				// the hint sync: a joining PC's game never ends by itself - this is how it ends
+				if (SimContext.Free && SimContext.Follower)
+				{
+					Log.Info(reached);
+				}
+				else
+				{
+					Log.Warn(reached);
+				}
 				Declare(last, _remoteReason, _remoteColony, _remoteFrom + "'s GameOver message");
 			}
 			else if (Environment.TickCount - _remoteAt > RemoteWaitMs)
