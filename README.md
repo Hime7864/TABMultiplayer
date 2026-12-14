@@ -3,6 +3,10 @@
 A fan-made co-op multiplayer mod for **They Are Billions**: two or more players play the same map together over the
 internet or a LAN.
 
+**To install,** unzip the release into a folder anywhere: the mod works from any folder. A folder with the game's
+files is recommended, for example `They Are Billions\TABMP` inside the game's folder: the mod then finds the game by
+itself.
+
 > **This is a fork.** TABMP was created by **[Tanaille](https://github.com/Tanaille)**. The original project, its
 > history and its releases are at **[Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)**. This
 > fork starts from the original's 0.20.1 and adds the changes listed below. Everything else, including the lockstep
@@ -148,7 +152,7 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
 ## Installing and playing
 
 1. Download the latest zip from this fork's [Releases](https://github.com/Hime7864/TABMultiplayer/releases) and
-   unzip it into any folder. It doesn't have to be inside the game folder.
+   unzip it into any folder. A folder with the game's files (e.g. `They Are Billions\TABMP`) is recommended.
 2. Start **They Are Billions Unofficial Multiplayer Mod.exe**. The first time, it finds the game by itself or asks
    where it is installed.
 3. **With Steam:** on the Play page, create a party and invite your friends. Once everyone is ready, the host

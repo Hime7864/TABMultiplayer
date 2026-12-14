@@ -2273,9 +2273,9 @@ internal sealed class MainForm : Form
 			panel2.Controls.Add(value);
 		}
 		panel.Controls.Add(panel2);
-		Panel panel4 = Theme.CardPanel("Controls (co-op)", 28, 396, 712, 288);
+		Panel panel4 = Theme.CardPanel("Controls (co-op)", 28, 396, 712, 317);
 		int num2 = 46;
-		(string, string)[] array2 = new(string, string)[8]
+		(string, string)[] array2 = new(string, string)[9]
 		{
 			("Shift + middle mouse button", "Ping the map (or the minimap) for everyone."),
 			("Ctrl + Shift + P", "Look at the latest ping (again: the one before)."),
@@ -2284,6 +2284,7 @@ internal sealed class MainForm : Form
 			("Ctrl + Shift + R", "Resync: the host's game is sent to everyone again."),
 			("Ctrl + Shift + Enter", "Host, 3+ players: start with the players connected so far."),
 			("Ctrl + Shift + I", "Show or hide the TABMP info text (top left)."),
+			("Ctrl + Shift + L", "Show or hide the performance panel: what each part of the frame and tick costs."),
 			("Mayor window", "Every player votes; the most votes wins, and a tie is a coin flip.")
 		};
 		for (int i = 0; i < array2.Length; i++)

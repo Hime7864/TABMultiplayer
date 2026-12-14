@@ -56,6 +56,14 @@ public static class TilePhase
 
 	public static long ParallelColours;
 
+	/// <summary>For the performance panel: batches run, the time the tick thread spent in them, and the time the workers
+	/// spent running their jobs (Stopwatch ticks).</summary>
+	public static long Batches;
+
+	public static long BatchTicks;
+
+	public static long JobTicks;
+
 	private static Thread[] _workers = new Thread[0];
 
 	private static readonly object _gate = new object();
@@ -200,6 +208,7 @@ public static class TilePhase
 	private static void WorkerLoop(int me)
 	{
 		SimContext.Enter();
+		Perf.NoteThread(Perf.RoleWorker);
 		int num = 0;
 		while (true)
 		{
@@ -243,6 +252,7 @@ public static class TilePhase
 			{
 				return;
 			}
+			long t = Stopwatch.GetTimestamp();
 			try
 			{
 				b.Job(i);
@@ -251,6 +261,7 @@ public static class TilePhase
 			{
 				b.Failure = failure;
 			}
+			Interlocked.Add(ref JobTicks, Stopwatch.GetTimestamp() - t);
 			if (Interlocked.Decrement(ref b.Left) == 0)
 			{
 				lock (_doneGate)
@@ -295,6 +306,7 @@ public static class TilePhase
 			return;
 		}
 		EnsureWorkers(Math.Max(1, threads));
+		long start = Stopwatch.GetTimestamp();
 		Batch b = new Batch
 		{
 			Job = body,
@@ -329,6 +341,8 @@ public static class TilePhase
 				}
 			}
 		}
+		BatchTicks += Stopwatch.GetTimestamp() - start;
+		Batches++;
 		if (b.Failure != null)
 		{
 			throw new InvalidOperationException("work on a sim worker thread failed", b.Failure);

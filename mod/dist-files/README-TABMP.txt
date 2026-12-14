@@ -6,8 +6,16 @@ Games. "They Are Billions" is a trademark of Numantian Games.
 You need your own copy of They Are Billions (GOG V1.1.4 or the Steam version), and so does every other player.
 The mod contains none of the game's code or files: it uses the game installed on your PC.
 
+To install, put these files in a folder anywhere: the mod works from any folder. A folder with the game's files is
+recommended, for example a "TABMP" folder inside the game's folder (...\They Are Billions\TABMP): the mod then finds
+the game by itself.
+
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
+
+TABMP 0.25.13 (community build). Every player needs 0.25.13.
+- Ctrl+Shift+L shows a performance panel: what each part of the frame and of the tick costs, the CPU by thread, and
+  the costliest systems and unit types (also written to the log every 10 s while it shows).
 
 TABMP 0.25.12 (community build). Every player needs 0.25.12.
 - The simulation's worker threads sleep between batches of work instead of spinning through every tick.

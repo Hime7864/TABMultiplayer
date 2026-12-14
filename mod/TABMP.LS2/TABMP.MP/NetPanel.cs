@@ -87,6 +87,9 @@ internal static class NetPanel
 
 	private static readonly Color Red = Color.FromArgb(240, 140, 105);
 
+	/// <summary>The screen y just below the panel while it shows (0 when hidden): the performance panel goes under it.</summary>
+	internal static float Bottom { get; private set; }
+
 	/// <summary>Every frame of a running co-op game (the patch calls it next to the sync hint).</summary>
 	public static void Frame(DXGame g)
 	{
@@ -282,10 +285,12 @@ internal static class NetPanel
 		{
 			HudKit.PlaceText(scene, _lines[i], x + _pad, y + _pad + i * _lineH, _lineH, Z + 1);
 		}
+		Bottom = y + ph;
 	}
 
 	private static void Hide()
 	{
+		Bottom = 0f;
 		HudKit.Hide(_plate);
 		for (int i = 0; i < _lines.Count; i++)
 		{
@@ -311,8 +316,8 @@ internal static class NetPanel
 		return (ms < 33.0) ? Yellow : Red;
 	}
 
-	/// <summary>A dark plate with a thin brass rim and slightly rounded corners, like the sync hint's.</summary>
-	private static Bitmap Plate(int w, int h)
+	/// <summary>A dark plate with a thin brass rim and slightly rounded corners, like the sync hint's (also the performance panel's).</summary>
+	internal static Bitmap Plate(int w, int h)
 	{
 		Bitmap bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
 		using Graphics g = Graphics.FromImage(bitmap);

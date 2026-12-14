@@ -4478,7 +4478,9 @@ public sealed partial class Session
 		RenderHealthy();
 		if (Coop)
 		{
+			long tn = Perf.T;
 			CoopPump();
+			Perf.Add(Perf.F.Network, tn);
 		}
 		PumpPendingLoad();
 		LoadWatchdog();
@@ -4494,8 +4496,10 @@ public sealed partial class Session
 		}
 		if (InLevel())
 		{
+			long tc = Perf.T;
 			MultiColony.InGameFrame(Cfg);
 			Telescope.Frame();
+			Perf.Add(Perf.F.Colonies, tc);
 		}
 		if (_levelShownPending)
 		{
@@ -4525,17 +4529,31 @@ public sealed partial class Session
 		EndGame.Frame();
 		Mayors.ForceKeyFrame();
 		Fallen.KeyFrame();
+		long t = Perf.T;
 		Supplies.Frame();
+		Perf.Add(Perf.F.Supplies, t);
+		t = Perf.T;
 		Pings.Frame();
+		Perf.Add(Perf.F.Pings, t);
+		t = Perf.T;
 		OrderMarkers.Frame();
+		Perf.Add(Perf.F.Markers, t);
 		if (Coop && !Replaying)
 		{
+			t = Perf.T;
 			Ghosts.Frame(this);
+			Perf.Add(Perf.F.Ghosts, t);
+			t = Perf.T;
 			Cursors.Frame(this);
+			Perf.Add(Perf.F.Cursors, t);
+			t = Perf.T;
 			CoopHud.Frame(this);
+			Perf.Add(Perf.F.CoopHud, t);
 			Bot.Frame(this);
 		}
+		t = Perf.T;
 		AutoSavePump();
+		Perf.Add(Perf.F.AutoSave, t);
 		if (Replaying)
 		{
 			if (DXGame.Current.Paused)

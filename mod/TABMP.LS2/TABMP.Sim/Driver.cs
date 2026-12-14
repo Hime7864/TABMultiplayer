@@ -95,6 +95,65 @@ public static class Driver
 	/// <summary>The inline physics wait in <see cref="PhysicsBefore"/> (the native step joined instead of overlapping the frame).</summary>
 	public static double PhasePhysicsWaitMs;
 
+	/// <summary>The rest of the tick's parts, for the performance panel: an async physics step's end, the trace block,
+	/// and each after-tick hook (<see cref="PhaseAfterMs"/> is their sum).</summary>
+	public static double PhasePhysicsEndMs;
+
+	public static double PhaseTraceMs;
+
+	public static double PhaseOwnersMs;
+
+	public static double PhaseTelescopeMs;
+
+	public static double PhaseColoniesMs;
+
+	public static double PhaseWavesMs;
+
+	public static double PhaseMayorsMs;
+
+	public static double PhaseTeamMs;
+
+	/// <summary>Shared units updated, summed over the ticks.</summary>
+	public static long PhaseSharedUnits;
+
+	/// <summary>The tick's timed parts in order, for the performance panel (<see cref="ReadPhases"/> gives their sums).</summary>
+	internal static readonly string[] PhaseNames = new string[18]
+	{
+		"physics end", "systems start", "local entities", "unit tiles", "units", "sprites", "game event", "systems finish", "pathfinding", "positions",
+		"trace", "owners", "telescope", "colonies", "waves", "mayors", "team panel", "checksum"
+	};
+
+	/// <summary>The sums of <see cref="PhaseNames"/>' parts in ms since the start.</summary>
+	internal static void ReadPhases(double[] into)
+	{
+		into[0] = PhasePhysicsEndMs;
+		into[1] = PhaseSystemsMs;
+		into[2] = PhaseLocalMs;
+		into[3] = PhaseTilesMs;
+		into[4] = PhaseSharedMs;
+		into[5] = PhaseSpritesMs;
+		into[6] = PhaseEventMs;
+		into[7] = PhaseFinishMs;
+		into[8] = PhasePathsMs;
+		into[9] = PhaseInterpMs;
+		into[10] = PhaseTraceMs;
+		into[11] = PhaseOwnersMs;
+		into[12] = PhaseTelescopeMs;
+		into[13] = PhaseColoniesMs;
+		into[14] = PhaseWavesMs;
+		into[15] = PhaseMayorsMs;
+		into[16] = PhaseTeamMs;
+		into[17] = PhaseChecksumMs;
+	}
+
+	/// <summary>Adds the time since <paramref name="since"/> to <paramref name="sum"/> and returns now.</summary>
+	private static long Lap(ref double sum, long since)
+	{
+		long now = Stopwatch.GetTimestamp();
+		sum += (now - since) * _msPerTimestamp;
+		return now;
+	}
+
 	/// <summary>Entities updated in the tick's local pass, and how many of them were plain scenery (no update of their own).</summary>
 	public static long PhaseLocalEntities;
 
@@ -198,6 +257,7 @@ public static class Driver
 	{
 		// mc14: while an entity updates, its owner acts (what it makes is theirs)
 		int saved = (Ownership.On ? Ownership.EnterEntity(e) : 0);
+		long t = (Perf.SampleTick ? Stopwatch.GetTimestamp() : 0);
 		try
 		{
 			Engine.EntityUpdate(e);
@@ -211,6 +271,10 @@ public static class Driver
 		}
 		finally
 		{
+			if (t != 0)
+			{
+				Perf.Entity(e, Stopwatch.GetTimestamp() - t);
+			}
 			if (Ownership.On)
 			{
 				Ownership.Restore(saved);
@@ -599,13 +663,17 @@ public static class Driver
 		// 0.17.0: a native physics step started last frame is joined first. 0.17.1: its end (the new positions into the
 		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
 		// post-step positions (that showed as moving units jittering).
+		long t = Perf.T;
 		PhysicsStep.Join();
+		Perf.Add(Perf.F.PhysicsJoin, t);
 		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
 		{
 			PhysicsStep.Reset();
 		}
 		Session instance = Session.Instance;
+		t = Perf.T;
 		instance.Pump();
+		Perf.Add(Perf.F.Pump, t);
 		instance.LateUpdate();
 		ILockstep @lock = instance.Lock;
 		if (!Session.LockstepRunning || @lock == null)
@@ -637,11 +705,14 @@ public static class Driver
 			// tick costs more than the budget runs one tick a frame instead of four (4 x 42 ms = 6 fps); a faster one
 			// still catches up. Unpaced replays run their TicksPerFrame as before.
 			_tickLoopStartMs = _wall.Elapsed.TotalMilliseconds;
+			t = Perf.T;
 			for (int i = 0; i < num; i++)
 			{
 				if (i > 0)
 				{
+					long tw = Perf.T;
 					Engine.WaitForGameLogic.Invoke(g, null);
+					Perf.Add(Perf.F.TickWait, tw);
 					if (!Session.LockstepRunning || instance.Lock == null)
 					{
 						break;
@@ -659,11 +730,14 @@ public static class Driver
 				}
 				ran = true;
 			}
+			Perf.Add(Perf.F.Ticks, t);
 			// The network sends at the tick rate: what this tick committed (and everything held since the last tick)
 			// goes out now, one write per peer.
 			if (ran)
 			{
+				t = Perf.T;
 				Peer.FlushAll();
+				Perf.Add(Perf.F.Flush, t);
 			}
 		}
 	}
@@ -726,6 +800,7 @@ public static class Driver
 		}
 		// 0.17.1: a physics step started last frame for tick i is finished by tick i's task (RunTickBody), not here.
 		long since = (Profiler.On ? Profiler.T : 0);
+		long tb = Perf.T;
 		s.BetweenTicks(i, 1);
 		if (Profiler.On)
 		{
@@ -737,6 +812,7 @@ public static class Driver
 		{
 			Profiler.Add(16, since);
 		}
+		Perf.Add(Perf.F.TickBetween, tb);
 		DeferredRanFor = i;
 		if (g.Paused)
 		{
@@ -785,11 +861,18 @@ public static class Driver
 		Stalled = false;
 		// 0.17.0: tick i's physics (the canonical rebuild when due, then its steps) runs now, before its commands. With
 		// async physics the native step runs on a worker thread during this frame and the tick starts next frame.
-		if (_physicsDoneFor != i && PhysicsBefore(g, s, ls, i))
+		if (_physicsDoneFor != i)
 		{
-			return false;
+			long tp = Perf.T;
+			bool later = PhysicsBefore(g, s, ls, i);
+			Perf.Add(Perf.F.TickPhysics, tp);
+			if (later)
+			{
+				return false;
+			}
 		}
 		since = (Profiler.On ? Profiler.T : 0);
+		long tc = Perf.T;
 		s.BetweenTicks(i, 2);
 		if (Profiler.On)
 		{
@@ -801,6 +884,7 @@ public static class Driver
 		{
 			Profiler.Add(15, since);
 		}
+		Perf.Add(Perf.F.ColonyStats, tc);
 		Config current = Config.Current;
 		bool flag = current.Verbose && current.InDetailWindow(i);
 		if (flag != _detail && current.FieldsEvery <= 1)
@@ -820,6 +904,7 @@ public static class Driver
 		g.GameTime = num2;
 		DXGame.LastGameTimeIAUpdate = num2;
 		since = (Profiler.On ? Profiler.T : 0);
+		long tcmd = Perf.T;
 		List<NetCommand> list = ls.Take(i);
 		s.OnTickCommands(i, list);
 		// This player's commands for tick i + delay are final now: send them to the others.
@@ -849,6 +934,7 @@ public static class Driver
 		{
 			Profiler.Add(14, since);
 		}
+		Perf.Add(Perf.F.TickCommands, tcmd);
 		_ticksSinceAnchor++;
 		// The tick runs as the engine's logic task, so the frame's drawing can overlap it (the engine waits for it before it reads state).
 		Task task = Task.Factory.StartNew(delegate
@@ -908,6 +994,7 @@ public static class Driver
 	{
 		bool own = Ownership.On;
 		int saved = (own ? Ownership.EnterEntity(e) : 0);
+		long t = 0L;
 		try
 		{
 			if (Profiler.Sample)
@@ -916,7 +1003,12 @@ public static class Driver
 			}
 			else
 			{
+				t = (Perf.SampleTick ? Stopwatch.GetTimestamp() : 0);
 				Engine.EntityUpdate(e);
+				if (t != 0)
+				{
+					Perf.Entity(e, Stopwatch.GetTimestamp() - t);
+				}
 			}
 		}
 		catch (Exception e2)
@@ -1495,6 +1587,7 @@ public static class Driver
 	/// <summary>The tick task's entry point.</summary>
 	private static void RunTick(DXGame g, long n)
 	{
+		Perf.NoteThread(Perf.RoleTick);
 		InTick = true;
 		try
 		{
@@ -1516,6 +1609,13 @@ public static class Driver
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		bool on = Profiler.On;
 		Profiler.BeginTick(n);
+		// the performance panel: every system timed, and every 10th tick each entity update
+		bool perSystem = Perf.Detail;
+		Perf.SampleTick = perSystem && n % 10 == 5;
+		if (Perf.SampleTick)
+		{
+			Perf.SampledTicks++;
+		}
 		long num = (on ? Profiler.T : 0);
 		long since = num;
 		long t0;
@@ -1533,6 +1633,7 @@ public static class Driver
 					if (PhysicsStep.Pending)
 					{
 						long since0 = (on ? Profiler.T : 0);
+						long tp = Stopwatch.GetTimestamp();
 						try
 						{
 							SimContext.Tick = n;
@@ -1547,6 +1648,7 @@ public static class Driver
 						{
 							Profiler.Add(0, since0);
 						}
+						PhasePhysicsEndMs += Since(tp);
 					}
 					t0 = Stopwatch.GetTimestamp();
 					List<DXSystem> list = Engine.Systems(g);
@@ -1556,7 +1658,7 @@ public static class Driver
 						if (dXSystem != null && dXSystem.Enabled)
 						{
 							SimContext.Reseed(1515192320uL + (ulong)i, 0uL);
-							long since2 = (on ? Profiler.T : 0);
+							long since2 = ((on || perSystem) ? Profiler.T : 0);
 							try
 							{
 								dXSystem.OnStartUpdate();
@@ -1568,6 +1670,10 @@ public static class Driver
 							if (on)
 							{
 								Profiler.System(SysName(dXSystem), start: true, since2);
+							}
+							if (perSystem)
+							{
+								Perf.System(SysName(dXSystem), since2);
 							}
 						}
 					}
@@ -1685,6 +1791,7 @@ public static class Driver
 						OrderFree.EndPhase();
 					}
 					PhaseSharedMs += Since(t0);
+					PhaseSharedUnits += _shared.Count;
 					if (on)
 					{
 						Profiler.Add(3, since);
@@ -1729,7 +1836,7 @@ public static class Driver
 						if (dXSystem2 != null && dXSystem2.Enabled)
 						{
 							SimContext.Reseed(1515257856uL + (ulong)l, 0uL);
-							long since3 = (on ? Profiler.T : 0);
+							long since3 = ((on || perSystem) ? Profiler.T : 0);
 							try
 							{
 								dXSystem2.OnFinishUpdate();
@@ -1741,6 +1848,10 @@ public static class Driver
 							if (on)
 							{
 								Profiler.System(SysName(dXSystem2), start: false, since3);
+							}
+							if (perSystem)
+							{
+								Perf.System(SysName(dXSystem2), since3);
 							}
 						}
 					}
@@ -1776,6 +1887,7 @@ public static class Driver
 						Profiler.Add(9, since);
 						since = Profiler.T;
 					}
+					long tt = Stopwatch.GetTimestamp();
 					if (flag)
 					{
 						ClearTiles();
@@ -1815,6 +1927,7 @@ public static class Driver
 						Profiler.Add(11, since);
 						since = Profiler.T;
 					}
+					PhaseTraceMs += Since(tt);
 					_shared.Clear();
 				}
 				finally
@@ -1825,12 +1938,19 @@ public static class Driver
 			}
 			t0 = Stopwatch.GetTimestamp();
 			TicksRun++;
+			long ta = t0;
 			Ownership.AfterTick(n);
+			ta = Lap(ref PhaseOwnersMs, ta);
 			Telescope.AfterTick();
+			ta = Lap(ref PhaseTelescopeMs, ta);
 			Colonies.AfterTick();
+			ta = Lap(ref PhaseColoniesMs, ta);
 			WaveSplit.AfterTick(n);
+			ta = Lap(ref PhaseWavesMs, ta);
 			Mayors.ColonyTick(n);
+			ta = Lap(ref PhaseMayorsMs, ta);
 			TeamHud.AfterTick(n);
+			Lap(ref PhaseTeamMs, ta);
 			PhaseAfterMs += Since(t0);
 			if (Trace.Enabled && _detail)
 			{
@@ -1863,6 +1983,11 @@ public static class Driver
 				{
 					Session.Instance?.OnChecksum(n, h);
 				}, n + 1);
+			}
+			if (Perf.SampleTick)
+			{
+				Perf.MergeTypes();
+				Perf.SampleTick = false;
 			}
 		}
 		if (on)

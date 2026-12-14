@@ -900,19 +900,35 @@ public static class Patches
 		{
 			return false;
 		}
+		long hook = Perf.T;
+		Perf.FrameStart(hook);
 		try
 		{
 			Driver.OnFrame(__instance);
+			long t = Perf.T;
 			Overlay.Update(__instance);
+			Perf.Add(Perf.F.Info, t);
+			t = Perf.T;
 			LoadScreen.Frame(__instance);
+			Perf.Add(Perf.F.LoadScreen, t);
+			t = Perf.T;
 			InviteCard.Frame(__instance);
+			Perf.Add(Perf.F.Invite, t);
+			t = Perf.T;
 			SyncHintView.Frame(__instance);
+			Perf.Add(Perf.F.SyncHint, t);
+			t = Perf.T;
 			NetPanel.Frame(__instance);
+			Perf.Add(Perf.F.NetPanel, t);
+			t = Perf.T;
+			PerfPanel.Frame(__instance);
+			Perf.Add(Perf.F.Panel, t);
 		}
 		catch (Exception e)
 		{
 			Log.Error("Driver.OnFrame", e);
 		}
+		Perf.Add(Perf.F.Hook, hook);
 		return false;
 	}
 

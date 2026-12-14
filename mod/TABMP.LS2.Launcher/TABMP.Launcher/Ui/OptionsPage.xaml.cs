@@ -35,6 +35,7 @@ internal partial class OptionsPage : UserControl, IPage
 			Tuple.Create("Space", "Pause or unpause the game for everyone."),
 			Tuple.Create("Ctrl + Shift + R", "Resync: the host's game is sent to everyone again."),
 			Tuple.Create("Ctrl + Shift + Enter", "Host, 3+ players: start with the players connected so far."),
+			Tuple.Create("Ctrl + Shift + L", "Show or hide the performance panel: what each part of the frame and tick costs."),
 			Tuple.Create("Mayor window", "Every player votes; the most votes wins, and a tie is a coin flip.")
 		};
 		_loading = false;

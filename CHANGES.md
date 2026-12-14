@@ -3,6 +3,18 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.13: a performance panel (Ctrl+Shift+L), where to put the mod
+
+- **Performance panel:** Ctrl+Shift+L in any running game shows what each part of the frame and of the tick costs,
+  averaged over the last second: the process's CPU by thread (sim workers, main thread, tick thread, the rest),
+  garbage collections, every part of the frame (the engine's own scene and drawing, the network, each co-op overlay,
+  starting the ticks), every part of the tick (physics, systems, local entities, units, sprites, pathfinding, each
+  after-tick hook, the checksum), the worker threads' load, the physics step on its own thread, and the costliest
+  systems and entity types. A part over 15% of its frame or tick shows yellow, over 30% red. While the panel shows,
+  its lines also go to the log every 10 s (`perf:`), for reports. It only reads timings: the game plays the same.
+- **Where to put the mod:** the readmes now say the files work from any folder, and that a folder with the game's
+  files (e.g. `They Are Billions\TABMP`) is recommended: the mod then finds the game by itself.
+
 ## 0.25.12: the simulation's threads stop busy-waiting, diagnostics off by default
 
 - **The simulation's worker threads no longer spin through every tick.** After each batch of work a worker waited
