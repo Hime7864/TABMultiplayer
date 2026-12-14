@@ -345,6 +345,8 @@ internal partial class PlayPage : UserControl, IPage
 		Ctx.SetupChanged += OnSetupChanged;
 		_w.LaunchOptionsChanged += CheckLaunchOptions;
 		_w.InstallingChanged += ShowStableBanner;
+		PartyGame.TickRateChanged += OnTickRate;
+		DirectGame.TickRateChanged += OnTickRate;
 		Bind();
 		FetchPublicIp();
 		UpdateMe();
@@ -431,6 +433,8 @@ internal partial class PlayPage : UserControl, IPage
 		SaveTeams ownTeams = Ctx.HostSaveFile?.Teams;
 		DirectGame.Show("The game", mine, warn, canChange: true, ownImg, ownCaption);
 		DirectGame.ShowTeams(ownTeams);
+		DirectGame.ShowTickRate(S.TickRate);
+		PartyGame.ShowTickRate(S.TickRate);
 		if (SteamService.Available && SteamParty.InParty && !SteamParty.IsHost)
 		{
 			IReadOnlyList<PartyMember> members = SteamParty.Members ?? new List<PartyMember>();
@@ -1059,7 +1063,7 @@ internal partial class PlayPage : UserControl, IPage
 	private bool _stableBannerHidden;
 
 	/// <summary>
-	/// A version newer than the last stable one (<see cref="Updater.AdvisedStable"/>) shows a banner that takes the
+	/// A test build newer than the last stable version (<see cref="Updater.AdvisedStable"/>) shows a banner that takes the
 	/// player back to it in one click (the confirm, then the install and the restart). Needs no network to show.
 	/// </summary>
 	private void ShowStableBanner()
@@ -1193,6 +1197,16 @@ internal partial class PlayPage : UserControl, IPage
 
 	/// <summary>The host's Load save: the save picker.</summary>
 	private void LoadSave_Click(object sender, RoutedEventArgs e) => _w.PickSave();
+
+	/// <summary>The host's tick rate slider: a game rule every player's game runs; the party sees it in the game's summary.</summary>
+	private void OnTickRate(int rate)
+	{
+		if (S.TickRate != rate)
+		{
+			S.TickRate = rate;
+			Ctx.RaiseSetupChanged();
+		}
+	}
 
 	/// <summary>Invites a friend (from the flyout): straight away in a party, else after creating one.</summary>
 	public bool InviteFriend(ulong id)

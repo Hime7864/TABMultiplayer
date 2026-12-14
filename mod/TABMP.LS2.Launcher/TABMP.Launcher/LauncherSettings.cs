@@ -149,6 +149,10 @@ internal sealed class LauncherSettings
 
 	public double BandDensity = 1.0;
 
+	/// <summary>0.25.15: the host's tick rate, ticks a second (15 to 90; 30 = the game's own): a game rule every player's
+	/// game runs (Config.TickRate).</summary>
+	public int TickRate = Config.DefaultTickRate;
+
 	public bool ColonyExtras = true;
 
 	public bool SeedRandom = true;
@@ -353,6 +357,9 @@ internal sealed class LauncherSettings
 					launcherSettings.BandDensity = Math.Max(0.0, Math.Min(4.0, bd));
 					break;
 				}
+				case "tickrate":
+					launcherSettings.TickRate = Config.ClampTickRate(I(Config.DefaultTickRate));
+					break;
 				case "colonyextras":
 					launcherSettings.ColonyExtras = B();
 					break;
@@ -461,6 +468,7 @@ internal sealed class LauncherSettings
 			"directcolonies=" + DirectColonies,
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			"tickrate=" + TickRate,
 			"colonyextras=" + b(ColonyExtras),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,

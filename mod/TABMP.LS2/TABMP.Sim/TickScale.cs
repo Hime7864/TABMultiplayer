@@ -1,0 +1,530 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using DXVision;
+using HarmonyLib;
+using TABMP.Game;
+
+namespace TABMP.Sim;
+
+/// <summary>
+/// 0.25.15: the tick rate (<see cref="Driver.TickRate"/>, the host's game rule, 15 to 90 ticks a second) at the game's
+/// own pace. The game was written for 30 ticks a second and assumes it in two ways:
+/// <list type="bullet">
+/// <item>fixed steps per tick: 33.3 ms (building, training and upgrade progress, resource generators, ballista and
+/// shocking tower charge, the engine's animations, the drawn position between ticks), speed / 30 (movement without
+/// physics, explosions), 1/30 s (projectiles), 33 ms (burning, the inn);</item>
+/// <item>work done every N ticks (DXGame.IsIAIterationModule and IsFrameIAModule, DXEntity / DXComponent
+/// IsIAFrameModule: AI behaviours, health regeneration, zombie generators, nests, colonists, resource checks, path
+/// checks...).</item>
+/// </list>
+/// While the lockstep runs at another rate, every such step in the game's code becomes the tick's share of it, the AI
+/// iteration counter counts the game's 30-a-second steps of game time instead of ticks (<see cref="AfterTick"/>), and
+/// an every-N check is true on the one tick that reaches its step (below 30: the tick that passes it; work the game
+/// does every step then runs once a tick). At 30, and outside the lockstep, every replacement returns exactly what the
+/// game's own code does.
+/// </summary>
+public static class TickScale
+{
+	/// <summary>The game's own tick: 30 a second (DXGame.IAInterval, IAIntervalF, 1 / 30 s).</summary>
+	private const double GameMs = 33.333333333333336;
+
+	private const float GameMsF = 33.333332f;
+
+	private const float GameSecondsF = 1f / 30f;
+
+	/// <summary>The whole-ms step a few game parts take per tick (burning, the inn).</summary>
+	private const int GameMsInt = 33;
+
+	/// <summary>Steps only some types take as per-tick steps (elsewhere these numbers mean something else).</summary>
+	[Flags]
+	private enum Kind
+	{
+		None = 0,
+		/// <summary>speed / 30f: a distance per tick.</summary>
+		PerThirty = 1,
+		/// <summary>1f / 30f: a tick in seconds.</summary>
+		Seconds = 2,
+		/// <summary>a value +/- 33: whole ms per tick.</summary>
+		WholeMs = 4
+	}
+
+	/// <summary>The lockstep's rate isn't 30 (set with it, before a session's lockstep begins).</summary>
+	private static bool _rescaled;
+
+	private static double _ms = GameMs;
+
+	private static float _msF = GameMsF;
+
+	private static float _rateF = 30f;
+
+	private static float _secondsF = GameSecondsF;
+
+	/// <summary>The AI iteration before the last tick's: an every-N check looks at the steps after it, up to the current one.</summary>
+	private static long _prevIteration = -1L;
+
+	/// <summary>The game's every-N checks and what replaces them.</summary>
+	private static (MethodInfo game, MethodInfo mine)[] _checks = new (MethodInfo, MethodInfo)[0];
+
+	private static readonly Dictionary<Type, Kind> _kinds = new Dictionary<Type, Kind>();
+
+	private static MethodInfo _msM, _msFM, _rateFM, _secondsFM, _wholeMsM;
+
+	/// <summary>Replaced sites (fixed steps, every-N checks) and the methods they're in, for the log.</summary>
+	public static int StepSites, CheckSites, Methods;
+
+	/// <summary>True while the game's per-tick steps are rescaled: the lockstep runs at a rate other than 30.</summary>
+	public static bool On => _rescaled && SimContext.Active;
+
+	/// <summary>The tick rate changed (<see cref="Driver.SetTickRate"/>, between sessions).</summary>
+	internal static void SetRate(int rate, double tickMs)
+	{
+		_ms = tickMs;
+		_msF = (float)tickMs;
+		_rateF = rate;
+		_secondsF = 1f / (float)rate;
+		_rescaled = rate != Config.DefaultTickRate;
+	}
+
+	// ---------------------------------------------------------------- the replacements (called from the game's code)
+
+	/// <summary>In place of 33.333333333333336 (a tick in ms).</summary>
+	public static double Ms()
+	{
+		return On ? _ms : GameMs;
+	}
+
+	/// <summary>In place of 33.333332f (a tick in ms).</summary>
+	public static float MsF()
+	{
+		return On ? _msF : GameMsF;
+	}
+
+	/// <summary>In place of the 30f a speed is divided by (ticks a second).</summary>
+	public static float RateF()
+	{
+		return On ? _rateF : 30f;
+	}
+
+	/// <summary>In place of 1f / 30f (a tick in seconds).</summary>
+	public static float SecondsF()
+	{
+		return On ? _secondsF : GameSecondsF;
+	}
+
+	/// <summary>In place of 33 (a tick in whole ms): this tick's share, so a second's ticks add up to what 30 steps did.</summary>
+	public static int WholeMs()
+	{
+		if (!On)
+		{
+			return GameMsInt;
+		}
+		long i = SimContext.Tick;
+		long r = Driver.TickRate;
+		return (int)(GameMsInt * 30L * (i + 1) / r - GameMsInt * 30L * i / r);
+	}
+
+	/// <summary>DXGame.IsIAIterationModule(n): every n steps.</summary>
+	public static bool IterationModule(DXGame g, int n)
+	{
+		if (!On)
+		{
+			return g.IAIterationInt % n == 0;
+		}
+		return Reached(g.IAIterationInt, 0L, n);
+	}
+
+	/// <summary>DXGame.IsFrameIAModule(n): every n / 2 steps.</summary>
+	public static bool FrameIAModule(DXGame g, int n)
+	{
+		n >>= 1;
+		if (!On)
+		{
+			return g.IAIterationInt % n == 0;
+		}
+		return Reached(g.IAIterationInt, 0L, n);
+	}
+
+	/// <summary>DXEntity.IsIAFrameModule(n): every step for n of 1 or less, else every n / 2 steps, staggered by the entity's hash.</summary>
+	public static bool EntityFrameModule(DXEntity e, int n)
+	{
+		if (!On)
+		{
+			return n <= 1 || (DXGame.Current.IAIterationInt + e.HashCode) % (n >> 1) == 0;
+		}
+		return n <= 1 ? Reached(DXGame.Current.IAIterationInt, 0L, 1) : Reached(DXGame.Current.IAIterationInt, e.HashCode, n >> 1);
+	}
+
+	/// <summary>DXComponent.IsIAFrameModule(n): its entity's.</summary>
+	public static bool ComponentFrameModule(DXComponent c, int n)
+	{
+		return EntityFrameModule(c.Entity, n);
+	}
+
+	/// <summary>Whether a step s after the previous tick's iteration, up to <paramref name="iteration"/>, has s + offset a
+	/// multiple of n. At 30 a second that is (iteration + offset) % n == 0; faster, it holds on the first tick of that
+	/// step only; slower, on the tick that passes it.</summary>
+	private static bool Reached(long iteration, long offset, int n)
+	{
+		return FloorDiv(iteration + offset, n) != FloorDiv(_prevIteration + offset, n);
+	}
+
+	private static long FloorDiv(long a, long n)
+	{
+		long q = a / n;
+		return (a % n != 0 && (a < 0) != (n < 0)) ? q - 1 : q;
+	}
+
+	// ---------------------------------------------------------------- the AI iteration
+
+	/// <summary>A session's tick 0 (the driver has just set the AI iteration to 0).</summary>
+	public static void Begin()
+	{
+		_prevIteration = -1L;
+	}
+
+	/// <summary>The end of tick <paramref name="n"/>, in place of the engine's IAIteration++: the AI iteration becomes the
+	/// next tick's step of game time (n + 1 at 30 a second, (n + 1) x 30 / rate at another rate).</summary>
+	public static void AfterTick(DXGame g, long n)
+	{
+		_prevIteration = g.IAIteration;
+		long next = _rescaled ? (n + 1) * 30L / Driver.TickRate : g.IAIteration + 1;
+		g.IAIteration = next;
+		g.IAIterationInt = (int)next;
+	}
+
+	// ---------------------------------------------------------------- patching
+
+	/// <summary>
+	/// Finds the game's per-tick steps and every-N checks (an IL walk of the game and the engine) and puts the
+	/// replacements in their place. The steps are 33.3 ms anywhere (only the engine's video player is left out: its
+	/// 33.3 ms is a video frame), and speed / 30, 1 / 30 s and 33 ms only in the types that take them per tick.
+	/// </summary>
+	public static void Patch(Harmony h)
+	{
+		StepSites = (CheckSites = (Methods = 0));
+		_msM = AccessTools.Method(typeof(TickScale), "Ms");
+		_msFM = AccessTools.Method(typeof(TickScale), "MsF");
+		_rateFM = AccessTools.Method(typeof(TickScale), "RateF");
+		_secondsFM = AccessTools.Method(typeof(TickScale), "SecondsF");
+		_wholeMsM = AccessTools.Method(typeof(TickScale), "WholeMs");
+		List<(MethodInfo, MethodInfo)> checks = new List<(MethodInfo, MethodInfo)>();
+		Check(checks, typeof(DXGame), "IsIAIterationModule", "IterationModule");
+		Check(checks, typeof(DXGame), "IsFrameIAModule", "FrameIAModule");
+		Check(checks, typeof(DXEntity), "IsIAFrameModule", "EntityFrameModule");
+		Check(checks, typeof(DXComponent), "IsIAFrameModule", "ComponentFrameModule");
+		_checks = checks.ToArray();
+		_kinds.Clear();
+		KindOf("ZX.Components.CMovable", Kind.PerThirty);
+		KindOf("ZX.ZXExplosion", Kind.PerThirty);
+		KindOf("ZX.Entities.Proyectile", Kind.Seconds);
+		KindOf("ZX.Components.CInflamable", Kind.WholeMs);
+		KindOf("ZX.Entities.TheInn", Kind.WholeMs);
+		OpCodeTable();
+		List<MethodBase> targets = new List<MethodBase>();
+		int generic = 0;
+		Assembly engine = typeof(DXGame).Assembly;
+		foreach (Assembly a in new[] { G.Asm, engine })
+		{
+			Dictionary<int, bool> isCheck = new Dictionary<int, bool>();
+			foreach (Type t in SafeTypes(a))
+			{
+				if (a == engine && t.Name == "DXVideoZipObject")
+				{
+					continue;
+				}
+				Kind kind = KindFor(t);
+				foreach (MethodInfo m in t.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+				{
+					if (m.IsAbstract || !Uses(m, kind, a == G.Asm, isCheck))
+					{
+						continue;
+					}
+					if (m.ContainsGenericParameters)
+					{
+						generic++;
+						continue;
+					}
+					targets.Add(m);
+				}
+			}
+		}
+		List<string> failed = new List<string>();
+		foreach (MethodBase m in targets)
+		{
+			(int steps, int checksDone) = (StepSites, CheckSites);
+			try
+			{
+				h.Patch(m, null, null, new HarmonyMethod(typeof(TickScale), "Transpiler"));
+				Methods++;
+			}
+			catch (Exception ex)
+			{
+				(StepSites, CheckSites) = (steps, checksDone);
+				failed.Add((G.ReadableTypeName(m.DeclaringType) ?? m.DeclaringType?.Name) + "." + m.Name + ": " + ex.Message);
+			}
+		}
+		Log.Info($"Tick rate: the game's per-tick steps replaced at {StepSites} sites and its every-N-ticks checks at {CheckSites}, in {Methods} methods"
+			+ (generic > 0 ? $"; {generic} generic methods left as they are" : ""));
+		foreach (string f in failed)
+		{
+			Log.Warn("Tick rate: can't patch " + f + " (at a tick rate other than 30 it runs at that rate's pace)");
+		}
+	}
+
+	private static void Check(List<(MethodInfo, MethodInfo)> list, Type type, string name, string mine)
+	{
+		MethodInfo m = AccessTools.Method(type, name, new[] { typeof(int) });
+		if (m == null)
+		{
+			Log.Warn("Tick rate: the engine has no " + type.Name + "." + name + " - not replaced");
+			return;
+		}
+		list.Add((m, AccessTools.Method(typeof(TickScale), mine)));
+	}
+
+	private static void KindOf(string typeName, Kind kind)
+	{
+		try
+		{
+			_kinds[G.T(typeName)] = kind;
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Tick rate: " + typeName + ": " + ex.Message);
+		}
+	}
+
+	/// <summary>The steps a type takes per tick besides 33.3 ms (its nested types, such as lambdas, with it).</summary>
+	private static Kind KindFor(Type t)
+	{
+		for (; t != null; t = t.DeclaringType)
+		{
+			if (_kinds.TryGetValue(t, out Kind k))
+			{
+				return k;
+			}
+		}
+		return Kind.None;
+	}
+
+	private static IEnumerable<Type> SafeTypes(Assembly a)
+	{
+		try
+		{
+			return a.GetTypes();
+		}
+		catch (ReflectionTypeLoadException ex)
+		{
+			return ex.Types.Where((Type x) => x != null);
+		}
+	}
+
+	private static readonly OpCode[] _one = new OpCode[256];
+
+	private static readonly OpCode[] _two = new OpCode[256];
+
+	private static void OpCodeTable()
+	{
+		foreach (FieldInfo f in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+		{
+			if (f.GetValue(null) is OpCode op)
+			{
+				ushort v = (ushort)op.Value;
+				if (op.Size == 1)
+				{
+					_one[v] = op;
+				}
+				else
+				{
+					_two[v & 0xFF] = op;
+				}
+			}
+		}
+	}
+
+	/// <summary>Whether a method's IL has a step or (game code) a call to an every-N check: a walk of its instructions,
+	/// each call's method resolved once per assembly.</summary>
+	private static bool Uses(MethodInfo m, Kind kind, bool calls, Dictionary<int, bool> isCheck)
+	{
+		byte[] il;
+		try
+		{
+			il = m.GetMethodBody()?.GetILAsByteArray();
+		}
+		catch
+		{
+			return false;
+		}
+		if (il == null)
+		{
+			return false;
+		}
+		int pos = 0;
+		while (pos < il.Length)
+		{
+			OpCode op = il[pos] == 0xFE && pos + 1 < il.Length ? _two[il[++pos]] : _one[il[pos]];
+			pos++;
+			if (op.Size == 0)
+			{
+				return false;
+			}
+			switch (op.OperandType)
+			{
+				case OperandType.InlineNone:
+					break;
+				case OperandType.ShortInlineBrTarget:
+				case OperandType.ShortInlineVar:
+					pos++;
+					break;
+				case OperandType.ShortInlineI:
+					if ((kind & Kind.WholeMs) != 0 && op == OpCodes.Ldc_I4_S && pos < il.Length && (sbyte)il[pos] == GameMsInt)
+					{
+						return true;
+					}
+					pos++;
+					break;
+				case OperandType.InlineVar:
+					pos += 2;
+					break;
+				case OperandType.InlineR:
+					if (pos + 8 <= il.Length && BitConverter.ToDouble(il, pos) == GameMs)
+					{
+						return true;
+					}
+					pos += 8;
+					break;
+				case OperandType.InlineI8:
+					pos += 8;
+					break;
+				case OperandType.ShortInlineR:
+					if (pos + 4 <= il.Length)
+					{
+						float f = BitConverter.ToSingle(il, pos);
+						if (f == GameMsF || ((kind & Kind.PerThirty) != 0 && f == 30f) || ((kind & Kind.Seconds) != 0 && f == GameSecondsF))
+						{
+							return true;
+						}
+					}
+					pos += 4;
+					break;
+				case OperandType.InlineSwitch:
+					if (pos + 4 > il.Length)
+					{
+						return false;
+					}
+					pos += 4 + 4 * BitConverter.ToInt32(il, pos);
+					break;
+				case OperandType.InlineMethod:
+					if (calls && (op == OpCodes.Call || op == OpCodes.Callvirt) && pos + 4 <= il.Length && IsCheck(m.Module, BitConverter.ToInt32(il, pos), isCheck))
+					{
+						return true;
+					}
+					pos += 4;
+					break;
+				case OperandType.InlineI:
+					if ((kind & Kind.WholeMs) != 0 && op == OpCodes.Ldc_I4 && pos + 4 <= il.Length && BitConverter.ToInt32(il, pos) == GameMsInt)
+					{
+						return true;
+					}
+					pos += 4;
+					break;
+				default:
+					pos += 4;
+					break;
+			}
+		}
+		return false;
+	}
+
+	private static bool IsCheck(Module module, int token, Dictionary<int, bool> cache)
+	{
+		if (cache.TryGetValue(token, out bool known))
+		{
+			return known;
+		}
+		bool found = false;
+		try
+		{
+			MethodBase target = module.ResolveMethod(token);
+			foreach (var (game, _) in _checks)
+			{
+				if (target.Equals(game))
+				{
+					found = true;
+					break;
+				}
+			}
+		}
+		catch
+		{
+			// a generic member that needs its context: never one of the engine's checks
+		}
+		cache[token] = found;
+		return found;
+	}
+
+	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+	{
+		Kind kind = KindFor(original.DeclaringType);
+		List<CodeInstruction> list = instructions.ToList();
+		for (int i = 0; i < list.Count; i++)
+		{
+			CodeInstruction ins = list[i];
+			OpCode next = i + 1 < list.Count ? list[i + 1].opcode : OpCodes.Nop;
+			MethodInfo repl = null;
+			bool check = false;
+			if (ins.opcode == OpCodes.Ldc_R8 && ins.operand is double d && d == GameMs)
+			{
+				repl = _msM;
+			}
+			else if (ins.opcode == OpCodes.Ldc_R4 && ins.operand is float f)
+			{
+				if (f == GameMsF)
+				{
+					repl = _msFM;
+				}
+				else if ((kind & Kind.PerThirty) != 0 && f == 30f && next == OpCodes.Div)
+				{
+					repl = _rateFM;
+				}
+				else if ((kind & Kind.Seconds) != 0 && f == GameSecondsF)
+				{
+					repl = _secondsFM;
+				}
+			}
+			else if ((kind & Kind.WholeMs) != 0 && (ins.opcode == OpCodes.Ldc_I4_S || ins.opcode == OpCodes.Ldc_I4) && Convert.ToInt32(ins.operand) == GameMsInt && (next == OpCodes.Add || next == OpCodes.Sub))
+			{
+				repl = _wholeMsM;
+			}
+			else if ((ins.opcode == OpCodes.Call || ins.opcode == OpCodes.Callvirt) && ins.operand is MethodInfo mi)
+			{
+				foreach (var (game, mine) in _checks)
+				{
+					if (mi.Equals(game))
+					{
+						repl = mine;
+						check = true;
+						break;
+					}
+				}
+			}
+			if (repl != null)
+			{
+				ins.opcode = OpCodes.Call;
+				ins.operand = repl;
+				if (check)
+				{
+					CheckSites++;
+				}
+				else
+				{
+					StepSites++;
+				}
+			}
+		}
+		return list;
+	}
+}

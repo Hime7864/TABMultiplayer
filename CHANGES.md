@@ -3,76 +3,23 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
-## 0.26.1: back to 0.25.14, the last stable version; Delete, vanishing buildings and teleporting zombies fixed
+## 0.25.15: the host sets the tick rate, the launcher's way back to stable versions
 
-- **0.25.14 is the last stable version:** 0.26.0's co-op plays worse than 0.25.14's. A version newer than the last
-  stable one now shows a banner at the top of the Play page with a button that goes back to it: the launcher
-  downloads 0.25.14, checks it against the checksum it carries, replaces its files and restarts (settings, saves and
-  maps stay). "Not now" hides the banner until the launcher starts again.
-- **Delete no longer destroys your own buildings** when you meant another player's: a double click (or Ctrl+click)
-  on another player's building selects every building of its type, theirs were refused, so all of your own of that
-  type stayed selected and Delete destroyed them. A click on another player's entity now only clears your selection.
-  (0.25.x has the same fault.)
-- **A joining player's buildings no longer vanish:** the host now passes on only the orders its game carried out. A
-  joining PC's colony could look richer for a moment (the stocks came once a second, and a placement the host
-  refused was refunded there), so it placed buildings the host never had, and they vanished 3 s later (12 tent
-  houses in a 6-minute game). The stocks now come in the hint after every change.
-- **Zombies no longer seem to teleport when they come to attack:** a zombie far from every player is hinted only when
-  it is 3 cells off, so one that came to attack was corrected by up to several cells - in 2 ticks, or with a jump from
-  5 cells on. A correction now slides at up to 0.35 cells a tick, and jumps only from 10 cells.
-- Players need 0.26.1 (0.26.0 is refused); players on 0.25.14 play together as before.
+0.26.0 and 0.26.1 (the free-tick co-op) are withdrawn: this version plays like 0.25.14, with these additions.
 
-## 0.26.0: co-op without the lockstep - the host's game leads, nobody waits for the slowest PC
+- **Tick rate, a game rule:** the host sets how many times a second the game updates, 15 to 90 (30 is the game's own),
+  with the slider under "The game" on the Play page (`--tick-rate N` on the command line). Every player's game runs
+  the host's rate, and a replay runs its recording's. The game keeps its normal speed at any rate: the steps the game
+  takes each tick (movement without physics, projectiles, explosions, building, training and upgrade progress,
+  resource generators, burning, the engine's animations) become the tick's share, and the work it does every N ticks
+  (AI behaviours, health regeneration, zombie generators, nests, colonists, path checks) keeps its own pace in game
+  time. The input delay keeps its size in milliseconds. Above 30, every player's PC does that much more work per
+  second; a party member sees the host's rate in the game's summary.
+- **Installing another version works again:** the launcher's version list (Steam & tools > Updates) was empty since
+  0.25.5 (GitHub's release list wasn't read); it now lists every release. A "Stable versions" row installs 0.25.14 or
+  0.24.11 in one click, from their checksums in the launcher, even without the release list.
 
-- **A new way to play together (the default):** up to 0.25.14 every PC ran the same deterministic tick and the players
-  compared checksums: every unit updated in one fixed order on every PC, which took about twice as long as the game's
-  own update, and every game waited for the slowest. Now every PC runs the game's own update on all its cores:
-  - the commands go through the host: it runs each at its next tick and passes it on to every player with that tick.
-    A joining game runs a few ticks behind the host's (as far as the network needs) and runs each command, and
-    applies each of the host's hints, at the host's own tick, so a slow link no longer pulls the games apart: with
-    120 ms of lag the joining game corrected 818 positions in 3 minutes (2 of them jumps) instead of 7,330 (1,345
-    jumps). The host's player has no input delay; a joining player's orders take the round trip plus about 100 ms;
-  - the host sends what the other games need to follow it, 10 times a second: unit positions (closely near a
-    player's units and buildings, elsewhere only when a unit is well off), life and deaths, units made and lost,
-    buildings infected, building progress and the stocks, and every 60 s a round of every unit as a safety net. A
-    joining game takes no damage and infects no building of its own: life, deaths and infections come from the host,
-    and so does the end of the game.
-  - a unit that drifted slides back over a few ticks instead of hopping.
-  - a joining PC that can't keep up isn't left behind: the host's game waits for it once it trails by more than about
-    a second and a half (the lockstep waited at every hitch). A host and a joining PC that can only do 10 ticks a
-    second: both ran at 10.5 ticks a second, 3 ticks apart.
-- **The randomness stays shared:** each unit draws its random numbers from a stream of its own (the game's shared seed
-  and the unit's id, counting its own draws, whatever thread or order it updates in), and a new unit's id comes from
-  its maker's stream. A zombie's roaming, a wave's spawns, the zombies an infected building raises, a trained soldier
-  or a placed building come out the same on every PC wherever the games agree, and the host's hints only correct what
-  drifts. The same new map and bots, with and without the shared streams: 13,910 position corrections in 3 minutes
-  without, 1,431 with (-90%). On a big late game: 297 corrections in 3 minutes, under 2 a second for 32,000 units
-  (56,754 before the shared streams and the host's timing).
-- **Faster:** on a big late game (The Deep Forest, 124,000 entities) the tick takes 9.6 ms instead of 17.6 ms, and at
-  60 fps the game uses 3.5 logical processors instead of 5.1 (-31%). The game alone doesn't hold full speed on that
-  map (0.76x: its physics thread falls behind); the mod's tick holds 30 ticks a second. A host and a joining game on
-  one PC: 30 ticks a second each on that map, where the lockstep managed 10.7.
-- **Network:** the host sends each joining player about 15 KB/s in a big game (124,000 entities) and 3 to 14 KB/s in
-  a new one; a joining player sends only its commands.
-- **Pauses:** the host sends its resulting pause state back to every player, the one who paused too, so a pause and an
-  unpause that cross (two players at once, or a save's own unpause) end the same on every PC; before, one game could
-  stay paused while the others ran on.
-- `--lockstep` (or `--sync lockstep`) keeps the old way; the host's choice applies to every player.
-- **Go back to a stable version:** Steam & tools > Updates offers the stable versions, 0.25.14 and 0.24.11, as
-  one-click installs; the launcher checks the download against the checksum it carries, and offers them also when
-  GitHub can't list its releases. The version list shows every release again, the stable ones marked: since 0.25.5 it
-  came out empty, so no older version could be installed. The launcher reads all the releases, not only the newest 50.
-- Players need 0.26.0 (0.25.x is refused).
-
-For testers: the multi-player test and the benchmark stop a run that hangs (a game not playing 5 minutes after the
-start, a log that stops, a lost game, or the run's own deadline), take a picture of every game window first, and keep
-the test save aside for the run (the game deletes a survival save when the game is lost). `--save-as NAME` saves a
-loaded game under another name (a renamed save file doesn't load); `--no-defeat` keeps a game going when a command
-center falls (long runs on a save whose colonies are about to fall); `--free-draws local`, `--free-paths tick` and
-`--free-id-trace` measure and compare what keeps the games together. The test bot also pauses the game now and then
-(1 to 3 s), and its host game closes at its time also after the joining games closed theirs. `multi-test.ps1
--Reconnect S` closes the first joining game S seconds into the game and starts it again (it rejoins through the host's
-resync).
+At the default 30 ticks a second the game runs the same steps as in 0.25.14.
 
 ## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
 

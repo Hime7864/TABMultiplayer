@@ -6,7 +6,11 @@ namespace TABMP;
 public static class ModInfo
 {
 	/// <summary>The mod version. Both players must run the same one (checked when they connect).</summary>
-	public const string Version = "0.26.1";
+	public const string Version = "0.25.15";
+
+	/// <summary>A test build: the launcher's Play page then offers to go back to the last stable version
+	/// (Updater.AdvisedStable). Off for a release that plays like the stable ones.</summary>
+	public static readonly bool Unstable = false;
 
 	/// <summary>The mod's name, as shown in window titles, the firewall rule and the router's port mapping.</summary>
 	public const string ProductName = "They Are Billions Unofficial Multiplayer Mod";

@@ -68,10 +68,6 @@ public static class Bot
 			{
 				Init(s);
 			}
-			if (CloseCheck(s))
-			{
-				return;
-			}
 			if (!Session.LockstepRunning)
 			{
 				return;
@@ -83,19 +79,16 @@ public static class Bot
 				Log.Info($"Bot: started (one action every ~{s.Cfg.BotInterval:0.#} s" + ((s.Cfg.BotMinutes > 0.0) ? $", closing after {s.Cfg.BotMinutes:0.#} min" : "") + ")");
 			}
 			double now = _clock.Elapsed.TotalMilliseconds;
-			Mayors.BotVote(_r);
-			if (_unpauseAt >= 0.0 && now >= _unpauseAt)
+			if (s.Cfg.BotMinutes > 0.0 && !_exiting)
 			{
-				_unpauseAt = -1.0;
-				if (DXGame.Current != null && DXGame.Current.Paused)
+				double end = s.Cfg.BotMinutes * 60000.0 + (s.HostMode ? 15000.0 : 0.0);
+				if (now >= end)
 				{
-					PauseGate.AsPlayer(delegate
-					{
-						DXGame.Current.Paused = false;
-					});
-					Log.Info("Bot: unpaused the game after its pause (as Space does)");
+					Finish(s);
+					return;
 				}
 			}
+			Mayors.BotVote(_r);
 			// A co-op game starts paused until a player presses Space: the host's bot does, once (later pauses are left alone).
 			if (s.HostMode && !_unpaused && now >= 3000.0 && DXGame.Current != null && DXGame.Current.Paused)
 			{
@@ -141,37 +134,17 @@ public static class Bot
 		Log.Info("Bot: on (seed " + seed + ")");
 	}
 
-	/// <summary>One action: move soldiers 30 %, build 30 %, train / research 15 %, a minimap right click 10 %, a save 5 %, camera 7 %, a pause of 1 to 3 s 3 %.</summary>
+	/// <summary>One action: move soldiers 30 %, build 30 %, train / research 15 %, a minimap right click 10 %, a save 5 %, camera 10 %.</summary>
 	private static void Act(Session s)
 	{
 		List<DXEntity> all = Engine.Entities(DXGame.Current).Where((DXEntity e) => e != null && !e.Disposed).ToList();
 		int roll = s.Cfg.BotMoves ? 0 : _r.Next(100);
-		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : ((roll < 97) ? Camera(all) : Pause())))));
+		bool done = (roll < 30) ? Move(s, all) : ((roll < 60) ? Build(s, all) : ((roll < 75) ? Train(s, all) : ((roll < 85) ? MiniMap(s, all) : ((roll < 90) ? Save(s) : Camera(all)))));
 		if (!done)
 		{
 			// Nothing to do for that action (no soldiers yet, nothing affordable...): move the camera instead.
 			Camera(all);
 		}
-	}
-
-	/// <summary>When the bot's own pause ends (its clock, ms; -1: none).</summary>
-	private static double _unpauseAt = -1.0;
-
-	/// <summary>Pauses the game as a player's Space does, for 1 to 3 s.</summary>
-	private static bool Pause()
-	{
-		if (DXGame.Current == null || DXGame.Current.Paused)
-		{
-			return false;
-		}
-		PauseGate.AsPlayer(delegate
-		{
-			DXGame.Current.Paused = true;
-		});
-		_unpauseAt = _clock.Elapsed.TotalMilliseconds + 1000.0 + _r.Next(2000);
-		Count("pause");
-		Log.Info("Bot: paused the game (as Space does)");
-		return true;
 	}
 
 	private static void Count(string what)
@@ -411,20 +384,6 @@ public static class Bot
 			}
 		}
 		return new Point(-1, -1);
-	}
-
-	/// <summary>
-	/// Closes the game once its time is up (--bot-minutes from the first game's start; the host 15 s later). Also called
-	/// while no game runs: the host's game waits for joining players who closed theirs otherwise. True if closing.
-	/// </summary>
-	public static bool CloseCheck(Session s)
-	{
-		if (_clock.IsRunning && s.Cfg.BotMinutes > 0.0 && !_exiting && _clock.Elapsed.TotalMilliseconds >= s.Cfg.BotMinutes * 60000.0 + (s.HostMode ? 15000.0 : 0.0))
-		{
-			Finish(s);
-			return true;
-		}
-		return false;
 	}
 
 	/// <summary>Logs what the bot did and closes the game (--bot-minutes).</summary>

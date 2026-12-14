@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using TABMP.Sim;
 
 namespace TABMP.MP;
 
@@ -15,16 +16,20 @@ namespace TABMP.MP;
 /// </summary>
 public sealed class AutoDelay
 {
-	/// <summary>The delay's range in ticks (67 ms to 400 ms).</summary>
-	public const int Min = 2;
+	/// <summary>The delay's range in ticks: 67 ms to 400 ms (2 to 12 ticks at 30 a second).</summary>
+	public static int Min => (int)Math.Ceiling(2.0 * Driver.TickRate / 30.0);
 
-	public const int Max = 12;
+	public static int Max => (int)Math.Ceiling(12.0 * Driver.TickRate / 30.0);
 
-	/// <summary>A PC running below this many ticks a second is behind its tick clock (30 a second less about 2), so a
-	/// wait it reports is its own CPU, not the link.</summary>
-	public const double SlowTicks = 28.0;
+	/// <summary>A PC running below this many ticks a second is behind its tick clock (the tick rate less about 7%: 28 at
+	/// 30 a second), so a wait it reports is its own CPU, not the link.</summary>
+	public static double SlowTicks => Driver.TickRate * 28.0 / 30.0;
 
-	private const double TickMs = 33.333333333333336;
+	/// <summary>A tick at 30 a second in this game's ticks (1 up to 30 a second, 3 at 90): a rise per measurement is at
+	/// most 2 of them and a bonus is 1, so both keep their size in milliseconds.</summary>
+	private static int Unit => (int)Math.Ceiling(Driver.TickRate / 30.0);
+
+	private static double TickMs => Driver.TickMs;
 
 	/// <summary>How far back the round trips are looked at (about 6 samples at the 500 ms ping).</summary>
 	private const double WindowMs = 3000.0;
@@ -92,7 +97,7 @@ public sealed class AutoDelay
 		}
 	}
 
-	public int Bonus => _bonus;
+	public int Bonus => _bonus * Unit;
 
 	public AutoDelay(int start, double now)
 	{
@@ -134,7 +139,7 @@ public sealed class AutoDelay
 		// The 90th percentile of what is left after the highest one or two samples are dropped.
 		P90 = recent[Math.Min(kept - 1, (int)Math.Ceiling(0.9 * (double)(kept - 1)))];
 		int ticks = (int)Math.Ceiling((P90 / 2.0 + TickMs + 10.0) / TickMs);
-		return Math.Max(Min, Math.Min(Max, ticks + _bonus));
+		return Math.Max(Min, Math.Min(Max, ticks + _bonus * Unit));
 	}
 
 	/// <summary>Adds a round-trip measurement and returns the delay to use now.</summary>
@@ -160,9 +165,9 @@ public sealed class AutoDelay
 		int before = Current;
 		if (wanted > Current && ms >= P90)
 		{
-			// Rise at once, but never more than 2 ticks for one measurement, and only when this measurement is itself
-			// high (the older high samples still in the window don't keep adding ticks).
-			Current = Math.Min(wanted, Current + 2);
+			// Rise at once, but never more than 2 ticks (at 30 a second) for one measurement, and only when this
+			// measurement is itself high (the older high samples still in the window don't keep adding ticks).
+			Current = Math.Min(wanted, Current + 2 * Unit);
 			_lowerSince = -1.0;
 		}
 		else if (wanted < Current)

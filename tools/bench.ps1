@@ -27,8 +27,7 @@ param(
     [string]$RecordExtra = "--multicore",
     [switch]$SkipPlain,
     [switch]$SkipOriginal,
-    [switch]$SkipRecord,
-    [switch]$SkipFree
+    [switch]$SkipRecord
 )
 
 $ErrorActionPreference = "Stop"
@@ -89,16 +88,14 @@ function Run-Variant([string]$what, [string[]]$roleArgs) {
 }
 
 # The files of an earlier run would be read as this run's if the game failed to start: remove them first.
-$files = @("bench-plain-woven.txt", "bench-plain-original.txt", "bench-record-woven.txt", "bench-free-woven.txt")
+$files = @("bench-plain-woven.txt", "bench-plain-original.txt", "bench-record-woven.txt")
 foreach ($f in $files) { Remove-Item (Join-Path $logs $f) -ErrorAction SilentlyContinue }
 
 if (-not $SkipPlain) { Run-Variant "plain (woven engine)" @("--smoke", "--woven") }
 if (-not $SkipOriginal) { Run-Variant "plain (original engine)" @("--smoke", "--original") }
 $recordArgs = @("--record", "--woven")
 if ($RecordExtra -ne "") { $recordArgs += $RecordExtra.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) }
-if (-not $SkipRecord) { Run-Variant "record (lockstep tick, woven engine)" ($recordArgs + @("--sync", "lockstep")) }
-# 0.26.0: the hint sync's free tick (the game's own update, paced by the mod, physics off the tick)
-if (-not $SkipFree) { Run-Variant "free (hint sync tick, woven engine)" @("--record", "--woven", "--sync", "hints") }
+if (-not $SkipRecord) { Run-Variant "record (lockstep tick, woven engine)" $recordArgs }
 
 # A bench file as a name -> value table.
 function Read-Bench([string]$mode, [string]$engine) {
@@ -125,7 +122,6 @@ function Inv([string]$format, $value) {
 $plainWoven = Read-Bench "plain" "woven"
 $plainOriginal = Read-Bench "plain" "original"
 $recordWoven = Read-Bench "record" "woven"
-$freeWoven = Read-Bench "free" "woven"
 
 $lines = @()
 $lines += "TABMP game logic benchmark, $($started.ToString('yyyy-MM-dd HH:mm:ss')): save `"$Save`", $Seconds s window (the first 10 s ignored)"
@@ -135,8 +131,7 @@ $lines += ("{0,-40} {1,14} {2,10} {3,8} {4,10} {5,14} {6,8}" -f "run", "logic ms
 $rows = @(
     [pscustomobject]@{ Name = "plain (woven engine)"; H = $plainWoven },
     [pscustomobject]@{ Name = "plain (original engine)"; H = $plainOriginal },
-    [pscustomobject]@{ Name = "record (lockstep tick, woven)"; H = $recordWoven },
-    [pscustomobject]@{ Name = "free (hint sync tick, woven)"; H = $freeWoven }
+    [pscustomobject]@{ Name = "record (lockstep tick, woven)"; H = $recordWoven }
 )
 foreach ($r in $rows) {
     $h = $r.H
@@ -170,10 +165,6 @@ if ($null -ne $logicWoven -and $null -ne $tickWoven -and $logicWoven -gt 0) {
     }
 } else {
     $lines += "RESULT: not every run produced a bench file - see logs\bench-*.txt and the game logs"
-}
-$freeTick = Num $freeWoven "logic ms per update"
-if ($null -ne $freeTick -and $null -ne $tickWoven -and $freeTick -gt 0) {
-    $lines += ("lockstep tick / free tick: {0:F2}x; cpu lockstep {1} / free {2} logical processors" -f ($tickWoven / $freeTick), (Inv "{0:F2}" (Num $recordWoven "cpu")), (Inv "{0:F2}" (Num $freeWoven "cpu")))
 }
 $logicOriginal = Num $plainOriginal "logic ms per update"
 if ($null -ne $logicWoven -and $null -ne $logicOriginal -and $logicOriginal -gt 0) {

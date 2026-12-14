@@ -2235,6 +2235,8 @@ internal sealed class MainForm : Form
 		c.Colonies = _s.Hosting && _s.HostGame == "new" ? Math.Max(1, Math.Min(SeedBook.MaxColonies, colonies)) : 1;
 		c.EvenStarts = _s.EvenStarts;
 		c.BandDensity = _s.BandDensity;
+		// 0.25.15: the host's game rule (a joining player's game runs the host's, from the start state's header)
+		c.TickRate = _s.TickRate;
 		c.ColonyExtras = _s.ColonyExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;

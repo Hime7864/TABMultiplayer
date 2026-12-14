@@ -118,25 +118,13 @@ public static class Fallen
 		return obj != null && flag != null && (bool)flag.GetValue(obj);
 	}
 
-	/// <summary>
-	/// CInfected.method_1 (a building becomes infected, in the simulation): an EndGameIfInfected command center ends the
-	/// game. 0.26.0, the hint sync on a joining PC: a building is infected only on the host's hint (false: skipped) - its
-	/// zombies are a tick or two from the host's; the host's GameOver message ends the game.
-	/// </summary>
-	private static bool Infect_Prefix(object __instance)
+	/// <summary>CInfected.method_1 (a building becomes infected, in the simulation): an EndGameIfInfected command center ends the game.</summary>
+	private static void Infect_Prefix(object __instance)
 	{
 		try
 		{
-			if (Session.LockstepRunning && !HintSync.InfectsHere)
-			{
-				return false;
-			}
 			if (Session.LockstepRunning && SimContext.InSim && __instance is DXComponent { Entity: var entity } && entity != null && _cc != null && _cc.IsInstanceOfType(entity) && EndsGame(entity, ref _endIfInfected, "EndGameIfInfected"))
 			{
-				if (EndGame.NoDefeat($"command center #{entity.ID:X} overrun"))
-				{
-					return false;
-				}
 				EndGame.Fell(entity, GameOverReason.Overrun);
 			}
 		}
@@ -144,7 +132,6 @@ public static class Fallen
 		{
 			Log.Warn("Fallen command center: " + (ex.InnerException ?? ex).Message);
 		}
-		return true;
 	}
 
 	/// <summary>
@@ -159,7 +146,7 @@ public static class Fallen
 		}
 		try
 		{
-			if (EndsGame(__0, ref _endIfDestroyed, "EndGameIfDestroyed") && !EndGame.NoDefeat($"command center #{__0.ID:X} destroyed"))
+			if (EndsGame(__0, ref _endIfDestroyed, "EndGameIfDestroyed"))
 			{
 				EndGame.Fell(__0, GameOverReason.Destroyed);
 			}

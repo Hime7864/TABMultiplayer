@@ -729,10 +729,10 @@ public static class WaveSplit
 		}
 	}
 
-	/// <summary>After every tick (both PCs): every 900 ticks, the entries of zombies that are gone are dropped.</summary>
+	/// <summary>After every tick (both PCs): every 30 s (900 ticks at 30 a second), the entries of zombies that are gone are dropped.</summary>
 	public static void AfterTick(long tick)
 	{
-		if (!_any || tick % 900 != 0L)
+		if (!_any || tick % (30L * Driver.TickRate) != 0L)
 		{
 			return;
 		}

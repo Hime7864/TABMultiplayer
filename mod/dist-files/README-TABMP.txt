@@ -13,22 +13,11 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
-TABMP 0.26.1 (community build). Every player needs 0.26.1.
-- 0.25.14 is the last stable version: 0.26.0's co-op plays worse. The Play page shows a banner with a button that
-  goes back to 0.25.14 (your settings, saves and maps stay).
-- Delete no longer destroys your own buildings after a double click on another player's building.
-- A joining player's buildings no longer vanish a few seconds after they were placed.
-- Zombies no longer seem to teleport when they come to attack.
-
-TABMP 0.26.0 (community build). Every player needs 0.26.0.
-- Co-op without the lockstep: every PC runs the game's own update on all its cores, the host's game leads and sends
-  the others what they need to follow it; the tick takes about half as long. The host's player has no input delay;
-  the game waits for a PC only when it falls well behind.
-- Units keep the same random choices and ids on every PC (a shared seed), so the games stay close between the host's
-  corrections, also over a slow connection.
-- --lockstep keeps the old way.
-- Steam & tools > Updates: go back to a stable version (0.25.14 or 0.24.11) in one click; the version list shows
-  every release again (it was empty since 0.25.5).
+TABMP 0.25.15 (community build). Every player needs 0.25.15. It plays like 0.25.14 (0.26.0 and 0.26.1 are withdrawn).
+- Tick rate: the host sets how many times a second the game updates, 15 to 90 (30 is the game's own), with the slider
+  under "The game" on the Play page. Every player's game runs the host's rate, at the game's normal speed; above 30
+  every player's PC does that much more work.
+- Steam & tools > Updates lists every version again, and "Stable versions" installs 0.25.14 or 0.24.11 in one click.
 
 TABMP 0.25.14 (community build). Every player needs 0.25.14.
 - Frames no longer wait for each tick to finish before drawing (only when catching up), as up to 0.24.15.

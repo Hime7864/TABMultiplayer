@@ -34,9 +34,6 @@ public static class Patches
 {
 	private static Harmony _h;
 
-	/// <summary>The mod's Harmony instance (the hint sync installs its patches on it when a game first needs them).</summary>
-	internal static Harmony Harmony => _h;
-
 	/// <summary>Fixed-seed replacements for the engine's thread-static / global randoms used by AI behaviours and helpers.</summary>
 	public static readonly DXRandom BehaviourRandom = new DXRandom(24301);
 
@@ -299,7 +296,7 @@ public static class Patches
 		{
 			_h.Patch(AccessTools.Method(typeof(DXWorldGrid), "FindPathConcurrentWithHighPriority"), Pre("FindPathConcurrentHigh_Prefix"));
 		});
-		// Delayed actions (ms) become deferred actions at a tick (ms rounded up to whole 33.3 ms ticks).
+		// Delayed actions (ms) become deferred actions at a tick (ms rounded up to whole ticks: 33.3 ms at 30 a second).
 		E("ExecuteWithDelay", delegate
 		{
 			_h.Patch(AccessTools.Method(typeof(DXHelper_Task), "ExecuteWithDelay", new Type[2]
@@ -535,6 +532,11 @@ public static class Patches
 		P("SpriteAnim", delegate
 		{
 			SpriteAnim.Patch(_h);
+		});
+		// 0.25.15: the game's per-tick steps and every-N-ticks work keep its pace at any tick rate (the game rule).
+		P("Tick rate", delegate
+		{
+			TickScale.Patch(_h);
 		});
 		P("Enhancers", delegate
 		{
@@ -1044,16 +1046,6 @@ public static class Patches
 	/// <summary>A DXRandom made in a tick without a seed (it would seed from the clock) gets the next session seed.</summary>
 	internal static void RandomCtor_Postfix(DXRandom __instance)
 	{
-		if (SimContext.InSim && SimContext.Active && SimContext.Free)
-		{
-			// 0.26.0: a generator made without a seed in the free simulation: seeded from the maker's stream (the same on
-			// every PC), then it runs as it is
-			if (!SimContext.InVisual && !SimContext.FreeLocalDraws)
-			{
-				__instance.Initialize(SimContext.FreeSeed());
-			}
-			return;
-		}
 		if (SimContext.InSim && SimContext.Active)
 		{
 			int seed = SimContext.NextSeed();
@@ -1119,31 +1111,7 @@ public static class Patches
 	/// </summary>
 	internal static void EntityId_Postfix(DXEntity __instance, ulong value)
 	{
-		// 0.26.0, the free simulation: an effect (not a unit) gives its stream id back, so the camera that decides which
-		// effects are made can't shift the ids of the units made after it
-		if (!_inIdPostfix && SimContext.Free && SimContext.InSim && !SimContext.InVisual && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.FreeGiveBack(value, out var freeLocal))
-		{
-			_inIdPostfix = true;
-			try
-			{
-				__instance.ID = freeLocal;
-			}
-			finally
-			{
-				_inIdPostfix = false;
-			}
-			return;
-		}
-		// 0.26.0: a unit a joining PC's own simulation made is provisional until the host's hint confirms it
-		if (SimContext.Follower && !_inIdPostfix)
-		{
-			HintSync.OnIdAssigned(__instance, value);
-		}
-		if (_freeIdTrace && !_inIdPostfix && SimContext.Free && SimContext.InSim && !SimContext.InVisual && Hud.ZXEntityType.IsInstanceOfType(__instance) && Interlocked.Increment(ref _freeIdTraced) <= 20000)
-		{
-			Log.Info($"free id {value:X} {__instance.GetType().Name} tick {SimContext.Tick}{(HintSync.Applying ? " (from a hint)" : "")} by {SimContext.FreeTraceSite()}");
-		}
-		if (!_inIdPostfix && SimContext.InSim && SimContext.Active && !SimContext.Free && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.TryRebandEffectId(value, out var local, out var rolledBack))
+		if (!_inIdPostfix && SimContext.InSim && SimContext.Active && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.TryRebandEffectId(value, out var local, out var rolledBack))
 		{
 			_inIdPostfix = true;
 			try
@@ -1224,7 +1192,7 @@ public static class Patches
 	internal static bool FindPathConcurrent_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
 	{
 		pfr = null;
-		if (!SimContext.InSim || !SimContext.Active || (SimContext.Free && !Paths.FreeInTick))
+		if (!SimContext.InSim || !SimContext.Active)
 		{
 			Interlocked.Increment(ref Paths.OutsideRequests);
 			return true;
@@ -1237,7 +1205,7 @@ public static class Patches
 	private static bool FindPathConcurrentHigh_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
 	{
 		pfr = null;
-		if (!SimContext.InSim || !SimContext.Active || (SimContext.Free && !Paths.FreeInTick))
+		if (!SimContext.InSim || !SimContext.Active)
 		{
 			Interlocked.Increment(ref Paths.OutsideRequests);
 			return true;
@@ -1288,7 +1256,7 @@ public static class Patches
 		{
 			return true;
 		}
-		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / 33.333333333333336)));
+		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / Driver.TickMs)));
 		return false;
 	}
 
@@ -1298,7 +1266,7 @@ public static class Patches
 		{
 			return true;
 		}
-		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / 33.333333333333336)));
+		Deferred.Add(action, SimContext.Tick + Math.Max(1L, (long)Math.Ceiling((double)delayMs / Driver.TickMs)));
 		return false;
 	}
 
@@ -1457,18 +1425,8 @@ public static class Patches
 	/// <summary>A new id the game gives during a deterministic load comes from the load band (off with --no-reserve-load-ids).</summary>
 	private static bool _reidInLoadBand = true;
 
-	/// <summary>Test (--free-id-trace): every unit's new id in the free simulation goes to the log, with its maker.</summary>
-	internal static bool _freeIdTrace;
-
-	private static int _freeIdTraced;
-
 	private static void AddEntity_Prefix(DXEntity entity, out ulong __state)
 	{
-		// 0.26.0: a joining PC's own unit with the id of a copy made from the host's hint takes over from it
-		if (SimContext.Follower && HintSync.On)
-		{
-			HintSync.BeforeAdd(entity);
-		}
 		__state = entity?.ID ?? 0uL;
 		if (_reidInLoadBand)
 		{
@@ -1484,11 +1442,6 @@ public static class Patches
 
 	private static void AddEntity_Postfix(DXEntity entity, ulong __state)
 	{
-		// 0.26.0: the hint sync's host looks at every entity added to the game (its units made)
-		if (HintSync.On)
-		{
-			HintSync.OnAdded(entity);
-		}
 		if (entity == null || __state == 0L || entity.ID == __state)
 		{
 			return;
@@ -1502,12 +1455,6 @@ public static class Patches
 		{
 			DXEntity dXEntity = DXGame.Current?.GetEntityByID(__state);
 			bool flag = Hud.ZXEntityType.IsInstanceOfType(entity);
-			if (SimContext.Free)
-			{
-				// the hint sync: nothing is checksummed; the host's hints settle which unit has the id
-				Log.Info(string.Format("Id clash #{0} (hint sync): {1} #{2:X} was already taken by {3} - the game gave it #{4:X}", num, G.ReadableTypeName(entity.GetType()) ?? entity.GetType().Name, __state, (dXEntity == null) ? "?" : (G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name), entity.ID));
-				return;
-			}
 			Log.Warn(string.Format("Id clash #{0}: {1} #{2:X} was already taken by {3} - the game gave it #{4:X}{5}", num, G.ReadableTypeName(entity.GetType()) ?? entity.GetType().Name, __state, (dXEntity == null) ? "?" : ((G.ReadableTypeName(dXEntity.GetType()) ?? dXEntity.GetType().Name) + (Hud.ZXEntityType.IsInstanceOfType(dXEntity) ? " (a unit)" : "")), entity.ID, (!flag) ? "" : (((uint)(entity.ID >> 32) == SimContext.LoadHi) ? " (a unit; the new id is from the load band, the same on both PCs)" : " (a unit: a desync if it was shared)")));
 		}
 		catch

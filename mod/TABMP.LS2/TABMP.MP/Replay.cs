@@ -46,15 +46,6 @@ public static class Replay
 
 	private static FieldInfo _reason;
 
-	/// <summary>
-	/// The HUD command being run did nothing here: a placement that placed no building (dropped, or the game refused
-	/// it), or a build / train order none of the selected could carry out (the resources). On the hint sync's host such
-	/// a command isn't passed on: a joining PC whose colony looked richer placed the building, and it vanished when
-	/// the host never confirmed it.
-	/// </summary>
-	[ThreadStatic]
-	private static bool _refused;
-
 	/// <summary>Placements already done this tick (command@position): a second identical one in the same tick is dropped.</summary>
 	private static long _buildTick = -1L;
 
@@ -162,9 +153,7 @@ public static class Replay
 		{
 		case CmdKind.HudExecute:
 		case CmdKind.HudRightClick:
-			_refused = false;
 			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player, colony);
-			c.Refused = _refused;
 			break;
 		case CmdKind.ChooseMayor:
 			Mayors.Apply(c.Data, c.Player == me, c.Player);
@@ -197,24 +186,6 @@ public static class Replay
 			Log.Warn("Unknown command kind " + c.Kind);
 			break;
 		}
-	}
-
-	/// <summary>The game's own "can execute" (ZXCommand.vmethod_17) passes for at least one of the selected.</summary>
-	private static bool AnyCanExecute(object cmd, List<DXEntity> sel)
-	{
-		if (_canExecute == null)
-		{
-			_canExecute = G.M("ZX.Commands.ZXCommand::vmethod_17");
-			_reason = G.F("ZX.Commands.ZXCommand::string_1");
-		}
-		foreach (DXEntity item in sel)
-		{
-			if (Hud.ZXEntityType.IsInstanceOfType(item) && (bool)_canExecute.Invoke(cmd, new object[1] { item }))
-			{
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/// <summary>Logs why a command can't run on a selected unit (the game's own "can execute" and its reason).</summary>
@@ -309,7 +280,6 @@ public static class Replay
 		if (list.Count == 0 && s.Selection.Length != 0)
 		{
 			Log.Debug("Replay: selection gone, skipping " + kind);
-			_refused = true;
 			return;
 		}
 		object value = Hud.SelectionSet.GetValue(null);
@@ -342,8 +312,7 @@ public static class Replay
 			Blackbox.Crumb($"replay {kind} {replayed} {player}", $"replay {kind} {replayed} of player {player} for {list.Count} ({Breadcrumbs.Describe(list.FirstOrDefault())}) at tick {SimContext.Tick}");
 			if (kind == CmdKind.HudExecute)
 			{
-				bool placement = Hud.IsPlacement(Hud.F_Command.GetValue(obj));
-				if (placement)
+				if (Hud.IsPlacement(Hud.F_Command.GetValue(obj)))
 				{
 					if (_buildTick != SimContext.Tick)
 					{
@@ -357,7 +326,6 @@ public static class Replay
 					{
 						pos = s.Target.Pos;
 						Log.Debug("Replay: duplicate placement on " + pos.ToString() + " this tick, dropped");
-						_refused = true;
 						return;
 					}
 					// Two players can place on the same spot in the same tick; the game would place both (it checks only this PC's preview).
@@ -366,7 +334,6 @@ public static class Replay
 					if (!BuildsOnto(Hud.F_Command.GetValue(obj)) && Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
 					{
 						Log.Info("Replay: placement overlaps " + what + ", dropped");
-						_refused = true;
 						return;
 					}
 				}
@@ -384,16 +351,7 @@ public static class Replay
 				{
 					Colonies.LogBuild($"replayed (player {player})", value9, list);
 				}
-				// what the command did here: a placement places a building (or clears its site first); a build / train
-				// order runs only on the selected that can carry it out (the game's own check, the resources)
-				int placedBefore = Builds.Placed;
-				bool noneCan = !placement && value9 != null && Hud.SlotOf(value9) >= 0 && !AnyCanExecute(value9, list);
 				Hud.ExecuteCommand.Invoke(obj, new object[1] { s.Flag });
-				// (the Silent Beholder goes onto the command center: no building is placed for it)
-				if ((placement && !BuildsOnto(value9)) ? (Builds.Placed == placedBefore) : noneCan)
-				{
-					_refused = true;
-				}
 				if (!own && value9 != null)
 				{
 					// Another player's order: show its marker in their colour.

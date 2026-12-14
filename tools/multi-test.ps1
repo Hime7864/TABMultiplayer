@@ -4,11 +4,11 @@
 #
 #   .\multi-test.ps1 [-Clients 3] [-Minutes 5] [-ModDir "<TABMP folder>"] [-GameDir "<game folder>"]
 #                    [-Interval 3] [-Moves] [-Map 5] [-Days 100] [-Infected 2] [-Seed 0] [-Port 27077]
-#                    [-Window 640x360] [-NoQuickStart] [-MapScale 1] [-Extra "--some-switch ..."]
+#                    [-Window 640x360] [-NoQuickStart] [-MapScale 1] [-TickRate 30] [-Extra "--some-switch ..."]
 #
 # -Map is the game's theme code (5 = The Deep Forest, the map every account has; the others must be unlocked on the
-# host's account). -Moves: the bots only move soldiers (--bot-moves), every -Interval seconds. The network load test
-# with 8 players:
+# host's account). -TickRate: the host's tick rate (--tick-rate, 15 to 90; every game runs the host's). -Moves: the
+# bots only move soldiers (--bot-moves), every -Interval seconds. The network load test with 8 players:
 #   .\multi-test.ps1 -Clients 7 -Minutes 1 -Interval 0.5 -Moves -Window 480x270
 #
 # Players unlike each other: -Lag, -Jitter, -Fps and -TickCost give each joining game its own link (ms added each way,
@@ -51,6 +51,7 @@ param(
     [switch]$NoQuickStart,
     [string]$Save = "",
     [double]$MapScale = 1,
+    [int]$TickRate = 30,
     [string]$Extra = "",
     [string]$Lag = "",
     [string]$Jitter = "",
@@ -139,6 +140,7 @@ if ($Save -ne "") {
     if ($MapScale -ne 1) { $hostArgs += @("--map-scale", ([string]$MapScale).Replace(",", ".")) }
     if (-not $NoQuickStart) { $hostArgs += "--quick-start" }
 }
+if ($TickRate -ne 30) { $hostArgs += @("--tick-rate", "$TickRate") }
 
 # -Save: the game deletes a survival save when the game is lost (a colony overrun in a test), so the save's files are
 # kept aside for the run and put back after it: every run starts from the same save.
@@ -270,17 +272,7 @@ foreach ($n in $names) {
     $speed = @($t | Select-String "stats: logic ([\d.]+) ticks/s, ([\d.]+) fps,.*tick ([\d.]+) ms avg.*paused=False" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[3].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 })
     if ($speed.Count -gt 0) {
         $tk = @($speed | ForEach-Object { $_[0] } | Sort-Object); $fp = @($speed | ForEach-Object { $_[1] } | Sort-Object); $tm = @($speed | ForEach-Object { $_[2] } | Sort-Object)
-        $lines += ("      speed (median of {0} samples): {1:F1} ticks/s (30 = full speed), {2:F0} fps, tick {3:F1} ms avg" -f $speed.Count, $tk[[int][Math]::Floor($tk.Count / 2)], $fp[[int][Math]::Floor($fp.Count / 2)], $tm[[int][Math]::Floor($tm.Count / 2)])
-    }
-    # the process's CPU (0.26.0 stats lines: "cpu X of N" logical processors), while unpaused and ticking
-    $cpu = @($t | Select-String "stats: logic ([\d.]+) ticks/s.*paused=False.*, cpu ([\d.]+) of" | ForEach-Object { $g = $_.Matches[0].Groups; , [double[]]@([double]::Parse($g[1].Value, [Globalization.CultureInfo]::InvariantCulture), [double]::Parse($g[2].Value, [Globalization.CultureInfo]::InvariantCulture)) } | Where-Object { $_[0] -gt 0 } | ForEach-Object { $_[1] } | Sort-Object)
-    if ($cpu.Count -gt 0) {
-        $lines += ("      cpu (median of {0} samples): {1:F2} logical processors busy" -f $cpu.Count, $cpu[[int][Math]::Floor($cpu.Count / 2)])
-    }
-    # 0.26.0: the hint sync's own lines (host: what it sent; joining: what it applied, its corrections), the last ones
-    foreach ($what in @("\] hints: (host|joining)", "\] hints: corrections by type", "\] hints: own units taken away")) {
-        $hint = ($t | Select-String $what | Select-Object -Last 1).Line
-        if ($hint) { $lines += "      " + ($hint -replace "^.*\] hints: ", "hints: ") }
+        $lines += ("      speed (median of {0} samples): {1:F1} ticks/s ({4} = full speed), {2:F0} fps, tick {3:F1} ms avg" -f $speed.Count, $tk[[int][Math]::Floor($tk.Count / 2)], $fp[[int][Math]::Floor($fp.Count / 2)], $tm[[int][Math]::Floor($tm.Count / 2)], $TickRate)
     }
     $end = $ends | Where-Object { $_ -match "frames waiting" } | Select-Object -Last 1
     if ($end -and $end -match "(frames waiting for the other player \d+); (input delay automatic: now [^;]+)?") { $lines += "      " + (@($Matches[1], $Matches[2] | Where-Object { $_ }) -join "; ") }

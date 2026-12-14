@@ -488,18 +488,18 @@ public static class Ownership
 		}
 	}
 
-	/// <summary>After every tick (both PCs): every 30 ticks, owners for player entities without one; every 900, entries of
-	/// entities that are gone are dropped.</summary>
+	/// <summary>After every tick (both PCs): every second (30 ticks at 30 a second), owners for player entities without
+	/// one; every 30 s, entries of entities that are gone are dropped.</summary>
 	public static void AfterTick(long tick)
 	{
-		if (!On || tick % 30 != 0L)
+		if (!On || tick % Driver.TickRate != 0L)
 		{
 			return;
 		}
 		List<DXEntity> list = Engine.Entities(DXGame.Current);
 		int num = Adopt(list);
 		Adopted += num;
-		if (tick % 900 == 0L)
+		if (tick % (30L * Driver.TickRate) == 0L)
 		{
 			HashSet<ulong> hashSet = new HashSet<ulong>();
 			foreach (DXEntity item in list)
@@ -568,70 +568,14 @@ public static class Ownership
 		{
 			Log.Error("Ownership: installing the selection filter failed", e);
 		}
-		try
-		{
-			// the HUD's click (method_43) and double click (method_45) on the map
-			Harmony h = new Harmony("tabmp.ownership");
-			foreach (string click in new string[2] { "Class54::method_43", "Class54::method_45" })
-			{
-				h.Patch(G.M(click), new HarmonyMethod(typeof(Ownership), "Click_Prefix"), null, null, new HarmonyMethod(typeof(Ownership), "Click_Finalizer"));
-			}
-			Log.Info("Ownership: a click on another player's entity selects nothing (its double click no longer selects one's own of its type)");
-		}
-		catch (Exception e2)
-		{
-			Log.Error("Ownership: patching the HUD's clicks failed", e2);
-		}
-	}
-
-	/// <summary>
-	/// The HUD's click being handled is on another player's entity. A double click (and Ctrl+click) selects every
-	/// entity of the clicked one's type: the other player's were refused, so this PC's player's own of that type were
-	/// left selected - a double click on a friend's house and Delete destroyed all of one's own houses. While such a
-	/// click is handled nothing is selected (the click only clears the selection).
-	/// </summary>
-	[ThreadStatic]
-	private static bool _clickOnOther;
-
-	private static void Click_Prefix(object __instance)
-	{
-		_clickOnOther = false;
-		if (!On || Replay.Active)
-		{
-			return;
-		}
-		try
-		{
-			Session instance = Session.Instance;
-			if (instance != null && Hud.F_MouseEntity.GetValue(__instance) is DXEntity e)
-			{
-				int owner = Of(e);
-				_clickOnOther = owner >= 0 && owner != instance.MyColony;
-			}
-		}
-		catch
-		{
-		}
-	}
-
-	private static Exception Click_Finalizer(Exception __exception)
-	{
-		_clickOnOther = false;
-		return __exception;
 	}
 
 	/// <summary>This PC's player can't select another player's entities (the HUD's own selection; a replayed command
-	/// builds its selection set directly and isn't affected), nor anything while a click on one is handled.</summary>
+	/// builds its selection set directly and isn't affected).</summary>
 	private static void Selected_Prefix(object __instance, ref bool __0)
 	{
 		if (!__0 || !On || Replay.Active || SimContext.InSim)
 		{
-			return;
-		}
-		if (_clickOnOther)
-		{
-			__0 = false;
-			SelectRefused++;
 			return;
 		}
 		try

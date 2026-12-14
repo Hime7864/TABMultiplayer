@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -7,7 +8,7 @@ namespace TABMP.Launcher.Ui;
 
 /// <summary>
 /// "The game" box on the Play page (the Steam party and the direct host panel): the host's game in one line with
-/// New game / Load save, or, for a party member, the game the host published, read-only.
+/// New game / Load save and the tick rate under it, or, for a party member, the game the host published, read-only.
 /// </summary>
 internal partial class GameBox : UserControl
 {
@@ -16,6 +17,12 @@ internal partial class GameBox : UserControl
 
 	/// <summary>Load save: pick a save to continue.</summary>
 	public event RoutedEventHandler LoadSave;
+
+	/// <summary>The host moved the tick rate slider (ticks a second).</summary>
+	public event Action<int> TickRateChanged;
+
+	/// <summary>The slider is being set from the settings, not moved by the player.</summary>
+	private bool _settingTick;
 
 	public GameBox()
 	{
@@ -33,6 +40,8 @@ internal partial class GameBox : UserControl
 		Summary.ToolTip = text;
 		Summary.Foreground = warn ? Fx.Warn : Fx.Text;
 		Actions.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
+		// the tick rate is the host's game rule: a party member's game runs the host's (shown in its summary)
+		TickRow.Visibility = canChange ? Visibility.Visible : Visibility.Collapsed;
 		if (shot != _shot || shotCaption != _shotCaption)
 		{
 			_shot = shot;
@@ -55,6 +64,41 @@ internal partial class GameBox : UserControl
 	private ImageSource _shot;
 
 	private string _shotCaption;
+
+	/// <summary>The host's tick rate on the slider.</summary>
+	public void ShowTickRate(int rate)
+	{
+		_settingTick = true;
+		try
+		{
+			TickSlider.Value = rate;
+		}
+		finally
+		{
+			_settingTick = false;
+		}
+		TickText.Text = TickLabel(rate);
+	}
+
+	private static string TickLabel(int rate)
+	{
+		return rate + " ticks/s" + (rate == Config.DefaultTickRate ? " (game's own)" : "");
+	}
+
+	private void TickSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+	{
+		// also raised while the XAML is read, before the label exists
+		if (TickText == null)
+		{
+			return;
+		}
+		int rate = (int)Math.Round(e.NewValue);
+		TickText.Text = TickLabel(rate);
+		if (!_settingTick)
+		{
+			TickRateChanged?.Invoke(rate);
+		}
+	}
 
 	private void New_Click(object sender, RoutedEventArgs e) => NewGame?.Invoke(this, e);
 

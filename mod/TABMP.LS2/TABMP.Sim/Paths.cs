@@ -53,19 +53,6 @@ public static class Paths
 		}
 	}
 
-	/// <summary>
-	/// 0.26.0, the free simulation with --free-paths tick: its path requests are solved at the end of the tick too (as in
-	/// the lockstep), in the order of who made them (the updating entity, or the work's stream) and how many it made - the
-	/// entity updates run in parallel, so the order they came in differs per PC. Every PC then has the same paths at the
-	/// same tick. Off by default: the engine's own path threads (their results come a different frame on every PC) left
-	/// the joining game's corrections the same in an 8-minute test on a big map (6,078 vs 6,467), and they don't put a
-	/// burst of requests on the tick.
-	/// </summary>
-	public static bool FreeInTick;
-
-	/// <summary>The free simulation: each queued request's maker and its number (its order, see <see cref="FreeInTick"/>).</summary>
-	private static readonly Dictionary<DXWorldGrid.PathFindingRequest, (ulong key, long seq)> _freeOrder = new Dictionary<DXWorldGrid.PathFindingRequest, (ulong, long)>();
-
 	/// <summary>Queues a request from the tick (in the multi-core simulation, a tile worker's request is captured and queued in tile order).</summary>
 	public static void Enqueue(DXWorldGrid.PathFindingRequest r, bool high)
 	{
@@ -76,28 +63,10 @@ public static class Paths
 		{
 			return;
 		}
-		(ulong, long) order = default((ulong, long));
-		bool free = SimContext.Free;
-		if (free)
-		{
-			order = (SimContext.FreeCreatorKey(), SimContext.FreeNextDeferredSeq());
-		}
 		lock (_lock)
 		{
 			(high ? _high : _normal).Add(r);
-			if (free)
-			{
-				_freeOrder[r] = order;
-			}
 		}
-	}
-
-	private static int FreeCompare(DXWorldGrid.PathFindingRequest a, DXWorldGrid.PathFindingRequest b)
-	{
-		_freeOrder.TryGetValue(a, out var x);
-		_freeOrder.TryGetValue(b, out var y);
-		int c = x.key.CompareTo(y.key);
-		return (c != 0) ? c : x.seq.CompareTo(y.seq);
 	}
 
 	/// <summary>Cancels the queued requests of an owner (the game cancels a unit's request when it gets a new order).</summary>
@@ -136,22 +105,6 @@ public static class Paths
 	{
 		Dictionary<int, PathFinderFast[]> dictionary = (Dictionary<int, PathFinderFast[]>)_pathFinders.GetValue(null);
 		int num = 0;
-		bool free = SimContext.Free;
-		if (free)
-		{
-			// the makers' order (see FreeInTick); requests a request's callback makes come after, in theirs
-			lock (_lock)
-			{
-				if (_high.Count > 1)
-				{
-					_high.Sort(FreeCompare);
-				}
-				if (_normal.Count > 1)
-				{
-					_normal.Sort(FreeCompare);
-				}
-			}
-		}
 		while (true)
 		{
 			DXWorldGrid.PathFindingRequest pathFindingRequest = null;
@@ -176,29 +129,11 @@ public static class Paths
 			{
 				break;
 			}
-			if (free)
-			{
-				(ulong, long) o;
-				lock (_lock)
-				{
-					_freeOrder.TryGetValue(pathFindingRequest, out o);
-					_freeOrder.Remove(pathFindingRequest);
-				}
-				if (pathFindingRequest.Cancel)
-				{
-					continue;
-				}
-				// its draws: a stream of its own (its maker and number), the same on every PC
-				SimContext.FreeEnterContext(0x9A74000000000000uL ^ (o.Item1 * 11400714819323198485uL) ^ (ulong)o.Item2);
-			}
-			else if (pathFindingRequest.Cancel)
+			if (pathFindingRequest.Cancel)
 			{
 				continue;
 			}
-			else
-			{
-				SimContext.Reseed(10122240uL + (ulong)num, 0uL);
-			}
+			SimContext.Reseed(10122240uL + (ulong)num, 0uL);
 			try
 			{
 				pathFindingRequest.Status = DXWorldGrid.PathFindingRequest.TStatus.Computing;
@@ -241,7 +176,6 @@ public static class Paths
 		{
 			_high.Clear();
 			_normal.Clear();
-			_freeOrder.Clear();
 		}
 		lock (_cache)
 		{

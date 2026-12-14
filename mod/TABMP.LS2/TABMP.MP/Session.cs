@@ -163,51 +163,6 @@ public sealed partial class Session
 
 	private double _rttMs = -1.0;
 
-	/// <summary>0.26.0, a joining player: the host's Begin said the game uses the hint sync.</summary>
-	private bool _hostHints;
-
-	/// <summary>
-	/// 0.26.0: this session keeps together by hints (<see cref="HintSync"/>) instead of the lockstep: the host's choice
-	/// (--sync, default hints) for a co-op game - a joining player follows the host's Begin - and a recording only when
-	/// --sync hints is given (it can't be replayed then).
-	/// </summary>
-	private bool UseHints
-	{
-		get
-		{
-			if (IsClient)
-			{
-				return _hostHints && HintSync.Init(Patches.Harmony);
-			}
-			return Cfg.Hints && (Coop || Cfg.SyncForced) && HintSync.Init(Patches.Harmony);
-		}
-	}
-
-	/// <summary>0.26.0, the hint sync's host: a message to every player in the game.</summary>
-	internal void HintBroadcast(MsgType t, byte[] payload)
-	{
-		if (Party)
-		{
-			foreach (PartyPeer pp in _pp)
-			{
-				if (pp.InGame && pp.P.Connected)
-				{
-					pp.P.Send(t, payload);
-				}
-			}
-		}
-		else
-		{
-			_peer?.Send(t, payload);
-		}
-	}
-
-	/// <summary>0.26.0, a joining player of the hint sync: a message to the host.</summary>
-	internal void HintSendUp(MsgType t, Action<BinaryWriter> w)
-	{
-		_peer?.Send(t, w);
-	}
-
 	/// <summary>The automatic input delay (null for a 3+ player, whose commands go out at once: the host's delay applies).</summary>
 	private AutoDelay _auto;
 
@@ -267,18 +222,13 @@ public sealed partial class Session
 	/// the slowest player's round trip - its frames go to every player directly).</summary>
 	private void AutoDelayAdjust(double roundTrip)
 	{
-		// 0.26.0: the hint sync has no input delay (commands run as they arrive)
-		if (Lock is HintRelay)
-		{
-			return;
-		}
 		int delay = LockDelay;
 		int d = _auto.OnRoundTrip(roundTrip, Now);
 		if (d != delay)
 		{
 			SetLockDelay(d);
 			int ignored = _auto.TakeIgnoredWaits();
-			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * 33.333333333333336:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : "") + ((ignored > 0) ? $", {ignored} waits ignored as CPU (a slow PC, not the link)" : ""));
+			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * Driver.TickMs:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : "") + ((ignored > 0) ? $", {ignored} waits ignored as CPU (a slow PC, not the link)" : ""));
 		}
 	}
 
@@ -338,8 +288,8 @@ public sealed partial class Session
 	private double _waitStart = -1.0;
 
 	/// <summary>This PC's tick rate over the last second, measured only while it wasn't waiting for the other player (so a
-	/// wait doesn't make it look slow). 30 until the first window is in.</summary>
-	private double _tickRate = 30.0;
+	/// wait doesn't make it look slow). The game's tick rate until the first window is in.</summary>
+	private double _tickRate = Driver.TickRate;
 
 	private double _rateWindowAt = -1.0;
 
@@ -1432,8 +1382,9 @@ public sealed partial class Session
 				BeginReplay();
 			}
 			// Wait episodes (waits over 50 ms) are counted and sent with the ping: the other player's automatic delay uses them.
-			// A wait caused by a slow PC rather than the link isn't counted: this PC behind its tick clock (under 28 ticks a
-			// second while it wasn't waiting), or the other player running that slow (its rate comes with its ping).
+			// A wait caused by a slow PC rather than the link isn't counted: this PC behind its tick clock (under
+			// AutoDelay.SlowTicks - 28 ticks a second at 30 - while it wasn't waiting), or the other player running that
+			// slow (its rate comes with its ping).
 			bool flag4 = State == SessionState.Running && Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick);
 			if (flag4 && _waitStart < 0.0)
 			{
@@ -1720,14 +1671,12 @@ public sealed partial class Session
 				Log.Info("Co-op: the client has loaded the start state; beginning" + ResyncT);
 				_coopWait = 0;
 				BeginLockstep(_cSeed, _cNextId, _cDelay, paused: true, replay: false);
-				bool hints = Lock is HintRelay;
 				_peer.Send(MsgType.Begin, delegate(BinaryWriter w)
 				{
 					w.Write(_cSeed);
 					w.Write(_cNextId);
 					w.Write(_cDelay);
 					ColonyMap.Write(w);
-					w.Write(hints);   // 0.26.0: the host's sync mode is the game's
 				});
 				Status = "";
 				if (_startIsResync && Cfg.ResyncResume)
@@ -1751,9 +1700,6 @@ public sealed partial class Session
 				long num8 = r.ReadInt64();
 				int num9 = r.ReadInt32();
 				ColonyMap.Read(r);
-				// 0.26.0: the host's sync mode (a host before 0.26 had only the lockstep)
-				_hostHints = r.Remaining() >= 1 && r.ReadBoolean();
-				Log.Info("Co-op: the host's game keeps together by " + (_hostHints ? "hints (the game's own simulation on every PC)" : "the lockstep"));
 				if (num7 != _cSeed || num8 != _cNextId || num9 != _cDelay)
 				{
 					Log.Warn($"Co-op: Begin {num7:X}/{num8}/{num9} differs from the start state header {_cSeed:X}/{_cNextId}/{_cDelay}; using the host's");
@@ -1852,23 +1798,11 @@ public sealed partial class Session
 			{
 				Log.Info("Co-op: the other player's " + (flag ? "pause" : "unpause") + " ignored (the game has ended here)");
 			}
-			else
+			else if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
 			{
-				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
-				{
-					_autoResumeAt = 0.0;
-					SetLocalPaused(flag);
-					ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
-				}
-				// 0.26.0: the host's state goes back to the player: a pause and an unpause that crossed end the same on both
-				if (HostMode && Lock != null && DXGame.Current != null)
-				{
-					bool state = DXGame.Current.Paused;
-					_peer?.Send(MsgType.PauseState, delegate(BinaryWriter w)
-					{
-						w.Write(state);
-					});
-				}
+				_autoResumeAt = 0.0;
+				SetLocalPaused(flag);
+				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
 			}
 			break;
 		}
@@ -2050,15 +1984,6 @@ public sealed partial class Session
 			break;
 		case MsgType.GameLog:
 			GameLogs.OnMessage(r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position)), Me);
-			break;
-		// 0.26.0: the hint sync (a 2-player host: from the joining player; a joining player: from the host)
-		case MsgType.HintCmd:
-		case MsgType.Hints:
-		case MsgType.HintAck:
-			if (State == SessionState.Running)
-			{
-				HintSync.OnMessage(type, r, HostMode ? 1 : 0);
-			}
 			break;
 		case (MsgType)5:
 		case (MsgType)6:
@@ -2279,7 +2204,7 @@ public sealed partial class Session
 		_waitStart = -1.0;
 		_peerRate = -1.0;
 		_peerRateAt = -1.0;
-		_tickRate = 30.0;
+		_tickRate = Driver.TickRate;
 		_rateWindowAt = -1.0;
 		_rateMs = 0.0;
 		_rateTicks = 0L;
@@ -2287,7 +2212,7 @@ public sealed partial class Session
 		{
 			SetLockDelay(_auto.Current);
 		}
-		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core"));
+		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core") + $", {Driver.TickRate} ticks a second");
 	}
 
 	/// <summary>
@@ -2517,18 +2442,19 @@ public sealed partial class Session
 			});
 			CoopCompare(tick);
 		}
-		if (tick % 300 == 0L)
+		// every 10 s, the checksums older than 20 s go; bucket hashes are kept 2 s (300, 600 and 60 ticks at 30 a second)
+		if (tick % (10L * Driver.TickRate) == 0L)
 		{
 			Dictionary<long, ulong>[] array = new Dictionary<long, ulong>[2] { _myHashes, _theirHashes };
 			foreach (Dictionary<long, ulong> dictionary in array)
 			{
-				foreach (long item2 in dictionary.Keys.Where((long k) => k < tick - 600).ToList())
+				foreach (long item2 in dictionary.Keys.Where((long k) => k < tick - 20L * Driver.TickRate).ToList())
 				{
 					dictionary.Remove(item2);
 				}
 			}
 		}
-		foreach (long item3 in _myBuckets.Keys.Where((long k) => k < tick - 60).ToList())
+		foreach (long item3 in _myBuckets.Keys.Where((long k) => k < tick - 2L * Driver.TickRate).ToList())
 		{
 			_myBuckets.Remove(item3);
 		}
@@ -2594,7 +2520,7 @@ public sealed partial class Session
 			array[0] = $"session ended ({arg}) at tick {((@lock != null) ? new long?(@lock.NextTick - 1) : null)}: {CoopCompared} ticks compared, ";
 			array[1] = ((CoopFirstDesync < 0) ? "ALL MATCHED" : $"first desync at tick {CoopFirstDesync}");
 			array[2] = $"; frames waiting for the other player {_coopStalls}; ";
-			array[3] = ((_auto != null && Lock != null) ? $"input delay automatic: now {LockDelay} ticks ({(double)LockDelay * 33.333333333333336:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other players' changes seen {LockGaps}; " : "");
+			array[3] = ((_auto != null && Lock != null) ? $"input delay automatic: now {LockDelay} ticks ({(double)LockDelay * Driver.TickMs:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other players' changes seen {LockGaps}; " : "");
 			array[4] = "round trip ";
 			array[5] = ((_rttMs < 0.0) ? "?" : (_rttMs.ToString("0") + " ms"));
 			array[6] = "; ";
@@ -3950,14 +3876,6 @@ public sealed partial class Session
 			}
 			break;
 		}
-		// 0.26.0: the hint sync - a player's command: it runs at the host's next tick and goes to every player; a player's tick
-		case MsgType.HintCmd:
-		case MsgType.HintAck:
-			if (pp.InGame && State == SessionState.Running)
-			{
-				HintSync.OnMessage(type, r, pp.Slot);
-			}
-			break;
 		// --netnext: this player's commit or watermark for a future tick, forwarded in the host's next batch.
 		case MsgType.NetCommit:
 		{
@@ -3991,18 +3909,15 @@ public sealed partial class Session
 			bool paused = r.ReadBoolean();
 			if (!EndGame.Active)
 			{
+				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
+				{
+					w.Write(paused);
+				}, pp);
 				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != paused)
 				{
 					SetLocalPaused(paused);
 					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000, "pause");
 				}
-				// 0.26.0: the host's resulting state goes to every player, the sender too: pauses and unpauses that crossed
-				// (two players at once) end the same on every PC
-				bool state = (Lock != null && DXGame.Current != null) ? DXGame.Current.Paused : paused;
-				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
-				{
-					w.Write(state);
-				});
 			}
 			break;
 		}
@@ -4193,8 +4108,6 @@ public sealed partial class Session
 			return;
 		}
 		Log.Info("Co-op: " + pp.Label + " " + why);
-		// 0.26.0: the hint sync's host doesn't wait for a player who left
-		HintSync.Forget(pp.Slot);
 		if (pp.InGame && why.Contains("lost") && !EndGame.Active)
 		{
 			NetLog.Dump("connection-lost", pp.Label + " " + why);
@@ -4312,14 +4225,12 @@ public sealed partial class Session
 				ColonyMap.WriteRosterEntry(w, num);
 			}
 		});
-		bool hints = Lock is HintRelay;
 		PartyBroadcast(MsgType.Begin, delegate(BinaryWriter w)
 		{
 			w.Write(_cSeed);
 			w.Write(_cNextId);
 			w.Write(_cDelay);
 			ColonyMap.Write(w);
-			w.Write(hints);   // 0.26.0: the host's sync mode is the game's
 		});
 		Status = "";
 		ShowNotice($"{roster.Length} players are in - press Space to play (anyone can pause)", 12000);
@@ -4334,9 +4245,9 @@ public sealed partial class Session
 		}
 		pp.Compared++;
 		CoopCompared = Math.Max(CoopCompared, pp.Compared);
-		if (tick % 300 == 0L)
+		if (tick % (10L * Driver.TickRate) == 0L)
 		{
-			foreach (long item in pp.Hashes.Keys.Where((long k) => k < tick - 600).ToList())
+			foreach (long item in pp.Hashes.Keys.Where((long k) => k < tick - 20L * Driver.TickRate).ToList())
 			{
 				pp.Hashes.Remove(item);
 			}
@@ -4603,11 +4514,6 @@ public sealed partial class Session
 		if (Recording && !string.IsNullOrEmpty(Cfg.Continue) && State == SessionState.Idle && !_replayLoadStarted && MenuShown)
 		{
 			StartContinueLoad();
-		}
-		// the test bot's closing time also passes while no game runs (the host waiting for joining players who closed)
-		if (Cfg.Bot && Coop && !Replaying)
-		{
-			Bot.CloseCheck(this);
 		}
 		if (State != SessionState.Running)
 		{
@@ -5196,10 +5102,13 @@ public sealed partial class Session
 		}
 		_startIsResync = _resync;
 		_resync = false;
+		// 0.25.15: this game's tick rate, the host's (or the recording's) game rule; it goes in the header for the others.
+		Driver.SetTickRate(Cfg.TickRate);
 		// The session seed: any value will do, as long as every player gets the same one (it is in the header and Begin).
 		ulong seed = (ulong)(DateTime.UtcNow.Ticks * 6364136223846793005L + 1442695040888963407L);
 		long nextId = Math.Max(SimContext.NextId, SimContext.NextIdAfter(Engine.Entities(DXGame.Current)));
-		int delay = Math.Max(1, Cfg.InputDelay);
+		// the starting input delay is in ticks at 30 a second: as many milliseconds at any tick rate
+		int delay = Math.Max(1, (int)Math.Ceiling(Cfg.InputDelay * Driver.TickRate / 30.0));
 		int num = 0;
 		int num2 = 0;
 		try
@@ -5280,6 +5189,10 @@ public sealed partial class Session
 			{
 				"tilecolours",
 				(Cfg.UpdateOrder == "tiles") ? ((Cfg.TileColours > 1) ? Cfg.TileColours : 3).ToString() : ""
+			},
+			{
+				"tickrate",
+				Driver.TickRate.ToString(CultureInfo.InvariantCulture)
 			}
 		});
 		_w = new RunWriter(_runDir, commands: true);
@@ -6003,9 +5916,16 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Replay / client: the update order and tile layout of the recording / host, unless given on the command line.</summary>
+	/// <summary>Replay / client: the tick rate of the recording / host (a game rule), and its update order and tile layout
+	/// unless given on the command line.</summary>
 	private void AdoptSimulationMode()
 	{
+		// 0.25.15: a recording made before the tick rate was a setting ran at 30
+		Driver.SetTickRate(int.TryParse(Get("tickrate"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rate) ? rate : Config.DefaultTickRate);
+		if (Driver.TickRate != Config.DefaultTickRate)
+		{
+			Log.Info($"Tick rate: {Driver.TickRate} a second, as {(IsClient ? "the host" : "the recording")}");
+		}
 		if (!string.IsNullOrEmpty(_orderExplicit))
 		{
 			Cfg.UpdateOrder = _orderExplicit;
@@ -6055,21 +5975,11 @@ public sealed partial class Session
 			Log.Info("Object pools kept as they are (--keep-pools, or a recording made before TABMP 0.3.7)");
 		}
 		Log.Info($"Before the session: sim path cache resets from outside the simulation {Paths.CacheResetsIgnored}, outside path requests {Paths.OutsideRequests} (counters restart now)");
-		bool hints = UseHints && !replay;
-		if (!hints)
-		{
-			Log.Info($"Checksums: every {Cfg.ChecksumInterval} tick{((Cfg.ChecksumInterval == 1) ? "" : "s")}" + ((Cfg.ChecksumInterval > 1) ? " (a desync is found within that many ticks of the divergence)" : ""));
-		}
+		Log.Info($"Checksums: every {Cfg.ChecksumInterval} tick{((Cfg.ChecksumInterval == 1) ? "" : "s")}" + ((Cfg.ChecksumInterval > 1) ? " (a desync is found within that many ticks of the divergence)" : ""));
 		Paths.CacheHits = (Paths.CacheResets = (Paths.CacheResetsIgnored = (Paths.OutsideRequests = 0L)));
 		OutsideTouch.Reset();
 		ILockstep @lock;
-		if (hints)
-		{
-			// 0.26.0: the hint sync - no lockstep; every PC runs the game's own simulation, the host sends hints
-			@lock = new HintRelay(Me, IsHost, !Coop, (Coop && Party) ? _roster : null);
-			Log.Info($"Hint sync: {(HostMode ? "host" : (IsClient ? "joining player " + Me : "solo (record)"))}, {(Coop ? PlayerCount : 1)} player(s)");
-		}
-		else if (!Coop || !Party)
+		if (!Coop || !Party)
 		{
 			ILockstep lockstep = new Lockstep(Me, delay, 0L, !Coop, replay);
 			@lock = lockstep;
@@ -6097,22 +6007,7 @@ public sealed partial class Session
 		Colonies.Begin(DXGame.Current);
 		WaveSplit.Begin(DXGame.Current);
 		TeamHud.Begin();
-		if (hints)
-		{
-			SimContext.FreeLocalDraws = Cfg.FreeDraws == "local";
-			Patches._freeIdTrace = Cfg.FreeIdTrace;
-			Paths.FreeInTick = Cfg.FreePaths == "tick";
-			if (SimContext.FreeLocalDraws)
-			{
-				Log.Info("Free simulation: --free-draws local - the randoms are each thread's own (test)");
-			}
-			Driver.BeginFree(DXGame.Current, follower: IsClient);
-			HintSync.Begin(this, IsHost, !Coop);
-		}
-		else
-		{
-			Driver.Begin(DXGame.Current);
-		}
+		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
 		_betweenSeq = 0u;
@@ -6748,10 +6643,7 @@ public sealed partial class Session
 		}
 		_w = null;
 		Lock = null;
-		HintSync.End(why);
 		SimContext.Active = false;
-		SimContext.Free = false;
-		SimContext.Follower = false;
 		// 0.20.0: the run's text files and the game's own log go into the game's log folder (and to the other players)
 		GameLogs.OnSessionEnd(IsClient ? _recDir : _runDir);
 		// mc15: between sessions every PC sees player 0's colony state (the states are kept for the resync's carry-over)

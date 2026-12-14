@@ -16,7 +16,9 @@ using TABMP.Net;
 namespace TABMP.Sim;
 
 /// <summary>
-/// The lockstep driver: replaces the engine's per-frame game logic with fixed 33.3 ms ticks. Every frame
+/// The lockstep driver: replaces the engine's per-frame game logic with fixed ticks (33.3 ms at the game's own 30 a
+/// second; 0.25.15: the host's tick rate, <see cref="TickRate"/>, with the game's per-tick steps rescaled by
+/// <see cref="TickScale"/>). Every frame
 /// (<see cref="OnFrame"/>) it runs the ticks that are due - but only when the lockstep has every player's commands for
 /// that tick. A tick (<see cref="RunTickBody"/>) does exactly what the engine's frame logic did, in a fixed order, on
 /// game time derived from the tick number: physics steps, systems' start updates, every entity's update (shared units
@@ -24,13 +26,27 @@ namespace TABMP.Sim;
 /// then the state checksum. Because the order, the time and every random number are fixed, every PC computes the
 /// same state.
 /// </summary>
-public static partial class Driver
+public static class Driver
 {
-	/// <summary>30 ticks per second of game time.</summary>
-	public const double TickMs = 33.333333333333336;
+	/// <summary>0.25.15: ticks per second of game time - the host's game rule (Config.TickRate, 15 to 90; 30 is the game's
+	/// own). Every player's game runs the host's: a client and a replay take it from the start state's header. Set
+	/// between sessions only (<see cref="SetTickRate"/>).</summary>
+	public static int TickRate { get; private set; } = Config.DefaultTickRate;
 
-	/// <summary>The engine steps physics every 83.3 ms of game time (12 per second): every 2.5 ticks.</summary>
+	/// <summary>Game time per tick, ms: 1000 / <see cref="TickRate"/> (33.3 at 30 a second).</summary>
+	public static double TickMs { get; private set; } = 1000.0 / Config.DefaultTickRate;
+
+	/// <summary>The engine steps physics every 83.3 ms of game time (12 per second): every 2.5 ticks at 30 a second.</summary>
 	public const double PhysicsMs = 83.33333333333333;
+
+	/// <summary>The tick rate of the next session (clamped to 15..90): pacing, game time and the game's per-tick steps.</summary>
+	public static void SetTickRate(int rate)
+	{
+		rate = Config.ClampTickRate(rate);
+		TickRate = rate;
+		TickMs = 1000.0 / rate;
+		TickScale.SetRate(rate, TickMs);
+	}
 
 	/// <summary>The game time at tick 0; tick n runs at base + n x TickMs.</summary>
 	private static double _baseGameTime;
@@ -46,7 +62,7 @@ public static partial class Driver
 		return (Stopwatch.GetTimestamp() - timestamp) * _msPerTimestamp;
 	}
 
-	/// <summary>Pacing: wall time of the anchor and ticks run since, so ticks run at 30 per second of wall time.</summary>
+	/// <summary>Pacing: wall time of the anchor and ticks run since, so ticks run at <see cref="TickRate"/> per second of wall time.</summary>
 	private static double _accumulatorStart = -1.0;
 
 	private static long _ticksSinceAnchor;
@@ -431,6 +447,10 @@ public static partial class Driver
 		Log.Info($"AI iteration was {g.IAIterationInt}; resetting to 0");
 		g.IAIteration = 0L;
 		g.IAIterationInt = 0;
+		TickScale.Begin();
+		Log.Info(TickRate == Config.DefaultTickRate
+			? "Tick rate: 30 a second (the game's own)"
+			: $"Tick rate: {TickRate} a second ({TickMs:0.##} ms of game time per tick; the game's per-tick steps and every-N-ticks work keep its own pace)");
 		_accumulatorStart = -1.0;
 		TicksRun = 0L;
 		RegisterSharedRandoms();
@@ -581,8 +601,9 @@ public static partial class Driver
 		}
 	}
 
-	/// <summary>The most ticks a paced game runs in one frame to catch up with its clock (a slow frame rate, a hitch).</summary>
-	private const int MaxTicksPerFrame = 4;
+	/// <summary>The most ticks a paced game runs in one frame to catch up with its clock (a slow frame rate, a hitch): 4 at
+	/// 30 a second, and as many more as a higher tick rate needs to keep up at the same frame rates.</summary>
+	private static int MaxTicksPerFrame => Math.Max(4, (4 * TickRate + 29) / 30);
 
 	/// <summary>Paced games: the tick work one frame may take before its extra ticks wait for the next frame. The first
 	/// due tick always runs; this bounds only the extras. 50 ms keeps a frame at 20 fps or better, so a PC whose tick
@@ -638,12 +659,7 @@ public static partial class Driver
 		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
 		// post-step positions (that showed as moving units jittering).
 		long t = Perf.T;
-		// 0.26.0: the free simulation joins the step only when a tick is due (StepFree): a frame without a tick draws
-		// while the native step runs on.
-		if (!SimContext.Free || TickDue() || !Session.LockstepRunning)
-		{
-			PhysicsStep.Join();
-		}
+		PhysicsStep.Join();
 		Perf.Add(Perf.F.PhysicsJoin, t);
 		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
 		{
@@ -709,7 +725,7 @@ public static partial class Driver
 						break;
 					}
 				}
-				if (!(SimContext.Free ? StepFree(g, instance, @lock) : Step(g, instance, @lock)))
+				if (!Step(g, instance, @lock))
 				{
 					break;
 				}
@@ -730,7 +746,7 @@ public static partial class Driver
 	/// <summary>Paced: the next tick is due by the clock (<see cref="Step"/>'s pacing test, which also runs it).</summary>
 	private static bool TickDue()
 	{
-		return _accumulatorStart < 0.0 || (double)_ticksSinceAnchor < (_wall.Elapsed.TotalMilliseconds - _accumulatorStart) / 33.333333333333336;
+		return _accumulatorStart < 0.0 || (double)_ticksSinceAnchor < (_wall.Elapsed.TotalMilliseconds - _accumulatorStart) / TickMs;
 	}
 
 	/// <summary>The entities the field dump covers this tick: the player's own, plus (--fields-active) every unit that moved.</summary>
@@ -819,15 +835,16 @@ public static partial class Driver
 				_accumulatorStart = totalMilliseconds;
 				_ticksSinceAnchor = 0L;
 			}
-			double num = (totalMilliseconds - _accumulatorStart) / 33.333333333333336;
+			double num = (totalMilliseconds - _accumulatorStart) / TickMs;
 			if ((double)_ticksSinceAnchor >= num)
 			{
 				return false;
 			}
-			// More than 6 ticks behind (a hitch, a breakpoint): don't run them all at once, restart pacing from now.
-			if (num - (double)_ticksSinceAnchor > 6.0)
+			// More than 200 ms behind (6 ticks at 30 a second: a hitch, a breakpoint): don't run them all at once, restart
+			// pacing from now.
+			if (num - (double)_ticksSinceAnchor > 6.0 * TickRate / 30.0)
 			{
-				_accumulatorStart = totalMilliseconds - 33.333333333333336;
+				_accumulatorStart = totalMilliseconds - TickMs;
 				_ticksSinceAnchor = 0L;
 			}
 			_catchingUp = num - (double)_ticksSinceAnchor >= 2.0;
@@ -891,7 +908,7 @@ public static partial class Driver
 		RenderCheck.BeforeTick(i);
 		SimContext.Tick = i;
 		Trace.BeginTick(i);
-		double num2 = _baseGameTime + (double)i * 33.333333333333336;
+		double num2 = _baseGameTime + (double)i * TickMs;
 		g.GameTime = num2;
 		DXGame.LastGameTimeIAUpdate = num2;
 		since = (Profiler.On ? Profiler.T : 0);
@@ -1377,7 +1394,7 @@ public static partial class Driver
 	/// <summary>The game time of tick <paramref name="i"/>.</summary>
 	private static double TickTime(long i)
 	{
-		return _baseGameTime + (double)i * 33.333333333333336;
+		return _baseGameTime + (double)i * TickMs;
 	}
 
 	/// <summary>
@@ -1413,8 +1430,7 @@ public static partial class Driver
 				try
 				{
 					// The physics space's internal order differs between a fresh load and a long-running game: rebuild it in canonical order.
-					// (The free simulation too, once at the start: a freshly built space steps faster than a loaded one.)
-					if (i == 0L || (!SimContext.Free && i == RebuildPhysicsAt))
+					if (i == 0L || i == RebuildPhysicsAt)
 					{
 						PhysicsRebuild.Run();
 					}
@@ -1855,8 +1871,7 @@ public static partial class Driver
 						Profiler.Add(7, since);
 						since = Profiler.T;
 					}
-					g.IAIteration++;
-					g.IAIterationInt++;
+					TickScale.AfterTick(g, n);
 					// Path requests made during the tick are solved now, in request order.
 					t0 = Stopwatch.GetTimestamp();
 					Paths.Process();

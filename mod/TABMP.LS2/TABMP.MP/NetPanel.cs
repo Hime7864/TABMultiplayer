@@ -232,7 +232,7 @@ internal static class NetPanel
 			}
 		}
 		int ticks = s.InputDelayTicks;
-		Add($"delay {ticks} ticks ({(double)ticks * 33.333333333333336:0} ms)" + (s.InputDelayAuto ? " (auto)" : ""), HudArt.LText);
+		Add($"delay {ticks} ticks ({(double)ticks * Driver.TickMs:0} ms)" + (s.InputDelayAuto ? " (auto)" : ""), HudArt.LText);
 		string speed = (_ratesReady ? $"{_rate:0.0}" : "--");
 		string fps = (_ratesReady ? $"{_fps:0}" : "--");
 		Add($"speed {speed} ticks/s, {fps} fps", HudArt.LText);

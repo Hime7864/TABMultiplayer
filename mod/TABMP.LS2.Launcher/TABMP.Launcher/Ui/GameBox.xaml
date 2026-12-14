@@ -1,8 +1,10 @@
 <UserControl x:Class="TABMP.Launcher.Ui.GameBox" x:ClassModifier="internal"
 	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-	<!-- "The game": the host's choice in one line with New game / Load save, or (a client) the host's game read-only -->
+	<!-- "The game": the host's choice in one line with New game / Load save, or (a client) the host's game read-only;
+	     under it the host's game rule, the tick rate -->
 	<Border Style="{StaticResource SubCard}">
+		<StackPanel>
 		<Grid>
 			<Grid.ColumnDefinitions>
 				<ColumnDefinition Width="Auto"/>
@@ -33,5 +35,21 @@
 				</Button>
 			</StackPanel>
 		</Grid>
+		<!-- the host's game rule: how many ticks a second every player's game runs (hidden for a party member) -->
+		<Grid x:Name="TickRow" Margin="0,14,0,0">
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="Auto"/>
+				<ColumnDefinition Width="*"/>
+				<ColumnDefinition Width="Auto"/>
+			</Grid.ColumnDefinitions>
+			<TextBlock Text="Tick rate" Style="{StaticResource Caption}" Margin="0,0,16,0" VerticalAlignment="Center"/>
+			<Slider x:Name="TickSlider" Grid.Column="1" Minimum="15" Maximum="90" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
+					VerticalAlignment="Center" ValueChanged="TickSlider_ValueChanged"
+					ToolTip="How many times a second the game updates, for every player in this game (your choice as the host; 15 to 90, 30 is the game's own). The game keeps its normal speed at any rate: more ticks update units, shots and timers in finer steps, and every player's PC does that much more work - a big map needs a fast PC above 30. Fewer ticks are lighter for slow PCs."/>
+			<Border Grid.Column="2" Margin="16,0,0,0" CornerRadius="4" Background="#26E8C060" Padding="10,4" MinWidth="150">
+				<TextBlock x:Name="TickText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+			</Border>
+		</Grid>
+		</StackPanel>
 	</Border>
 </UserControl>

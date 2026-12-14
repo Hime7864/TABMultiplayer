@@ -40,56 +40,6 @@ public static class PhysicsStep
 	/// <summary>True while a native step runs on its own thread (its Post hasn't run yet).</summary>
 	public static bool Pending { get; private set; }
 
-	/// <summary>0.26.0, the free simulation: the per-body loops before and after the native step run on the sim workers,
-	/// as the engine's own physics does (DXHelper_Task.For); the lockstep keeps them in body order.</summary>
-	private const int BodyChunk = 1024;
-
-	private static List<DXPhysicBody> _jobBodies;
-
-	private static readonly Action<int> _preJob = delegate(int ci)
-	{
-		List<DXPhysicBody> bodies = _jobBodies;
-		int to = Math.Min(bodies.Count, (ci + 1) * BodyChunk);
-		for (int i = ci * BodyChunk; i < to; i++)
-		{
-			DXEntity e = bodies[i].GameEntity;
-			if (e != null)
-			{
-				SimContext.FreeEnterEntity(e);
-				_startUpdate(e);
-			}
-		}
-		SimContext.FreeLeave();
-	};
-
-	private static readonly Action<int> _postJob = delegate(int ci)
-	{
-		List<DXPhysicBody> bodies = _jobBodies;
-		int to = Math.Min(bodies.Count, (ci + 1) * BodyChunk);
-		for (int i = ci * BodyChunk; i < to; i++)
-		{
-			DXPhysicBody b = bodies[i];
-			if (b.Handle != IntPtr.Zero && b.GameEntity != null && b.GameEntity.PhysicalType != DXBodyType.Static)
-			{
-				b.OnNewPositionComputed();
-			}
-		}
-	};
-
-	/// <summary>Runs a per-body loop on the sim workers (free simulation).</summary>
-	private static void ParallelBodies(List<DXPhysicBody> bodies, Action<int> job)
-	{
-		_jobBodies = bodies;
-		try
-		{
-			TilePhase.ParallelFor((bodies.Count + BodyChunk - 1) / BodyChunk, job, Math.Max(1, TilePhase.Threads), TilePhase.Pass.Positions);
-		}
-		finally
-		{
-			_jobBodies = null;
-		}
-	}
-
 	private static void Init()
 	{
 		if (_startUpdate != null)
@@ -115,11 +65,6 @@ public static class PhysicsStep
 			g.OnStartPhysics();
 			_executeAll.Invoke(_postMethods.GetValue(null), null);
 			List<DXPhysicBody> bodies = DXPhysicWorld.Bodies;
-			if (SimContext.Free && TilePhase.Threads > 0)
-			{
-				ParallelBodies(bodies, _preJob);
-				return;
-			}
 			for (int i = 0; i < bodies.Count; i++)
 			{
 				DXEntity e = bodies[i].GameEntity;
@@ -155,19 +100,12 @@ public static class PhysicsStep
 		DXPhysicWorld.TimeBodyPosition = g.GameTime;
 		DXPhysicWorld.FactorTimeForInterpolation = 1.0 / (DXPhysicWorld.TimeBodyPosition - DXPhysicWorld.TimeLastBodyPosition);
 		List<DXPhysicBody> bodies = DXPhysicWorld.Bodies;
-		if (SimContext.Free && TilePhase.Threads > 0)
+		for (int i = 0; i < bodies.Count; i++)
 		{
-			ParallelBodies(bodies, _postJob);
-		}
-		else
-		{
-			for (int i = 0; i < bodies.Count; i++)
+			DXPhysicBody b = bodies[i];
+			if (b.Handle != IntPtr.Zero && b.GameEntity != null && b.GameEntity.PhysicalType != DXBodyType.Static)
 			{
-				DXPhysicBody b = bodies[i];
-				if (b.Handle != IntPtr.Zero && b.GameEntity != null && b.GameEntity.PhysicalType != DXBodyType.Static)
-				{
-					b.OnNewPositionComputed();
-				}
+				b.OnNewPositionComputed();
 			}
 		}
 		DXPhysicWorld.NUpdates++;

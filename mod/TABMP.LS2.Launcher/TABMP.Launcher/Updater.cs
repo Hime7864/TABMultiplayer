@@ -199,14 +199,14 @@ internal static class Updater
 	}
 
 	/// <summary>
-	/// The last stable version (the newest pin) when this launcher's version is newer than it, so not a stable one:
-	/// the version to go back to. Null when this version is the last stable one or older.
+	/// The last stable version (the newest pin) when this launcher is a test build (ModInfo.Unstable) newer than it:
+	/// the version to go back to. Null for a release, and for the last stable version or an older one.
 	/// </summary>
 	public static Release AdvisedStable()
 	{
 		(string version, string sha256) = StablePins[0];
 		Version current = Parse(TABMP.ModInfo.Version);
-		if (current == null || current <= Parse(version))
+		if (!TABMP.ModInfo.Unstable || current == null || current <= Parse(version))
 		{
 			return null;
 		}

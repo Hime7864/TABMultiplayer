@@ -508,7 +508,8 @@ public static class Mayors
 
 	public static void ColonyTick(long tick)
 	{
-		if (!Colonies.On || tick % 60 != 0L || !Session.LockstepRunning)
+		// every 2 s (60 ticks at 30 a second)
+		if (!Colonies.On || tick % (2L * Driver.TickRate) != 0L || !Session.LockstepRunning)
 		{
 			return;
 		}

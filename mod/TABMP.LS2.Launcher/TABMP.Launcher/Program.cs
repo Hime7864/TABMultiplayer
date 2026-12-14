@@ -475,14 +475,6 @@ internal static class Program
 			case "--netnext":
 				config.NetNext = true;
 				break;
-			case "--sync":
-				config.Sync = Config.NormSync(next());
-				config.SyncForced = true;
-				break;
-			case "--lockstep":
-				config.Sync = "lockstep";
-				config.SyncForced = true;
-				break;
 			case "--net-lag":
 				int.TryParse(next(), out config.NetLag);
 				break;
@@ -499,21 +491,14 @@ internal static class Program
 				int.TryParse(next(), out config.BenchSeconds);
 				config.BenchSeconds = Math.Max(0, config.BenchSeconds);
 				break;
-			case "--save-as":
-				config.BenchSaveAs = next() ?? "";
+			case "--tick-rate":
+			{
+				if (int.TryParse(next(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tr))
+				{
+					config.TickRate = Config.ClampTickRate(tr);
+				}
 				break;
-			case "--free-draws":
-				config.FreeDraws = (next() == "local") ? "local" : "shared";
-				break;
-			case "--free-id-trace":
-				config.FreeIdTrace = true;
-				break;
-			case "--no-defeat":
-				config.NoDefeat = true;
-				break;
-			case "--free-paths":
-				config.FreePaths = (next() == "tick") ? "tick" : "engine";
-				break;
+			}
 			case "--checksum-interval":
 			{
 				if (int.TryParse(next(), out int ci) && Config.ValidChecksumInterval(ci))
