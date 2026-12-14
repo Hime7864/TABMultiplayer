@@ -18,23 +18,26 @@ namespace TABMP.MP;
 
 /// <summary>
 /// 0.26.0: the hint sync - how a co-op game stays together without the lockstep.
-/// <para>Every PC runs the game's own fast simulation (<see cref="Driver"/>'s free tick). The players send only what
-/// they do: their commands (<see cref="HintRelay"/>: the host orders them and every PC runs them as they arrive) and
-/// their presence (cursors, pings, ghosts, as before). The host's game is the reference, and the host sends hints about
-/// it, about ten times a second:</para>
+/// <para>Every PC runs the game's own fast simulation (<see cref="Driver"/>'s free tick), with the players' shared
+/// random streams and ids (<see cref="SimContext.Free"/>): where the games agree, they make the same choices and the same
+/// units with the same ids. The players send only what they do: their commands (<see cref="HintRelay"/>: the host runs
+/// them at its next tick and sends them on with that tick) and their presence (cursors, pings, ghosts, as before). The
+/// host's game is the reference, and the host sends hints about it, ten times a second:</para>
 /// <list type="bullet">
-/// <item>movement: where the units that moved are, most-moved first within a byte budget; a joining PC moves its copy
-/// there when it has drifted (a small drift is left for the next physics step to smooth out, a big one is a jump);</item>
-/// <item>life: units and buildings whose life changed (a joining PC takes no damage from its own simulation: the host
-/// decides every hit and every death);</item>
-/// <item>units made and lost: a unit the host made (a soldier trained, a wave, a zombie raised) and the joining PC made
-/// too becomes the host's (same type nearby: its id is changed to the host's), else it is made from the hint; a unit the
-/// joining PC made that the host never confirms is taken away;</item>
-/// <item>the colonies' stocks (gold, wood, stone, iron, oil), every second;</item>
-/// <item>a census: every unit's id, type, place and life, a slice per hint, the whole map every ~10 s, which mends
-/// whatever the hints missed.</item>
+/// <item>movement: where the units that moved are (closely near the players' units and buildings, elsewhere once they
+/// moved a few cells), most-moved first within a byte budget; a joining PC slides its copy there when it drifted, and
+/// jumps it when it is far off;</item>
+/// <item>life and deaths: a joining PC takes no damage from its own simulation, and infects no building: the host
+/// decides every hit, every death and every infection, and the end of the game;</item>
+/// <item>units made and lost: a unit the host made (a soldier trained, a wave, a zombie raised) normally has the same id
+/// on the joining PC already; else it is made from the hint, and a unit the joining PC made that the host never confirms
+/// is taken away;</item>
+/// <item>building progress, and the colonies' stocks (gold, wood, stone, iron, oil) every second;</item>
+/// <item>a census: every unit's id, type, place and life (when not full), a slice per hint, the whole map every 60 s,
+/// which mends whatever the hints missed.</item>
 /// </list>
-/// <para>A joining PC follows the host's clock: it runs a little faster or slower until its tick is the host's.</para>
+/// <para>A joining PC runs a few ticks behind the host's newest tick and plays the host's commands and hints at the host's
+/// own ticks; it reports its tick twice a second, and the host waits for a PC that trails far behind.</para>
 /// </summary>
 public static class HintSync
 {
