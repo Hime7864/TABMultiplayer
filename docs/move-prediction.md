@@ -9,7 +9,8 @@ banding, sliding and angle snapping of the prediction that 0.25.11 removed.
 Co-op runs the game in lockstep: every PC runs the same game from the same orders, so an order can only run once every
 PC has it. A right click becomes an order for a tick a few ticks ahead (the input delay), and every PC runs it at that
 tick. The unit then sets off at its next movement update (the game updates a unit's movement every other step, 67 ms),
-after a path search if it can't walk straight. TABMP also draws the units a tick behind, between the last two ticks.
+after a path search if it can't walk straight. TABMP also draws the units a little behind the latest tick, from a
+short buffer of ticks (at least a tick; more when ticks come unevenly, as in a game waiting for another player).
 Together that is a few hundred milliseconds from the click to the unit walking. The session report shows the measured
 value.
 
@@ -35,7 +36,7 @@ Age of Empires' developers measured how much of this players notice: 250 ms of c
    - The route is a straight line if the unit's size grid is clear. Otherwise it is the game's own path search, on the
      same grid with the unit's own path mask. Corners are cut where the unit can see past them.
 2. **Before the order runs**, the unit walks that route at its own speed. The speed is the game's speed value,
-   corrected by what that unit type's real walks show. The unit turns at the game's rate (18° a tick) and plays the walk
+   corrected by what that unit type's real walks show. The unit turns at the game's rate (540° a second) and plays the walk
    animation the unit uses.
 3. **Once the order runs**, the unit follows the real unit's own route (its destination and path, read every frame),
    ahead of the real unit. The lead is time: it grows while the real unit hasn't set off yet and stays the same once

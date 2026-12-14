@@ -146,7 +146,7 @@ RECORDING NAMES
   --checksum-interval N      Compare the players' state checksums every N ticks: 1, 2, 3, 5, 6, 10, 15 or 30 (10 in
                              a co-op game, 1 when recording; anything else is ignored). The host decides - a joining
                              player and a replay use the host's / the recording's value.
-  --tick-rate N              Host: the game's tick rate, 15 to 90 ticks a second (default 30, the game's own). A game
+  --tick-rate N              Host: the game's tick rate, 12 to 120 ticks a second (default 30, the game's own). A game
                              rule - every player's game runs the host's, and a replay its recording's. The game keeps
                              its normal speed at any rate; above 30 every player's PC does that much more work.
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.

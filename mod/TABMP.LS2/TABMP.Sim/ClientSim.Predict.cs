@@ -574,7 +574,7 @@ public static partial class ClientSim
 	}
 
 	/// <summary>The frame's predictions: new orders become predictions, every prediction walks on and checks itself against its real unit.</summary>
-	private static void PredictFrame(DXGame g, double now, double dt, float f, bool before)
+	private static void PredictFrame(DXGame g, double now, double dt)
 	{
 		if (!_predictOn)
 		{
@@ -595,7 +595,7 @@ public static partial class ClientSim
 			{
 				try
 				{
-					Predict(g, orders[i], f, before);
+					Predict(g, orders[i]);
 				}
 				catch (Exception ex)
 				{
@@ -629,7 +629,7 @@ public static partial class ClientSim
 						PredPathsDeferred++;
 					}
 				}
-				if (!Step(tr, p, now, dt, f, before))
+				if (!Step(tr, p, now, dt))
 				{
 					tr.P = null;
 				}
@@ -650,7 +650,7 @@ public static partial class ClientSim
 	}
 
 	/// <summary>The game's right-click decision (Class54.method_40) and formation slots (method_62) for this order; a prediction per unit it moves.</summary>
-	private static void Predict(DXGame g, OrderIn order, float f, bool before)
+	private static void Predict(DXGame g, OrderIn order)
 	{
 		Session session = Session.Instance;
 		if (session == null)
@@ -744,7 +744,7 @@ public static partial class ClientSim
 				continue;
 			}
 			object movable = _movable(unit);
-			if (movable == null || !_map.TryGetValue(unit, out Track tr) || !tr.HasPrev || tr.Id != unit.ID)
+			if (movable == null || !_map.TryGetValue(unit, out Track tr) || tr.Gen != _gen || tr.Id != unit.ID)
 			{
 				continue;
 			}
@@ -755,7 +755,7 @@ public static partial class ClientSim
 			{
 				continue;
 			}
-			Start(tr, unit, movable, kind, order, target.Value, cellSize, f, before);
+			Start(tr, unit, movable, kind, order, target.Value, cellSize);
 			predicted++;
 		}
 		if (predicted > 0)
@@ -766,10 +766,10 @@ public static partial class ClientSim
 	}
 
 	/// <summary>A unit's new prediction: from where it is drawn now (or where its last prediction drew it), with the walk cycle and facing it has.</summary>
-	private static void Start(Track tr, DXEntity unit, object movable, Kind kind, OrderIn order, PointF target, int cellSize, float f, bool before)
+	private static void Start(Track tr, DXEntity unit, object movable, Kind kind, OrderIn order, PointF target, int cellSize)
 	{
 		Pred old = tr.P;
-		PointF from = (old != null) ? old.Drawn : RealAt(tr, f);
+		PointF from = (old != null) ? old.Drawn : RealAt(tr);
 		Pred p = new Pred
 		{
 			Click = order.Click,
@@ -780,9 +780,9 @@ public static partial class ClientSim
 			Mask = _mask(unit),
 			Q = from,
 			Drawn = from,
-			Angle = (old != null) ? old.Angle : RealAngle(tr, f, before),
+			Angle = (old != null) ? old.Angle : RealAngle(tr),
 			MoveMs = (old != null) ? old.MoveMs : 0.0,
-			WasStanding = old == null && DXExtensions_Point.Distance2To(tr.P0, tr.P1) < 1E-06f,
+			WasStanding = old == null && RealStanding(tr),
 			Kind = kind,
 			Nominal = 1.3f * _speed(movable),
 			Speed = SpeedOf(movable, kind),
@@ -855,7 +855,7 @@ public static partial class ClientSim
 	/// One frame of a prediction: what the real unit shows, the drawn state (<see cref="Advance"/>) and its pose. False:
 	/// it's over (handed back to the drawing between ticks).
 	/// </summary>
-	private static bool Step(Track tr, Pred p, double now, double dt, float f, bool before)
+	private static bool Step(Track tr, Pred p, double now, double dt)
 	{
 		DXEntity e = tr.E;
 		if (e.Disposed || e.ID != tr.Id || tr.Gen != _gen)
@@ -869,9 +869,9 @@ public static partial class ClientSim
 		}
 		Seen seen = new Seen
 		{
-			Pos = RealAt(tr, f),
-			Angle = RealAngle(tr, f, before),
-			Action = (tr.Anim1 != null) ? _boxAction(tr.Anim1) : AnimNormal,
+			Pos = RealAt(tr),
+			Angle = RealAngle(tr),
+			Action = RealAction(tr),
 			Target = _targetPos(movable),
 			Path = _path(movable),
 			Waiting = _waiting(movable),
@@ -1029,7 +1029,7 @@ public static partial class ClientSim
 		bool locomotion = seen.Action == AnimWalk || seen.Action == AnimWalkFast || seen.Action == AnimRun || seen.Action == AnimWalkCarry;
 		p.Stand = !p.Moving && locomotion;
 		// the facing: the way the drawn unit walks, or the real unit's once the order is done, at the game's turn rate
-		float turn = 18f * Driver.TickRate * sec;
+		float turn = TickScale.TurnDegreesPerSecond * sec;
 		if (p.Moving && (dir.X != 0f || dir.Y != 0f))
 		{
 			p.Angle = TurnTo(p.Angle, Wrap(DXHelper_Point.AngleToLookAt(p.Q, new PointF(p.Q.X + dir.X, p.Q.Y + dir.Y))), turn);
@@ -1252,14 +1252,15 @@ public static partial class ClientSim
 		return box;
 	}
 
-	/// <summary>At the end of a tick: a unit seen walking keeps that walk (and its type too) for its predictions.</summary>
-	private static void LearnMoveAnim(Track tr, DXEntity e)
+	/// <summary>At the end of a tick: a unit seen walking (<paramref name="anim"/>, the animation just recorded) keeps that
+	/// walk (and its type too) for its predictions.</summary>
+	private static void LearnMoveAnim(Track tr, DXEntity e, object anim)
 	{
-		if (!_predictOn || tr.Anim1 == null)
+		if (!_predictOn)
 		{
 			return;
 		}
-		int action = _boxAction(tr.Anim1);
+		int action = _boxAction(anim);
 		if (action != AnimWalk && action != AnimWalkFast && action != AnimRun && action != AnimWalkCarry)
 		{
 			return;
@@ -1268,27 +1269,40 @@ public static partial class ClientSim
 		{
 			tr.MoveAnim = _newBox();
 		}
-		_boxCopy(tr.Anim1, tr.MoveAnim);
+		_boxCopy(anim, tr.MoveAnim);
 		_typeMoveAnim[e.GetType()] = tr.MoveAnim;
 	}
 
-	/// <summary>Where the drawing between ticks would put the unit this frame, and its facing.</summary>
-	private static PointF RealAt(Track tr, float f)
+	/// <summary>Where the drawing between ticks puts the unit this frame (the drawing clock's time), its facing and its
+	/// animation's action; and whether it stands still there.</summary>
+	private static PointF RealAt(Track tr)
 	{
-		if (!tr.HasPrev || tr.Jump)
-		{
-			return tr.P1;
-		}
-		return new PointF(tr.P0.X + (tr.P1.X - tr.P0.X) * f, tr.P0.Y + (tr.P1.Y - tr.P0.Y) * f);
+		Pair(tr, out int sa, out int sb, out float w);
+		return PosAt(tr, sa, sb, w);
 	}
 
-	private static float RealAngle(Track tr, float f, bool before)
+	private static float RealAngle(Track tr)
 	{
-		if (!tr.HasPrev || !before || tr.Snap)
+		Pair(tr, out int sa, out int sb, out float w);
+		return AngleAt(tr, sa, sb, w);
+	}
+
+	private static int RealAction(Track tr)
+	{
+		if (tr.Anim == null)
 		{
-			return tr.A1;
+			return AnimNormal;
 		}
-		return Wrap(tr.A0 + Turn(tr.A0, tr.A1) * f);
+		Pair(tr, out int sa, out int sb, out float w);
+		return _boxAction(tr.Anim[(w >= 1f) ? sb : sa]);
+	}
+
+	private static bool RealStanding(Track tr)
+	{
+		Pair(tr, out int sa, out int sb, out float _);
+		PointF p = tr.Pos[sa];
+		PointF q = tr.Pos[sb];
+		return DXExtensions_Point.Distance2To(p, q) < 1E-06f;
 	}
 
 	private static float TurnTo(float from, float to, float maxStep)

@@ -3,6 +3,35 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.17: tick rates 12 to 120, the fog of war at any tick rate, smooth units at high tick rates
+
+- **Tick rate 12 to 120** (it was 15 to 90). 30, the game's own, stays the default, and so does the client
+  simulation.
+- **Fog of war, health regeneration and the minimap keep the game's pace at any tick rate.** Three of the game's
+  methods couldn't take the tick-rate fix: an exception filter in them stops Harmony. They are the map watcher that
+  clears the fog of war around a unit, life regeneration (with the damage of standing in water or on a mountain), and
+  the minimap's unit colours. They ran at the tick rate's pace:
+  - Below 30, a unit whose number didn't line up with the steps the ticks skip never cleared the fog of war around it.
+    At 15 ticks a second that was about half the units (those with an odd number), the likely cause of the other
+    player's fog of war not updating.
+  - Above 30, units regenerated too fast: up to 4 times at 120.
+
+  The engine's own every-N-ticks checks now count in the game's steps (woven into the engine), so every caller keeps
+  the game's pace.
+- **Units turn at the game's pace at any tick rate:** 540 degrees a second. They turned 18 degrees a tick: 4 times as
+  fast at 120, more slowly below 30.
+- **No stop-and-jump at high tick rates.** The client simulation drew the units one tick behind and continued past
+  the latest tick for at most 35 ms. A tick is short at a high rate (11 ms at 90), so whenever the lockstep waited for
+  the other player longer than that, the units stopped and then jumped ahead. They looked worse, and faster, the
+  higher the rate.
+  - Now the units are drawn from a short buffer of recent ticks, as a networked game draws other players. The buffer
+    lengthens when ticks come unevenly (up to 150 ms) and shortens again when they don't.
+  - The drawing keeps the wall clock's pace, eased by up to 10% faster or 25% slower.
+  - In a simulation of 90 ticks a second with a third of the other player's commits 20 to 80 ms late, frames where
+    the units stopped or jumped went from 200 of 1300 to 4.
+  - The session report shows how far behind the latest tick the units were drawn, and how often a late tick held
+    them.
+
 ## 0.25.16: the players' units move at the frame rate, your move orders answer at the click
 
 - **Your units are drawn at your frame rate, not the tick rate.** Each PC draws the players' units (soldiers, heroes,

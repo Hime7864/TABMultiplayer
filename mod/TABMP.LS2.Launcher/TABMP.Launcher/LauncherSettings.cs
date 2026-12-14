@@ -149,7 +149,7 @@ internal sealed class LauncherSettings
 
 	public double BandDensity = 1.0;
 
-	/// <summary>0.25.15: the host's tick rate, ticks a second (15 to 90; 30 = the game's own): a game rule every player's
+	/// <summary>0.25.15: the host's tick rate, ticks a second (12 to 120; 30 = the game's own): a game rule every player's
 	/// game runs (Config.TickRate).</summary>
 	public int TickRate = Config.DefaultTickRate;
 

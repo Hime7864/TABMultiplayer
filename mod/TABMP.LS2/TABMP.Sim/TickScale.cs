@@ -10,12 +10,12 @@ using TABMP.Game;
 namespace TABMP.Sim;
 
 /// <summary>
-/// 0.25.15: the tick rate (<see cref="Driver.TickRate"/>, the host's game rule, 15 to 90 ticks a second) at the game's
+/// 0.25.15: the tick rate (<see cref="Driver.TickRate"/>, the host's game rule, 12 to 120 ticks a second) at the game's
 /// own pace. The game was written for 30 ticks a second and assumes it in two ways:
 /// <list type="bullet">
 /// <item>fixed steps per tick: 33.3 ms (building, training and upgrade progress, resource generators, ballista and
 /// shocking tower charge, the engine's animations, the drawn position between ticks), speed / 30 (movement without
-/// physics, explosions), 1/30 s (projectiles), 33 ms (burning, the inn);</item>
+/// physics, explosions), 1/30 s (projectiles), 33 ms (burning, the inn), 18 degrees (a unit's turn, 0.25.17);</item>
 /// <item>work done every N ticks (DXGame.IsIAIterationModule and IsFrameIAModule, DXEntity / DXComponent
 /// IsIAFrameModule: AI behaviours, health regeneration, zombie generators, nests, colonists, resource checks, path
 /// checks...).</item>
@@ -25,6 +25,11 @@ namespace TABMP.Sim;
 /// an every-N check is true on the one tick that reaches its step (below 30: the tick that passes it; work the game
 /// does every step then runs once a tick). At 30, and outside the lockstep, every replacement returns exactly what the
 /// game's own code does.
+/// <para>The steps are replaced in the game's code (a Harmony transpiler). 0.25.17: the checks are answered by the
+/// engine's own check methods, woven to ask <see cref="Every"/> (TABMP.Weaving.Weaver.AddEvery), so every caller counts
+/// in steps - before, the checks were replaced at their call sites too, and the game methods Harmony can't patch (an
+/// exception filter in them: the map watcher's fog of war, life regeneration, the minimap's colours) ran at the tick
+/// rate's pace; below 30 a check staggered by the entity's hash never ran for many units.</para>
 /// </summary>
 public static class TickScale
 {
@@ -65,15 +70,24 @@ public static class TickScale
 	/// <summary>The AI iteration before the last tick's: an every-N check looks at the steps after it, up to the current one.</summary>
 	private static long _prevIteration = -1L;
 
-	/// <summary>The game's every-N checks and what replaces them.</summary>
-	private static (MethodInfo game, MethodInfo mine)[] _checks = new (MethodInfo, MethodInfo)[0];
+	/// <summary>The woven engine's switch for its every-N checks (DXSim.EveryOn; null: an engine without it).</summary>
+	private static FieldInfo _engineEveryOn;
 
 	private static readonly Dictionary<Type, Kind> _kinds = new Dictionary<Type, Kind>();
 
 	private static MethodInfo _msM, _msFM, _rateFM, _secondsFM, _wholeMsM;
 
-	/// <summary>Replaced sites (fixed steps, every-N checks) and the methods they're in, for the log.</summary>
-	public static int StepSites, CheckSites, Methods;
+	/// <summary>Replaced sites (fixed steps) and the methods they're in, for the log.</summary>
+	public static int StepSites, Methods;
+
+	/// <summary>0.25.17: the turn a unit takes a tick (CMovable.method_25: 18 degrees, 540 a second at 30 ticks) is the
+	/// tick's share of 540 a second (<see cref="TurnStep"/>); false: the patch failed and it turns 18 degrees a tick.</summary>
+	private static bool _turnScaled;
+
+	/// <summary>The game's turn rate, degrees a second of game time (CMovable.method_25 at this session's tick rate).</summary>
+	public static float TurnDegreesPerSecond => (_turnScaled || Driver.TickRate == GameRate) ? 18f * GameRate : 18f * Driver.TickRate;
+
+	private const int GameRate = 30;
 
 	/// <summary>True while the game's per-tick steps are rescaled: the lockstep runs at a rate other than 30.</summary>
 	public static bool On => _rescaled && SimContext.Active;
@@ -86,6 +100,13 @@ public static class TickScale
 		_rateF = rate;
 		_secondsF = 1f / (float)rate;
 		_rescaled = rate != Config.DefaultTickRate;
+		Sync();
+	}
+
+	/// <summary>The engine's every-N checks follow <see cref="On"/> (the rate changed, the lockstep started or stopped).</summary>
+	internal static void Sync()
+	{
+		_engineEveryOn?.SetValue(null, On);
 	}
 
 	// ---------------------------------------------------------------- the replacements (called from the game's code)
@@ -126,41 +147,25 @@ public static class TickScale
 		return (int)(GameMsInt * 30L * (i + 1) / r - GameMsInt * 30L * i / r);
 	}
 
-	/// <summary>DXGame.IsIAIterationModule(n): every n steps.</summary>
-	public static bool IterationModule(DXGame g, int n)
+	/// <summary>In place of the 18 degrees CMovable.method_25 turns a unit a tick: this tick's share of 540 a second.</summary>
+	public static int TurnStep()
 	{
 		if (!On)
 		{
-			return g.IAIterationInt % n == 0;
+			return 18;
 		}
-		return Reached(g.IAIterationInt, 0L, n);
+		long i = SimContext.Tick;
+		long r = Driver.TickRate;
+		return (int)(18L * GameRate * (i + 1) / r - 18L * GameRate * i / r);
 	}
 
-	/// <summary>DXGame.IsFrameIAModule(n): every n / 2 steps.</summary>
-	public static bool FrameIAModule(DXGame g, int n)
+	/// <summary>
+	/// The engine's every-N checks while <see cref="On"/> (DXSim.EveryFunc; the woven DXGame.IsIAIterationModule,
+	/// IsFrameIAModule and DXEntity.IsIAFrameModule pass their step count n and their offset: 0, or the entity's hash).
+	/// </summary>
+	private static bool Every(long offset, int n)
 	{
-		n >>= 1;
-		if (!On)
-		{
-			return g.IAIterationInt % n == 0;
-		}
-		return Reached(g.IAIterationInt, 0L, n);
-	}
-
-	/// <summary>DXEntity.IsIAFrameModule(n): every step for n of 1 or less, else every n / 2 steps, staggered by the entity's hash.</summary>
-	public static bool EntityFrameModule(DXEntity e, int n)
-	{
-		if (!On)
-		{
-			return n <= 1 || (DXGame.Current.IAIterationInt + e.HashCode) % (n >> 1) == 0;
-		}
-		return n <= 1 ? Reached(DXGame.Current.IAIterationInt, 0L, 1) : Reached(DXGame.Current.IAIterationInt, e.HashCode, n >> 1);
-	}
-
-	/// <summary>DXComponent.IsIAFrameModule(n): its entity's.</summary>
-	public static bool ComponentFrameModule(DXComponent c, int n)
-	{
-		return EntityFrameModule(c.Entity, n);
+		return Reached(DXGame.Current.IAIterationInt, offset, n);
 	}
 
 	/// <summary>Whether a step s after the previous tick's iteration, up to <paramref name="iteration"/>, has s + offset a
@@ -198,24 +203,32 @@ public static class TickScale
 	// ---------------------------------------------------------------- patching
 
 	/// <summary>
-	/// Finds the game's per-tick steps and every-N checks (an IL walk of the game and the engine) and puts the
-	/// replacements in their place. The steps are 33.3 ms anywhere (only the engine's video player is left out: its
-	/// 33.3 ms is a video frame), and speed / 30, 1 / 30 s and 33 ms only in the types that take them per tick.
+	/// Finds the game's per-tick steps (an IL walk of the game and the engine) and puts the replacements in their place:
+	/// 33.3 ms anywhere (only the engine's video player is left out: its 33.3 ms is a video frame), and speed / 30, 1 / 30
+	/// s and 33 ms only in the types that take them per tick. The every-N checks are the woven engine's (<see cref="Every"/>).
 	/// </summary>
 	public static void Patch(Harmony h)
 	{
-		StepSites = (CheckSites = (Methods = 0));
+		StepSites = (Methods = 0);
 		_msM = AccessTools.Method(typeof(TickScale), "Ms");
 		_msFM = AccessTools.Method(typeof(TickScale), "MsF");
 		_rateFM = AccessTools.Method(typeof(TickScale), "RateF");
 		_secondsFM = AccessTools.Method(typeof(TickScale), "SecondsF");
 		_wholeMsM = AccessTools.Method(typeof(TickScale), "WholeMs");
-		List<(MethodInfo, MethodInfo)> checks = new List<(MethodInfo, MethodInfo)>();
-		Check(checks, typeof(DXGame), "IsIAIterationModule", "IterationModule");
-		Check(checks, typeof(DXGame), "IsFrameIAModule", "FrameIAModule");
-		Check(checks, typeof(DXEntity), "IsIAFrameModule", "EntityFrameModule");
-		Check(checks, typeof(DXComponent), "IsIAFrameModule", "ComponentFrameModule");
-		_checks = checks.ToArray();
+		// the engine's every-N checks ask Every while On (the woven engine; another engine's checks keep the tick's pace)
+		Type sim = typeof(DXGame).Assembly.GetType("DXVision.DXSim");
+		FieldInfo everyFunc = sim?.GetField("EveryFunc", BindingFlags.Public | BindingFlags.Static);
+		_engineEveryOn = sim?.GetField("EveryOn", BindingFlags.Public | BindingFlags.Static);
+		if (everyFunc != null && _engineEveryOn != null)
+		{
+			everyFunc.SetValue(null, new Func<long, int, bool>(Every));
+			Sync();
+		}
+		else
+		{
+			_engineEveryOn = null;
+			Log.Warn("Tick rate: this engine has no DXSim.Every - at a tick rate other than 30 the game's every-N-ticks work runs at the tick rate's pace");
+		}
 		_kinds.Clear();
 		KindOf("ZX.Components.CMovable", Kind.PerThirty);
 		KindOf("ZX.ZXExplosion", Kind.PerThirty);
@@ -228,7 +241,6 @@ public static class TickScale
 		Assembly engine = typeof(DXGame).Assembly;
 		foreach (Assembly a in new[] { G.Asm, engine })
 		{
-			Dictionary<int, bool> isCheck = new Dictionary<int, bool>();
 			foreach (Type t in SafeTypes(a))
 			{
 				if (a == engine && t.Name == "DXVideoZipObject")
@@ -238,7 +250,7 @@ public static class TickScale
 				Kind kind = KindFor(t);
 				foreach (MethodInfo m in t.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
 				{
-					if (m.IsAbstract || !Uses(m, kind, a == G.Asm, isCheck))
+					if (m.IsAbstract || !Uses(m, kind))
 					{
 						continue;
 					}
@@ -254,7 +266,7 @@ public static class TickScale
 		List<string> failed = new List<string>();
 		foreach (MethodBase m in targets)
 		{
-			(int steps, int checksDone) = (StepSites, CheckSites);
+			int steps = StepSites;
 			try
 			{
 				h.Patch(m, null, null, new HarmonyMethod(typeof(TickScale), "Transpiler"));
@@ -262,27 +274,31 @@ public static class TickScale
 			}
 			catch (Exception ex)
 			{
-				(StepSites, CheckSites) = (steps, checksDone);
+				StepSites = steps;
 				failed.Add((G.ReadableTypeName(m.DeclaringType) ?? m.DeclaringType?.Name) + "." + m.Name + ": " + ex.Message);
 			}
 		}
-		Log.Info($"Tick rate: the game's per-tick steps replaced at {StepSites} sites and its every-N-ticks checks at {CheckSites}, in {Methods} methods"
-			+ (generic > 0 ? $"; {generic} generic methods left as they are" : ""));
+		// the 18 degrees a unit turns a tick
+		_turnScaled = false;
+		try
+		{
+			h.Patch(G.M("ZX.Components.CMovable::method_25"), null, null, new HarmonyMethod(typeof(TickScale), "Turn_Transpiler"));
+			_turnScaled = _turnSites == 3;
+			if (!_turnScaled)
+			{
+				Log.Warn($"Tick rate: the unit turn has {_turnSites} steps of 18 degrees, not 3 - left as it is");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Tick rate: can't patch the unit turn (at a tick rate other than 30 units turn at that rate's pace): " + ex.Message);
+		}
+		Log.Info($"Tick rate: the game's per-tick steps replaced at {StepSites} sites in {Methods} methods" + (generic > 0 ? $" ({generic} generic methods left as they are)" : "")
+			+ (_turnScaled ? ", the unit turn too" : "") + (_engineEveryOn != null ? "; its every-N-ticks checks are the engine's, counted in the game's steps" : ""));
 		foreach (string f in failed)
 		{
 			Log.Warn("Tick rate: can't patch " + f + " (at a tick rate other than 30 it runs at that rate's pace)");
 		}
-	}
-
-	private static void Check(List<(MethodInfo, MethodInfo)> list, Type type, string name, string mine)
-	{
-		MethodInfo m = AccessTools.Method(type, name, new[] { typeof(int) });
-		if (m == null)
-		{
-			Log.Warn("Tick rate: the engine has no " + type.Name + "." + name + " - not replaced");
-			return;
-		}
-		list.Add((m, AccessTools.Method(typeof(TickScale), mine)));
 	}
 
 	private static void KindOf(string typeName, Kind kind)
@@ -345,9 +361,8 @@ public static class TickScale
 		}
 	}
 
-	/// <summary>Whether a method's IL has a step or (game code) a call to an every-N check: a walk of its instructions,
-	/// each call's method resolved once per assembly.</summary>
-	private static bool Uses(MethodInfo m, Kind kind, bool calls, Dictionary<int, bool> isCheck)
+	/// <summary>Whether a method's IL has a step: a walk of its instructions.</summary>
+	private static bool Uses(MethodInfo m, Kind kind)
 	{
 		byte[] il;
 		try
@@ -417,13 +432,6 @@ public static class TickScale
 					}
 					pos += 4 + 4 * BitConverter.ToInt32(il, pos);
 					break;
-				case OperandType.InlineMethod:
-					if (calls && (op == OpCodes.Call || op == OpCodes.Callvirt) && pos + 4 <= il.Length && IsCheck(m.Module, BitConverter.ToInt32(il, pos), isCheck))
-					{
-						return true;
-					}
-					pos += 4;
-					break;
 				case OperandType.InlineI:
 					if ((kind & Kind.WholeMs) != 0 && op == OpCodes.Ldc_I4 && pos + 4 <= il.Length && BitConverter.ToInt32(il, pos) == GameMsInt)
 					{
@@ -439,31 +447,25 @@ public static class TickScale
 		return false;
 	}
 
-	private static bool IsCheck(Module module, int token, Dictionary<int, bool> cache)
+	private static int _turnSites;
+
+	/// <summary>CMovable.method_25 (a unit turns towards its target angle, 18 degrees a tick): <see cref="TurnStep"/> in
+	/// place of each 18 (the step, and the "within a step: there" test). Left as it is unless all three are there.</summary>
+	private static IEnumerable<CodeInstruction> Turn_Transpiler(IEnumerable<CodeInstruction> instructions)
 	{
-		if (cache.TryGetValue(token, out bool known))
+		List<CodeInstruction> list = instructions.ToList();
+		List<CodeInstruction> sites = list.Where((CodeInstruction ci) => (ci.opcode == OpCodes.Ldc_I4_S || ci.opcode == OpCodes.Ldc_I4) && Convert.ToInt32(ci.operand) == 18).ToList();
+		_turnSites = sites.Count;
+		if (sites.Count == 3)
 		{
-			return known;
-		}
-		bool found = false;
-		try
-		{
-			MethodBase target = module.ResolveMethod(token);
-			foreach (var (game, _) in _checks)
+			MethodInfo step = AccessTools.Method(typeof(TickScale), "TurnStep");
+			foreach (CodeInstruction ci in sites)
 			{
-				if (target.Equals(game))
-				{
-					found = true;
-					break;
-				}
+				ci.opcode = OpCodes.Call;
+				ci.operand = step;
 			}
 		}
-		catch
-		{
-			// a generic member that needs its context: never one of the engine's checks
-		}
-		cache[token] = found;
-		return found;
+		return list;
 	}
 
 	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
@@ -475,7 +477,6 @@ public static class TickScale
 			CodeInstruction ins = list[i];
 			OpCode next = i + 1 < list.Count ? list[i + 1].opcode : OpCodes.Nop;
 			MethodInfo repl = null;
-			bool check = false;
 			if (ins.opcode == OpCodes.Ldc_R8 && ins.operand is double d && d == GameMs)
 			{
 				repl = _msM;
@@ -499,30 +500,11 @@ public static class TickScale
 			{
 				repl = _wholeMsM;
 			}
-			else if ((ins.opcode == OpCodes.Call || ins.opcode == OpCodes.Callvirt) && ins.operand is MethodInfo mi)
-			{
-				foreach (var (game, mine) in _checks)
-				{
-					if (mi.Equals(game))
-					{
-						repl = mine;
-						check = true;
-						break;
-					}
-				}
-			}
 			if (repl != null)
 			{
 				ins.opcode = OpCodes.Call;
 				ins.operand = repl;
-				if (check)
-				{
-					CheckSites++;
-				}
-				else
-				{
-					StepSites++;
-				}
+				StepSites++;
 			}
 		}
 		return list;

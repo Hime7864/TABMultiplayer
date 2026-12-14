@@ -28,7 +28,7 @@ namespace TABMP.Sim;
 /// </summary>
 public static class Driver
 {
-	/// <summary>0.25.15: ticks per second of game time - the host's game rule (Config.TickRate, 15 to 90; 30 is the game's
+	/// <summary>0.25.15: ticks per second of game time - the host's game rule (Config.TickRate, 12 to 120; 30 is the game's
 	/// own). Every player's game runs the host's: a client and a replay take it from the start state's header. Set
 	/// between sessions only (<see cref="SetTickRate"/>).</summary>
 	public static int TickRate { get; private set; } = Config.DefaultTickRate;
@@ -69,11 +69,6 @@ public static class Driver
 
 	/// <summary>Wall time on the pacing clock (ms).</summary>
 	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
-
-	/// <summary>0.25.16: when the last tick started was due on the pacing clock (<see cref="WallMs"/>), not when it ran (a
-	/// tick whose physics step ran on its own thread starts a frame late): the players' units are drawn between ticks
-	/// from it (<see cref="ClientSim"/>).</summary>
-	public static double LastTickDueMs;
 
 	/// <summary>Timing statistics (logged by Diag every 10 s).</summary>
 	public static long TicksRun;
@@ -957,7 +952,6 @@ public static class Driver
 		}
 		Perf.Add(Perf.F.TickCommands, tcmd);
 		_ticksSinceAnchor++;
-		LastTickDueMs = (!s.Unpaced && _accumulatorStart >= 0.0) ? (_accumulatorStart + (double)(_ticksSinceAnchor - 1) * TickMs) : _wall.Elapsed.TotalMilliseconds;
 		// The tick runs as the engine's logic task, so the frame's drawing can overlap it (the engine waits for it before it reads state).
 		Task task = Task.Factory.StartNew(delegate
 		{

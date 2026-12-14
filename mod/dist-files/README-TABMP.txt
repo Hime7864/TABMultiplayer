@@ -13,6 +13,13 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.17 (community build). Every player needs 0.25.17.
+- Tick rate 12 to 120 (30, the game's own, is still the default).
+- Fog of war, health regeneration and the minimap keep the game's pace at any tick rate: below 30 some units never
+  cleared the fog of war around them, above 30 units regenerated too fast. Units turn at the game's pace too.
+- The client simulation draws the units from a short buffer of ticks: no stop-and-jump at high tick rates when the
+  game waits for another player.
+
 TABMP 0.25.16 (community build). Every player needs 0.25.16.
 - The players' units (soldiers, heroes, workers) are drawn at your frame rate: their walking, turning and animation
   no longer move in steps of a tick, at any tick rate. Drawing only: the game is the same for every player. Zombies

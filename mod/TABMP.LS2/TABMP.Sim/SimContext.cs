@@ -69,8 +69,22 @@ public static class SimContext
 
 	private static long _localId = 1L;
 
-	/// <summary>The lockstep is running (false while loading or before the start).</summary>
-	public static bool Active;
+	/// <summary>The lockstep is running (false while loading or before the start). The woven engine's every-N checks
+	/// follow it (<see cref="TickScale.Sync"/>).</summary>
+	public static bool Active
+	{
+		get
+		{
+			return _active;
+		}
+		set
+		{
+			_active = value;
+			TickScale.Sync();
+		}
+	}
+
+	private static bool _active;
 
 	[ThreadStatic]
 	/// <summary>Visual scope nesting on this thread.</summary>

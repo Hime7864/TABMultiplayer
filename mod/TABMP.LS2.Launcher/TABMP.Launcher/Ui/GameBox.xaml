@@ -48,9 +48,9 @@
 				<RowDefinition Height="Auto"/>
 			</Grid.RowDefinitions>
 			<TextBlock Text="Tick rate" Style="{StaticResource Caption}" Margin="0,0,16,0" VerticalAlignment="Center"/>
-			<Slider x:Name="TickSlider" Grid.Column="1" Minimum="15" Maximum="90" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
+			<Slider x:Name="TickSlider" Grid.Column="1" Minimum="12" Maximum="120" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
 					VerticalAlignment="Center" ValueChanged="TickSlider_ValueChanged"
-					ToolTip="How many times a second the game updates, for every player in this game (your choice as the host; 15 to 90, 30 is the game's own). The game keeps its normal speed at any rate: more ticks update units, shots and timers in finer steps, and every player's PC does that much more work - a big map needs a fast PC above 30. Fewer ticks are lighter for slow PCs."/>
+					ToolTip="How many times a second the game updates, for every player in this game (your choice as the host; 12 to 120, 30 is the game's own). The game keeps its normal speed at any rate: more ticks update units, shots and timers in finer steps, and every player's PC does that much more work - a big map needs a fast PC above 30. Fewer ticks are lighter for slow PCs."/>
 			<Border Grid.Column="2" Margin="16,0,0,0" CornerRadius="4" Background="#26E8C060" Padding="10,4" MinWidth="150">
 				<TextBlock x:Name="TickText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
 			</Border>

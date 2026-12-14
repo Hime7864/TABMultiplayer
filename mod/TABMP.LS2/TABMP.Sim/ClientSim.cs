@@ -15,19 +15,22 @@ namespace TABMP.Sim;
 /// <summary>
 /// 0.25.16: client simulation of the players' units. Each PC draws the players' units (soldiers, heroes, workers: every
 /// Human of team Player) at its own frame rate instead of in tick steps, so their movement, turning and animation are
-/// not capped by the tick rate (the host's game rule, 15 to 90 a second).
+/// not capped by the tick rate (the host's game rule, 12 to 120 a second).
 /// <para>Drawing only, from the lockstep's own state. At the end of every tick (<see cref="AfterTick"/>) each player
-/// unit's drawn state is recorded: its place on its physics path (the path through the physics steps' positions at the
-/// steps' own times, so the drawn speed is even - the tick's own position moves 0.25 to 0.5 of a physics step a tick at
-/// 30 ticks a second), its facing and its sprite animation. Each frame (<see cref="Begin_Prefix"/>, just before the
-/// engine's per-frame scene update) a unit on screen is put in the state between the last two ticks that the frame's
-/// time reaches - one tick behind the simulation, as the engine itself draws projectiles and heights - so its sprite,
-/// shadow, selection circle and range ring are drawn from it; after the update (<see cref="End"/>, before anything else
-/// reads the units: ticks, saves) every value is put back exactly. A frame past the latest tick (the next one is late,
-/// e.g. while its physics step runs on its own thread) continues the last tick's movement and animation for up to half
-/// a tick or two frames (at most <see cref="MaxAheadMs"/>), as the engine's own drawing does; the facing doesn't turn
-/// past the latest tick. This drawing between ticks predicts nothing: the only correction it makes is the few ms of
-/// movement a late tick's frames ran on.</para>
+/// unit's drawn state is recorded in a short history: its place on its physics path (the path through the physics
+/// steps' positions at the steps' own times, so the drawn speed is even - the tick's own position moves 0.25 to 0.5 of a
+/// physics step a tick at 30 ticks a second), its facing and its sprite animation. Each frame (<see cref="Begin_Prefix"/>,
+/// just before the engine's per-frame scene update) a unit on screen is put in the state the drawing clock reaches
+/// between two recorded ticks, so its sprite, shadow, selection circle and range ring are drawn from it; after the
+/// update (<see cref="End"/>, before anything else reads the units: ticks, saves) every value is put back exactly.</para>
+/// <para>0.25.17: the drawing clock is a playout buffer, as a networked game draws other players from a jitter buffer.
+/// It runs a little behind the latest tick - at least a tick, more when ticks come unevenly - and at the wall clock's
+/// pace, eased by up to 10% faster or 25% slower to keep that lag (<see cref="UpdateClock"/>). A tick that comes later
+/// than the lag allows (the lockstep waiting for another player, a physics step on its own thread, a slow tick) holds
+/// the units where they are and lengthens the lag by that much; a lag with room to spare for a few seconds shortens. It
+/// never draws past the latest tick and never goes back. Before, the frames drew one tick behind and continued past the
+/// latest tick for up to 35 ms: at a high tick rate (11 ms a tick at 90) the lockstep's waits outlasted that, and the
+/// units stopped and then jumped ahead - worse the higher the rate.</para>
 /// <para>This player's move orders are also drawn at the click, before they run: the move prediction
 /// (ClientSim.Predict.cs).</para>
 /// <para>On or off is the host's game rule (<see cref="Config.ClientSim"/>: the launcher's Client simulation switch,
@@ -57,7 +60,7 @@ public static partial class ClientSim
 		}
 	}
 
-	/// <summary>One player unit: its drawn state at the last two ticks, and its own state while a frame draws it.</summary>
+	/// <summary>One player unit: its drawn state at the recent ticks, and its own state while a frame draws it.</summary>
 	private sealed class Track
 	{
 		public DXEntity E;
@@ -67,22 +70,21 @@ public static partial class ClientSim
 		/// <summary>Its CSprite (null without one).</summary>
 		public object Sprite;
 
-		/// <summary>The recording (<see cref="_gen"/>) of the "1" values; the "0" values are the one before when <see cref="HasPrev"/>.</summary>
+		/// <summary>Its latest recording (<see cref="_gen"/>) and the first of the unbroken run of recordings before it that
+		/// the history still has (-1: none).</summary>
 		public long Gen = -1L;
 
-		public bool HasPrev;
+		public long First = -1L;
 
-		public PointF P0, P1;
+		/// <summary>The history: recording g in slot g % <see cref="_ring"/> - the drawn position, facing, sprite animation
+		/// (boxes) and its start.</summary>
+		public PointF[] Pos;
 
-		public float A0, A1;
+		public float[] Ang;
 
-		public int Start0, Start1;
+		public int[] Start;
 
-		public object Anim0, Anim1;
-
-		/// <summary>From "0" to "1" the unit moved more than a cell (drawn at "1" at once) / turned more than
-		/// <see cref="MaxTurn"/> (turned at once).</summary>
-		public bool Jump, Snap;
+		public object[] Anim;
 
 		/// <summary>The unit's own values while the frame's drawing state is in (<see cref="Begin_Prefix"/> to <see cref="End"/>).</summary>
 		public bool Dynamic;
@@ -104,16 +106,34 @@ public static partial class ClientSim
 	/// <summary>The engine's physics step, 1/12 s of game time.</summary>
 	private const double PhysicsMs = Driver.PhysicsMs;
 
-	/// <summary>How far past the latest tick a frame may continue the last tick's movement and animation: half a tick, or
-	/// two frames when frames come slower (a tick a frame late; at a tick rate above the frame rate the frame is drawn
-	/// before its own ticks run), but never more than this many ms (the engine's own drawing runs up to half a physics
-	/// step, 42 ms, past the newest positions).</summary>
-	private const double MaxAheadMs = 35.0;
+	/// <summary>The playout buffer: how far behind the latest tick the units may be drawn at most (ms of game time; the
+	/// history covers it), and the head room a late tick adds to it beyond its own lateness.</summary>
+	private const double MaxBufferMs = 150.0;
+
+	private const double LateStepMs = 4.0;
+
+	/// <summary>The buffer shortens when it kept more than <see cref="SpareMs"/> of game time in hand for a whole window of
+	/// this many ms of wall time (by half the excess).</summary>
+	private const double ShrinkWindowMs = 3000.0;
+
+	private const double SpareMs = 4.0;
+
+	/// <summary>The drawing clock's pace: the wall clock's, plus the gap to its target lag over this many ms, within
+	/// <see cref="MinRate"/> to <see cref="MaxRate"/>; a gap of more than <see cref="SnapMs"/> (a resync, a very long
+	/// wait) is crossed at once.</summary>
+	private const double CatchMs = 300.0;
+
+	private const double MinRate = 0.75;
+
+	private const double MaxRate = 1.1;
+
+	private const double SnapMs = 1000.0;
 
 	/// <summary>A move of more than one cell in a tick is a jump (out of a building, a repair): drawn at once, not slid.</summary>
 	private const float JumpSq = 1f;
 
-	/// <summary>A turn of more than this in a tick is drawn at once (the game turns a walking unit 18 degrees a tick).</summary>
+	/// <summary>A turn of more than this in a tick is drawn at once (the game turns a unit 540 degrees a second: 18 a tick
+	/// at 30 ticks a second, 45 at 12).</summary>
 	private const float MaxTurn = 60f;
 
 	/// <summary>Scene units around the camera in which units are drawn between ticks (sprites, shadows and selection
@@ -165,26 +185,39 @@ public static partial class ClientSim
 
 	private static bool _open;
 
-	/// <summary>The last recording: its number, the tick's game time and when the tick was due (wall ms, <see cref="Driver.WallMs"/>).</summary>
+	/// <summary>The last recording: its number and the tick's game time. The history keeps the last <see cref="_ring"/>
+	/// recordings (enough for <see cref="MaxBufferMs"/> and two ticks at the session's tick rate).</summary>
 	private static long _gen;
 
 	private static double _tickTime;
 
-	private static double _dueMs;
+	private static int _ring = 4;
 
-	/// <summary>How far the last frame drew past the tick before the latest (in ticks), and that tick's recording.</summary>
-	private static double _lastA;
+	/// <summary>The drawing clock (game ms; <see cref="_clockOn"/>: started this session), its target lag behind the
+	/// latest tick (ms) and the wall time of the last frame (<see cref="Driver.WallMs"/>; -1: none yet).</summary>
+	private static double _draw;
 
-	private static long _lastGen = -1L;
+	private static bool _clockOn;
 
-	/// <summary>The time between frames (ms, smoothed) and when the last one was drawn (<see cref="Driver.WallMs"/>).</summary>
-	private static double _frameMs;
+	private static double _buffer;
 
 	private static double _lastFrameMs = -1.0;
 
-	/// <summary>For the session report: frames that drew units between ticks, the units they drew, frames past the latest
-	/// tick and frames that reached the limit.</summary>
-	public static long Frames, UnitsDrawn, FramesAhead, FramesAtLimit;
+	/// <summary>The least game time the drawing clock had in hand in this shrink window, and when the window started.</summary>
+	private static double _minMargin = double.MaxValue;
+
+	private static double _windowStart;
+
+	/// <summary>This frame's two recordings around the drawing clock (older, newer) and the way from one to the other.</summary>
+	private static long _sa, _sb;
+
+	private static float _sw;
+
+	/// <summary>For the session report: frames that drew units between ticks, the units they drew, the frames held for a
+	/// late tick, and the lag behind the latest tick (sum over the frames, most).</summary>
+	public static long Frames, UnitsDrawn, FramesHeld;
+
+	public static double LagSum, LagMost;
 
 	public static int MostUnits;
 
@@ -206,7 +239,7 @@ public static partial class ClientSim
 			{
 				return "on (no frame drew them)";
 			}
-			return $"on: {Frames} frames drew {UnitsDrawn / Frames} of them on average (most {MostUnits}); " + $"{100.0 * FramesAhead / Frames:0.#}% of the frames continued past the latest tick, {100.0 * FramesAtLimit / Frames:0.#}% reached the limit; " + $"{Jumps} jumps and {Snaps} sharp turns drawn at once";
+			return $"on: {Frames} frames drew {UnitsDrawn / Frames} of them on average (most {MostUnits}); drawn {LagSum / Frames:0} ms behind the latest tick on average (most {LagMost:0}); " + $"{100.0 * FramesHeld / Frames:0.#}% of the frames held them for a late tick; {Jumps} jumps and {Snaps} sharp turns drawn at once";
 		}
 	}
 
@@ -267,15 +300,20 @@ public static partial class ClientSim
 		_drawn.Clear();
 		_gen = 0L;
 		_tickTime = 0.0;
-		_dueMs = 0.0;
-		_lastA = 0.0;
-		_lastGen = -1L;
-		_frameMs = 0.0;
+		// the history covers the longest buffer and two ticks, at this session's tick rate
+		double tickMs = Driver.TickMs;
+		_ring = Math.Max(4, (int)Math.Ceiling((MaxBufferMs + 2.0 * tickMs) / tickMs) + 2);
+		_draw = 0.0;
+		_clockOn = false;
+		_buffer = tickMs + LateStepMs;
 		_lastFrameMs = -1.0;
+		_minMargin = double.MaxValue;
+		_windowStart = 0.0;
 		Frames = 0L;
 		UnitsDrawn = 0L;
-		FramesAhead = 0L;
-		FramesAtLimit = 0L;
+		FramesHeld = 0L;
+		LagSum = 0.0;
+		LagMost = 0.0;
 		MostUnits = 0;
 		Jumps = 0L;
 		Snaps = 0L;
@@ -285,7 +323,7 @@ public static partial class ClientSim
 		bool here = !(cfg?.NoClientSim ?? false);
 		_on = _ready && !_broken && rule && here;
 		_offReason = _broken ? " (it failed, see the log)" : (!_ready ? " (not installed)" : (!here ? " (--no-client-sim on this PC)" : (!rule ? " (the host's choice for this game)" : "")));
-		Log.Info(_on ? "Client simulation: the players' units are drawn at the frame rate, between the last two ticks" : ("Client simulation: off" + _offReason));
+		Log.Info(_on ? $"Client simulation: the players' units are drawn at the frame rate, from a buffer of {_ring} ticks" : ("Client simulation: off" + _offReason));
 		ResetPredict();
 	}
 
@@ -327,7 +365,6 @@ public static partial class ClientSim
 				}
 			}
 			_tickTime = t;
-			_dueMs = Driver.LastTickDueMs;
 		}
 		catch (Exception ex)
 		{
@@ -358,41 +395,49 @@ public static partial class ClientSim
 			tr.Gen = -1L;
 			tr.Sprite = _sprite(e);
 		}
-		bool next = tr.Gen == gen - 1;
-		if (next)
+		if (tr.Pos == null || tr.Pos.Length != _ring)
 		{
-			tr.P0 = tr.P1;
-			tr.A0 = tr.A1;
-			tr.Start0 = tr.Start1;
-			object a = tr.Anim0;
-			tr.Anim0 = tr.Anim1;
-			tr.Anim1 = a;
+			tr.Pos = new PointF[_ring];
+			tr.Ang = new float[_ring];
+			tr.Start = new int[_ring];
+			tr.Anim = null;
+			tr.Gen = -1L;
 		}
-		tr.HasPrev = next;
+		bool next = tr.Gen == gen - 1;
+		if (!next)
+		{
+			tr.First = gen;
+		}
+		else if (gen - tr.First >= _ring)
+		{
+			tr.First = gen - _ring + 1;
+		}
+		int slot = (int)(gen % _ring);
 		DXPhysicBody body = e.Body;
+		PointF at;
 		if (e.PhysicalType == DXBodyType.Dynamic && body != null && body.Handle != IntPtr.Zero)
 		{
 			PointF p = body.LastPositionComputed;
 			PointF q = body.PositionComputed;
-			tr.P1 = new PointF(p.X + (q.X - p.X) * u, p.Y + (q.Y - p.Y) * u);
+			at = new PointF(p.X + (q.X - p.X) * u, p.Y + (q.Y - p.Y) * u);
 		}
 		else
 		{
-			tr.P1 = e.Position;
+			at = e.Position;
 		}
-		tr.A1 = e.Angle;
+		tr.Pos[slot] = at;
+		tr.Ang[slot] = e.Angle;
 		if (next)
 		{
-			float dx = tr.P1.X - tr.P0.X;
-			float dy = tr.P1.Y - tr.P0.Y;
-			tr.Jump = dx * dx + dy * dy > JumpSq;
-			float d = Turn(tr.A0, tr.A1);
-			tr.Snap = d > MaxTurn || d < 0f - MaxTurn;
-			if (tr.Jump)
+			int prev = (int)((gen - 1) % _ring);
+			float dx = at.X - tr.Pos[prev].X;
+			float dy = at.Y - tr.Pos[prev].Y;
+			if (dx * dx + dy * dy > JumpSq)
 			{
 				Jumps++;
 			}
-			if (tr.Snap)
+			float d = Turn(tr.Ang[prev], tr.Ang[slot]);
+			if (d > MaxTurn || d < 0f - MaxTurn)
 			{
 				Snaps++;
 			}
@@ -400,22 +445,25 @@ public static partial class ClientSim
 		object sprite = tr.Sprite;
 		if (sprite != null)
 		{
-			if (tr.Anim1 == null)
+			if (tr.Anim == null)
 			{
-				tr.Anim1 = _newBox();
-				tr.Anim0 = _newBox();
-				tr.SaveAnim = _newBox();
+				tr.Anim = new object[_ring];
+				for (int i = 0; i < _ring; i++)
+				{
+					tr.Anim[i] = _newBox();
+				}
+				tr.SaveAnim = tr.SaveAnim ?? _newBox();
 			}
-			_animToBox(sprite, tr.Anim1);
-			tr.Start1 = _getStart(sprite);
-			LearnMoveAnim(tr, e);
+			_animToBox(sprite, tr.Anim[slot]);
+			tr.Start[slot] = _getStart(sprite);
+			LearnMoveAnim(tr, e, tr.Anim[slot]);
 		}
 		tr.Gen = gen;
 	}
 
 	/// <summary>
 	/// The frame's scene update is about to run (DXGame.SetCamera, under the logic lock, after the last tick finished):
-	/// the players' units on screen take the state the frame's time reaches between the last two ticks.
+	/// the players' units on screen take the state the drawing clock reaches between two recorded ticks.
 	/// </summary>
 	private static void Begin_Prefix()
 	{
@@ -452,60 +500,23 @@ public static partial class ClientSim
 		{
 			return;
 		}
-		double tickMs = Driver.TickMs;
 		double now = Driver.WallMs;
-		// the wall time since the last frame: the predictions walk by it (none while paused; a hitch counts as 100 ms)
-		double frameDt = 0.0;
-		if (_lastFrameMs >= 0.0)
-		{
-			double dt = now - _lastFrameMs;
-			if (dt > 0.0 && dt < 250.0)
-			{
-				_frameMs = (_frameMs <= 0.0) ? dt : (_frameMs * 0.9 + dt * 0.1);
-			}
-			frameDt = g.Paused ? 0.0 : Math.Max(0.0, Math.Min(100.0, dt));
-		}
+		// the wall time since the last frame: the drawing clock and the predictions walk by it (none while paused; a
+		// hitch counts as 100 ms)
+		double frameDt = (_lastFrameMs < 0.0 || g.Paused) ? 0.0 : Math.Max(0.0, Math.Min(100.0, now - _lastFrameMs));
 		_lastFrameMs = now;
-		// ticks since the latest tick was due: the frame shows the tick before it and this much of the way on (1 = the
-		// latest tick, more = past it)
-		double a = (now - _dueMs) / tickMs;
-		double maxA = 1.0 + Math.Min(MaxAheadMs, Math.Max(0.5 * tickMs, 2.0 * _frameMs)) / tickMs;
-		bool atLimit = false;
-		if (a < 0.0)
-		{
-			a = 0.0;
-		}
-		else if (a >= maxA)
-		{
-			a = maxA;
-			atLimit = true;
-		}
-		if (g.Paused || Driver.Stalled)
-		{
-			// no tick is coming: the units stop at the latest tick, or where the last frame already drew them past it
-			// (never pulled back)
-			double hold = (_lastGen == _gen) ? Math.Max(1.0, _lastA) : 1.0;
-			if (a > hold)
-			{
-				a = hold;
-				atLimit = false;
-			}
-		}
-		_lastA = a;
-		_lastGen = _gen;
-		float f = (float)a;
-		// before the latest tick: the facing and the animation are still the tick before's
-		bool before = a < 1.0;
-		// the sprite's animation start moves by this, so its animation is at the frame's time
-		int shift = g.GameTimeInt - (int)Math.Floor(_tickTime + (a - 1.0) * tickMs);
+		bool held = UpdateClock(now, frameDt);
+		Locate(_draw);
+		// the sprite's animation start moves by this, so its animation is at the drawing clock's time
+		int shift = g.GameTimeInt - (int)Math.Floor(_draw);
 		// this player's move orders: the predicted units' drawn state for this frame (ClientSim.Predict.cs)
-		PredictFrame(g, now, frameDt, f, before);
+		PredictFrame(g, now, frameDt);
 		RectangleF cam = scene.CameraArea;
 		cam.Inflate(CameraMargin, CameraMargin);
 		for (int i = 0; i < _tracks.Count; i++)
 		{
 			Track tr = _tracks[i];
-			if (tr.Gen != _gen || !tr.HasPrev)
+			if (tr.Gen != _gen)
 			{
 				continue;
 			}
@@ -515,9 +526,8 @@ public static partial class ClientSim
 				continue;
 			}
 			Pred pred = tr.P;
-			PointF p0 = tr.P0;
-			PointF p1 = tr.P1;
-			PointF at = (pred != null) ? pred.Drawn : (tr.Jump ? p1 : new PointF(p0.X + (p1.X - p0.X) * f, p0.Y + (p1.Y - p0.Y) * f));
+			Pair(tr, out int sa, out int sb, out float w);
+			PointF at = (pred != null) ? pred.Drawn : PosAt(tr, sa, sb, w);
 			if (!cam.Contains(DXWorldGrid.ScenePointFromWorldPoint(at)))
 			{
 				continue;
@@ -549,20 +559,11 @@ public static partial class ClientSim
 				body.LastPositionComputed = at;
 				body.PositionComputed = at;
 			}
-			// the facing: turned between the two ticks, never past the latest (a prediction's own)
-			float angle = tr.A1;
-			if (pred != null)
-			{
-				angle = pred.Angle;
-			}
-			else if (before && !tr.Snap)
-			{
-				angle = Wrap(tr.A0 + Turn(tr.A0, tr.A1) * f);
-			}
-			e.Angle = angle;
-			// the animation at the frame's time: the tick before's when the latest tick started another one (a
-			// prediction's walk or stance on its own clock)
-			if (sprite != null)
+			// the facing between the two ticks (a prediction's own)
+			e.Angle = (pred != null) ? pred.Angle : AngleAt(tr, sa, sb, w);
+			// the animation at the drawing clock's time: the older tick's, which runs until the newer one (a prediction's
+			// walk or stance on its own clock)
+			if (sprite != null && tr.Anim != null)
 			{
 				if (pred != null && pred.Pose != null)
 				{
@@ -571,13 +572,9 @@ public static partial class ClientSim
 				}
 				else
 				{
-					int start = tr.SaveStart;
-					if (before && tr.Start0 != tr.Start1)
-					{
-						_boxToAnim(sprite, tr.Anim0);
-						start = tr.Start0;
-					}
-					_setStart(sprite, start + shift);
+					int slot = (w >= 1f) ? sb : sa;
+					_boxToAnim(sprite, tr.Anim[slot]);
+					_setStart(sprite, tr.Start[slot] + shift);
 				}
 			}
 			_drawn[e] = (tr.Id, at);
@@ -591,15 +588,135 @@ public static partial class ClientSim
 			{
 				MostUnits = n;
 			}
-			if (a > 1.0)
+			if (held)
 			{
-				FramesAhead++;
+				FramesHeld++;
 			}
-			if (atLimit)
+			double lag = _tickTime - _draw;
+			LagSum += lag;
+			if (lag > LagMost)
 			{
-				FramesAtLimit++;
+				LagMost = lag;
 			}
 		}
+	}
+
+	/// <summary>
+	/// The drawing clock for this frame (<paramref name="dt"/>: the wall ms since the last frame, 0 while paused): on at
+	/// the wall clock's pace, eased towards its target lag behind the latest tick (the buffer), never past the latest
+	/// tick nor before the history. True: it caught up with the latest tick and holds there (a late tick; the buffer
+	/// grows by the lateness).
+	/// </summary>
+	private static bool UpdateClock(double now, double dt)
+	{
+		double tickMs = Driver.TickMs;
+		double latest = _tickTime;
+		double oldest = latest - (Math.Min(_gen, _ring) - 1) * tickMs;
+		double target = latest - _buffer;
+		if (!_clockOn)
+		{
+			_clockOn = true;
+			_draw = target;
+			_windowStart = now;
+		}
+		else
+		{
+			double gap = target - _draw;
+			if (gap > SnapMs || gap < 0.0 - SnapMs)
+			{
+				_draw = target;
+			}
+			else
+			{
+				_draw += dt * Math.Max(MinRate, Math.Min(MaxRate, 1.0 + gap / CatchMs));
+			}
+		}
+		bool held = false;
+		if (_draw > latest)
+		{
+			// the next tick is later than the buffer allowed: hold at the latest, and keep that much more in hand
+			_buffer = Math.Min(MaxBufferMs, _buffer + (_draw - latest) + LateStepMs);
+			_draw = latest;
+			held = true;
+		}
+		if (_draw < oldest)
+		{
+			_draw = oldest;
+		}
+		// a buffer that kept more than it needed for a whole window shortens by half the excess (at least a tick)
+		_minMargin = Math.Min(_minMargin, latest - _draw);
+		if (now - _windowStart >= ShrinkWindowMs)
+		{
+			double spare = _minMargin - SpareMs;
+			if (spare > 0.0)
+			{
+				_buffer = Math.Max(tickMs, _buffer - 0.5 * spare);
+			}
+			_minMargin = double.MaxValue;
+			_windowStart = now;
+		}
+		return held;
+	}
+
+	/// <summary>The two recordings around game time <paramref name="t"/> (a tick apart: <see cref="_sa"/>,
+	/// <see cref="_sb"/>) and the way from the older to the newer (<see cref="_sw"/>, 1 = at the newer).</summary>
+	private static void Locate(double t)
+	{
+		double back = Math.Max(0.0, (_tickTime - t) / Driver.TickMs);
+		long i = (long)Math.Floor(back);
+		_sb = _gen - i;
+		_sa = _sb - 1;
+		_sw = (float)(1.0 - (back - i));
+	}
+
+	/// <summary>This frame's two recordings for a unit (slots in its history) and the way between them; a unit whose
+	/// history starts later is drawn at its first recording.</summary>
+	private static void Pair(Track tr, out int sa, out int sb, out float w)
+	{
+		long a = _sa;
+		long b = _sb;
+		w = _sw;
+		if (b > tr.Gen)
+		{
+			b = tr.Gen;
+			w = 1f;
+		}
+		if (b <= tr.First)
+		{
+			a = (b = tr.First);
+			w = 1f;
+		}
+		else if (a < tr.First)
+		{
+			a = tr.First;
+		}
+		sa = (int)(a % _ring);
+		sb = (int)(b % _ring);
+	}
+
+	/// <summary>The drawn position between two recordings (a move of more than a cell between them is drawn at once).</summary>
+	private static PointF PosAt(Track tr, int sa, int sb, float w)
+	{
+		PointF p = tr.Pos[sa];
+		PointF q = tr.Pos[sb];
+		float dx = q.X - p.X;
+		float dy = q.Y - p.Y;
+		if (w >= 1f || dx * dx + dy * dy > JumpSq)
+		{
+			return q;
+		}
+		return new PointF(p.X + dx * w, p.Y + dy * w);
+	}
+
+	/// <summary>The drawn facing between two recordings (a turn of more than <see cref="MaxTurn"/> between them is drawn at once).</summary>
+	private static float AngleAt(Track tr, int sa, int sb, float w)
+	{
+		float d = Turn(tr.Ang[sa], tr.Ang[sb]);
+		if (w >= 1f || d > MaxTurn || d < 0f - MaxTurn)
+		{
+			return tr.Ang[sb];
+		}
+		return Wrap(tr.Ang[sa] + d * w);
 	}
 
 	/// <summary>

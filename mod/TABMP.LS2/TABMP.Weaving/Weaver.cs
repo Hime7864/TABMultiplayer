@@ -62,8 +62,9 @@ public sealed class Weaver
 		}
 	}
 
-	/// <summary>The weaving version: part of the woven-engine cache key, so a change here re-weaves.</summary>
-	public const int Version = 2;
+	/// <summary>The weaving version: part of the woven-engine cache key, so a change here re-weaves. 3: the every-N-steps
+	/// checks ask DXSim.Every (<see cref="AddEvery"/>).</summary>
+	public const int Version = 3;
 
 	private ModuleDefinition _m;
 
@@ -105,6 +106,7 @@ public sealed class Weaver
 		weaver.CopyShim();
 		weaver.AddResetSearchState();
 		weaver.Inject();
+		weaver.AddEvery();
 		MemoryStream memoryStream = new MemoryStream();
 		assemblyDefinition.Write(memoryStream);
 		report = $"weave {Version}: {weaver._edits} edits\n" + string.Join("\n", weaver._log);
@@ -454,6 +456,83 @@ public sealed class Weaver
 			HandlerEnd = instruction
 		});
 		Note("added PathFinderFast.ResetSearchState");
+	}
+
+	/// <summary>
+	/// 0.25.17: the engine's every-N-steps checks ask DXSim.Every while DXSim.EveryOn - DXGame.IsIAIterationModule (every
+	/// n steps), DXGame.IsFrameIAModule (every n / 2) and DXEntity.IsIAFrameModule (every n / 2, staggered by the
+	/// entity's hash; DXComponent's asks its entity's). At a tick rate other than 30 the mod counts them in the game's own
+	/// 30-a-second steps (TABMP.Sim.TickScale, through DXSim.EveryFunc), for every caller: also the game's methods
+	/// Harmony can't patch (their exception filters), which ran at the tick rate's pace before.
+	/// </summary>
+	private void AddEvery()
+	{
+		FieldDefinition on = new FieldDefinition("EveryOn", FieldAttributes.Public | FieldAttributes.Static, _m.TypeSystem.Boolean);
+		_dxsim.Fields.Add(on);
+		FieldDefinition func = new FieldDefinition("EveryFunc", FieldAttributes.Public | FieldAttributes.Static, _m.ImportReference(typeof(Func<long, int, bool>)));
+		_dxsim.Fields.Add(func);
+		MethodDefinition every = new MethodDefinition("Every", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, _m.TypeSystem.Boolean);
+		every.Parameters.Add(new ParameterDefinition("offset", ParameterAttributes.None, _m.TypeSystem.Int64));
+		every.Parameters.Add(new ParameterDefinition("n", ParameterAttributes.None, _m.TypeSystem.Int32));
+		ILProcessor il = every.Body.GetILProcessor();
+		il.Append(il.Create(OpCodes.Ldsfld, func));
+		il.Append(il.Create(OpCodes.Ldarg_0));
+		il.Append(il.Create(OpCodes.Ldarg_1));
+		il.Append(il.Create(OpCodes.Callvirt, _m.ImportReference(typeof(Func<long, int, bool>).GetMethod("Invoke"))));
+		il.Append(il.Create(OpCodes.Ret));
+		_dxsim.Methods.Add(every);
+		Note("added DXSim.EveryOn, EveryFunc and Every (the every-N-steps checks at another tick rate)");
+		MethodDefinition hash = Type("DXVision.DXEntity").Methods.Single((MethodDefinition x) => x.Name == "get_HashCode" && x.Parameters.Count == 0);
+		EveryPrefix(Method("DXVision.DXGame", "IsIAIterationModule", "Int32"), on, every, null, half: false);
+		EveryPrefix(Method("DXVision.DXGame", "IsFrameIAModule", "Int32"), on, every, null, half: true);
+		EveryPrefix(Method("DXVision.DXEntity", "IsIAFrameModule", "Int32"), on, every, hash, half: true);
+	}
+
+	/// <summary>Inserts at the start of a check (an instance method, n its argument): "if (DXSim.EveryOn) return
+	/// DXSim.Every(offset, n or n / 2)" - the offset 0, or the entity's hash (an entity's n of 1 or less: every step).</summary>
+	private void EveryPrefix(MethodDefinition m, FieldDefinition on, MethodDefinition every, MethodDefinition hash, bool half)
+	{
+		MethodBody body = m.Body;
+		ILProcessor il = body.GetILProcessor();
+		Instruction original = body.Instructions[0];
+		List<Instruction> list = new List<Instruction>
+		{
+			il.Create(OpCodes.Ldsfld, on),
+			il.Create(OpCodes.Brfalse, original)
+		};
+		if (hash != null)
+		{
+			Instruction hashed = il.Create(OpCodes.Ldarg_0);
+			list.Add(il.Create(OpCodes.Ldarg_1));
+			list.Add(il.Create(OpCodes.Ldc_I4_1));
+			list.Add(il.Create(OpCodes.Bgt, hashed));
+			list.Add(il.Create(OpCodes.Ldc_I4_0));
+			list.Add(il.Create(OpCodes.Conv_I8));
+			list.Add(il.Create(OpCodes.Ldc_I4_1));
+			list.Add(il.Create(OpCodes.Call, every));
+			list.Add(il.Create(OpCodes.Ret));
+			list.Add(hashed);
+			list.Add(il.Create(OpCodes.Call, hash));
+			list.Add(il.Create(OpCodes.Conv_I8));
+		}
+		else
+		{
+			list.Add(il.Create(OpCodes.Ldc_I4_0));
+			list.Add(il.Create(OpCodes.Conv_I8));
+		}
+		list.Add(il.Create(OpCodes.Ldarg_1));
+		if (half)
+		{
+			list.Add(il.Create(OpCodes.Ldc_I4_1));
+			list.Add(il.Create(OpCodes.Shr));
+		}
+		list.Add(il.Create(OpCodes.Call, every));
+		list.Add(il.Create(OpCodes.Ret));
+		foreach (Instruction item in list)
+		{
+			il.InsertBefore(original, item);
+		}
+		Note(m.DeclaringType.Name + "." + m.Name + ": if (DXSim.EveryOn) return DXSim.Every(" + (hash != null ? "hash" : "0") + ", n" + (half ? " / 2" : "") + ")");
 	}
 
 	private MethodReference Corlib(string type, string name, params string[] ps)

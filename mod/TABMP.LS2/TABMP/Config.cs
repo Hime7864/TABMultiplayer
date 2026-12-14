@@ -293,18 +293,18 @@ public sealed class Config
 	/// and a replay still follow the host's / the recording's value).</summary>
 	public bool ChecksumIntervalForced;
 
-	/// <summary>0.25.15: the game's tick rate, ticks a second (--tick-rate; the launcher's slider for the host; 15 to 90,
-	/// 30 = the game's own). A game rule: the host's travels in the start state's header and every player's game runs
-	/// it (a joining player's own value isn't used). The game keeps its own pace at any rate (TABMP.Sim.TickScale).</summary>
+	/// <summary>0.25.15: the game's tick rate, ticks a second (--tick-rate; the launcher's slider for the host; 12 to 120
+	/// since 0.25.17, 30 = the game's own). A game rule: the host's travels in the start state's header and every player's
+	/// game runs it (a joining player's own value isn't used). The game keeps its own pace at any rate (TABMP.Sim.TickScale).</summary>
 	public int TickRate = DefaultTickRate;
 
 	public const int DefaultTickRate = 30;
 
-	public const int MinTickRate = 15;
+	public const int MinTickRate = 12;
 
-	public const int MaxTickRate = 90;
+	public const int MaxTickRate = 120;
 
-	/// <summary>A tick rate within 15 to 90.</summary>
+	/// <summary>A tick rate within 12 to 120.</summary>
 	public static int ClampTickRate(int n)
 	{
 		return Math.Max(MinTickRate, Math.Min(MaxTickRate, n));
