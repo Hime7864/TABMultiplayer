@@ -38,7 +38,7 @@ namespace TABMP.MP;
 /// </summary>
 public static class HintSync
 {
-	private const byte Version = 2;
+	private const byte Version = 4;
 
 	/// <summary>A hint frame every this many ticks (10 a second).</summary>
 	private const int FrameTicks = 3;
@@ -46,8 +46,8 @@ public static class HintSync
 	/// <summary>The stocks every this many ticks (once a second).</summary>
 	private const int StockTicks = 30;
 
-	/// <summary>The census goes round the whole map in about this many frames (30 s).</summary>
-	private const int CensusFrames = 300;
+	/// <summary>The census goes round the whole map in about this many frames (60 s).</summary>
+	private const int CensusFrames = 600;
 
 	/// <summary>A joining PC moves a unit to the census's place only when it drifted this far (cells): the census is the
 	/// slow safety net; the moves are the close hints.</summary>
@@ -65,6 +65,96 @@ public static class HintSync
 
 	/// <summary>A drift bigger than this (cells) is a jump, not a slide.</summary>
 	private const float SnapDistance = 5f;
+
+	/// <summary>A correction slides over this many ticks (2 from <see cref="FastSlideDistance"/> cells on).</summary>
+	private const int SlideTicks = 5;
+
+	private const float FastSlideDistance = 2f;
+
+	/// <summary>Ticks between the host's frame and this PC beyond which the positions aren't carried forward further.</summary>
+	private const int MaxLagTicks = 6;
+
+	/// <summary>The frame being applied: this PC's tick minus the host's (see <see cref="Correct"/>).</summary>
+	private static int _frameLag;
+
+	/// <summary>A correction under way: what is left of it and in how many ticks.</summary>
+	private struct Slide
+	{
+		public DXEntity E;
+
+		public float Dx;
+
+		public float Dy;
+
+		public int Left;
+	}
+
+	private static readonly List<Slide> _slides = new List<Slide>();
+
+	private static readonly Dictionary<DXEntity, int> _slideAt = new Dictionary<DXEntity, int>();
+
+	/// <summary>Starts (or restarts, from where the unit is now) a unit's slide by (dx, dy).</summary>
+	private static void StartSlide(DXEntity e, float dx, float dy, float d)
+	{
+		Slide s = new Slide
+		{
+			E = e,
+			Dx = dx,
+			Dy = dy,
+			Left = ((d >= FastSlideDistance) ? 2 : SlideTicks)
+		};
+		if (_slideAt.TryGetValue(e, out var i))
+		{
+			_slides[i] = s;
+		}
+		else
+		{
+			_slideAt[e] = _slides.Count;
+			_slides.Add(s);
+		}
+	}
+
+	/// <summary>Each tick (before the entities update): every slide moves its unit's body one step on.</summary>
+	private static void StepSlides()
+	{
+		for (int i = _slides.Count - 1; i >= 0; i--)
+		{
+			Slide s = _slides[i];
+			DXPhysicBody body = s.E.Body;
+			bool live = !s.E.Disposed && body != null && body.Handle != IntPtr.Zero && s.E.PhysicalType == DXBodyType.Dynamic;
+			if (live)
+			{
+				float f = 1f / s.Left;
+				float sx = s.Dx * f;
+				float sy = s.Dy * f;
+				PointF p = body.PhysicPosition;
+				body.PhysicPosition = new PointF(p.X + sx, p.Y + sy);
+				s.Dx -= sx;
+				s.Dy -= sy;
+				s.Left--;
+			}
+			if (!live || s.Left <= 0)
+			{
+				RemoveSlideAt(i);
+			}
+			else
+			{
+				_slides[i] = s;
+			}
+		}
+	}
+
+	private static void RemoveSlideAt(int i)
+	{
+		int last = _slides.Count - 1;
+		_slideAt.Remove(_slides[i].E);
+		if (i != last)
+		{
+			_slides[i] = _slides[last];
+			_slideAt[_slides[i].E] = i;
+		}
+		_slides.RemoveAt(last);
+	}
 
 	/// <summary>How far (cells) a unit the joining PC made may be from the host's to be taken as the same one.</summary>
 	private const float AdoptUnit = 4f;
@@ -209,12 +299,29 @@ public static class HintSync
 	[ThreadStatic]
 	private static bool _applying;
 
+	/// <summary>This PC is making or changing units from the host's hints right now.</summary>
+	public static bool Applying => _applying;
+
 	private static Func<DXEntity, DXComponent> ComponentGetter(Type t)
 	{
 		MethodInfo generic = typeof(DXEntity).GetMethods().First((MethodInfo m) => m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
 		ParameterExpression e = Expression.Parameter(typeof(DXEntity), "e");
 		return Expression.Lambda<Func<DXEntity, DXComponent>>(Expression.Convert(Expression.Call(e, generic.MakeGenericMethod(t)), typeof(DXComponent)), e).Compile();
 	}
+
+	/// <summary>A property's getter as a delegate on an object (the instance cast to the property's type).</summary>
+	private static Func<object, T> PropGetter<T>(Type type, string name)
+	{
+		MethodInfo m = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetGetMethod(nonPublic: true);
+		ParameterExpression o = Expression.Parameter(typeof(object), "o");
+		return Expression.Lambda<Func<object, T>>(Expression.Convert(Expression.Call(Expression.Convert(o, type), m), typeof(T)), o).Compile();
+	}
+
+	/// <summary>CLife.Damage: how far its life is below full (its parameters' life).</summary>
+	private static Func<object, int> _lifeDamage;
+
+	/// <summary>The census's life when the unit's life is full (the census then carries none).</summary>
+	private const int FullLife = int.MaxValue;
 
 	private static Func<object, T> Getter<T>(FieldInfo f)
 	{
@@ -248,6 +355,7 @@ public static class HintSync
 			_getLife = ComponentGetter(_lifeType);
 			_lifeGet = Getter<int>(G.F("ZX.Components.CLife::int_0"));
 			_lifeSet = Setter<int>(G.F("ZX.Components.CLife::int_0"));
+			_lifeDamage = PropGetter<int>(_lifeType, "Damage");
 			_pendingGet = Getter<int>(G.F("ZX.Components.CLife::int_1"));
 			_pendingSet = Setter<int>(G.F("ZX.Components.CLife::int_1"));
 			_deathDone = Getter<bool>(G.F("ZX.Components.CLife::bool_2"));
@@ -266,6 +374,14 @@ public static class HintSync
 				throw new InvalidOperationException("a stock field of the colony state wasn't found");
 			}
 			// A joining PC's own simulation never hurts or heals a unit: the host's hints set its life.
+			// Buildings becoming infected (CInfected.method_1): the host reports them; a joining PC infects only on its hints
+			// (the gate is Fallen.Infect_Prefix).
+			_infectedType = G.T("ZX.Components.CInfected");
+			_infectMethod = G.M("ZX.Components.CInfected::method_1");
+			_addInfected = typeof(DXEntity).GetMethod("AddComponent", Type.EmptyTypes).MakeGenericMethod(_infectedType);
+			_buildingInfected = PropGetter<bool>(G.T("ZX.Entities.Building"), "Infected");
+			_buildingType = G.T("ZX.Entities.Building");
+			h.Patch(_infectMethod, null, new HarmonyMethod(typeof(HintSync), "Infected_Postfix"));
 			h.Patch(G.M("ZX.Components.CLife::method_6"), new HarmonyMethod(typeof(HintSync), "Damage_Prefix"));
 			h.Patch(G.M("ZX.Components.CLife::method_8"), new HarmonyMethod(typeof(HintSync), "Heal_Prefix"));
 			_ready = true;
@@ -306,6 +422,52 @@ public static class HintSync
 		return !HostsLife(__instance);
 	}
 
+	private static Type _infectedType;
+
+	private static Type _buildingType;
+
+	private static MethodInfo _infectMethod;
+
+	private static MethodInfo _addInfected;
+
+	private static Func<object, bool> _buildingInfected;
+
+	/// <summary>Buildings that became infected on the host since its last frame (any thread).</summary>
+	private static readonly ConcurrentQueue<DXEntity> _infected = new ConcurrentQueue<DXEntity>();
+
+	/// <summary>CInfected.method_1 ran (a building became infected): the host's next frame tells the joining PCs.</summary>
+	private static void Infected_Postfix(object __instance)
+	{
+		if (On && Host && __instance is DXComponent { Entity: { } e })
+		{
+			_infected.Enqueue(e);
+		}
+	}
+
+	/// <summary>
+	/// A joining PC may infect a building only from the host's hint (its own zombies are a tick or two from the host's:
+	/// it would infect other buildings, or at other moments). See Fallen.Infect_Prefix.
+	/// </summary>
+	public static bool InfectsHere => !SimContext.Free || !SimContext.Follower || _applying;
+
+	/// <summary>A joining PC: the host's building became infected - here too (the game's own infection: it raises its zombies).</summary>
+	private static void InfectHere(DXEntity e)
+	{
+		if (!_buildingType.IsInstanceOfType(e) || _buildingInfected(e))
+		{
+			return;
+		}
+		object c = _addInfected.Invoke(e, null);
+		// a component added before (its infection was refused here) is there already, without its infection
+		if (!_buildingInfected(e) && c != null)
+		{
+			_infectMethod.Invoke(c, null);
+		}
+		Infections++;
+	}
+
+	public static long Infections;
+
 	// ---- session ----
 
 	/// <summary>Starts the hint sync for a session that has just begun (after the start state): the host takes stock
@@ -340,10 +502,27 @@ public static class HintSync
 		_seenCycle = -1;
 		_seenSince = 0.0;
 		_hostMade.Clear();
+		_bornAt.Clear();
+		lock (_heardLock)
+		{
+			_heardTick = -1L;
+			_heardAt = 0.0;
+		}
+		_bufferTicks = BufferMin;
+		_lateItems = 0;
+		_lateWorst = 0;
+		_bufferCheckAt = 0.0;
+		LateTotal = 0L;
+		_slides.Clear();
+		_slideAt.Clear();
+		_frameLag = 0;
 		_lastHostTick = -1L;
 		FramesSent = FramesApplied = BytesSent = BytesReceived = CmdsRelayed = CmdsRun = 0L;
 		Spawns = Gones = Deads = MovesSent = LivesSent = BuildsSent = 0L;
-		Adopted = Created = CreateFailed = Corrected = Jumped = LifeSet = Killed = Disposed = ProvRemoved = CensusExtra = CensusMissing = Confirmed = TookOver = SteppedAside = 0L;
+		Adopted = Created = CreateFailed = Corrected = Jumped = LifeSet = Killed = Disposed = ProvRemoved = CensusExtra = CensusMissing = Confirmed = TookOver = SteppedAside = Infections = 0L;
+		while (_infected.TryDequeue(out _))
+		{
+		}
 		_provById.Clear();
 		_lastStatsAt = _clock.ElapsedMilliseconds;
 		On = true;
@@ -373,11 +552,13 @@ public static class HintSync
 
 	// ---- commands ----
 
-	/// <summary>Host: sends a command to every joining player - its sender too, so it runs in the host's order everywhere
-	/// (<paramref name="from"/>: the sender, -1 for the host's own; for the log).</summary>
-	public static void RelayCommand(NetCommand c, int from)
+	/// <summary>
+	/// Host: the commands it runs at <paramref name="tick"/> (its own and the players', in its order) go to every joining
+	/// PC with that tick, which runs them at the same tick of its own game (see <see cref="FollowerBeforeTick"/>).
+	/// </summary>
+	public static void RelayCommands(List<NetCommand> cmds, long tick)
 	{
-		if (!On || _s == null)
+		if (!On || _s == null || cmds.Count == 0)
 		{
 			return;
 		}
@@ -385,12 +566,13 @@ public static class HintSync
 		using (MemoryStream ms = new MemoryStream())
 		{
 			using BinaryWriter w = new BinaryWriter(ms);
-			c.Write(w);
+			w.Write(tick);
+			NetCommand.WriteList(w, cmds);
 			w.Flush();
 			payload = ms.ToArray();
 		}
 		_s.HintBroadcast(MsgType.HintCmd, payload);
-		CmdsRelayed++;
+		CmdsRelayed += cmds.Count;
 	}
 
 	/// <summary>A joining player: its own command goes to the host (it runs here when the host relays it back).</summary>
@@ -417,24 +599,113 @@ public static class HintSync
 		BytesReceived += len;
 		if (type == MsgType.HintCmd)
 		{
-			NetCommand c = NetCommand.Read(r);
 			if (Host)
 			{
+				// a player's command: it runs at the host's next tick, then goes to everyone with that tick
+				NetCommand c = NetCommand.Read(r);
 				// the sender is whoever this connection is
 				c.Player = (byte)fromPlayer;
 				(_s?.Lock as HintRelay)?.AddRemote(c);
-				RelayCommand(c, fromPlayer);
 			}
 			else
 			{
-				_inbound.Enqueue((type, c, null));
+				long tick = r.ReadInt64();
+				foreach (NetCommand c in NetCommand.ReadList(r))
+				{
+					_inbound.Enqueue((type, c, null, tick));
+				}
+				Arrived(tick);
 			}
 		}
 		else if (type == MsgType.Hints && !Host)
 		{
-			_inbound.Enqueue((type, null, r.ReadBytes((int)len)));
+			byte[] data = r.ReadBytes((int)len);
+			// the frame's tick: after its version byte
+			long tick = (data.Length >= 9) ? BitConverter.ToInt64(data, 1) : 0;
+			_inbound.Enqueue((type, null, data, tick));
+			Arrived(tick);
 		}
 	}
+
+	/// <summary>The host's newest tick heard of (frames and commands), and when (this PC's clock, ms).</summary>
+	private static long _heardTick = -1L;
+
+	private static double _heardAt;
+
+	private static readonly object _heardLock = new object();
+
+	/// <summary>
+	/// How many ticks behind the host's newest this PC's game runs: the host's commands and hints for a tick are here
+	/// before this PC plays it (network jitter, a hint frame every 3 ticks). Grows when they come late, shrinks slowly.
+	/// </summary>
+	private static int _bufferTicks = BufferMin;
+
+	private const int BufferMin = 3;
+
+	private const int BufferMax = 12;
+
+	/// <summary>Items applied after their tick in the current interval (they came late), and the worst lateness.</summary>
+	private static int _lateItems;
+
+	private static int _lateWorst;
+
+	private static double _bufferCheckAt;
+
+	private static void Arrived(long tick)
+	{
+		lock (_heardLock)
+		{
+			if (tick > _heardTick)
+			{
+				_heardTick = tick;
+				_heardAt = NowMs;
+			}
+		}
+	}
+
+	/// <summary>
+	/// A joining PC, every tick: its clock follows the host's, <see cref="_bufferTicks"/> ticks behind the newest it
+	/// heard of (carried on by the time since, a few ticks at most: the host may be paused).
+	/// </summary>
+	private static void FollowHostClock(long tick, double now)
+	{
+		long heard;
+		double at;
+		lock (_heardLock)
+		{
+			heard = _heardTick;
+			at = _heardAt;
+		}
+		if (heard < 0)
+		{
+			return;
+		}
+		double host = heard + Math.Min(MaxLagTicks, (now - at) / Driver.TickMs);
+		double err = host - _bufferTicks - tick;
+		if (Math.Abs(err) > 1.0)
+		{
+			Driver.NudgeClock(Math.Max(-3.0, Math.Min(3.0, err * 0.3)));
+		}
+		// every 5 s: more buffer if things came late, else a tick less
+		if (now - _bufferCheckAt >= 5000.0)
+		{
+			_bufferCheckAt = now;
+			if (_lateItems > 0)
+			{
+				_bufferTicks = Math.Min(BufferMax, _bufferTicks + Math.Max(1, Math.Min(3, _lateWorst)));
+			}
+			else if (_bufferTicks > BufferMin)
+			{
+				_bufferTicks--;
+			}
+			LateTotal += _lateItems;
+			_lateItems = 0;
+			_lateWorst = 0;
+		}
+	}
+
+	/// <summary>The host's commands and hints this PC applied after their tick (they came late).</summary>
+	public static long LateTotal;
 
 	/// <summary>
 	/// Called by the driver before each free tick, with the world at rest: the host collects and sends its hints
@@ -485,11 +756,11 @@ public static class HintSync
 		_workTicks = 0;
 		if (Host)
 		{
-			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}");
+			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}");
 		}
 		else
 		{
-			Log.Info($"hints{(final ? " (total)" : "")}: joining, {workMs:F1} ms/s of work, {FramesApplied} frames, {BytesReceived / 1024} KB received; adopted {Adopted}, made {Created} (failed {CreateFailed}), corrected {Corrected} (jumps {Jumped}), life set {LifeSet}, killed {Killed}, disposed {Disposed}, own units taken away {ProvRemoved}, confirmed by id {Confirmed}, took over {TookOver}, stepped aside {SteppedAside}, census extra {CensusExtra} / missing {CensusMissing}; commands run {CmdsRun}; host tick {_lastHostTick}, here {SimContext.Tick}");
+			Log.Info($"hints{(final ? " (total)" : "")}: joining, {workMs:F1} ms/s of work, {FramesApplied} frames, {BytesReceived / 1024} KB received; adopted {Adopted}, made {Created} (failed {CreateFailed}), corrected {Corrected} (jumps {Jumped}), life set {LifeSet}, killed {Killed}, disposed {Disposed}, own units taken away {ProvRemoved}, confirmed by id {Confirmed}, took over {TookOver}, stepped aside {SteppedAside}, infected {Infections}, census extra {CensusExtra} / missing {CensusMissing}; commands run {CmdsRun}; host tick {_lastHostTick}, here {SimContext.Tick}, {_bufferTicks} ticks behind the host's newest, {LateTotal + _lateItems} items late");
 			if (_corrByType.Count > 0)
 			{
 				Log.Info("hints: corrections by type (count, mean drift in cells): " + string.Join(", ", _corrByType.OrderByDescending((KeyValuePair<string, (int n, double drift)> kv) => kv.Value.n).Take(8).Select((KeyValuePair<string, (int n, double drift)> kv) => $"{kv.Key} {kv.Value.n} {kv.Value.drift / Math.Max(1, kv.Value.n):F2}")));
@@ -905,6 +1176,24 @@ public static class HintSync
 				}
 			}
 			BuildsSent += builds.Count;
+			// buildings infected
+			List<ulong> infected = null;
+			while (_infected.TryDequeue(out var ie))
+			{
+				if (!ie.Disposed && _recs.ContainsKey(ie.ID))
+				{
+					(infected ?? (infected = new List<ulong>())).Add(ie.ID);
+				}
+			}
+			WriteCount(w, infected?.Count ?? 0);
+			if (infected != null)
+			{
+				foreach (ulong id in infected)
+				{
+					w.Write(id);
+				}
+				Infections += infected.Count;
+			}
 			// the colonies' stocks, once a second
 			if (tick / StockTicks != (tick - FrameTicks) / StockTicks)
 			{
@@ -1034,7 +1323,7 @@ public static class HintSync
 			_censusPos = 0;
 			_censusCycle++;
 		}
-		int per = Math.Max(64, (_census.Length + CensusFrames - 1) / CensusFrames);
+		int per = Math.Max(1, (_census.Length + CensusFrames - 1) / CensusFrames);
 		int from = _censusPos;
 		int to = Math.Min(_census.Length, from + per);
 		_censusPos = to;
@@ -1058,15 +1347,21 @@ public static class HintSync
 				w.Write(rec.Code);
 				w.Write(Quant(p.X));
 				w.Write(Quant(p.Y));
-				w.Write((rec.Life != null) ? _lifeGet(rec.Life) : 0);
-				w.Write((byte)(rec.Dead ? 1 : 0));
+				// flags: 1 dead, 2 its life follows (not full)
+				bool hurt = rec.Life != null && _lifeDamage(rec.Life) > 0;
+				w.Write((byte)((rec.Dead ? 1 : 0) | (hurt ? 2 : 0)));
+				if (hurt)
+				{
+					w.Write(_lifeGet(rec.Life));
+				}
 			}
 		}
 	}
 
 	// ---- a joining PC ----
 
-	private static readonly ConcurrentQueue<(MsgType type, NetCommand cmd, byte[] data)> _inbound = new ConcurrentQueue<(MsgType, NetCommand, byte[])>();
+	/// <summary>What came from the host, in its order: relayed commands and hint frames, each with the host's tick.</summary>
+	private static readonly ConcurrentQueue<(MsgType type, NetCommand cmd, byte[] data, long tick)> _inbound = new ConcurrentQueue<(MsgType, NetCommand, byte[], long)>();
 
 	/// <summary>Units this PC's own simulation made, from any thread (they are provisional until the host confirms them).</summary>
 	private static readonly ConcurrentQueue<DXEntity> _newLocal = new ConcurrentQueue<DXEntity>();
@@ -1167,6 +1462,11 @@ public static class HintSync
 	/// <summary>Units made here from the host's hints, by id, when (a later local duplicate of one is dropped).</summary>
 	private static readonly Dictionary<ulong, double> _hostMade = new Dictionary<ulong, double>();
 
+	/// <summary>Units this PC's own simulation made, by id, when (kept <see cref="BornKeepMs"/>).</summary>
+	private static readonly Dictionary<ulong, double> _bornAt = new Dictionary<ulong, double>();
+
+	private const double BornKeepMs = 120000.0;
+
 	private static long _lastHostTick = -1L;
 
 	/// <summary>Called when an entity gets an id (any thread): a unit this PC's simulation made itself is provisional
@@ -1188,7 +1488,13 @@ public static class HintSync
 		while (_newLocal.TryDequeue(out var e))
 		{
 			ulong id = e.ID;
-			if (e.Disposed || !InfoOf(e.GetType()).Synced || _hostMade.ContainsKey(id) || _provById.ContainsKey(id))
+			if (e.Disposed || !InfoOf(e.GetType()).Synced)
+			{
+				continue;
+			}
+			// a census cycle that began before it can't have it (see CensusSweep)
+			_bornAt[id] = now;
+			if (_hostMade.ContainsKey(id) || _provById.ContainsKey(id))
 			{
 				continue;
 			}
@@ -1201,16 +1507,26 @@ public static class HintSync
 			_prov.Add(p);
 			_provById[id] = p;
 		}
-		// what came from the host, in order
+		// what came from the host for this tick and before, in its order (later ticks wait: this PC runs behind the host)
+		FollowHostClock(tick, now);
 		int frames = 0;
-		while (_inbound.TryDequeue(out var item))
+		while (_inbound.TryPeek(out var head) && head.tick <= tick && _inbound.TryDequeue(out var item))
 		{
+			if (item.tick < tick)
+			{
+				_lateItems++;
+				_lateWorst = (int)Math.Max(_lateWorst, Math.Min(int.MaxValue, tick - item.tick));
+			}
 			if (item.type == MsgType.HintCmd)
 			{
 				using (SimContext.Enter())
 				{
 					// the command's own stream, as on the host: what it makes gets the host's ids
 					SimContext.FreeEnterContext(Driver.CommandKey(item.cmd));
+					if (Patches._freeIdTrace)
+					{
+						SimContext.FreeNote = $"command {item.cmd.Player}/{item.cmd.Seq}";
+					}
 					try
 					{
 						Replay.Execute(item.cmd, _s.Me);
@@ -1231,6 +1547,14 @@ public static class HintSync
 			ApplyFrame(item.data, tick);
 			frames++;
 		}
+		// the corrections under way move on a step (the new ones take their first)
+		if (_slides.Count > 0)
+		{
+			using (SimContext.Enter())
+			{
+				StepSlides();
+			}
+		}
 		// provisional units the host never confirmed
 		for (int i = _prov.Count - 1; i >= 0; i--)
 		{
@@ -1243,6 +1567,11 @@ public static class HintSync
 			if (now - p.At >= ProvisionalMs)
 			{
 				DropProv(i);
+				if (_index(p.E) < 0)
+				{
+					// never joined the game (a building whose placement failed, a unit the game dropped): nothing to take away
+					continue;
+				}
 				string pn = p.E.GetType().Name;
 				_provByType.TryGetValue(pn, out var pc);
 				_provByType[pn] = pc + 1;
@@ -1255,6 +1584,14 @@ public static class HintSync
 			foreach (ulong id in _hostMade.Where((KeyValuePair<ulong, double> kv) => now - kv.Value > ProvisionalMs * 2.0).Select((KeyValuePair<ulong, double> kv) => kv.Key).ToList())
 			{
 				_hostMade.Remove(id);
+			}
+		}
+		if (_bornAt.Count > 0 && (tick & 1023) == 0)
+		{
+			// two census cycles back is as far as a sweep looks
+			foreach (ulong id in _bornAt.Where((KeyValuePair<ulong, double> kv) => now - kv.Value > BornKeepMs).Select((KeyValuePair<ulong, double> kv) => kv.Key).ToList())
+			{
+				_bornAt.Remove(id);
 			}
 		}
 	}
@@ -1280,7 +1617,9 @@ public static class HintSync
 			return;
 		}
 		long hostTick = r.ReadInt64();
-		FollowClock(hostTick, tick);
+		_lastHostTick = hostTick;
+		// the frame's positions are the host's after its tick hostTick - 1, this PC's are after tick - 1
+		_frameLag = (int)Math.Max(-MaxLagTicks, Math.Min(MaxLagTicks, tick - hostTick));
 		int n = ReadCount(r);
 		for (int i = 0; i < n; i++)
 		{
@@ -1342,7 +1681,7 @@ public static class HintSync
 					float y = Dequant(r.ReadUInt16());
 					if (e != null && !e.Disposed)
 					{
-						Correct(e, x, y, DriftTolerance);
+						Correct(e, x, y, DriftTolerance, extrapolate: true);
 					}
 				}
 				// life
@@ -1367,6 +1706,23 @@ public static class HintSync
 						SetBuild(e, b);
 					}
 				}
+				// buildings infected
+				n = ReadCount(r);
+				for (int i = 0; i < n; i++)
+				{
+					DXEntity e = g.GetEntityByID(r.ReadUInt64());
+					if (e != null && !e.Disposed)
+					{
+						try
+						{
+							InfectHere(e);
+						}
+						catch (Exception ex)
+						{
+							Log.Warn("Hint sync: infecting " + e.GetType().Name + ": " + (ex.InnerException ?? ex).Message);
+						}
+					}
+				}
 				ReadStocks(r);
 				ReadCensus(g, r);
 			}
@@ -1374,19 +1730,6 @@ public static class HintSync
 		finally
 		{
 			_applying = false;
-		}
-	}
-
-	/// <summary>The joining PC's clock follows the host's: the host's tick plus half the round trip.</summary>
-	private static void FollowClock(long hostTick, long tick)
-	{
-		_lastHostTick = hostTick;
-		double rtt = _s?.RoundTripMs ?? 0.0;
-		double target = hostTick + rtt / 2.0 / Driver.TickMs;
-		double err = target - tick;
-		if (Math.Abs(err) > 1.0)
-		{
-			Driver.NudgeClock(Math.Max(-3.0, Math.Min(3.0, err * 0.3)));
 		}
 	}
 
@@ -1569,6 +1912,10 @@ public static class HintSync
 		{
 			return;
 		}
+		if (life == FullLife)
+		{
+			life = _lifeGet(c) + _lifeDamage(c);
+		}
 		if (_lifeGet(c) != life)
 		{
 			_lifeSet(c, life);
@@ -1593,10 +1940,21 @@ public static class HintSync
 		}
 	}
 
-	/// <summary>Moves this PC's copy to where the host has it, if it drifted (see the class summary).</summary>
-	private static void Correct(DXEntity e, float x, float y, float tolerance)
+	/// <summary>
+	/// Moves a unit to where the host has it, if it is more than <paramref name="tolerance"/> cells off. With
+	/// <paramref name="extrapolate"/> the host's position (from its tick, a tick or two from this PC's) is first carried
+	/// forward by the unit's last step here. A moving unit up to <see cref="SnapDistance"/> off slides there over a few
+	/// ticks (the drawn unit doesn't hop); one further off, or one without a moving body, jumps.
+	/// </summary>
+	private static void Correct(DXEntity e, float x, float y, float tolerance, bool extrapolate = false)
 	{
 		PointF cur = e.Position;
+		if (extrapolate && _frameLag != 0 && !_slideAt.ContainsKey(e))
+		{
+			PointF last = e.LastPosition;
+			x += (cur.X - last.X) * _frameLag;
+			y += (cur.Y - last.Y) * _frameLag;
+		}
 		float dx = x - cur.X;
 		float dy = y - cur.Y;
 		float d2 = dx * dx + dy * dy;
@@ -1610,21 +1968,28 @@ public static class HintSync
 		PointF p = new PointF(x, y);
 		DXPhysicBody body = e.Body;
 		bool dynamic = body != null && body.Handle != IntPtr.Zero && e.PhysicalType == DXBodyType.Dynamic;
+		if (dynamic && d2 < SnapDistance * SnapDistance)
+		{
+			StartSlide(e, dx, dy, (float)Math.Sqrt(d2));
+			Corrected++;
+			return;
+		}
+		if (_slideAt.TryGetValue(e, out var at))
+		{
+			RemoveSlideAt(at);
+		}
 		if (dynamic)
 		{
 			body.PhysicPosition = p;
 		}
-		if (!dynamic || d2 >= SnapDistance * SnapDistance)
+		if (body != null)
 		{
-			if (body != null)
-			{
-				body.LastPositionComputed = p;
-				body.PositionComputed = p;
-			}
-			e.LastPosition = p;
-			e.Position = p;
-			Jumped++;
+			body.LastPositionComputed = p;
+			body.PositionComputed = p;
 		}
+		e.LastPosition = p;
+		e.Position = p;
+		Jumped++;
 		Corrected++;
 	}
 
@@ -1668,8 +2033,9 @@ public static class HintSync
 			ushort code = r.ReadUInt16();
 			float x = Dequant(r.ReadUInt16());
 			float y = Dequant(r.ReadUInt16());
-			int life = r.ReadInt32();
-			bool dead = r.ReadByte() != 0;
+			byte flags = r.ReadByte();
+			bool dead = (flags & 1) != 0;
+			int life = ((flags & 2) != 0) ? r.ReadInt32() : FullLife;
 			_seen.Add(id);
 			DXEntity e = g.GetEntityByID(id);
 			if (e == null || e.Disposed)
@@ -1680,13 +2046,15 @@ public static class HintSync
 					if (t != null)
 					{
 						CensusMissing++;
+						_missingTypes.TryGetValue(t.Name, out var mc);
+						_missingTypes[t.Name] = mc + 1;
 						Spawned(g, id, t, x, y, life, -1, 1f, dead: false);
 					}
 				}
 				continue;
 			}
 			Confirm(id);
-			Correct(e, x, y, CensusTolerance);
+			Correct(e, x, y, CensusTolerance, extrapolate: true);
 			if (dead)
 			{
 				Kill(e);
@@ -1698,9 +2066,16 @@ public static class HintSync
 		}
 		if (last)
 		{
+			if (_missingTypes.Count > 0)
+			{
+				Log.Info("Hint sync: census - units the host has that weren't here, made: " + string.Join(", ", _missingTypes.OrderByDescending((KeyValuePair<string, int> kv) => kv.Value).Take(8).Select((KeyValuePair<string, int> kv) => kv.Key + " " + kv.Value)));
+				_missingTypes.Clear();
+			}
 			CensusSweep(g);
 		}
 	}
+
+	private static readonly Dictionary<string, int> _missingTypes = new Dictionary<string, int>();
 
 	/// <summary>The end of a census cycle: shared units here the host didn't show (made before the cycle began) go.</summary>
 	private static void CensusSweep(DXGame g)
@@ -1724,6 +2099,11 @@ public static class HintSync
 			{
 				continue;
 			}
+			// made here after the host's cycle began: the host's census couldn't list it
+			if (_bornAt.TryGetValue(id, out var born) && born >= cycleStart)
+			{
+				continue;
+			}
 			extra.Add(e);
 		}
 		foreach (DXEntity e in extra)
@@ -1733,7 +2113,10 @@ public static class HintSync
 		CensusExtra += extra.Count;
 		if (extra.Count > 0)
 		{
-			Log.Info($"Hint sync: census - {extra.Count} unit(s) here the host doesn't have, taken away ({string.Join(", ", extra.Take(5).Select((DXEntity e) => e.GetType().Name))}{(extra.Count > 5 ? ", ..." : "")})");
+			Log.Info($"Hint sync: census - {extra.Count} unit(s) here the host doesn't have, taken away: " + string.Join(", ", from e in extra
+				group e by e.GetType().Name into k
+				orderby k.Count() descending
+				select k.Key + " " + k.Count()));
 		}
 	}
 }

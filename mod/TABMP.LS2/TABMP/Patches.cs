@@ -1048,7 +1048,7 @@ public static class Patches
 		{
 			// 0.26.0: a generator made without a seed in the free simulation: seeded from the maker's stream (the same on
 			// every PC), then it runs as it is
-			if (!SimContext.InVisual)
+			if (!SimContext.InVisual && !SimContext.FreeLocalDraws)
 			{
 				__instance.Initialize(SimContext.FreeSeed());
 			}
@@ -1138,6 +1138,10 @@ public static class Patches
 		if (SimContext.Follower && !_inIdPostfix)
 		{
 			HintSync.OnIdAssigned(__instance, value);
+		}
+		if (_freeIdTrace && !_inIdPostfix && SimContext.Free && SimContext.InSim && !SimContext.InVisual && Hud.ZXEntityType.IsInstanceOfType(__instance) && Interlocked.Increment(ref _freeIdTraced) <= 20000)
+		{
+			Log.Info($"free id {value:X} {__instance.GetType().Name} tick {SimContext.Tick}{(HintSync.Applying ? " (from a hint)" : "")} by {SimContext.FreeTraceSite()}");
 		}
 		if (!_inIdPostfix && SimContext.InSim && SimContext.Active && !SimContext.Free && !Hud.ZXEntityType.IsInstanceOfType(__instance) && SimContext.TryRebandEffectId(value, out var local, out var rolledBack))
 		{
@@ -1452,6 +1456,11 @@ public static class Patches
 
 	/// <summary>A new id the game gives during a deterministic load comes from the load band (off with --no-reserve-load-ids).</summary>
 	private static bool _reidInLoadBand = true;
+
+	/// <summary>Test (--free-id-trace): every unit's new id in the free simulation goes to the log, with its maker.</summary>
+	internal static bool _freeIdTrace;
+
+	private static int _freeIdTraced;
 
 	private static void AddEntity_Prefix(DXEntity entity, out ulong __state)
 	{

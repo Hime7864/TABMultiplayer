@@ -214,6 +214,10 @@ public static class Deferred
 					SimContext.EnterVisual();
 				}
 				SimContext.FreeEnterContext(0xDEF0000000000000uL ^ (item.FreeKey * 11400714819323198485uL));
+				if (Patches._freeIdTrace)
+				{
+					SimContext.FreeNote = $"deferred by {item.FreeKey:X} #{item.FreeSeq} due {item.Tick}: {item.Action.Method.DeclaringType?.Name}.{item.Action.Method.Name}";
+				}
 				try
 				{
 					item.Action();

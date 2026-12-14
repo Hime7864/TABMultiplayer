@@ -151,6 +151,11 @@ RECORDING NAMES
   --net-jitter MS            Test: with or without --net-lag, up to MS more each way, at random.
   --fps-cap N                Test: at most N frames a second (a slower PC; the simulation runs one tick per frame).
   --tick-cost MS             Test: every tick costs MS more (a CPU-bound PC; busy-waits, the game state is untouched).
+  --free-draws local         Test, hint sync: the randoms are each thread's own, as in the game itself, instead of the
+                             units' shared streams (to measure what the shared streams save in corrections).
+  --free-id-trace            Test, hint sync: every unit's new id goes to the log with its maker (to compare the PCs).
+  --no-defeat                Test: a fallen command center doesn't end the game (long test runs on a save whose
+                             colonies are about to fall). Every player needs it (the host's game decides).
   --checksum-interval N      Compare the players' state checksums every N ticks: 1, 2, 3, 5, 6, 10, 15 or 30 (10 in
                              a co-op game, 1 when recording; anything else is ignored). The host decides - a joining
                              player and a replay use the host's / the recording's value.

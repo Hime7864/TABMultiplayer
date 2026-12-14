@@ -112,6 +112,8 @@ public static class EndGame
 			_remoteColony = -1;
 			_remoteFrom = null;
 		}
+		_leftToHostLogged = false;
+		_noDefeatLogged = false;
 		_f11 = (_f12 = false);
 	}
 
@@ -148,14 +150,63 @@ public static class EndGame
 	/// <summary>In the simulation (every PC, the same tick): a command center that ends the game was overrun or destroyed.</summary>
 	public static void Fell(DXEntity cc, GameOverReason reason)
 	{
+		if (LeftToHost($"command center #{cc.ID:X} {reason}"))
+		{
+			return;
+		}
 		Declare(SimContext.Tick, reason, Colonies.On ? Ownership.Of(cc) : (-1), $"command center #{cc.ID:X} at ({cc.CellX}, {cc.CellY}), in the simulation");
 	}
 
 	/// <summary>After a tick (every PC, the same tick): a colony's command center that stood doesn't any more.</summary>
 	public static void ColonyFell(int colony)
 	{
+		if (LeftToHost($"colony {colony} without a command center") || NoDefeat($"colony {colony} without a command center"))
+		{
+			return;
+		}
 		Declare(SimContext.Tick, GameOverReason.NoCommandCenter, colony, "seen after the tick");
 	}
+
+	/// <summary>
+	/// 0.26.0, the hint sync on a joining PC: the host's game decides the end (this PC's game follows it, a tick or two
+	/// apart, and takes no damage of its own); its GameOver message ends the game here (<see cref="OnRemote"/>). True
+	/// (logged once per game) when this PC's own end is left to the host.
+	/// </summary>
+	private static bool LeftToHost(string what)
+	{
+		if (!SimContext.Free || !SimContext.Follower)
+		{
+			return false;
+		}
+		if (!_leftToHostLogged)
+		{
+			_leftToHostLogged = true;
+			Log.Info("Game over here (" + what + ") left to the host: its GameOver message ends the game (hint sync)");
+		}
+		return true;
+	}
+
+	private static bool _leftToHostLogged;
+
+	/// <summary>
+	/// Test (--no-defeat): a fallen command center doesn't end the game (long test runs on a save whose colonies are
+	/// about to fall). True (logged once per game) when <paramref name="what"/> is let go.
+	/// </summary>
+	public static bool NoDefeat(string what)
+	{
+		if (Config.Current == null || !Config.Current.NoDefeat)
+		{
+			return false;
+		}
+		if (!_noDefeatLogged)
+		{
+			_noDefeatLogged = true;
+			Log.Info("Test (--no-defeat): " + what + " - the game goes on");
+		}
+		return true;
+	}
+
+	private static bool _noDefeatLogged;
 
 	/// <summary>Ends the game after tick <paramref name="tick"/> (once); the end screen and the message follow at the next frame (<see cref="Frame"/>).</summary>
 	private static void Declare(long tick, GameOverReason reason, int colony, string how)
@@ -225,12 +276,19 @@ public static class EndGame
 		}
 	}
 
-	/// <summary>The game's end (<paramref name="__0"/> = won), at the start of a frame: its screen; a game not ended yet ends here.</summary>
-	private static void EndPrefix(bool __0)
+	/// <summary>
+	/// The game's end (<paramref name="__0"/> = won), at the start of a frame: its screen; a game not ended yet ends
+	/// here - on a joining PC of the hint sync only with the host's GameOver message (false: the screen waits for it).
+	/// </summary>
+	private static bool EndPrefix(bool __0)
 	{
 		if (!Session.LockstepRunning || _screen)
 		{
-			return;
+			return true;
+		}
+		if (!Active && (LeftToHost("the game's own " + (__0 ? "won" : "lost") + " screen") || (!__0 && NoDefeat("the game's own lost screen"))))
+		{
+			return false;
 		}
 		_screen = true;
 		if (!Active)
@@ -238,6 +296,7 @@ public static class EndGame
 			Declare((Session.Instance?.Lock?.NextTick ?? 0L) - 1, __0 ? GameOverReason.Won : GameOverReason.Lost, -1, "the game's own end");
 		}
 		Log.Info("End of the game: the game's " + (__0 ? "WON" : "LOST") + " screen (delays run on real time from now on; the end pause stays on this machine)");
+		return true;
 	}
 
 	/// <summary>

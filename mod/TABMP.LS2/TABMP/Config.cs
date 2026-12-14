@@ -375,6 +375,15 @@ public sealed class Config
 	/// </summary>
 	public string BenchSaveAs = "";
 
+	/// <summary>Test (--free-draws shared|local): the free simulation's random draws (see SimContext.FreeLocalDraws).</summary>
+	public string FreeDraws = "shared";
+
+	/// <summary>Test (--free-id-trace): log every unit's new id in the free simulation with its maker.</summary>
+	public bool FreeIdTrace;
+
+	/// <summary>Test (--no-defeat): a fallen command center doesn't end the game (see EndGame.NoDefeat).</summary>
+	public bool NoDefeat;
+
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
 
@@ -574,6 +583,9 @@ public sealed class Config
 		if (k == "tickcost") { int.TryParse(v, out TickCost); return; }
 		if (k == "benchseconds") { int.TryParse(v, out BenchSeconds); BenchSeconds = Math.Max(0, BenchSeconds); return; }
 		if (k == "benchsaveas") { BenchSaveAs = v; return; }
+		if (k == "freedraws") { FreeDraws = (v == "local") ? "local" : "shared"; return; }
+		if (k == "freeidtrace") { FreeIdTrace = v == "1" || v == "true"; return; }
+		if (k == "nodefeat") { NoDefeat = v == "1" || v == "true"; return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1237,6 +1249,9 @@ public sealed class Config
 		A("tickcost", TickCost);
 		A("benchseconds", BenchSeconds);
 		A("benchsaveas", BenchSaveAs);
+		A("freedraws", FreeDraws);
+		A("freeidtrace", FreeIdTrace ? "1" : "0");
+		A("nodefeat", NoDefeat ? "1" : "0");
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);

@@ -5,10 +5,11 @@ namespace TABMP.MP;
 
 /// <summary>
 /// 0.26.0: the command flow of the hint sync, behind the lockstep's interface so the session and the capture code keep
-/// working unchanged. There is no waiting and no input delay: the host runs every player's commands at its next tick
-/// in the order they reach it, and relays each to every other player (<see cref="HintSync.RelayCommand"/>), who runs it
-/// as soon as it arrives - in order with the host's hints (<see cref="HintSync.BeforeTick"/>). A joining player's own
-/// commands go to the host and come back with the host's order, so every PC runs them in the same order.
+/// working unchanged. There is no waiting and no input delay on the host: it runs every player's commands at its next
+/// tick in the order they reach it, then sends them to every joining player with that tick
+/// (<see cref="HintSync.RelayCommands"/>). A joining PC's game runs a few ticks behind the host's and runs each command at
+/// the host's tick, in order with the host's hints (<see cref="HintSync.BeforeTick"/>). A joining player's own commands go
+/// to the host and come back with the host's order and tick, so every PC runs them in the same order at the same tick.
 /// </summary>
 public sealed class HintRelay : ILockstep
 {
@@ -65,15 +66,7 @@ public sealed class HintRelay : ILockstep
 				_ready.Add(c);
 			}
 		}
-		if (_solo)
-		{
-			return;
-		}
-		if (_host)
-		{
-			HintSync.RelayCommand(c, -1);
-		}
-		else
+		if (!_host && !_solo)
 		{
 			HintSync.SendCommandUp(c);
 		}
@@ -137,6 +130,11 @@ public sealed class HintRelay : ILockstep
 			}
 			List<NetCommand> list = new List<NetCommand>(_ready);
 			_ready.Clear();
+			// every joining PC runs them at this same tick of its game
+			if (_host && !_solo)
+			{
+				HintSync.RelayCommands(list, tick);
+			}
 			return list;
 		}
 	}

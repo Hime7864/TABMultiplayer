@@ -262,6 +262,10 @@ public static partial class Driver
 			using (SimContext.Enter())
 			{
 				SimContext.FreeEnterContext(CommandKey(item));
+				if (Patches._freeIdTrace)
+				{
+					SimContext.FreeNote = $"command {item.Player}/{item.Seq}";
+				}
 				try
 				{
 					Replay.Execute(item, s.Me);
@@ -341,6 +345,10 @@ public static partial class Driver
 						if (sys != null && sys.Enabled)
 						{
 							SimContext.FreeEnterContext(KeySystemStart + (ulong)i);
+							if (Patches._freeIdTrace)
+							{
+								SimContext.FreeNote = "system " + i + " " + sys.GetType().Name;
+							}
 							long since = (perSystem ? Profiler.T : 0);
 							try
 							{
@@ -387,6 +395,10 @@ public static partial class Driver
 						if (sys2 != null && sys2.Enabled)
 						{
 							SimContext.FreeEnterContext(KeySystemFinish + (ulong)l);
+							if (Patches._freeIdTrace)
+							{
+								SimContext.FreeNote = "system finish " + l + " " + sys2.GetType().Name;
+							}
 							long since3 = (perSystem ? Profiler.T : 0);
 							try
 							{

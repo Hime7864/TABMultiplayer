@@ -87,6 +87,30 @@ public static class SimContext
 	/// </summary>
 	public static volatile bool Free;
 
+	/// <summary>
+	/// Test (--free-draws local): in the free simulation the shared randoms draw from a generator of each thread's own,
+	/// as the game itself does, instead of the entities' shared streams (ids still come from the streams). For measuring
+	/// what the shared streams save in corrections.
+	/// </summary>
+	public static bool FreeLocalDraws;
+
+	[ThreadStatic]
+	private static ulong _localDrawState;
+
+	private static uint LocalDraw()
+	{
+		ulong x = _localDrawState;
+		if (x == 0uL)
+		{
+			x = Mix((ulong)Environment.TickCount ^ ((ulong)Thread.CurrentThread.ManagedThreadId << 32) ^ (ulong)System.Diagnostics.Stopwatch.GetTimestamp()) | 1uL;
+		}
+		x ^= x << 13;
+		x ^= x >> 7;
+		x ^= x << 17;
+		_localDrawState = x;
+		return (uint)(x >> 32);
+	}
+
 	/// <summary>A free-simulation stream: its key (the session seed and its owner), the draws and ids it gave.</summary>
 	private sealed class FreeStream
 	{
@@ -145,6 +169,7 @@ public static class SimContext
 		_freeEntity = null;
 		_freeCtx = key;
 		_freeStream = null;
+		FreeNote = null;
 	}
 
 	public static void FreeLeave()
@@ -152,7 +177,12 @@ public static class SimContext
 		_freeEntity = null;
 		_freeCtx = 0uL;
 		_freeStream = null;
+		FreeNote = null;
 	}
+
+	/// <summary>Test (--free-id-trace): what the current context is (set by its runner only while the trace is on).</summary>
+	[ThreadStatic]
+	public static string FreeNote;
 
 	private static FreeStream Stream()
 	{
@@ -247,6 +277,15 @@ public static class SimContext
 	{
 		DXEntity e = _freeEntity;
 		return (e != null) ? e.ID : _freeCtx;
+	}
+
+	/// <summary>Test (--free-id-trace): the current stream's owner and how many ids it gave, for the id trace.</summary>
+	public static string FreeTraceSite()
+	{
+		FreeStream s = _freeStream;
+		DXEntity e = _freeEntity;
+		string who = (e != null) ? (e.GetType().Name + " " + e.ID.ToString("X")) : ("ctx " + _freeCtx.ToString("X") + ((FreeNote != null) ? (" [" + FreeNote + "]") : ""));
+		return (s == null) ? (who + " (no stream)") : $"{who} #{Interlocked.Read(ref s.Ids)}";
 	}
 
 	/// <summary>The free simulation: the current stream's next deferred-work number (its adds, in its own order).</summary>
@@ -511,7 +550,7 @@ public static class SimContext
 				value = 0u;
 				return false;
 			}
-			value = FreeDraw();
+			value = (FreeLocalDraws ? LocalDraw() : FreeDraw());
 			return true;
 		}
 		if (inst != _rng && !IsShared(inst) && _native.TryGetValue(inst, out var value2))
@@ -596,7 +635,13 @@ public static class SimContext
 			}
 			uint result;
 			long n;
-			if (_depth > 0 && _visual == 0 && Free)
+			if (Free && TABMP.MP.HintSync.Applying)
+			{
+				// a unit made from the host's hint takes the host's id right after: a local one meanwhile (no stream counts it)
+				result = LocalHi;
+				n = ++_localId;
+			}
+			else if (_depth > 0 && _visual == 0 && Free)
 			{
 				// 0.26.0: the free simulation's ids: the maker's stream (the same on every PC that makes the same thing)
 				ulong id = FreeId(out _);

@@ -502,6 +502,15 @@ internal static class Program
 			case "--save-as":
 				config.BenchSaveAs = next() ?? "";
 				break;
+			case "--free-draws":
+				config.FreeDraws = (next() == "local") ? "local" : "shared";
+				break;
+			case "--free-id-trace":
+				config.FreeIdTrace = true;
+				break;
+			case "--no-defeat":
+				config.NoDefeat = true;
+				break;
 			case "--checksum-interval":
 			{
 				if (int.TryParse(next(), out int ci) && Config.ValidChecksumInterval(ci))

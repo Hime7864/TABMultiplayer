@@ -6080,6 +6080,12 @@ public sealed partial class Session
 		TeamHud.Begin();
 		if (hints)
 		{
+			SimContext.FreeLocalDraws = Cfg.FreeDraws == "local";
+			Patches._freeIdTrace = Cfg.FreeIdTrace;
+			if (SimContext.FreeLocalDraws)
+			{
+				Log.Info("Free simulation: --free-draws local - the randoms are each thread's own (test)");
+			}
 			Driver.BeginFree(DXGame.Current, follower: IsClient);
 			HintSync.Begin(this, IsHost, !Coop);
 		}

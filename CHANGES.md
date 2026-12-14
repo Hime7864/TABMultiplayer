@@ -12,27 +12,34 @@ Every player in a game needs the same version, and each release below refuses pl
     it arrives;
   - the host sends what the other games need to follow it, 10 times a second: unit positions (closely near a
     player's units and buildings, elsewhere only when a unit is well off), life and deaths, units made and lost,
-    building progress and the stocks, and every 30 s a round of every unit as a safety net. A joining game takes no
-    damage of its own: life and deaths come from the host.
+    buildings infected, building progress and the stocks, and every 60 s a round of every unit as a safety net. A
+    joining game takes no damage and infects no building of its own: life, deaths and infections come from the host,
+    and so does the end of the game.
+  - a joining game carries the host's positions forward by the tick or two between them, and a unit that drifted
+    slides back over a few ticks instead of hopping.
 - **The randomness stays shared:** each unit draws its random numbers from a stream of its own (the game's shared seed
   and the unit's id, counting its own draws, whatever thread or order it updates in), and a new unit's id comes from
-  its maker's stream. A zombie's roaming, a wave's spawns, a trained soldier or a placed building come out the same on
-  every PC wherever the games agree, and the host's hints only correct what drifts: on a big late game the joining
-  game corrected about 5 positions a second instead of 560.
+  its maker's stream. A zombie's roaming, a wave's spawns, the zombies an infected building raises, a trained soldier
+  or a placed building come out the same on every PC wherever the games agree, and the host's hints only correct what
+  drifts. The same new map and bots, with and without the shared streams: 13,910 position corrections in 3 minutes
+  without, 1,431 with (-90%), 774 with the carried-forward positions. On a big late game: 911 corrections in 3
+  minutes, about 5 a second for 32,000 units.
 - **Faster:** on a big late game (The Deep Forest, 124,000 entities) the tick takes 9.6 ms instead of 17.6 ms, and at
   60 fps the game uses 3.5 logical processors instead of 5.1 (-31%). The game alone doesn't hold full speed on that
   map (0.76x: its physics thread falls behind); the mod's tick holds 30 ticks a second. A host and a joining game on
   one PC: 30 ticks a second each on that map, where the lockstep managed 10.7.
-- **Network:** the host sends each joining player about 15 to 30 KB/s in a big game; a joining player sends only its
-  commands.
+- **Network:** the host sends each joining player about 15 KB/s in a big game (124,000 entities) and 3 to 14 KB/s in
+  a new one; a joining player sends only its commands.
 - `--lockstep` (or `--sync lockstep`) keeps the old way; the host's choice applies to every player.
 - Players need 0.26.0 (0.25.x is refused).
 
 For testers: the multi-player test and the benchmark stop a run that hangs (a game not playing 5 minutes after the
 start, a log that stops, a lost game, or the run's own deadline), take a picture of every game window first, and keep
 the test save aside for the run (the game deletes a survival save when the game is lost). `--save-as NAME` saves a
-loaded game under another name (a renamed save file doesn't load). The test bot's host game now closes at its time
-also after the joining games closed theirs.
+loaded game under another name (a renamed save file doesn't load); `--no-defeat` keeps a game going when a command
+center falls (long runs on a save whose colonies are about to fall); `--free-draws local` and `--free-id-trace`
+measure and compare the shared streams. The test bot's host game now closes at its time also after the joining games
+closed theirs.
 
 ## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
 
