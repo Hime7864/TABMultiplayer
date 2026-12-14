@@ -20,6 +20,8 @@ TABMP 0.26.0 (community build). Every player needs 0.26.0.
 - Units keep the same random choices and ids on every PC (a shared seed), so the games stay close between the host's
   corrections, also over a slow connection.
 - --lockstep keeps the old way.
+- Steam & tools > Updates: go back to a stable version (0.25.14 or 0.24.11) in one click; the version list shows
+  every release again (it was empty since 0.25.5).
 
 TABMP 0.25.14 (community build). Every player needs 0.25.14.
 - Frames no longer wait for each tick to finish before drawing (only when catching up), as up to 0.24.15.

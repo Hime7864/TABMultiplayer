@@ -25,7 +25,7 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private LaunchOptionsState _state;
 
-	/// <summary>The releases the version picker offers (null: not asked GitHub yet, or the request failed).</summary>
+	/// <summary>The releases the version picker offers (null: not asked GitHub yet).</summary>
 	private List<Updater.Release> _releases;
 
 	private bool _versionsLoading;
@@ -186,7 +186,10 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private void UpdInstall_Click(object sender, RoutedEventArgs e) => _w.InstallUpdate();
 
-	/// <summary>Asks GitHub (one request) for the releases the version picker offers, newest first.</summary>
+	/// <summary>
+	/// Asks GitHub for the releases (100 per request): the stable versions' buttons and the version list, newest first.
+	/// The stable versions are offered also when GitHub can't be asked.
+	/// </summary>
 	private async void LoadVersions()
 	{
 		_versionsLoading = true;
@@ -195,31 +198,22 @@ internal partial class ToolsPage : UserControl, IPage
 		VersionNote.Text = "Asking GitHub for the releases...";
 		VersionNote.Foreground = Fx.Sub;
 		VersionNote.Visibility = Visibility.Visible;
-		List<Updater.Release> releases = null;
 		string why = null;
-		await Task.Run(delegate
-		{
-			releases = Updater.Releases(out why);
-		});
+		List<Updater.Release> releases = await Task.Run(() => Updater.Releases(out why));
 		_versionsLoading = false;
-		if (releases == null)
-		{
-			VersionNote.Text = "Couldn't list the releases: " + why + ".";
-			VersionNote.Foreground = Fx.Warn;
-			return;
-		}
 		_releases = releases;
 		Version current = Updater.Parse(ModInfo.Version);
-		VersionBox.Items.Clear();
-		foreach (Updater.Release r in releases)
-		{
-			string date = r.PublishedAt == default ? "" : " - " + r.PublishedAt.ToString("yyyy-MM-dd");
-			VersionBox.Items.Add(new VersionChoice(r, r.Version.ToString(3) + date + (r.Version == current ? " (installed)" : "")));
-		}
+		List<VersionChoice> choices = releases.Select((Updater.Release r) => new VersionChoice(r, r.Version == current)).ToList();
+		StableList.ItemsSource = choices.Where((VersionChoice c) => c.Release.Stable).ToList();
+		VersionBox.ItemsSource = choices;
 		VersionBox.IsEnabled = true;
-		VersionNote.Text = releases.Count == 0 ? "No installable TABMP releases were found." : "Every player in a game needs the same version.";
-		VersionNote.Foreground = Fx.Sub;
-		VersionBox.SelectedItem = VersionBox.Items.OfType<VersionChoice>().FirstOrDefault((VersionChoice c) => c.Release.Version == current);
+		VersionBox.SelectedItem = choices.FirstOrDefault((VersionChoice c) => c.Installed) ?? choices.FirstOrDefault();
+		if (why != null)
+		{
+			VersionNote.Text = "Couldn't list every release: " + why + ". The stable versions can still be installed.";
+			VersionNote.Foreground = Fx.Warn;
+		}
+		Fx.Show(VersionNote, why != null);
 		UpdateVersionInstall();
 	}
 
@@ -227,27 +221,47 @@ internal partial class ToolsPage : UserControl, IPage
 
 	private void UpdateVersionInstall()
 	{
-		Version current = Updater.Parse(ModInfo.Version);
-		VersionInstall.IsEnabled = !_installing && VersionBox.SelectedItem is VersionChoice choice && choice.Release.Version != current;
+		VersionInstall.IsEnabled = !_installing && VersionBox.SelectedItem is VersionChoice choice && choice.CanInstall;
+		StableList.IsEnabled = !_installing;
+	}
+
+	private void VersionInstall_Click(object sender, RoutedEventArgs e)
+	{
+		if (VersionBox.SelectedItem is VersionChoice choice)
+		{
+			Install(choice);
+		}
+	}
+
+	private void StableInstall_Click(object sender, RoutedEventArgs e)
+	{
+		if ((sender as FrameworkElement)?.Tag is VersionChoice choice)
+		{
+			Install(choice);
+		}
 	}
 
 	/// <summary>
-	/// Installs the release picked in the version list (an older one included): the update flow's download, checksum,
-	/// file swap and restart, after the launcher's confirm.
+	/// Installs a release from the version list or a stable version's button (an older one included) after the
+	/// launcher's confirm: the update flow's download, checksum, file swap and restart.
 	/// </summary>
-	private async void VersionInstall_Click(object sender, RoutedEventArgs e)
+	private async void Install(VersionChoice choice)
 	{
-		if (_installing || !(VersionBox.SelectedItem is VersionChoice choice) || choice.Release.Version == Updater.Parse(ModInfo.Version))
+		if (_installing || !choice.CanInstall)
 		{
 			return;
 		}
 		Updater.Release r = choice.Release;
-		if (!await _w.Confirm("Install TABMP " + r.Version.ToString(3) + "?", "Every player in a game needs the same version. Your saves and settings are kept.", "Install", "Cancel"))
+		string v = r.Version.ToString(3);
+		Version current = Updater.Parse(ModInfo.Version);
+		bool older = current != null && r.Version < current;
+		string text = (r.Stable ? v + " is a stable version. " : "") + "Every player in a game needs the same version.\n\nThe launcher downloads it from GitHub, checks it, replaces its files and restarts. Your settings, saves, maps and recordings stay" + (older ? " (a recording made with a newer version may not play in " + v + ").\n\nTo come back to the newest version: Steam & tools > Updates > Check now, then Install update." : ".");
+		if (!await _w.Confirm((older ? "Go back to TABMP " : "Install TABMP ") + v + "?", text, "Install", "Cancel"))
 		{
 			return;
 		}
 		_installing = true;
-		VersionInstall.IsEnabled = false;
+		UpdateVersionInstall();
 		string err = await _w.InstallRelease(r, canRetryUpdate: false);
 		_installing = false;
 		if (err != null)
@@ -256,20 +270,38 @@ internal partial class ToolsPage : UserControl, IPage
 		}
 	}
 
-	/// <summary>A release in the version picker: its text (version, date, "(installed)") and the release.</summary>
-	private sealed class VersionChoice
+	/// <summary>A release in the version list and the stable versions' buttons: what they show, and the release.</summary>
+	public sealed class VersionChoice
 	{
-		public readonly Updater.Release Release;
+		public Updater.Release Release { get; }
 
-		private readonly string _text;
+		/// <summary>The running version (it can't be installed again).</summary>
+		public bool Installed { get; }
 
-		public VersionChoice(Updater.Release release, string text)
+		public VersionChoice(Updater.Release release, bool installed)
 		{
 			Release = release;
-			_text = text;
+			Installed = installed;
 		}
 
-		public override string ToString() => _text;
+		public string Label => Release.Version.ToString(3);
+
+		public string Detail => (Release.PublishedAt == default ? "" : Release.PublishedAt.ToString("yyyy-MM-dd")) + (Installed ? (Release.PublishedAt == default ? "" : " - ") + "installed" : "");
+
+		public Visibility StableVisibility => Release.Stable ? Visibility.Visible : Visibility.Collapsed;
+
+		public bool CanInstall => !Installed;
+
+		public string ButtonText => Installed ? Label + " (installed)" : "Install " + Label;
+
+		public string ButtonGlyph => Installed ? "\uE73E" : "\uE896";
+
+		public string Tip => Installed ? "The version you have." : "Downloads TABMP " + Label + " from GitHub, checks it and restarts the launcher with it.";
+
+		/// <summary>The list item's whole text (what a screen reader says).</summary>
+		public string Text => Label + (Release.Stable ? " stable" : "") + (Detail.Length > 0 ? " - " + Detail : "");
+
+		public override string ToString() => Text;
 	}
 
 	public void SetUpdateStatus(string text, Brush color, bool busy, bool canInstall = false)

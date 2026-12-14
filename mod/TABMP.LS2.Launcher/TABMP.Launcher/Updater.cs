@@ -41,10 +41,29 @@ internal static class Updater
 		public long ZipSize;
 
 		public Version Version;
+
+		/// <summary>One of the <see cref="StablePins"/>: offered as a stable version to go back to.</summary>
+		public bool Stable;
 	}
 
 	/// <summary>The GitHub repository (owner/name) the releases come from.</summary>
 	public const string Repo = "Hime7864/TABMultiplayer";
+
+	/// <summary>
+	/// The versions marked stable, newest first, with the SHA-256 of their release zip. The launcher offers them to go
+	/// back to, also when GitHub can't list its releases (the zip's address is known), and checks their download
+	/// against this checksum rather than the one the release publishes.
+	/// </summary>
+	private static readonly (string Version, string Sha256)[] StablePins = new (string, string)[2]
+	{
+		("0.25.14", "82a83ab45d77d8a0525dbc2db77250b919c0192bb63a8f5627c4a705f1e6a621"),
+		("0.24.11", "9ad81f7495aabcc662242e19a92ade1a617d45c31f2f0c4b57957e0aa2acd339")
+	};
+
+	/// <summary>How many releases one request lists (GitHub's most), and how many requests at most.</summary>
+	private const int PageSize = 100;
+
+	private const int MaxPages = 10;
 
 	/// <summary>The first version number (2 to 4 parts) in a string such as "v0.13.8" or "TABMP 0.13.8", or null.</summary>
 	public static Version Parse(string v)
@@ -120,26 +139,32 @@ internal static class Updater
 	}
 
 	/// <summary>
-	/// The published releases that have a TABMP-&lt;version&gt;.zip, newest first, or null with the reason. One request
-	/// (/releases?per_page=50); drafts, prereleases and releases without that .zip are skipped.
+	/// The published releases that have a TABMP-&lt;version&gt;.zip, newest first, the stable versions always among them;
+	/// drafts and prereleases are skipped. GitHub lists 100 per request (/releases?per_page=100&amp;page=N). If it
+	/// couldn't be asked, <paramref name="why"/> says why and the list has what was read plus the stable versions.
 	/// </summary>
 	public static List<Release> Releases(out string why)
 	{
 		why = null;
+		List<Release> releases = new List<Release>();
 		try
 		{
-			string input;
-			using (WebClient webClient = Client())
+			for (int page = 1; page <= MaxPages; page++)
 			{
-				input = webClient.DownloadString("https://api.github.com/repos/" + Repo + "/releases?per_page=50");
-			}
-			List<Release> releases = new List<Release>();
-			if (new JavaScriptSerializer
-			{
-				MaxJsonLength = 8388608
-			}.Deserialize<object>(input) is ArrayList array)
-			{
-				foreach (object item in array)
+				string input;
+				using (WebClient webClient = Client())
+				{
+					input = webClient.DownloadString($"https://api.github.com/repos/{Repo}/releases?per_page={PageSize}&page={page}");
+				}
+				// A JSON array comes out as object[] (an ArrayList only inside a typed dictionary): both are ILists.
+				if (!(new JavaScriptSerializer
+				{
+					MaxJsonLength = 8388608
+				}.DeserializeObject(input) is IList items))
+				{
+					break;
+				}
+				foreach (object item in items)
 				{
 					if (!(item is Dictionary<string, object> dictionary) || B(dictionary, "draft") || B(dictionary, "prerelease"))
 					{
@@ -152,14 +177,43 @@ internal static class Updater
 						releases.Add(release);
 					}
 				}
+				if (items.Count < PageSize)
+				{
+					break;
+				}
 			}
-			return releases.OrderByDescending((Release r) => r.Version).ThenByDescending((Release r) => r.PublishedAt).ToList();
 		}
 		catch (Exception ex)
 		{
 			why = "couldn't ask GitHub (" + (ex.InnerException ?? ex).Message + ")";
-			return null;
 		}
+		foreach ((string version, string sha256) in StablePins)
+		{
+			Version v = Parse(version);
+			if (!releases.Any((Release r) => r.Version == v))
+			{
+				releases.Add(Pinned(version, sha256));
+			}
+		}
+		return releases.OrderByDescending((Release r) => r.Version).ThenByDescending((Release r) => r.PublishedAt).ToList();
+	}
+
+	/// <summary>A stable version's release from its pin alone: the zip's address on GitHub and the pinned checksum.</summary>
+	private static Release Pinned(string version, string sha256)
+	{
+		string zip = "TABMP-" + version + ".zip";
+		return new Release
+		{
+			Tag = "v" + version,
+			Name = "TABMP " + version,
+			Page = "https://github.com/" + Repo + "/releases/tag/v" + version,
+			Notes = "",
+			ZipName = zip,
+			ZipUrl = "https://github.com/" + Repo + "/releases/download/v" + version + "/" + zip,
+			Sha256 = sha256,
+			Version = Parse(version),
+			Stable = true
+		};
 	}
 
 	private static Dictionary<string, object> Json(string text)
@@ -182,9 +236,9 @@ internal static class Updater
 			PublishedAt = Date(S(dictionary, "published_at"))
 		};
 		release.Version = Parse(release.Tag) ?? Parse(release.Name);
-		if (dictionary.TryGetValue("assets", out var value) && value is ArrayList arrayList)
+		if (dictionary.TryGetValue("assets", out var value) && value is IList assets)
 		{
-			foreach (Dictionary<string, object> item in arrayList)
+			foreach (Dictionary<string, object> item in assets.OfType<Dictionary<string, object>>())
 			{
 				string text = S(item, "name") ?? "";
 				if (text.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -215,6 +269,15 @@ internal static class Updater
 						break;
 					}
 				}
+			}
+		}
+		foreach ((string version, string sha256) in StablePins)
+		{
+			if (release.Version != null && Parse(version) == release.Version)
+			{
+				release.Stable = true;
+				release.Sha256 = sha256;
+				break;
 			}
 		}
 		return release;

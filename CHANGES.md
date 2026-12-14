@@ -39,6 +39,10 @@ Every player in a game needs the same version, and each release below refuses pl
   unpause that cross (two players at once, or a save's own unpause) end the same on every PC; before, one game could
   stay paused while the others ran on.
 - `--lockstep` (or `--sync lockstep`) keeps the old way; the host's choice applies to every player.
+- **Go back to a stable version:** Steam & tools > Updates offers the stable versions, 0.25.14 and 0.24.11, as
+  one-click installs; the launcher checks the download against the checksum it carries, and offers them also when
+  GitHub can't list its releases. The version list shows every release again, the stable ones marked: since 0.25.5 it
+  came out empty, so no older version could be installed. The launcher reads all the releases, not only the newest 50.
 - Players need 0.26.0 (0.25.x is refused).
 
 For testers: the multi-player test and the benchmark stop a run that hangs (a game not playing 5 minutes after the

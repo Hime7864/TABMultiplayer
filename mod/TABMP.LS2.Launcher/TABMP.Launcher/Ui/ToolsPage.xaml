@@ -107,17 +107,56 @@
 							</Button>
 						</StackPanel>
 					</Grid>
-					<!-- Install any release, older ones included: a downgrade, or a version a game needs -->
-					<Grid Margin="0,16,0,0">
+					<!-- Go back to a stable version, or install any release (older ones included): a version a game needs -->
+					<Border Height="1" Background="{StaticResource LineBrush}" Margin="0,18,0,16"/>
+					<TextBlock Text="Stable versions" Style="{StaticResource Caption}"/>
+					<TextBlock Style="{StaticResource Hint}" Text="Tested versions to go back to if this one gives you trouble. Every player in a game needs the same version; your settings, saves and maps stay."/>
+					<ItemsControl x:Name="StableList" Margin="0,12,0,0" Focusable="False">
+						<ItemsControl.ItemsPanel>
+							<ItemsPanelTemplate>
+								<WrapPanel/>
+							</ItemsPanelTemplate>
+						</ItemsControl.ItemsPanel>
+						<ItemsControl.ItemTemplate>
+							<DataTemplate>
+								<Button Style="{StaticResource GoodButton}" Margin="0,0,10,8" Click="StableInstall_Click" Tag="{Binding}" IsEnabled="{Binding CanInstall}"
+										ToolTip="{Binding Tip}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding ButtonText}">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="{Binding ButtonGlyph}" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+										<TextBlock Text="{Binding ButtonText}" VerticalAlignment="Center"/>
+									</StackPanel>
+								</Button>
+							</DataTemplate>
+						</ItemsControl.ItemTemplate>
+					</ItemsControl>
+					<Grid Margin="0,8,0,0">
 						<Grid.ColumnDefinitions>
 							<ColumnDefinition Width="Auto"/>
 							<ColumnDefinition Width="Auto"/>
 							<ColumnDefinition Width="Auto"/>
 						</Grid.ColumnDefinitions>
 						<TextBlock Text="Install another version" Foreground="{StaticResource SubBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-						<ComboBox x:Name="VersionBox" Grid.Column="1" MinWidth="260" HorizontalAlignment="Left" SelectionChanged="VersionBox_SelectionChanged"
+						<ComboBox x:Name="VersionBox" Grid.Column="1" MinWidth="300" HorizontalAlignment="Left" SelectionChanged="VersionBox_SelectionChanged"
 								AutomationProperties.Name="Install another version"
-								ToolTip="Every published TABMP release, newest first. Every player in a game needs the same version."/>
+								ToolTip="Every published TABMP release, newest first. Every player in a game needs the same version.">
+							<ComboBox.ItemTemplate>
+								<DataTemplate>
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="{Binding Label}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+										<Border Visibility="{Binding StableVisibility}" Margin="8,0,0,0" CornerRadius="3" Padding="6,0,6,1" VerticalAlignment="Center"
+												Background="#FF1E2A12" BorderBrush="#FF5C7A2E" BorderThickness="1">
+											<TextBlock Text="stable" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource HudBrush}"/>
+										</Border>
+										<TextBlock Text="{Binding Detail}" Margin="8,0,0,0" Foreground="{StaticResource DimBrush}" VerticalAlignment="Center"/>
+									</StackPanel>
+								</DataTemplate>
+							</ComboBox.ItemTemplate>
+							<ComboBox.ItemContainerStyle>
+								<Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+									<Setter Property="AutomationProperties.Name" Value="{Binding Text}"/>
+								</Style>
+							</ComboBox.ItemContainerStyle>
+						</ComboBox>
 						<Button x:Name="VersionInstall" Grid.Column="2" Content="Install" Margin="10,0,0,0" Click="VersionInstall_Click" IsEnabled="False"/>
 					</Grid>
 					<TextBlock x:Name="VersionNote" Style="{StaticResource Hint}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
