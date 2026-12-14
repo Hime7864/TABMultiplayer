@@ -75,15 +75,15 @@ internal sealed class LauncherSettings
 	/// On by default while co-op is still unstable.</summary>
 	public bool NetLog = true;
 
-	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug). On by default while co-op is
-	/// still unstable.</summary>
-	public bool CoopDiagnostics = true;
+	/// <summary>Full diagnostic logging in co-op games (slower; for reproducing a bug): every random draw traced and the
+	/// world grid hashed every tick. Off by default (0.25.12; on from 0.24.2).</summary>
+	public bool CoopDiagnostics;
 
 	/// <summary>Which defaults the file has seen: below <see cref="DefaultsRev"/>, the newer defaults are applied once
-	/// on load (0.24.2: auto-save 10 -> 5 minutes, both logs on).</summary>
+	/// on load (1, 0.24.2: auto-save 10 -> 5 minutes, network log on; 2, 0.25.12: full diagnostic logging off).</summary>
 	private int _defaultsRev;
 
-	private const int DefaultsRev = 1;
+	private const int DefaultsRev = 2;
 
 	/// <summary>The test keys: Ctrl+Shift+F11 / F12 end the game, D / G / O force a desync.</summary>
 	public bool EndTestKeys;
@@ -390,17 +390,21 @@ internal sealed class LauncherSettings
 				return result;
 			}
 		}
-		if (launcherSettings._defaultsRev < DefaultsRev)
+		if (launcherSettings._defaultsRev < 1)
 		{
-			// 0.24.2: still unstable - every player logs everything, and the old 10-minute auto-save becomes 5
+			// 0.24.2: still unstable - every player keeps the network log, and the old 10-minute auto-save becomes 5
 			launcherSettings.NetLog = true;
-			launcherSettings.CoopDiagnostics = true;
 			if (launcherSettings.AutoSaveMinutes == 10)
 			{
 				launcherSettings.AutoSaveMinutes = 5;
 			}
-			launcherSettings._defaultsRev = DefaultsRev;
 		}
+		if (launcherSettings._defaultsRev < 2)
+		{
+			// 0.25.12: the full diagnostic logging (on for everyone since 0.24.2) costs every tick: off until turned on for a bug
+			launcherSettings.CoopDiagnostics = false;
+		}
+		launcherSettings._defaultsRev = DefaultsRev;
 		return launcherSettings;
 	}
 

@@ -3,6 +3,18 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.25.12: the simulation's threads stop busy-waiting, diagnostics off by default
+
+- **The simulation's worker threads no longer spin through every tick.** After each batch of work a worker waited
+  0.5 ms before sleeping, longer than most gaps between a tick's 19 batches, so every worker stayed busy for most of
+  the tick; it now waits 50 µs. The tick's own thread sleeps while it waits for a batch instead of spinning, a batch
+  wakes no more sleeping workers than it has jobs, and the workers run at normal priority, so Windows shares the cores
+  with the rest of the game. The game plays exactly the same: a replay of a 0.25.11 game matches 0.25.11's own replay
+  on every checked tick.
+- **Full diagnostic logging in co-op is off by default** (on for everyone since 0.24.2). It traced every random draw
+  behind one lock shared by all the worker threads and hashed the whole world grid every tick. Classic launcher >
+  Diagnostics turns it back on to reproduce a bug; the game plays the same either way.
+
 ## 0.25.11: units drawn on the tick, automatic input delay and threads
 
 - **No more drawing ahead of the game.** The move prediction (your units drawn moving at the click, before their

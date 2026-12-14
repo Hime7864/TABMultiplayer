@@ -60,9 +60,28 @@ public static class TilePhase
 
 	private static readonly object _gate = new object();
 
-	private static int _pending;
+	/// <summary>The calling thread sleeps on this until its batch's last job is done.</summary>
+	private static readonly object _doneGate = new object();
 
-	private static int _next;
+	/// <summary>
+	/// One <see cref="ParallelFor"/> call's jobs: the workers take indices until none are left, and the one that finishes
+	/// the last job wakes the caller. A new one per call, so a worker still holding the previous batch finds it used up.
+	/// </summary>
+	private sealed class Batch
+	{
+		public Action<int> Job;
+
+		public int Count;
+
+		public int Next;
+
+		public int Left;
+
+		public volatile Exception Failure;
+	}
+
+	/// <summary>The latest batch (published before <see cref="_gen"/> moves on).</summary>
+	private static volatile Batch _batch;
 
 	private static Tile[] _run;
 
@@ -72,18 +91,15 @@ public static class TilePhase
 
 	private static Action<DXEntity> _update;
 
-	private static Action<int> _job;
-
-	private static int _jobCount;
-
-	private static volatile Exception _failure;
-
 	private static int _gen;
 
 	private static int _sleepers;
 
-	/// <summary>How long an idle worker spins before it sleeps (0.5 ms).</summary>
-	private static long _spinTicks = Stopwatch.Frequency / 2000;
+	/// <summary>
+	/// How long an idle worker (and a caller waiting for its batch) spins before it sleeps: 50 µs. 0.25.12: was 0.5 ms,
+	/// longer than most gaps between a tick's 19 batches, so every worker spun through the whole tick.
+	/// </summary>
+	private static long _spinTicks = Stopwatch.Frequency / 20000;
 
 	private static readonly Action<int> _tileJob = delegate(int i)
 	{
@@ -171,8 +187,7 @@ public static class TilePhase
 			}, 4194304)
 			{
 				IsBackground = true,
-				Name = "TABMP sim worker " + i,
-				Priority = ThreadPriority.AboveNormal
+				Name = "TABMP sim worker " + i
 			};
 			_workers[i] = thread;
 			thread.Start();
@@ -181,7 +196,7 @@ public static class TilePhase
 		Log.Info(string.Format("Tile updates: {0} worker thread{1} ({2})", n, (n == 1) ? "" : "s", Hardware.Text));
 	}
 
-	/// <summary>A worker: takes the next job index until none are left, then waits for the next job.</summary>
+	/// <summary>A worker: waits for a new batch (spins briefly, then sleeps), then takes its jobs until none are left.</summary>
 	private static void WorkerLoop(int me)
 	{
 		SimContext.Enter();
@@ -214,24 +229,35 @@ public static class TilePhase
 				}
 			}
 			num = Volatile.Read(ref _gen);
+			RunJobs(_batch);
+		}
+	}
+
+	/// <summary>Takes the batch's next job until none are left; whoever finishes the last one wakes the caller.</summary>
+	private static void RunJobs(Batch b)
+	{
+		while (true)
+		{
+			int i = Interlocked.Increment(ref b.Next) - 1;
+			if (i >= b.Count)
+			{
+				return;
+			}
 			try
 			{
-				while (true)
-				{
-					int num4 = Interlocked.Increment(ref _next) - 1;
-					if (num4 < _jobCount)
-					{
-						_job(num4);
-						continue;
-					}
-					break;
-				}
+				b.Job(i);
 			}
 			catch (Exception failure)
 			{
-				_failure = failure;
+				b.Failure = failure;
 			}
-			Interlocked.Decrement(ref _pending);
+			if (Interlocked.Decrement(ref b.Left) == 0)
+			{
+				lock (_doneGate)
+				{
+					Monitor.PulseAll(_doneGate);
+				}
+			}
 		}
 	}
 
@@ -257,7 +283,11 @@ public static class TilePhase
 		Interlocked.Increment(ref TilesRun);
 	}
 
-	/// <summary>Runs body(0..count-1) on the workers and this thread; returns when all are done (rethrows a failure).</summary>
+	/// <summary>
+	/// Runs body(0..count-1) on the workers; returns when all are done (rethrows a failure). Wakes no more sleeping workers
+	/// than there are jobs. The calling thread runs no job (its thread-static game state stays its own): after a short
+	/// spin it sleeps until the last job is done.
+	/// </summary>
 	public static void ParallelFor(int count, Action<int> body, int threads)
 	{
 		if (count <= 0)
@@ -265,34 +295,44 @@ public static class TilePhase
 			return;
 		}
 		EnsureWorkers(Math.Max(1, threads));
-		_job = body;
-		_jobCount = count;
-		_failure = null;
-		_next = 0;
-		Volatile.Write(ref _pending, _workers.Length);
+		Batch b = new Batch
+		{
+			Job = body,
+			Count = count,
+			Left = count
+		};
+		_batch = b;
 		Interlocked.Increment(ref _gen);
-		if (Volatile.Read(ref _sleepers) > 0)
+		int wake = Math.Min(Volatile.Read(ref _sleepers), count);
+		if (wake > 0)
 		{
 			lock (_gate)
 			{
-				Monitor.PulseAll(_gate);
+				for (int i = 0; i < wake; i++)
+				{
+					Monitor.Pulse(_gate);
+				}
 			}
 		}
-		int num = 0;
-		while (Volatile.Read(ref _pending) > 0)
+		long until = Stopwatch.GetTimestamp() + _spinTicks;
+		while (Volatile.Read(ref b.Left) > 0 && Stopwatch.GetTimestamp() < until)
 		{
 			Thread.SpinWait(20);
-			if ((++num & 0xFF) == 0)
+		}
+		if (Volatile.Read(ref b.Left) > 0)
+		{
+			lock (_doneGate)
 			{
-				Thread.Yield();
+				while (Volatile.Read(ref b.Left) > 0)
+				{
+					Monitor.Wait(_doneGate);
+				}
 			}
 		}
-		_job = null;
-		if (_failure == null)
+		if (b.Failure != null)
 		{
-			return;
+			throw new InvalidOperationException("work on a sim worker thread failed", b.Failure);
 		}
-		throw new InvalidOperationException("work on a sim worker thread failed", _failure);
 	}
 
 	/// <summary>Runs one colour's tiles in parallel, then advances the id counter and runs the captured operations in rank order.</summary>

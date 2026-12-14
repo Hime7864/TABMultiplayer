@@ -9,6 +9,10 @@ The mod contains none of the game's code or files: it uses the game installed on
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.25.12 (community build). Every player needs 0.25.12.
+- The simulation's worker threads sleep between batches of work instead of spinning through every tick.
+- Full diagnostic logging in co-op is off by default (Classic launcher > Diagnostics turns it back on for a bug report).
+
 TABMP 0.25.11 (community build). Every player needs 0.25.11.
 - Units are drawn where the game has them on each tick: the move prediction and the smoothing between ticks are gone.
 - The input delay is always automatic; the launcher's input delay choice is gone.
