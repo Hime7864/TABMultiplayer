@@ -511,6 +511,9 @@ internal static class Program
 			case "--no-defeat":
 				config.NoDefeat = true;
 				break;
+			case "--free-paths":
+				config.FreePaths = (next() == "tick") ? "tick" : "engine";
+				break;
 			case "--checksum-interval":
 			{
 				if (int.TryParse(next(), out int ci) && Config.ValidChecksumInterval(ci))

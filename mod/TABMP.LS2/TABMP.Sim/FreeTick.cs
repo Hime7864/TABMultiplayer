@@ -424,6 +424,13 @@ public static partial class Driver
 					PhaseFinishMs += Since(t0);
 					g.IAIteration++;
 					g.IAIterationInt++;
+					// the tick's path requests, solved now in their makers' order: the same paths at the same tick on every PC
+					if (Paths.FreeInTick)
+					{
+						t0 = Stopwatch.GetTimestamp();
+						Paths.Process();
+						PhasePathsMs += Since(t0);
+					}
 				}
 				finally
 				{

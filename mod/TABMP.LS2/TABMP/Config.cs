@@ -384,6 +384,9 @@ public sealed class Config
 	/// <summary>Test (--no-defeat): a fallen command center doesn't end the game (see EndGame.NoDefeat).</summary>
 	public bool NoDefeat;
 
+	/// <summary>Test (--free-paths tick|engine): where the free simulation solves its paths (see TABMP.Sim.Paths.FreeInTick).</summary>
+	public string FreePaths = "engine";
+
 	/// <summary>Close the game this many minutes after the first co-op game began (--bot-minutes; 0 = never).</summary>
 	public double BotMinutes;
 
@@ -586,6 +589,7 @@ public sealed class Config
 		if (k == "freedraws") { FreeDraws = (v == "local") ? "local" : "shared"; return; }
 		if (k == "freeidtrace") { FreeIdTrace = v == "1" || v == "true"; return; }
 		if (k == "nodefeat") { NoDefeat = v == "1" || v == "true"; return; }
+		if (k == "freepaths") { FreePaths = (v == "tick") ? "tick" : "engine"; return; }
 		if (k == "botminutes") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out BotMinutes); return; }
 		if (k == "botseed") { int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out BotSeed); return; }
 		if (k == "showteamhud") { ShowTeamHud = v != "0"; return; }
@@ -1252,6 +1256,7 @@ public sealed class Config
 		A("freedraws", FreeDraws);
 		A("freeidtrace", FreeIdTrace ? "1" : "0");
 		A("nodefeat", NoDefeat ? "1" : "0");
+		A("freepaths", FreePaths);
 		A("botminutes", BotMinutes.ToString(CultureInfo.InvariantCulture));
 		A("botseed", BotSeed);
 		A("showpings", ShowPings ? 1 : 0);

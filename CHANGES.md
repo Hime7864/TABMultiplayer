@@ -45,10 +45,11 @@ For testers: the multi-player test and the benchmark stop a run that hangs (a ga
 start, a log that stops, a lost game, or the run's own deadline), take a picture of every game window first, and keep
 the test save aside for the run (the game deletes a survival save when the game is lost). `--save-as NAME` saves a
 loaded game under another name (a renamed save file doesn't load); `--no-defeat` keeps a game going when a command
-center falls (long runs on a save whose colonies are about to fall); `--free-draws local` and `--free-id-trace`
-measure and compare the shared streams. The test bot also pauses the game now and then (1 to 3 s), and its host game
-closes at its time also after the joining games closed theirs. `multi-test.ps1 -Reconnect S` closes the first joining
-game S seconds into the game and starts it again (it rejoins through the host's resync).
+center falls (long runs on a save whose colonies are about to fall); `--free-draws local`, `--free-paths tick` and
+`--free-id-trace` measure and compare what keeps the games together. The test bot also pauses the game now and then
+(1 to 3 s), and its host game closes at its time also after the joining games closed theirs. `multi-test.ps1
+-Reconnect S` closes the first joining game S seconds into the game and starts it again (it rejoins through the host's
+resync).
 
 ## 0.25.14: frames draw while the tick runs, the performance panel splits the worker threads' work
 

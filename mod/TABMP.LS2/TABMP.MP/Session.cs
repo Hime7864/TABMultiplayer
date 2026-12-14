@@ -6101,6 +6101,7 @@ public sealed partial class Session
 		{
 			SimContext.FreeLocalDraws = Cfg.FreeDraws == "local";
 			Patches._freeIdTrace = Cfg.FreeIdTrace;
+			Paths.FreeInTick = Cfg.FreePaths == "tick";
 			if (SimContext.FreeLocalDraws)
 			{
 				Log.Info("Free simulation: --free-draws local - the randoms are each thread's own (test)");

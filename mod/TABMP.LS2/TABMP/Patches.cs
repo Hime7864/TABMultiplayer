@@ -1224,7 +1224,7 @@ public static class Patches
 	internal static bool FindPathConcurrent_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
 	{
 		pfr = null;
-		if (!SimContext.InSim || !SimContext.Active || SimContext.Free)
+		if (!SimContext.InSim || !SimContext.Active || (SimContext.Free && !Paths.FreeInTick))
 		{
 			Interlocked.Increment(ref Paths.OutsideRequests);
 			return true;
@@ -1237,7 +1237,7 @@ public static class Patches
 	private static bool FindPathConcurrentHigh_Prefix(out DXWorldGrid.PathFindingRequest pfr, int cellSize, Point p1, Point p2, uint mask, bool nearPath, DXWorldGrid.PathFindingRequest.OnPathFoundDelegate onPathFound, object userData, int? maxNodes, bool useCache)
 	{
 		pfr = null;
-		if (!SimContext.InSim || !SimContext.Active || SimContext.Free)
+		if (!SimContext.InSim || !SimContext.Active || (SimContext.Free && !Paths.FreeInTick))
 		{
 			Interlocked.Increment(ref Paths.OutsideRequests);
 			return true;

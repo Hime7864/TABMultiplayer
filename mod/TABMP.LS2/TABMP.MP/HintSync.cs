@@ -512,6 +512,9 @@ public static class HintSync
 		{
 			_acks.Clear();
 		}
+		_goneIds.Clear();
+		_returnedTypes.Clear();
+		Returned = 0L;
 		HeldBack = 0L;
 		_bufferTicks = BufferMin;
 		_lateItems = 0;
@@ -648,6 +651,13 @@ public static class HintSync
 	/// host holds back: a PC that can't keep up isn't left minutes behind (its player's orders would take that long).
 	/// </summary>
 	private const int TrailLimit = 20;
+
+	/// <summary>Host: units that left the game's list without being disposed (they may come back), and how many did.</summary>
+	private static readonly HashSet<ulong> _goneIds = new HashSet<ulong>();
+
+	public static long Returned;
+
+	private static readonly Dictionary<string, int> _returnedTypes = new Dictionary<string, int>();
 
 	/// <summary>Frames the host's tick waited for a trailing player.</summary>
 	public static long HeldBack;
@@ -842,7 +852,12 @@ public static class HintSync
 		_workTicks = 0;
 		if (Host)
 		{
-			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}; {HeldBack} frames waited for a trailing player");
+			Log.Info($"hints{(final ? " (total)" : "")}: host, {workMs:F1} ms/s of work, {FramesSent} frames, {BytesSent / 1024} KB sent ({BytesSent / 1024.0 / s:F1} KB/s{(final ? " over the last interval" : "")}); units made {Spawns}, gone {Gones}, died {Deads}, infected {Infections}; moves {MovesSent} (threshold {_threshold:F2} cells), life {LivesSent}, building {BuildsSent}; {_recs.Count} units tracked; commands relayed {CmdsRelayed}; {HeldBack} frames waited for a trailing player; {Returned} units came back to the game's list");
+			if (_returnedTypes.Count > 0)
+			{
+				Log.Info("hints: units that left the game's list and came back, by type: " + string.Join(", ", _returnedTypes.OrderByDescending((KeyValuePair<string, int> kv) => kv.Value).Take(8).Select((KeyValuePair<string, int> kv) => kv.Key + " " + kv.Value)));
+				_returnedTypes.Clear();
+			}
 		}
 		else
 		{
@@ -1101,6 +1116,13 @@ public static class HintSync
 				RemoveRecAt(_recList.IndexOf(old));
 				(gone ?? (gone = new List<ulong>())).Add(old.Id);
 			}
+			if (_goneIds.Remove(e.ID))
+			{
+				// it left the game's list and came back under the same id
+				Returned++;
+				_returnedTypes.TryGetValue(info.Name, out var rc);
+				_returnedTypes[info.Name] = rc + 1;
+			}
 			Rec rec = NewRec(e, info, announce);
 			AddRec(rec);
 			spawns.Add(rec);
@@ -1120,6 +1142,10 @@ public static class HintSync
 			if (e.Disposed || _index(e) < 0 || e.ID != rec.Id)
 			{
 				(gone ?? (gone = new List<ulong>())).Add(rec.Id);
+				if (!e.Disposed && e.ID == rec.Id && _goneIds.Count < 100000)
+				{
+					_goneIds.Add(rec.Id);
+				}
 				RemoveRecAt(i);
 				continue;
 			}
@@ -1672,9 +1698,10 @@ public static class HintSync
 				ProvRemoved++;
 			}
 		}
-		if (_hostMade.Count > 0 && (tick & 63) == 0)
+		if (_hostMade.Count > 0 && (tick & 1023) == 0)
 		{
-			foreach (ulong id in _hostMade.Where((KeyValuePair<ulong, double> kv) => now - kv.Value > ProvisionalMs * 2.0).Select((KeyValuePair<ulong, double> kv) => kv.Key).ToList())
+			// kept for two census cycles: a cycle's sweep must not take away a unit made here from a hint during it
+			foreach (ulong id in _hostMade.Where((KeyValuePair<ulong, double> kv) => now - kv.Value > BornKeepMs).Select((KeyValuePair<ulong, double> kv) => kv.Key).ToList())
 			{
 				_hostMade.Remove(id);
 			}
@@ -1730,6 +1757,8 @@ public static class HintSync
 		{
 			using (SimContext.Enter())
 			{
+				// what the hints set off here (a death's effects...) draws from a stream of its own, not the shared ones
+				SimContext.FreeEnterContext(0x4817000000000000uL);
 				// units made
 				n = ReadCount(r);
 				for (int i = 0; i < n; i++)
@@ -1822,6 +1851,7 @@ public static class HintSync
 		}
 		finally
 		{
+			SimContext.FreeLeave();
 			_applying = false;
 		}
 	}
