@@ -43,8 +43,8 @@ RECORDING NAMES
   --record                   Play a solo game and record it (start a new game or load a save).
   --replay [recording]       Replay a recording (default: latest) and check every tick against it.
   --host [port]              Host a co-op game (default port 27077 - the only port; the lobby asks on it too). The
-                             game creates a new survival game by itself (the --new-game options below), or loads
-                             --load-save NAME; there is no choosing in the game's menu.
+                             game creates a new survival game by itself (the --new-game options below), loads
+                             --load-save NAME or starts --custom-level FILE; there is no choosing in the game's menu.
   --join address[:port]      Join a co-op game, e.g. --join 192.168.1.20 or --join 192.168.1.20:27077
   --port N                   The co-op port (host: listen on it; join: connect to it).
   --continue <run folder>    Internal: the second process of a two-process recording (see --two-process).
@@ -57,6 +57,10 @@ RECORDING NAMES
                              engine\DXVision.TABMP.dll; made again automatically when the game or the mod changes.
   --original                 The game's own engine without the hooks (to check whether a problem is the mod's).
   --engine woven|original    The same as the two above.
+  --dx11                     Use the experimental Direct3D 11 renderer on this PC. Requires a hardware feature
+                             level 11.0 device and the DirectX June 2010 runtime. Check the game log for "Direct3D
+                             11: first frame presented". Does not change the other players' renderer or tick rate.
+  --dx9                      Use the game's own Direct3D 9 renderer (default).
   --window WxH               Windowed, this size, e.g. --window 1280x720 (default: the game's own setting).
   --window-pos X,Y           The window's top-left corner, e.g. --window-pos 960,30 (with --window).
   --monitor N                The monitor to open on (0 = the main one).
@@ -135,13 +139,14 @@ RECORDING NAMES
                              moves the camera, votes for mayors). For the multi-player test
                              (tools\multi-test.ps1 in the source: a host and several joining games on one PC).
       --bot-interval S         seconds between the bot's actions, on average (default 3)
-      --bot-minutes M          close the game M minutes after the co-op game began (the host 15 s later; 0 = never)
+      --bot-minutes M          close the game M minutes after the co-op game began (0 = never). The host allows
+                               15 s extra, or closes with its partner in a two-player bot run.
       --bot-seed N             the bot's random seed (default: from --instance and the clock)
       --bot-moves              the bot only moves soldiers (the network load test: tools\multi-test.ps1 -Moves)
   --net-lag MS               Test: this game's connections act as a slow link - MS added each way (the round trip
                              grows by 2 x MS), in order, as on a real link.
   --net-jitter MS            Test: with or without --net-lag, up to MS more each way, at random.
-  --fps-cap N                Test: at most N frames a second (a slower PC; the simulation runs one tick per frame).
+  --fps-cap N                Test: draw at most N frames a second. The simulation may run several ticks per frame.
   --tick-cost MS             Test: every tick costs MS more (a CPU-bound PC; busy-waits, the game state is untouched).
   --checksum-interval N      Compare the players' state checksums every N ticks: 1, 2, 3, 5, 6, 10, 15 or 30 (10 in
                              a co-op game, 1 when recording; anything else is ignored). The host decides - a joining
@@ -150,6 +155,10 @@ RECORDING NAMES
                              rule - every player's game runs the host's, and a replay its recording's. The game keeps
                              its normal speed at any rate; above 30 every player's PC does that much more work.
   --load-save NAME           Host: load this save (its name in the game's save folder) once the game has started.
+  --custom-level FILE        Host: start this custom level once the game has started: the full path of a .TABLevel file,
+                             from the game's CustomLevels folder or a Steam Workshop item (its CustomLevel.TABLevel).
+                             A level without a theme of its own takes --map. Use the same level on all PCs for its
+                             extra content. Single colony only; mid-game script dialogs are not synchronized.
 
 4. RECORD / REPLAY DETAIL (slower; for finding a desync)
 --------------------------------------------------------------------------------------------------------------
@@ -187,8 +196,8 @@ RECORDING NAMES
   --parallel [N]             Test: update the units tile by tile on N worker threads (default: cores - 2); implies
                              --update-order tiles. Changes the simulation (new unit ids are given by tile), so compare
                              with other tile runs, not with a recording made without it.
-  --multicore                Host / record: the multi-core simulation, on one worker thread per logical processor. The
-                             co-op client and replays follow the recording's choice by themselves.
+  --multicore                Host / record: tile-based simulation. Clients and replays follow the host's choice.
+                             Each PC uses one worker per physical core by default. Use --parallel N to override locally.
   --no-instant-feedback       Test (A/B): your orders' marker and unit voice play when the order runs (a few ticks after
                               the click, as before 0.10.20) instead of at the click. Only the presentation changes.
   --no-client-sim             Test (A/B), this PC and this launch only: the players' units are drawn on the ticks and

@@ -71,8 +71,6 @@ public static class Engine
 
 	private static readonly AccessTools.FieldRef<DXEntity, Action> _eventOnUpdateEnt = AccessTools.FieldRefAccess<DXEntity, Action>("EventOnUpdate");
 
-	private static readonly AccessTools.FieldRef<DXEntity, float> _h = AccessTools.FieldRefAccess<DXEntity, float>("_H");
-
 	private static MethodInfo _getSprite;
 
 	private static MethodInfo _animProgress;
@@ -195,6 +193,24 @@ public static class Engine
 		return *(int*)&a == *(int*)&b;
 	}
 
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static void RefreshHeight(DXEntity e)
+	{
+		float h = e.H;
+		if (!SameBits(e.LastH, h)) e.LastH = h;
+	}
+
+	/// <summary>Single-threaded pass only. Don't enter the simulation context just to call the base
+	/// DXEntity's empty OnUpdate. Recheck handlers every tick; effects can subscribe or be recycled.</summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal static bool TryUpdateScenery(DXEntity e)
+	{
+		if (e.GetType() != typeof(DXEntity) || _eventOnUpdateEnt(e) != null) return false;
+		RefreshHeight(e);
+		PlainSkipped++;
+		return true;
+	}
+
 	/// <summary>The same as a compiled expression (no reflection per call).</summary>
 	private static Action<DXEntity, int> BuildFastSprite()
 	{
@@ -290,11 +306,7 @@ public static class Engine
 			}
 			else if (info.Plain && _eventOnUpdateEnt(e) == null)
 			{
-				float h = _h(e);
-				if (!SameBits(e.LastH, h))
-				{
-					e.LastH = h;
-				}
+				RefreshHeight(e);
 				np++;
 			}
 			else
@@ -373,11 +385,7 @@ public static class Engine
 		Action action = _eventOnUpdateEnt(e);
 		if (tInfo.Plain && action == null)
 		{
-			float h = _h(e);
-			if (!SameBits(e.LastH, h))
-			{
-				e.LastH = h;
-			}
+			RefreshHeight(e);
 			PlainSkipped++;
 			return;
 		}
@@ -398,7 +406,7 @@ public static class Engine
 				list[i]();
 			}
 		}
-		e.LastH = _h(e);
+		e.LastH = e.H;
 	}
 
 	/// <summary>The same with timing for --profile.</summary>
@@ -415,11 +423,7 @@ public static class Engine
 			Action action = _eventOnUpdateEnt(e);
 			if (tInfo.Plain && action == null)
 			{
-				float h = _h(e);
-				if (!SameBits(e.LastH, h))
-				{
-					e.LastH = h;
-				}
+				RefreshHeight(e);
 				Profiler.Entity(e, shared, Profiler.T - t, 0L, 0L, 0L, 0);
 				return;
 			}
@@ -468,7 +472,7 @@ public static class Engine
 				}
 			}
 		}
-		e.LastH = _h(e);
+		e.LastH = e.H;
 		Profiler.Entity(e, shared, Profiler.T - t, num, onUpd, num2, nHandlers);
 	}
 
@@ -494,7 +498,7 @@ public static class Engine
 				((Action)@delegate)();
 			}
 		}
-		e.LastH = _h(e);
+		e.LastH = e.H;
 	}
 
 	public static bool FreeingToPool(DXEntity e)

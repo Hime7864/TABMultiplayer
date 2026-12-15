@@ -10,7 +10,6 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using DXVision;
 using TABMP.Game;
@@ -49,6 +48,7 @@ public sealed partial class Session
 		public bool Welcomed;
 
 		public bool Sent;
+		public double SentAt;
 
 		public bool Loaded;
 
@@ -111,6 +111,11 @@ public sealed partial class Session
 
 	/// <summary>Host: the connection the save went to early (if it reconnected since, everything is sent again).</summary>
 	private Peer _earlyPeer;
+	private double _sentAt;
+
+	// Only after sending the final snapshot. Waiting for connections or opening a custom level is untimed.
+	private const double ReadyLimitMs = 180000.0;
+	internal string StartError { get; private set; }
 
 	/// <summary>The only file names a client accepts from the host (written into its run folder).</summary>
 	private static readonly HashSet<string> StartFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" };
@@ -125,13 +130,20 @@ public sealed partial class Session
 
 	private int _cDelay;
 
+	/// <summary>Host state after capture, compared with each applied copy before Begin.</summary>
+	private ulong _startDigest;
+
 	/// <summary>Checksums by tick of this game and of the other player's, kept for the last 600 ticks.</summary>
 	private readonly Dictionary<long, ulong> _myHashes = new Dictionary<long, ulong>();
 
 	private readonly Dictionary<long, ulong> _theirHashes = new Dictionary<long, ulong>();
 
-	/// <summary>This game's checksum buckets for the last 60 ticks (to see what part of the state differs first).</summary>
-	private readonly Dictionary<long, ulong[]> _myBuckets = new Dictionary<long, ulong[]>();
+	private long _nextHashTrim;
+
+	/// <summary>A partial tick is not a new starting state. Only returning to the launcher is safe.</summary>
+	internal string SimulationError { get; private set; }
+	private const string SimulationStopped = "Simulation stopped at tick ";
+	private string _replayFailure;
 
 	/// <summary>The first tick whose checksums differed, or -1 while in sync.</summary>
 	public long CoopFirstDesync = -1L;
@@ -140,17 +152,33 @@ public sealed partial class Session
 	/// then aren't the network, so the automatic input delay ignores them (it went to 400 ms after every repair).</summary>
 	private double _autoQuietUntil = -1.0;
 
-	/// <summary>True while a repair runs or shortly after a desync event.</summary>
-	private bool AutoQuiet => _repairR >= 0 || Now < _autoQuietUntil;
+	internal bool RepairHolding => _repairR >= 0;
+
+	private bool AutoQuiet => RepairHolding || Now < _autoQuietUntil;
+
+	private bool TimingActive => State == SessionState.Running && Lock != null && !AutoQuiet && DXGame.Current?.Paused == false;
+
+	private void ResetNetworkTiming()
+	{
+		Driver.ResetPacing();
+		_auto?.ResetSamples();
+		_autoQuietUntil = Math.Max(_autoQuietUntil, Now);
+		_tickRate = Driver.TickRate;
+		_waitStart = _rateWindowAt = _peerRate = -1.0;
+		_waitEpisodes = _waitIgnored = 0;
+	}
 
 	/// <summary>Makes the automatic input delay ignore measurements for the next 4 s.</summary>
 	private void QuietAutoDelay()
 	{
+		ResetNetworkTiming();
 		_autoQuietUntil = Math.Max(_autoQuietUntil, Now + 4000.0);
 	}
 
 	/// <summary>0.12.0: after a repair, ticks before it aren't compared (their checksums were the out-of-step ones).</summary>
 	private long _compareFrom;
+
+	private long _confirmedRepairFrom;
 
 	/// <summary>Ticks whose checksums were compared this game.</summary>
 	public long CoopCompared;
@@ -161,34 +189,28 @@ public sealed partial class Session
 	/// <summary>When the last ping was sent, and the last measured round trip (-1 = none yet).</summary>
 	private double _lastPing;
 
+	private double _runningSince;
+	private const int SilenceLimitMs = 60000;
+
+	// Even a paused game exchanges pings. Do not charge a long map load or a host exit to this timer.
+	private void CheckHeartbeat(Peer peer)
+	{
+		if (State == SessionState.Running && _hostLeftAt < 0 && !EndGame.Active && peer.Connected
+			&& Now - _runningSince > SilenceLimitMs && peer.SilentMs > SilenceLimitMs)
+		{
+			peer.Drop("no messages for 60 seconds");
+		}
+	}
+
 	private double _rttMs = -1.0;
 
 	/// <summary>The automatic input delay (null for a 3+ player, whose commands go out at once: the host's delay applies).</summary>
 	private AutoDelay _auto;
 
 	/// <summary>The lockstep's input delay in ticks (0 without a lockstep).</summary>
-	private int LockDelay => (Lock is Lockstep l) ? l.Delay
-		: ((Lock as LockstepHub)?.Delay ?? ((Lock as NetNextLockstep)?.Delay ?? 0));
+	private int LockDelay => Lock?.Delay ?? 0;
 
-	/// <summary>Commits (2 players) or frames (3+) that skipped ticks: the sender's delay grew.</summary>
-	private int LockGaps => (Lock is Lockstep l) ? l.Gaps
-		: ((Lock as LockstepHub)?.Gaps ?? ((Lock as NetNextLockstep)?.Gaps ?? 0));
-
-	private void SetLockDelay(int d)
-	{
-		if (Lock is Lockstep l)
-		{
-			l.SetDelay(d);
-		}
-		else if (Lock is LockstepHub hub)
-		{
-			hub.SetDelay(d);
-		}
-		else
-		{
-			(Lock as NetNextLockstep)?.SetDelay(d);
-		}
-	}
+	private int LockGaps => Lock?.Gaps ?? 0;
 
 	/// <summary>The last measured round trip to the other player (a 3+ player: the host), -1 = none yet (for the network panel).</summary>
 	internal double RoundTripMs => _rttMs;
@@ -218,15 +240,14 @@ public sealed partial class Session
 		return list;
 	}
 
-	/// <summary>Feeds a round trip to the automatic delay and applies the delay it asks for (3+ players: the host's, from
-	/// the slowest player's round trip - its frames go to every player directly).</summary>
-	private void AutoDelayAdjust(double roundTrip)
+	/// <summary>Adjusts the local commit horizon; in a party the host sets the shared horizon.</summary>
+	private void AutoDelayAdjust(double roundTrip, int player = 0)
 	{
 		int delay = LockDelay;
-		int d = _auto.OnRoundTrip(roundTrip, Now);
+		int d = _auto.OnRoundTrip(roundTrip, Now, player);
 		if (d != delay)
 		{
-			SetLockDelay(d);
+			Lock.SetDelay(d);
 			int ignored = _auto.TakeIgnoredWaits();
 			Log.Info($"Input delay (auto): {delay} -> {d} ticks ({(double)d * Driver.TickMs:0} ms); round trip {roundTrip:0} ms, 90th percentile {_auto.P90:0} ms" + ((_auto.Bonus > 0) ? $", +{_auto.Bonus} for waits on this player's commands" : "") + ((ignored > 0) ? $", {ignored} waits ignored as CPU (a slow PC, not the link)" : ""));
 		}
@@ -622,6 +643,25 @@ public sealed partial class Session
 	/// <summary>The last result of <see cref="RenderHealthy"/>.</summary>
 	private bool _renderOk = true;
 
+	// DXPlatform schedules Paint only from Application.Idle. If another window message
+	// consumes the pending repaint, WinForms can sleep in GetMessage indefinitely while
+	// the network threads continue to receive. Keep that UI message loop alive in co-op.
+	private System.Windows.Forms.Timer _framePulse;
+
+	private void StartFramePulse()
+	{
+		Form window = MainForm();
+		if (window == null) return;
+		_framePulse = new System.Windows.Forms.Timer { Interval = 100 };
+		_framePulse.Tick += delegate
+		{
+			if (Stopwatch.GetTimestamp() - Diag.LastBeat >= Stopwatch.Frequency / 10 &&
+				window.IsHandleCreated && window.Enabled && window.Visible && window.WindowState != FormWindowState.Minimized)
+				window.Invalidate();
+		};
+		_framePulse.Start();
+	}
+
 	/// <summary>The level whose intro is being skipped, and frames waited.</summary>
 	private string _waitIntroFor;
 
@@ -704,12 +744,7 @@ public sealed partial class Session
 			{
 				return 2;
 			}
-			LockstepHub obj = Lock as LockstepHub;
-			if (obj == null)
-			{
-				return _roster.Length;
-			}
-			return obj.Players.Length;
+			return Lock?.Players.Length ?? _roster.Length;
 		}
 	}
 
@@ -765,7 +800,7 @@ public sealed partial class Session
 			{
 				return true;
 			}
-			return s.PartnerConnected && InLevel();
+			return s.SimulationError != null || ((s._hintResync || s.PartnerConnected) && InLevel());
 		}
 	}
 
@@ -982,7 +1017,7 @@ public sealed partial class Session
 	/// </summary>
 	private void HostResync(string why)
 	{
-		if (!HostMode || !InLevel() || EndGame.Active)
+		if (!HostMode || !InLevel() || EndGame.Active || SimulationError != null)
 		{
 			return;
 		}
@@ -1015,6 +1050,7 @@ public sealed partial class Session
 		if (State == SessionState.Running)
 		{
 			End("resync: " + why);
+			if (SimulationError != null) return;
 		}
 		_resync = true;
 		StartRecordingSave();
@@ -1087,6 +1123,8 @@ public sealed partial class Session
 		_peer = null;
 		_helloDone = false;
 		_sentHello = false;
+		_lastAuthError = null;
+		_earlyPeer = null;
 		_announcedConnect = false;
 		_peerVersion = "";
 		CoopInit();
@@ -1211,9 +1249,14 @@ public sealed partial class Session
 					w.Write(Cfg.NetNext); // 14: both sides must run the same lockstep mode
 				});
 			}
-			MsgType type;
-			byte[] data;
-			while (_peer.TryReceive(out type, out data))
+			CheckHeartbeat(_peer);
+			if (HostMode && _coopWait == 2 && Now - _sentAt > ReadyLimitMs)
+			{
+				_peer.Drop("no start confirmation in 3 minutes");
+			}
+			// EOF can race the last frame. Only retire a queue known to be sealed before this drain.
+			bool lost = _peer.Lost;
+			while (_peer.TryReceive(out var type, out var data))
 			{
 				try
 				{
@@ -1222,15 +1265,29 @@ public sealed partial class Session
 				catch (Exception e)
 				{
 					Log.Error($"Co-op message {type} failed", e);
+					if (IsClient && (type == MsgType.SyncStart || type == MsgType.File || type == MsgType.SyncRest || type == MsgType.SyncEnd || type == MsgType.Roster || type == MsgType.Begin))
+					{
+						FailStart("couldn't receive the start state");
+					}
+					else if (type == MsgType.Loaded && HostMode)
+					{
+						FailStart("couldn't start the shared simulation");
+					}
+					else if (type == MsgType.Input || type == MsgType.Frame || type == MsgType.NetBatch || type == MsgType.Drop)
+					{
+						_peer.Drop("incomplete " + type + " message");
+						return;
+					}
 				}
+				if (SimulationError != null) return;
 			}
-			// the host left the game (its goodbye came): its connection closing is expected - the save and the way back go on
-			if (_peer.Lost && _hostLeftAt >= 0.0)
+			// The host's goodbye takes priority over its socket closing.
+			if (lost && _hostLeftAt >= 0.0)
 			{
-				_peer.Lost = false;
+				lost = _peer.Lost = false;
 				Log.Info("Co-op: the host's connection closed after it left the game");
 			}
-			if (_peer.Lost)
+			if (lost)
 			{
 				_peer.Lost = false;
 				string text = "the connection to the other player was lost" + ((_peer.Error != null) ? (" (" + _peer.Error + ")") : "");
@@ -1246,15 +1303,16 @@ public sealed partial class Session
 				{
 					SetLocalPaused(paused: true);
 				}
-				bool flag2 = HostMode && _coopWait > 0 && InLevel();
+				// The snapshot belongs to the host, not to the socket that received its early save.
+				bool preparing = HostMode && (State == SessionState.Saving || State == SessionState.Loading);
 				if (flag)
 				{
-					End(text);
+					End("resync: " + text);
+					if (SimulationError != null) return;
 				}
-				else if (flag2)
+				else if (preparing)
 				{
-					_coopWait = 1;
-					Status = $"Waiting for the other player to connect again (port {Cfg.Port})...";
+					if (_coopWait > 0) _coopWait = 1;
 					Log.Info("Co-op: keeping the start state for when the other player is back");
 				}
 				else
@@ -1262,7 +1320,7 @@ public sealed partial class Session
 					CoopAbort(text);
 				}
 				CoopRestartNetwork();
-				if (flag2)
+				if (preparing && _coopWait > 0)
 				{
 					Status = $"Waiting for the other player to connect again (port {Cfg.Port})...";
 				}
@@ -1322,30 +1380,6 @@ public sealed partial class Session
 					_testKeyH = kh;
 				}
 			}
-			// 0.11.2: after a resync the game resumes by itself
-			if (_autoResumeAt > 0.0 && State == SessionState.Running && Lock != null)
-			{
-				int left = (int)Math.Ceiling((_autoResumeAt - Now) / 1000.0);
-				if (left <= 0)
-				{
-					_autoResumeAt = 0.0;
-					if (DXGame.Current != null && DXGame.Current.Paused && !EndGame.Active)
-					{
-						Log.Info("Co-op: resuming after the resync");
-						ShowNotice("Back in sync", 3000, "sync");
-						// the pause patch sends it to the other player
-						PauseGate.AsPlayer(delegate
-						{
-							DXGame.Current.Paused = false;
-						});
-					}
-				}
-				else if (left != _autoResumeShown)
-				{
-					_autoResumeShown = left;
-					ShowNotice($"Back in sync - resuming in {left}... (pause to stay paused)", 1500, "sync");
-				}
-			}
 			if (_coopWait > 0 && !InLevel())
 			{
 				if (++_coopOutFrames > 60)
@@ -1378,21 +1412,21 @@ public sealed partial class Session
 			{
 				_beginPending = false;
 				Log.Info("Co-op: the rest of the host's start state is here - applying it");
-				_ref = RunFiles.ReadHeader(_recDir);
-				BeginReplay();
+				PrepareStart();
 			}
 			// Wait episodes (waits over 50 ms) are counted and sent with the ping: the other player's automatic delay uses them.
 			// A wait caused by a slow PC rather than the link isn't counted: this PC behind its tick clock (under
 			// AutoDelay.SlowTicks - 28 ticks a second at 30 - while it wasn't waiting), or the other player running that
 			// slow (its rate comes with its ping).
-			bool flag4 = State == SessionState.Running && Driver.Stalled && Lock != null && Lock.WaitingForPartner(Lock.NextTick);
+			bool timing = TimingActive;
+			bool flag4 = timing && Driver.Stalled && Lock.WaitingForPartner(Lock.NextTick);
 			if (flag4 && _waitStart < 0.0)
 			{
 				_waitStart = Now;
 			}
 			else if (!flag4 && _waitStart >= 0.0)
 			{
-				if (Now - _waitStart > 50.0)
+				if (timing && Now - _waitStart > 50.0)
 				{
 					if (_tickRate < AutoDelay.SlowTicks || PartnerSlow)
 					{
@@ -1409,28 +1443,66 @@ public sealed partial class Session
 			if (State == SessionState.Running && _peer.Connected && Now - _lastPing > (double)((_auto != null || Party) ? 500 : 2000))
 			{
 				_lastPing = Now;
-				int ep = (AutoQuiet ? 0 : _waitEpisodes);
-				int ignored = (AutoQuiet ? 0 : _waitIgnored);
+				int ep = timing ? _waitEpisodes : 0;
+				int ignored = timing ? _waitIgnored : 0;
 				_waitEpisodes = 0;
 				_waitIgnored = 0;
-				float rate = (float)_tickRate;
+				// Keep the connection alive during a pause, without measuring the idle flush clock.
+				float rate = timing ? (float)_tickRate : -1f;
+				float margin = timing && !Party ? ClockSync.Mine(Driver.WallMs) : float.NaN;
 				_peer.Send(MsgType.Ping, delegate(BinaryWriter w)
 				{
 					w.Write(Now);
 					w.Write(ep);
 					w.Write(ignored);
 					w.Write(rate);
+					w.Write(margin);
 				});
 			}
-			if (State == SessionState.Running && Driver.Stalled)
+		}
+		if (State != SessionState.Running) return;
+		if (_autoResumeAt > 0 && HostMode)
+		{
+			int left = (int)Math.Ceiling((_autoResumeAt - Now) / 1000.0);
+			if (left <= 0)
 			{
-				_coopStalls++;
+				_autoResumeAt = 0;
+				if (DXGame.Current?.Paused == true && !EndGame.Active)
+				{
+					Log.Info("Co-op: resuming after the resync");
+					PauseGate.AsPlayer(() => DXGame.Current.Paused = false);
+				}
 			}
-			if (State == SessionState.Running)
+			else if (left != _autoResumeShown)
 			{
-				Mayors.Frame();
+				_autoResumeShown = left;
+				ShowNotice($"Back in sync - resuming in {left}...", 1500, "sync");
 			}
 		}
+		if (Driver.Stalled)
+		{
+			_coopStalls++;
+			// Waiting for input must not hold a relayed commit or a ping until the idle flush.
+			Peer.FlushAll();
+		}
+		Mayors.Frame();
+	}
+
+	private void HostBegan(string notice)
+	{
+		Status = "";
+		if (_startIsResync)
+		{
+			Log.Info("Co-op: back in sync" + ResyncT + (Cfg.ResyncResume ? " - resuming in 3 s" : ""));
+			_resyncClock.Reset();
+			if (Cfg.ResyncResume)
+			{
+				_autoResumeAt = Now + 3000.0;
+				_autoResumeShown = 0;
+				return;
+			}
+		}
+		ShowNotice(notice, 12000);
 	}
 
 	// ------------------------------------------------------------------------------------ cross-play (0.14.0)
@@ -1520,6 +1592,10 @@ public sealed partial class Session
 	/// <summary>Handles one co-op message (2-player game, both sides; the party code handles 3+ player messages).</summary>
 	private void CoopHandle(MsgType type, BinaryReader r)
 	{
+		if (!_helloDone && type != (HostMode ? MsgType.Hello : MsgType.Welcome) && type != MsgType.Bye) return;
+		if (HostMode && (type == MsgType.Welcome || type == MsgType.SyncStart || type == MsgType.SyncRest
+			|| type == MsgType.File || type == MsgType.SyncEnd || type == MsgType.Roster || type == MsgType.Drop)) return;
+		if (type == MsgType.Hello && (!HostMode || _helloDone)) return;
 		switch (type)
 		{
 		// Host: the client's protocol, TABMP version, engine MD5, name and colour; it is refused if any of the first three differs.
@@ -1588,12 +1664,13 @@ public sealed partial class Session
 			_names[(!_clientParty) ? 1 : _slot] = MyName;
 			if (!num4)
 			{
-				Status = "The host refused: different " + text;
+				StartError = Status = "The host refused: " + text;
 				Log.Warn("Co-op: " + Status);
 			}
 			else
 			{
 				_helloDone = true;
+				StartError = null;
 				Status = "Connected to " + text2 + (_clientParty ? (" as " + Pings.NameOf(_slot)) : "") + ": waiting for the host to start the game";
 				Log.Info("Co-op: welcomed by " + text2 + (_clientParty ? (" (3+ player game, this is " + Pings.NameOf(_slot) + ")") : ""));
 			}
@@ -1603,6 +1680,7 @@ public sealed partial class Session
 		case MsgType.SyncStart:
 		{
 			string text3 = Secure.NamePart(Secure.Str(r));
+			StartError = null;
 			_incomingResync = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			_coopEarly = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
 			_coopFilesReady = false;
@@ -1642,11 +1720,20 @@ public sealed partial class Session
 			break;
 		}
 		case MsgType.SyncRest:
+			if (_recDir == null) break;
+			_rxFiles.Remove("header.txt");   // the early header has a placeholder seed, not the final game rules
 			_receivingRest = true;
 			Log.Info("Co-op: receiving the rest of the start state");
 			break;
 		// Either the end of the rest of the start state, or the end of the save (and everything else unless it came early).
 		case MsgType.SyncEnd:
+			if (_recDir == null) break;
+			if (!_rxFiles.Contains("header.txt") || !_rxFiles.Contains("session.zxsav") || !_rxFiles.Contains("session.zxcheck")
+				|| ((_receivingRest || !_coopEarly) && !_rxFiles.IsSupersetOf(StartFiles)))
+			{
+				FailStart("the start state transfer was incomplete");
+				break;
+			}
 			if (_receivingRest)
 			{
 				_receivingRest = false;
@@ -1665,8 +1752,14 @@ public sealed partial class Session
 				Log.Info("Co-op: the host's save is here - loading it now, the rest follows");
 			}
 			break;
+		case MsgType.LoadFailed:
+			if (HostMode && _helloDone && (State == SessionState.Loading || State == SessionState.Saving || State == SessionState.Running))
+			{
+				FailStart("the other player couldn't load the start state");
+			}
+			break;
 		case MsgType.Loaded:
-			if (HostMode && _coopWait == 2)
+			if (HostMode && _helloDone && _coopWait == 2 && AcceptLoaded(r, "the client"))
 			{
 				Log.Info("Co-op: the client has loaded the start state; beginning" + ResyncT);
 				_coopWait = 0;
@@ -1678,21 +1771,10 @@ public sealed partial class Session
 					w.Write(_cDelay);
 					ColonyMap.Write(w);
 				});
-				Status = "";
-				if (_startIsResync && Cfg.ResyncResume)
-				{
-					_autoResumeAt = Now + 3000.0;
-					_autoResumeShown = 0;
-					Log.Info("Co-op: back in sync" + ResyncT + " - resuming in 3 s");
-					_resyncClock.Reset();
-				}
-				else
-				{
-					ShowNotice("Both players are in - press Space to play (either player can pause)", 12000);
-				}
+				HostBegan("Both players are in - press Space to play (either player can pause)");
 			}
 			break;
-		// Client: the host has started the lockstep; the host's start parameters win over the header's.
+		// Client: Begin must match the header we confirmed, including the initial commit horizon.
 		case MsgType.Begin:
 			if (IsClient && _coopWait == 2)
 			{
@@ -1702,7 +1784,8 @@ public sealed partial class Session
 				ColonyMap.Read(r);
 				if (num7 != _cSeed || num8 != _cNextId || num9 != _cDelay)
 				{
-					Log.Warn($"Co-op: Begin {num7:X}/{num8}/{num9} differs from the start state header {_cSeed:X}/{_cNextId}/{_cDelay}; using the host's");
+					FailStart("the start parameters changed after verification");
+					break;
 				}
 				_coopWait = 0;
 				BeginLockstep(num7, num8, num9, paused: true, replay: false);
@@ -1748,15 +1831,21 @@ public sealed partial class Session
 				throw new InvalidDataException("bad roster size");
 			}
 			int[] array = new int[num11];
+			int seats = 0;
 			for (int i = 0; i < num11; i++)
 			{
 				array[i] = r.ReadInt32();
-				if (array[i] < 0 || array[i] > 7)
+				if ((uint)array[i] >= Config.MaxPlayers || (seats & (1 << array[i])) != 0)
 				{
-					throw new InvalidDataException("bad player slot");
+					throw new InvalidDataException("invalid or duplicate player slot");
 				}
+				seats |= 1 << array[i];
 				_names[array[i]] = PlayerName(Secure.Str(r));
 				ColonyMap.ReadRosterEntry(r, array[i]);
+			}
+			if ((seats & 1) == 0 || (seats & (1 << _slot)) == 0)
+			{
+				throw new InvalidDataException("missing host or local player in roster");
 			}
 			_roster = array;
 			Log.Info("Co-op: players in this game: " + string.Join(", ", array.Select((int p) => Pings.NameOf(p) + " colony " + ColonyMap.ColonyOf(p))));
@@ -1767,6 +1856,7 @@ public sealed partial class Session
 			// the lockstep learns of the leave from the host's frames; this is the notice
 			int player4 = r.ReadByte();
 			long num10 = r.ReadInt64();
+			Mayors.PlayerLeft(player4);
 			(Lock as NetNextLockstep)?.Drop(player4, num10);
 			CoopNote($"{Pings.NameOf(player4)} left (host at tick {num10})");
 			ShowNotice(Pings.NameOf(player4) + " left - the game continues without them", 10000);
@@ -1792,40 +1882,14 @@ public sealed partial class Session
 			break;
 		}
 		case MsgType.PauseState:
-		{
-			bool flag = r.ReadBoolean();
-			if (EndGame.Active)
-			{
-				Log.Info("Co-op: the other player's " + (flag ? "pause" : "unpause") + " ignored (the game has ended here)");
-			}
-			else if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != flag)
-			{
-				_autoResumeAt = 0.0;
-				SetLocalPaused(flag);
-				ShowNotice(flag ? "The other player paused" : "The other player unpaused", 3000, "pause");
-			}
+			ReceivePause(r.ReadBoolean(), HostMode ? "The other player" : "The host");
 			break;
-		}
-		// An event the host applied between two ticks (e.g. a mayor choice): applied here at the same point.
-		case MsgType.Between:
-		{
-			long num14 = r.ReadInt64();
-			int num15 = r.ReadByte();
-			NetCommand netCommand = NetCommand.Read(r);
-			long num16 = Lock?.NextTick ?? (-1);
-			if (num16 != num14)
-			{
-				CoopNote($"WARNING: the host applied {(CmdKind)netCommand.Kind} before tick {num14}, this machine is before tick {num16} - the states will differ");
-			}
-			Log.Info($"Co-op: between-ticks event {(CmdKind)netCommand.Kind} from the host (before tick {num14}, here {num16}, phase {num15})");
-			ExecuteBetween(netCommand);
-			break;
-		}
 		case MsgType.DesyncDump:
 			OnDesyncDump(r);
 			break;
 		case MsgType.Checksum:
 		{
+			if (State != SessionState.Running) break;
 			long num13 = r.ReadInt64();
 			ulong value = r.ReadUInt64();
 			_theirHashes[num13] = value;
@@ -1850,20 +1914,26 @@ public sealed partial class Session
 			{
 				rate = r.ReadSingle();
 			}
-			float mine = (float)_tickRate;
+			float theirMargin = float.NaN;
+			if (r.Remaining() >= 4)
+			{
+				theirMargin = r.ReadSingle();
+			}
+			float mine = TimingActive && rate >= 0f ? (float)_tickRate : -1f;
 			_peer.Send(MsgType.Pong, delegate(BinaryWriter w)
 			{
 				w.Write(t);
 				w.Write(mine);
 			});
-			if (rate >= 0f)
+			if (mine >= 0f)
 			{
 				_peerRate = rate;
 				_peerRateAt = Now;
-			}
-			if (!AutoQuiet)
-			{
 				_auto?.OnPartnerWaits(waits, ignored, rate, Now);
+				if (!Party)
+				{
+					ClockSync.OnPartner(theirMargin, Driver.WallMs);
+				}
 			}
 			break;
 		}
@@ -1871,22 +1941,36 @@ public sealed partial class Session
 		case MsgType.Pong:
 		{
 			double pingSent = r.ReadDouble();
-			if (r.Remaining() >= 4)
-			{
-				_peerRate = r.ReadSingle();
-				_peerRateAt = Now;
-			}
+			float rate = r.ReadSingle();
+			if (!TimingActive || rate < 0f || pingSent <= _autoQuietUntil) break;
+			_peerRate = rate;
+			_peerRateAt = Now;
 			_rttMs = Now - pingSent;
-			if (_auto != null && Lock != null && State == SessionState.Running && !AutoQuiet && pingSent > _autoQuietUntil)
-			{
-				AutoDelayAdjust(_rttMs);
-			}
+			if (_auto != null) AutoDelayAdjust(_rttMs);
 			break;
 		}
 		// "process exit" on a running game: the other player's game closed (e.g. crashed) - keep the game and wait for it.
 		case MsgType.Bye:
 		{
 			string text5 = Secure.Str(r);
+			if (text5.StartsWith(SimulationStopped, StringComparison.Ordinal) && State == SessionState.Running)
+			{
+				SimulationError = text5;
+				SetLocalPaused(true);
+				End("the other player stopped the simulation");
+				break;
+			}
+			if (Cfg.Bot && Cfg.BotMinutes > 0 && State == SessionState.Running)
+			{
+				// A restarted client has its own test clock. If the host finishes first, close the
+				// timed bot at the last compared tick instead of writing a player save and idling in the menu.
+				if ((HostMode && !Party && text5 == "bot finished") ||
+					(IsClient && text5.StartsWith(HostLeftBye, StringComparison.Ordinal)))
+				{
+					Bot.Finish(this);
+					break;
+				}
+			}
 			if (HostMode && !Party && text5 == "process exit" && State == SessionState.Running && InLevel() && !EndGame.Active)
 			{
 				Log.Info("Co-op: the other player's game closed (" + text5 + ") - keeping the game for when it's back");
@@ -1899,15 +1983,16 @@ public sealed partial class Session
 				OnHostLeft(text5);
 				break;
 			}
-			// the host's game couldn't start: the loading screen says why (instead of waiting for the host for good)
-			if (IsClient && text5.StartsWith(StartFailedBye, StringComparison.Ordinal) && State != SessionState.Running)
+			// A peer can still fail to enter the level after the other players have received Begin.
+			if (IsClient && text5.StartsWith(StartFailedBye, StringComparison.Ordinal))
 			{
 				// the host's own advice ("choose another in the launcher") is for the host; Esc twice is shown at the bottom
 				string reason = text5.Substring(StartFailedBye.Length).Replace(" - choose another in the launcher", "").Replace("on this account", "on the host's account");
 				string failed = "The host couldn't start the game: " + reason;
 				if (Status != failed)
 				{
-					Status = failed;
+					CancelStart(failed);
+					StartError = Status = failed;
 					Log.Warn("Co-op: " + failed);
 				}
 				break;
@@ -1976,7 +2061,7 @@ public sealed partial class Session
 			int player = r.ReadByte();
 			string id = Secure.Str(r);
 			string name = Secure.Str(r);
-			Mayors.OnRemoteVote(round, player, id, name);
+			if (State == SessionState.Running) Mayors.OnRemoteVote(round, HostMode ? 1 : player, id, name);
 			break;
 		}
 		case MsgType.Chat:
@@ -2004,6 +2089,43 @@ public sealed partial class Session
 		case (MsgType)36:
 			break;
 		}
+	}
+
+	// Never announce Loaded on a partial copy or resume a failed early load when late files arrive.
+	private void CancelStart(string reason)
+	{
+		_pendingLoad = _waitIntroFor = null;
+		_loadRequestedAt = -1.0;
+		_expectingLoad = _levelShownPending = false;
+		SimContext.DeterministicLoad = false;
+		SaveFilter.Enforce = false;
+		foreach (PartyPeer p in _pp)
+		{
+			p.Sent = p.Loaded = false;
+			p.Early = null;
+		}
+		CoopAbort(reason);
+	}
+
+	private void FailStart(string reason)
+	{
+		Log.Error("Start state rejected: " + reason);
+		if (IsClient) _peer?.Send(MsgType.LoadFailed, (byte[])null);
+		CancelStart(reason);
+		StartError = Status = "Couldn't start: " + reason;
+		TellStartFailed();
+	}
+
+	private bool AcceptLoaded(BinaryReader r, string player)
+	{
+		if (r.Remaining() != 28 || r.ReadUInt64() != _cSeed || r.ReadInt64() != _cNextId
+			|| r.ReadInt32() != _cDelay || r.ReadUInt64() != _startDigest)
+		{
+			FailStart(player + " didn't confirm the same start state");
+			return false;
+		}
+		Log.Info($"Co-op: {player} verified start state {_startDigest:X16}");
+		return true;
 	}
 
 	/// <summary>Host: the start state is ready; it is sent once the other player is connected (<see cref="CoopPump"/>).</summary>
@@ -2097,72 +2219,62 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Host: sends the start state: just the rest if the save went early on this connection, otherwise all five files.</summary>
 	private void CoopSendStartState()
 	{
 		_coopWait = 2;
-		string[] array;
-		if (_earlyPeer != null && _earlyPeer == _peer)
-		{
-			_earlyPeer = null;
-			long num = 0L;
-			_peer.Send(MsgType.SyncRest, (byte[])null);
-			array = new string[3] { "header.txt", "start.bin", "grid.bin" };
-			foreach (string f in array)
-			{
-				string path = Path.Combine(_runDir, f);
-				if (!File.Exists(path))
-				{
-					Log.Warn("Co-op: start state file missing: " + f);
-					continue;
-				}
-				byte[] bytes2 = File.ReadAllBytes(path);
-				num += bytes2.Length;
-				_peer.Send(MsgType.File, delegate(BinaryWriter w)
-				{
-					w.Write(f);
-					w.Write(bytes2.Length);
-					w.Write(bytes2);
-				});
-			}
-			_peer.Send(MsgType.SyncEnd, (byte[])null);
-			Status = "Waiting for the other player to finish loading...";
-			Log.Info($"Co-op: the rest of the start state sent ({num / 1024} KB; the save went early)");
-			return;
-		}
+		bool rest = _earlyPeer == _peer;
 		_earlyPeer = null;
-		string[] obj = new string[5] { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" };
-		_peer.Send(MsgType.SyncStart, delegate(BinaryWriter w)
+		if (SendStartFiles(_peer, rest, "the other player"))
 		{
-			w.Write(Path.GetFileName(_runDir));
-			w.Write(_startIsResync);
-			w.Write(value: false);
-		});
-		long num2 = 0L;
-		array = obj;
-		foreach (string f2 in array)
-		{
-			string path2 = Path.Combine(_runDir, f2);
-			if (!File.Exists(path2))
-			{
-				Log.Warn("Co-op: start state file missing: " + f2);
-				continue;
-			}
-			byte[] bytes = File.ReadAllBytes(path2);
-			num2 += bytes.Length;
-			_peer.Send(MsgType.File, delegate(BinaryWriter w)
-			{
-				w.Write(f2);
-				w.Write(bytes.Length);
-				w.Write(bytes);
-			});
+			_sentAt = Now;
+			Status = "Waiting for the other player to finish loading...";
 		}
-		_peer.Send(MsgType.SyncEnd, (byte[])null);
-		Status = "Waiting for the other player to load the game...";
-		Log.Info($"Co-op: start state sent ({num2 / 1024} KB)");
 	}
 
-	/// <summary>Client: the start state is loaded and applied; tells the host (with the load checksum) and waits for Begin.</summary>
+	/// <summary>One complete transfer per peer. Never send SyncEnd after a missing file.</summary>
+	private bool SendStartFiles(Peer peer, bool rest, string player)
+	{
+		try
+		{
+			if (rest)
+			{
+				peer.Send(MsgType.SyncRest, (byte[])null);
+			}
+			else
+			{
+				peer.Send(MsgType.SyncStart, delegate(BinaryWriter w)
+				{
+					w.Write(Path.GetFileName(_runDir));
+					w.Write(_startIsResync);
+					w.Write(false);
+				});
+			}
+			long size = 0;
+			foreach (string file in StartFiles)
+			{
+				if (rest && (file == "session.zxsav" || file == "session.zxcheck")) continue;
+				byte[] bytes = File.ReadAllBytes(Path.Combine(_runDir, file));
+				size += bytes.Length;
+				peer.Send(MsgType.File, delegate(BinaryWriter w)
+				{
+					w.Write(file);
+					w.Write(bytes.Length);
+					w.Write(bytes);
+				});
+			}
+			peer.Send(MsgType.SyncEnd, (byte[])null);
+			Log.Info($"Co-op: {(rest ? "the rest of the start state" : "start state")} sent to {player} ({size / 1024} KB)");
+			return true;
+		}
+		catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+		{
+			Log.Error("Reading the start state for " + player + " failed", e);
+			FailStart("couldn't read the captured start state");
+			return false;
+		}
+	}
+
+	/// <summary>Client: confirm only the state after applying the host's copy, not the rounded save's load hash.</summary>
 	private void CoopClientReady(ulong seed, long nextId, int delay)
 	{
 		_cSeed = seed;
@@ -2173,10 +2285,13 @@ public sealed partial class Session
 		SetLocalPaused(paused: true);
 		_peer.Send(MsgType.Loaded, delegate(BinaryWriter w)
 		{
-			w.Write(_loadHash);
+			w.Write(seed);
+			w.Write(nextId);
+			w.Write(delay);
+			w.Write(_startDigest);
 		});
 		Status = "Loaded - waiting for the host to begin";
-		Log.Info($"Co-op: start state loaded (hash {_loadHash:X16}); waiting for Begin");
+		Log.Info($"Co-op: verified start state {_startDigest:X16}; waiting for Begin");
 	}
 
 	/// <summary>Both: the lockstep has begun; clears the comparison state and sets up the automatic input delay.</summary>
@@ -2184,9 +2299,9 @@ public sealed partial class Session
 	{
 		_myHashes.Clear();
 		_theirHashes.Clear();
-		_myBuckets.Clear();
+		_nextHashTrim = 0;
 		CoopFirstDesync = -1L;
-		_compareFrom = 0L;
+		_confirmedRepairFrom = _compareFrom = 0L;
 		RepairReset();
 		_recentRepairs.Clear();   // a new start state: the repair guard starts over
 		Driver.RebuildPhysicsAt = -1L;
@@ -2198,7 +2313,10 @@ public sealed partial class Session
 			AutoSaveReset();
 		}
 		// 3+ players: only the host has a delay (its frames' lead); a player sends its commands at once.
-		_auto = ((IsClient && Party) ? null : new AutoDelay(_cDelay, Now));
+		_runningSince = Now;
+		StartError = null;
+		_rttMs = -1.0;
+		_auto = IsClient && Party ? null : new AutoDelay(_cDelay, Now) { Relayed = Lock is NetNextLockstep };
 		_waitEpisodes = 0;
 		_waitIgnored = 0;
 		_waitStart = -1.0;
@@ -2210,7 +2328,7 @@ public sealed partial class Session
 		_rateTicks = 0L;
 		if (_auto != null && LockDelay != _auto.Current)
 		{
-			SetLockDelay(_auto.Current);
+			Lock.SetDelay(_auto.Current);
 		}
 		CoopNote(("TABMP " + TABMP.ModInfo.Version + " co-op ") + CoopRole + ", engine " + Embedded.DXVisionSource + " " + Embedded.DXVisionMd5 + "; other player " + _peer?.Remote + " (TABMP " + ((_peerVersion == "") ? (TABMP.ModInfo.Version) : _peerVersion) + "); input delay " + ((_auto != null) ? $"automatic (from {_auto.Current} ticks)" : (_cDelay + " ticks")) + (MixedBuilds ? "; CROSS-PLAY (GOG with Steam)" : "") + "; simulation " + ((Cfg.UpdateOrder == "tiles") ? $"multi-core ({((Cfg.Parallel > 0) ? Cfg.Parallel : Config.AutoThreads)} threads here)" : "single-core") + $", {Driver.TickRate} ticks a second");
 	}
@@ -2230,7 +2348,7 @@ public sealed partial class Session
 		{
 			if (HostMode)
 			{
-				int[] leaving = (Lock as LockstepHub)?.LeavingAt(tick) ?? new int[0];
+				int[] leaving = (Lock as LockstepHub)?.LeavingAt(tick) ?? Array.Empty<int>();
 				PartyBroadcast(MsgType.Frame, delegate(BinaryWriter w)
 				{
 					w.Write(tick);
@@ -2257,29 +2375,6 @@ public sealed partial class Session
 			{
 				w.Write(tick);
 				NetCommand.WriteList(w, cmds);
-			});
-		}
-	}
-
-	/// <summary>Host: sends a between-ticks event to the other player(s).</summary>
-	private void CoopSendBetween(long tick, byte phase, NetCommand c)
-	{
-		if (Party && HostMode)
-		{
-			PartyBroadcast(MsgType.Between, delegate(BinaryWriter w)
-			{
-				w.Write(tick);
-				w.Write(phase);
-				c.Write(w);
-			});
-		}
-		else
-		{
-			_peer?.Send(MsgType.Between, delegate(BinaryWriter w)
-			{
-				w.Write(tick);
-				w.Write(phase);
-				c.Write(w);
 			});
 		}
 	}
@@ -2370,27 +2465,25 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Sends this player's pause or unpause.</summary>
-	private void CoopSendPause(bool paused)
+	/// <summary>On a client this is a request. On the host it is the authoritative state sent to everyone.</summary>
+	internal void RequestPause(bool paused)
 	{
-		if (Lock == null)
+		if (Lock == null) return;
+		if (Party && HostMode) PartyBroadcast(MsgType.PauseState, w => w.Write(paused));
+		else _peer?.Send(MsgType.PauseState, w => w.Write(paused));
+	}
+
+	private void ReceivePause(bool paused, string player)
+	{
+		if (State != SessionState.Running || Lock == null || EndGame.Active || _hostLeftAt >= 0.0) return;
+		_autoResumeAt = 0.0;
+		if (DXGame.Current.Paused != paused)
 		{
-			return;
+			SetLocalPaused(paused);
+			ShowNotice(player + (paused ? " paused" : " unpaused"), 3000, "pause");
 		}
-		if (Party && HostMode)
-		{
-			PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
-			{
-				w.Write(paused);
-			});
-		}
-		else
-		{
-			_peer?.Send(MsgType.PauseState, delegate(BinaryWriter w)
-			{
-				w.Write(paused);
-			});
-		}
+		// Echo a request even if it agrees with us: the sender may have crossed another player's pause.
+		if (HostMode) RequestPause(paused);
 	}
 
 	/// <summary>0.24.2: this game is over after <paramref name="tick"/>: the host tells every player, a player the host.</summary>
@@ -2414,13 +2507,9 @@ public sealed partial class Session
 	}
 
 	/// <summary>A checksummed tick's checksum here: keeps it, sends it to the other player(s) and compares. Old ticks are dropped.</summary>
-	private void CoopChecksum(long tick, ulong hash, ulong[] buckets)
+	private void CoopChecksum(long tick, ulong hash)
 	{
 		_myHashes[tick] = hash;
-		if (CoopFirstDesync < 0)
-		{
-			_myBuckets[tick] = buckets;
-		}
 		if (Party && HostMode)
 		{
 			PartyBroadcast(MsgType.Checksum, delegate(BinaryWriter w)
@@ -2442,22 +2531,23 @@ public sealed partial class Session
 			});
 			CoopCompare(tick);
 		}
-		// every 10 s, the checksums older than 20 s go; bucket hashes are kept 2 s (300, 600 and 60 ticks at 30 a second)
-		if (tick % (10L * Driver.TickRate) == 0L)
+		// Retire unmatched checks even if the last packet on a link never arrived. A check interval
+		// need not divide 10 seconds at the chosen tick rate.
+		if (tick >= _nextHashTrim)
 		{
-			Dictionary<long, ulong>[] array = new Dictionary<long, ulong>[2] { _myHashes, _theirHashes };
-			foreach (Dictionary<long, ulong> dictionary in array)
-			{
-				foreach (long item2 in dictionary.Keys.Where((long k) => k < tick - 20L * Driver.TickRate).ToList())
-				{
-					dictionary.Remove(item2);
-				}
-			}
+			_nextHashTrim = tick + 10L * Driver.TickRate;
+			long cutoff = tick - 20L * Driver.TickRate;
+			if (cutoff <= 0) return;
+			TrimHashes(_myHashes, cutoff);
+			TrimHashes(_theirHashes, cutoff);
+			foreach (PartyPeer peer in _pp) TrimHashes(peer.Hashes, cutoff);
 		}
-		foreach (long item3 in _myBuckets.Keys.Where((long k) => k < tick - 2L * Driver.TickRate).ToList())
-		{
-			_myBuckets.Remove(item3);
-		}
+	}
+
+	private static void TrimHashes(Dictionary<long, ulong> hashes, long cutoff)
+	{
+		if (hashes.Count == 0) return;
+		foreach (long key in hashes.Keys.Where(k => k < cutoff).ToArray()) hashes.Remove(key);
 	}
 
 	/// <summary>
@@ -2472,7 +2562,14 @@ public sealed partial class Session
 		{
 			return;
 		}
+		_theirHashes.Remove(tick);
+		_myHashes.Remove(tick);
 		CoopCompared++;
+		if (value == value2 && _compareFrom > _confirmedRepairFrom)
+		{
+			_confirmedRepairFrom = _compareFrom;
+			CoopNote($"First matching checksum after repair: tick {tick}");
+		}
 		if (value != value2 && CoopFirstDesync < 0)
 		{
 			CoopFirstDesync = tick;
@@ -2516,9 +2613,8 @@ public sealed partial class Session
 		{
 			string[] array = new string[8];
 			string arg = why;
-			ILockstep @lock = Lock;
-			array[0] = $"session ended ({arg}) at tick {((@lock != null) ? new long?(@lock.NextTick - 1) : null)}: {CoopCompared} ticks compared, ";
-			array[1] = ((CoopFirstDesync < 0) ? "ALL MATCHED" : $"first desync at tick {CoopFirstDesync}");
+			array[0] = $"session ended ({arg}) at tick {Driver.TicksRun - 1}: {CoopCompared} ticks compared, ";
+			array[1] = SimulationError != null ? "SIMULATION FAILED" : CoopFirstDesync >= 0 ? $"first desync at tick {CoopFirstDesync}" : CoopCompared > 0 ? "ALL MATCHED" : "NO CHECKS";
 			array[2] = $"; frames waiting for the other player {_coopStalls}; ";
 			array[3] = ((_auto != null && Lock != null) ? $"input delay automatic: now {LockDelay} ticks ({(double)LockDelay * Driver.TickMs:0} ms), {_auto.Lowest}..{_auto.Highest} ticks, {_auto.Changes} changes, the other players' changes seen {LockGaps}; " : "");
 			array[4] = "round trip ";
@@ -2527,6 +2623,13 @@ public sealed partial class Session
 			// every connection of this process (3+ players: the host has one per player)
 			array[7] = $"sent {Interlocked.Read(ref Peer.TotalMessagesSent)} messages / {Interlocked.Read(ref Peer.TotalBytesSent) / 1024} KB in {Interlocked.Read(ref Peer.TotalWrites)} writes, received {Interlocked.Read(ref Peer.TotalMessagesReceived)} / {Interlocked.Read(ref Peer.TotalBytesReceived) / 1024} KB";
 			CoopNote(string.Concat(array));
+			// 0.25.18: what the drawing did this game, in coop.txt and the log (it was only in a replay's report)
+			if (!Party)
+			{
+				CoopNote(ClockSync.Summary);
+			}
+			CoopNote("players' units drawn between ticks (client simulation): " + ClientSim.Summary);
+			CoopNote("move prediction (this player's move orders drawn at the click): " + ClientSim.PredictSummary);
 			if (_runDir != null)
 			{
 				try
@@ -2601,8 +2704,8 @@ public sealed partial class Session
 		("Waiting for the host", 0.38f),
 		("Receiving the game", 0.06f),
 		("Loading the game", 0.25f),
-		("Receiving the rest", 0.17f),
-		("Waiting for the others", 0.1f)
+		("Receiving world data", 0.17f),
+		("Waiting for other players", 0.1f)
 	};
 
 	/// <summary>
@@ -2613,10 +2716,10 @@ public sealed partial class Session
 	private static readonly (string name, float weight)[] HostStages = new(string, float)[5]
 	{
 		("Preparing the map", 0.4f),
-		("Saving the start state", 0.03f),
-		("Reloading the game", 0.4f),
+		("Saving the world", 0.03f),
+		("Loading the shared world", 0.4f),
 		("Waiting for players", 0.02f),
-		("Players loading", 0.15f)
+		("Players ready", 0.15f)
 	};
 
 	/// <summary>The loading stages' shares of the bar (the order of <see cref="LoadStage"/>'s stages; they add up to 1).</summary>
@@ -2635,7 +2738,7 @@ public sealed partial class Session
 	public string LoadStage(out float progress, out bool failed, out int stage, out int stages)
 	{
 		failed = false;
-		string status = Status ?? "";
+		string status = StartError ?? Status ?? "";
 		(string name, float weight)[] list = HostMode ? HostStages : ClientStages;
 		stages = list.Length;
 		if (status.StartsWith("The host refused", StringComparison.Ordinal) || status.StartsWith("The host couldn't start", StringComparison.Ordinal) || status.StartsWith("Can't join", StringComparison.Ordinal) || status.StartsWith("Co-op: network start failed", StringComparison.Ordinal) || status.StartsWith("Loading failed", StringComparison.Ordinal) || status.StartsWith("Loading the start state failed", StringComparison.Ordinal) || status.StartsWith("Recording failed", StringComparison.Ordinal) || status.StartsWith("Couldn't start", StringComparison.Ordinal))
@@ -2649,7 +2752,7 @@ public sealed partial class Session
 		{
 			progress = 1f;
 			stage = stages;
-			return "In the game";
+			return "All players in sync";
 		}
 		float sub;
 		string count = null;
@@ -2962,26 +3065,15 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Sends a desync report or repair message (kind, tick, bytes) on a background thread (dumps can be megabytes).</summary>
+	/// <summary>Enqueue in simulation order. Peer owns the asynchronous writer, including for large dumps.</summary>
 	private void SendDump(byte kind, long tick, byte[] bytes)
 	{
-		Peer p = _peer;
-		Task.Run(delegate
+		_peer?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
 		{
-			try
-			{
-				p?.Send(MsgType.DesyncDump, delegate(BinaryWriter w)
-				{
-					w.Write(kind);
-					w.Write(tick);
-					w.Write(bytes.Length);
-					w.Write(bytes);
-				});
-			}
-			catch (Exception ex)
-			{
-				Log.Warn("Desync report: sending failed: " + ex.Message);
-			}
+			w.Write(kind);
+			w.Write(tick);
+			w.Write(bytes.Length);
+			w.Write(bytes);
 		});
 	}
 
@@ -3237,6 +3329,10 @@ public sealed partial class Session
 			{
 				HostLoadSave();
 			}
+			else if (Cfg.HostGame == "custom")
+			{
+				HostCustomLevel();
+			}
 			else
 			{
 				HostNewSurvival();
@@ -3440,6 +3536,247 @@ public sealed partial class Session
 			Status = "Couldn't start the game - try again from the launcher";
 			ShowNotice(Status);
 		}
+	}
+
+	/// <summary>
+	/// Host setup: starts the custom level named in the config (Config.CustomLevel: a .TABLevel file made in the game's
+	/// editor, or a Steam Workshop item's), doing what the Play button of the game's own custom level window does
+	/// (Class49::method_3): the level's header and the level are read from the file; then, inside the game's loading
+	/// screen, a game state in custom level mode and a level state that knows the level's file are made, and the level
+	/// is given to the level system - after a random map has been made for it when the level asks for one. From there
+	/// it is a new game like any other: when the level is ready it is saved and sent to the other players, so only the
+	/// host needs the file. A level has the one colony its author gave it, at the game's own map size.
+	/// </summary>
+	private void HostCustomLevel()
+	{
+		Ownership.Reset();
+		Colonies.Reset();
+		WaveSplit.Reset();
+		ColonySaves.Clear();
+		string path = Cfg.CustomLevel ?? "";
+		try
+		{
+			if (path.Length == 0 || !File.Exists(path))
+			{
+				Log.Warn("Game setup: the custom level's file isn't there: \"" + path + "\"");
+				Status = "Couldn't start: the custom level's file wasn't found - choose the level again in the launcher";
+				ShowNotice(Status);
+				return;
+			}
+			if (Cfg.Colonies > 1)
+			{
+				Log.Info($"Game setup: a custom level has its own single colony (the {Cfg.Colonies} colonies asked for are for a new survival map)");
+				Cfg.Colonies = 1;
+			}
+			// The header (ZXFileInfo::smethod_0) and the level (ZXFile<ZXModFile>::smethod_0), read as the game's window reads them.
+			object info = null;
+			object modFile = null;
+			try
+			{
+				info = G.M("ZX.ZXFileInfo::smethod_0").Invoke(null, new object[1] { path });
+				modFile = T("ZX.ZXModFile").BaseType.GetMethod(G.OrigMethodName("ZX.ZXFile`1", "smethod_0"), BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Invoke(null, new object[1] { path });
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Game setup: reading the custom level " + path + " failed: " + (ex.InnerException ?? ex).Message);
+			}
+			DXLevel level = (modFile != null && T("ZX.ZXModFileCustomLevel").IsInstanceOfType(modFile)) ? (Prop(modFile, "Level") as DXLevel) : null;
+			object ext = level?.Extension;
+			if (info == null || ext == null || !T("ZX.GameSystems.ZXLevelExtension").IsInstanceOfType(ext))
+			{
+				Log.Warn("Game setup: " + path + " isn't a custom level this game can read (damaged, renamed since it was made, or from another version of the game)");
+				Status = "Couldn't start: the game can't read that custom level - choose another in the launcher";
+				ShowNotice(Status);
+				return;
+			}
+			// The header knows its file - the level's texts, pictures and sounds are looked for from it (ZXFileInfo.ContentPath:
+			// a Workshop item's folder comes from Steam by its id, any other level's is its folder in CustomLevels) - but not
+			// its preview picture: only the game's level list shows that, and it would be in every save sent to the players.
+			SetProp(info, "FileName", path);
+			SetProp(info, "PreviewImage", null);
+			Func<bool> hasContent = delegate
+			{
+				try
+				{
+					string content = Prop(info, "ContentPath") as string;
+					return !string.IsNullOrEmpty(content) && Directory.Exists(content);
+				}
+				catch
+				{
+					return false;
+				}
+			};
+			ulong workshop = WorkshopItem(path);
+			if (workshop != 0)
+			{
+				SetProp(info, "SteamID", workshop);
+				if (!hasContent())
+				{
+					Log.Warn($"Game setup: Steam gives no folder for the Workshop item {workshop} (not subscribed, or Steam isn't running): the level's own texts, pictures and sounds won't show");
+					SetProp(info, "SteamID", 0uL);
+				}
+			}
+			else if (!hasContent())
+			{
+				Log.Info("Game setup: the custom level has no folder of its own in the game's CustomLevels folder (so no texts, pictures or sounds of its own)");
+			}
+			string title = null;
+			try
+			{
+				title = G.M("ZX.ZXFileInfo::method_1").Invoke(info, new object[1] { G.F("Class39::dxlanguageType_0").GetValue(null) }) as string;
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("Game setup: the custom level's title couldn't be looked up: " + (ex.InnerException ?? ex).Message);
+			}
+			if (string.IsNullOrWhiteSpace(title))
+			{
+				title = (Prop(info, "Title") as string) ?? Path.GetFileNameWithoutExtension(path);
+			}
+			string name = (string.IsNullOrWhiteSpace(Cfg.NewGameName) ? GameName.Auto(title) : Cfg.NewGameName.Trim());
+			// The map theme: the level's own, or (a level without one: the game's window lets the player choose) the launcher's.
+			Type themeEnum = T("ZX.ZXMapThemeType");
+			int levelTheme = Convert.ToInt32(Prop(info, "MapThemeType"));
+			int themeType = (levelTheme != 0) ? levelTheme : Cfg.NewTheme;
+			object theme = null;
+			foreach (DictionaryEntry item in Themes())
+			{
+				if (Convert.ToInt32(item.Key) == themeType)
+				{
+					theme = item.Value;
+				}
+			}
+			if (theme == null)
+			{
+				Log.Warn($"Game setup: map theme {themeType} isn't in this game");
+				Status = "Couldn't start: that custom level's map theme isn't available - choose another in the launcher";
+				ShowNotice(Status);
+				return;
+			}
+			bool randomMap = Prop(ext, "ForceRandomGeneration") is bool forced && forced;
+			float score = (float)G.M("ZX.GameSystems.ZXRandomLevelParams::smethod_0").Invoke(null, new object[1] { (float)Convert.ToInt32(Prop(modFile, "Difficulty")) * Convert.ToSingle(Prop(theme, "ScoreFactor")) / 100f });
+			int windows = ScriptWindows(ext);
+			if (windows > 0)
+			{
+				Log.Warn($"Game setup: this level's event scripts have {windows} action(s) that open a window during the game. Co-op doesn't share script windows yet: every player gets their own and answers for their own game, so expect repairs or resyncs when they open");
+			}
+			level.Random = new DXRandom();
+			level.Name = title;
+			DXGame game = DXGame.Current;
+			Type gsType = T("ZX.ZXGameState");
+			Type lsType = T("ZX.ZXLevelState");
+			Type paramsType = T("ZX.GameSystems.ZXRandomLevelParams");
+			MethodInfo methodInfo = G.M("Class39::method_33");
+			Type type2 = T("Class54");
+			MethodInfo dxLoad = typeof(DXSystem).GetMethods(BindingFlags.Static | BindingFlags.Public).First((MethodInfo m) => m.Name == "Load" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1).MakeGenericMethod(type2);
+			PropertyInfo sysProp = T("Class39").GetProperty("CurrentGameSystem", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			Action action = delegate
+			{
+				object gameState = Activator.CreateInstance(gsType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[1] { name }, null);
+				G.M("ZX.ZXGameState::smethod_1").Invoke(null, new object[1] { gameState });
+				SetProp(gameState, "GameMode", Enum.Parse(T("ZX.ZXGameModeType"), "CustomLevel"));
+				int seed = DXRandom.Global.Next();
+				object p = Activator.CreateInstance(paramsType, nonPublic: true);
+				SetProp(p, "Seed", seed);
+				SetProp(p, "NCells", 256);
+				SetProp(p, "ThemeType", Enum.ToObject(themeEnum, themeType));
+				SetProp(gameState, "SurvivalModeParams", p);
+				object levelState = Activator.CreateInstance(lsType, nonPublic: true);
+				G.M("ZX.ZXLevelState::smethod_1").Invoke(null, new object[1] { levelState });
+				SetProp(levelState, "CustomLevelFileInfo", info);
+				G.M("ZX.ZXLevelState::vmethod_1").Invoke(levelState, null);
+				sysProp.SetValue(game, dxLoad.Invoke(null, new object[1] { false }));
+				SetProp(p, "ScoreFactorFixed", score);
+				DXLevel made = level;
+				if (randomMap)
+				{
+					// The level has no map of its own: the game's generator makes one (with the level's infected population), and
+					// the level's extension - its rules, events and scripts - takes the place of the made map's, keeping its drawer.
+					SetProp(p, "FactorZombiePopulation", (float)Convert.ToInt32(Prop(modFile, "InfectedPopulation")) / 100f);
+					made = (DXLevel)G.M("Class44::smethod_1", "ZX.GameSystems.ZXRandomLevelParams").Invoke(null, new object[1] { p });
+					object madeExt = made.Extension;
+					made.Extension = (DXLevelExtension)ext;
+					made.Extension.Level = made;
+					SetProp(ext, "MapDrawer", Prop(madeExt, "MapDrawer"));
+				}
+				else
+				{
+					SetProp(Prop(ext, "MapDrawer"), "ThemeType", Enum.ToObject(themeEnum, themeType));
+				}
+				G.M("Class54::method_5").Invoke(sysProp.GetValue(game), new object[1] { made });
+				Log.Info(string.Format("Game setup: custom level \"{0}\" started as \"{1}\": {2}{3}, {4}, seed {5}", title, name, Prop(theme, "Name"), (levelTheme != 0) ? " (the level's own theme)" : " (chosen in the launcher)", randomMap ? "a random map made for it" : "the level's own map", seed));
+			};
+			Action action2 = delegate
+			{
+				G.M("Class54::vmethod_0").Invoke(sysProp.GetValue(game), null);
+			};
+			Log.Info("Game setup: starting the custom level \"" + title + "\" from " + path + ((workshop != 0) ? $" (Steam Workshop item {workshop})" : ""));
+			ShowNotice("Loading the custom level " + title + "...", 10000);
+			methodInfo.Invoke(game, new object[5] { 20, action, action2, null, true });
+		}
+		catch (Exception ex2)
+		{
+			Log.Error("Game setup: starting the custom level failed", ex2.InnerException ?? ex2);
+			Status = "Couldn't start the custom level - choose another in the launcher";
+			ShowNotice(Status);
+		}
+	}
+
+	/// <summary>
+	/// The Steam Workshop item a level file belongs to - Workshop levels are ...\644930\&lt;item id&gt;\CustomLevel.TABLevel
+	/// (644930 is the game's Steam app id) - or 0 for any other file (a level in the player's CustomLevels folder).
+	/// </summary>
+	private static ulong WorkshopItem(string path)
+	{
+		try
+		{
+			if (!string.Equals(Path.GetFileName(path), "CustomLevel.TABLevel", StringComparison.OrdinalIgnoreCase))
+			{
+				return 0uL;
+			}
+			string item = Path.GetDirectoryName(path);
+			string app = Path.GetDirectoryName(item);
+			return (Path.GetFileName(app) == "644930" && ulong.TryParse(Path.GetFileName(item), out var id)) ? id : 0uL;
+		}
+		catch
+		{
+			return 0uL;
+		}
+	}
+
+	/// <summary>
+	/// How many actions of a custom level's event scripts (ZXLevelExtension.LevelEvents, each event's Script) open a
+	/// window when they run: a choice (ZXAction_ChooseOption), a message (ZXAction_ShowWindow), or a gift of resources,
+	/// units or technologies shown in a window (their ShowWindow). For the log: co-op doesn't share these windows yet.
+	/// </summary>
+	private static int ScriptWindows(object ext)
+	{
+		int n = 0;
+		try
+		{
+			if (Prop(ext, "LevelEvents") is IEnumerable events)
+			{
+				foreach (object ev in events)
+				{
+					if (Prop(Prop(ev, "Script"), "AllActions") is IEnumerable actions)
+					{
+						foreach (object a in actions)
+						{
+							string kind = a.GetType().Name;
+							if (kind == "ZXAction_ChooseOption" || kind == "ZXAction_ShowWindow" || (Prop(a, "ShowWindow") is bool shows && shows))
+							{
+								n++;
+							}
+						}
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("Game setup: the custom level's scripts couldn't be looked through: " + (ex.InnerException ?? ex).Message);
+		}
+		return n;
 	}
 
 	/// <summary>The current survival game's map (theme, seed, duration, population, name), or null if it isn't one.</summary>
@@ -3658,11 +3995,17 @@ public sealed partial class Session
 			});
 			Log.Info("Co-op: connection from " + result.Remote);
 		}
-		foreach (PartyPeer item in _pp.ToList())
+		// PartyLost removes the current item. Keep the original seat order and advance only if it remains.
+		for (int index = 0; index < _pp.Count;)
 		{
-			MsgType type;
-			byte[] data;
-			while (item.P.TryReceive(out type, out data))
+			PartyPeer item = _pp[index];
+			if (item.InGame) CheckHeartbeat(item.P);
+			if (_coopWait == 2 && item.Sent && !item.Loaded && Now - item.SentAt > ReadyLimitMs)
+			{
+				item.P.Drop("no start confirmation in 3 minutes");
+			}
+			bool lost = item.P.Lost || (!item.P.Connected && item.Welcomed);
+			while (item.P.TryReceive(out var type, out var data))
 			{
 				try
 				{
@@ -3671,9 +4014,17 @@ public sealed partial class Session
 				catch (Exception e)
 				{
 					Log.Error($"Co-op message {type} from {item.Label} failed", e);
+					if (type == MsgType.Up || type == MsgType.NetCommit || type == MsgType.Loaded)
+					{
+						item.P.Drop("incomplete " + type + " message");
+						lost = true;
+						break;
+					}
 				}
+				if (type == MsgType.Bye) break;
 			}
-			if (item.P.Lost || (!item.P.Connected && item.Welcomed))
+			if (index >= _pp.Count || _pp[index] != item) continue;
+			if (lost)
 			{
 				item.P.Lost = false;
 				PartyLost(item, "the connection was lost" + ((item.P.Error != null) ? (" (" + item.P.Error + ")") : ""));
@@ -3684,8 +4035,10 @@ public sealed partial class Session
 				Log.Warn("Co-op: " + item.P.Remote + " connected but wasn't welcomed in 15 s (no hello, or refused) - dropping it");
 				PartyLost(item, "not welcomed in 15 s");
 			}
+			else index++;
 		}
-		if (_resyncAt > 0.0 && Now >= _resyncAt)
+		(Lock as NetNextLockstep)?.FlushBatch();
+		if (_resyncAt > 0.0 && Now >= _resyncAt && !DesyncReportPending(_resyncAt))
 		{
 			_resyncAt = 0.0;
 			HostResync($"the states differed from tick {CoopFirstDesync}");
@@ -3722,7 +4075,7 @@ public sealed partial class Session
 		{
 			SetLocalPaused(paused: true);
 		}
-		List<PartyPeer> list = _pp.Where((PartyPeer p) => p.Welcomed && p.P.Connected).ToList();
+		List<PartyPeer> list = _coopWait > 0 ? _pp.Where(p => p.Welcomed && p.P.Connected).ToList() : null;
 		if (_coopWait == 1)
 		{
 			int num = PartyWaitTarget;
@@ -3731,7 +4084,7 @@ public sealed partial class Session
 				_coopWait = 2;
 				foreach (PartyPeer item2 in list)
 				{
-					PartySendStartState(item2);
+					if (!PartySendStartState(item2)) return;
 				}
 				Status = "Waiting for the players to load the game...";
 			}
@@ -3749,29 +4102,37 @@ public sealed partial class Session
 		{
 			foreach (PartyPeer item3 in list.Where((PartyPeer p) => !p.Sent))
 			{
-				PartySendStartState(item3);
+				if (!PartySendStartState(item3)) return;
 			}
-			List<PartyPeer> list2 = _pp.Where((PartyPeer p) => p.Sent && p.P.Connected).ToList();
-			if (list2.Count == 0)
+			if (list.Count == 0)
 			{
 				_coopWait = 1;
 				Status = "Every player left - waiting for players";
 			}
-			else if (list2.All((PartyPeer p) => p.Loaded))
+			else if (list.All(p => p.Loaded && p.P.Connected))
 			{
-				PartyBegin(list2);
+				try
+				{
+					PartyBegin(list);
+				}
+				catch (Exception ex)
+				{
+					Log.Error("Starting party lockstep failed", ex);
+					FailStart("couldn't start the shared simulation");
+					return;
+				}
 			}
 		}
 		if (State != SessionState.Running)
 		{
 			return;
 		}
-		foreach (PartyPeer item4 in InGame)
+		foreach (PartyPeer item4 in _pp)
 		{
-			if (Now - item4.LastPing > ((_auto != null) ? 500.0 : 2000.0))
+			if (item4.InGame && item4.P.Connected && Now - item4.LastPing > 500.0)
 			{
 				item4.LastPing = Now;
-				float rate = (float)_tickRate;
+				float rate = TimingActive ? (float)_tickRate : -1f;
 				PartySendTo(item4, MsgType.Ping, delegate(BinaryWriter w)
 				{
 					w.Write(Now);
@@ -3781,11 +4142,6 @@ public sealed partial class Session
 				});
 			}
 		}
-		if (Driver.Stalled)
-		{
-			_coopStalls++;
-		}
-		Mayors.Frame();
 	}
 
 	/// <summary>
@@ -3861,9 +4217,18 @@ public sealed partial class Session
 			}
 			break;
 		}
+		case MsgType.LoadFailed:
+			if (pp.Welcomed && (pp.Sent || pp.Early != null || pp.InGame))
+			{
+				FailStart(pp.Label + " couldn't load the start state");
+			}
+			break;
 		case MsgType.Loaded:
-			pp.Loaded = true;
-			Log.Info("Co-op: " + pp.Label + " has loaded the start state");
+			if (_coopWait == 2 && pp.Sent && AcceptLoaded(r, pp.Label))
+			{
+				pp.Loaded = true;
+				Log.Info("Co-op: " + pp.Label + " has loaded the start state");
+			}
 			break;
 		// A player's new commands and the tick it is running: into the host's next frame (sent to every player from there).
 		case MsgType.Up:
@@ -3886,12 +4251,6 @@ public sealed partial class Session
 			}
 			break;
 		}
-		// --netnext: the host's batch of new commits/watermarks from every player.
-		case MsgType.NetBatch:
-		{
-			(Lock as NetNextLockstep)?.ReceiveBatch(r);
-			break;
-		}
 		// 0.24.2: a player's game is over: ends here too if it hasn't (this host's own end goes to every player)
 		case MsgType.GameOver:
 		{
@@ -3905,24 +4264,11 @@ public sealed partial class Session
 			break;
 		}
 		case MsgType.PauseState:
-		{
-			bool paused = r.ReadBoolean();
-			if (!EndGame.Active)
-			{
-				PartyBroadcast(MsgType.PauseState, delegate(BinaryWriter w)
-				{
-					w.Write(paused);
-				}, pp);
-				if (Lock != null && DXGame.Current != null && DXGame.Current.Paused != paused)
-				{
-					SetLocalPaused(paused);
-					ShowNotice(pp.Label + " " + (paused ? "paused" : "unpaused"), 3000, "pause");
-				}
-			}
+			if (pp.InGame) ReceivePause(r.ReadBoolean(), pp.Label);
 			break;
-		}
 		case MsgType.Checksum:
 		{
+			if (!pp.InGame || State != SessionState.Running) break;
 			long num = r.ReadInt64();
 			ulong value = r.ReadUInt64();
 			pp.Hashes[num] = value;
@@ -3947,23 +4293,25 @@ public sealed partial class Session
 			{
 				rate = r.ReadSingle();
 			}
-			float mine = (float)_tickRate;
+			float mine = pp.InGame && TimingActive && rate >= 0f ? (float)_tickRate : -1f;
 			PartySendTo(pp, MsgType.Pong, delegate(BinaryWriter w)
 			{
 				w.Write(t);
 				w.Write(mine);
 			});
 			// how often the player waited for the host's frames: one more tick of lead for them (unless the player was slow)
-			if (!AutoQuiet)
+			if (mine >= 0f)
 			{
 				_auto?.OnPartnerWaits(waits, ignored, rate, Now);
 			}
 			break;
 		}
-		// The host's frames go to every player directly: its delay covers the slowest player's round trip.
+		// The network panel shows the worst link; AutoDelay also accounts for a second leg for NetNext.
 		case MsgType.Pong:
 		{
 			double sent = r.ReadDouble();
+			float rate = r.ReadSingle();
+			if (!pp.InGame || !TimingActive || rate < 0f || sent <= _autoQuietUntil) break;
 			pp.Rtt = Now - sent;
 			double worst = 0.0;
 			foreach (PartyPeer q in InGame)
@@ -3974,10 +4322,7 @@ public sealed partial class Session
 				}
 			}
 			_rttMs = worst;
-			if (_auto != null && Lock != null && State == SessionState.Running && !AutoQuiet && sent > _autoQuietUntil)
-			{
-				AutoDelayAdjust(worst);
-			}
+			if (_auto != null) AutoDelayAdjust(pp.Rtt, pp.Slot);
 			break;
 		}
 		case MsgType.Bye:
@@ -4041,6 +4386,7 @@ public sealed partial class Session
 			r.ReadByte();
 			string id = Secure.Str(r);
 			string name = Secure.Str(r);
+			if (!pp.InGame || State != SessionState.Running) break;
 			int slot3 = pp.Slot;
 			Mayors.OnRemoteVote(round, slot3, id, name);
 			PartyBroadcast(MsgType.MayorVote, delegate(BinaryWriter w)
@@ -4108,6 +4454,8 @@ public sealed partial class Session
 			return;
 		}
 		Log.Info("Co-op: " + pp.Label + " " + why);
+		_auto?.Forget(pp.Slot);
+		Mayors.PlayerLeft(pp.Slot);
 		if (pp.InGame && why.Contains("lost") && !EndGame.Active)
 		{
 			NetLog.Dump("connection-lost", pp.Label + " " + why);
@@ -4123,11 +4471,12 @@ public sealed partial class Session
 				w.Write((byte)slot);
 				w.Write(t);
 			});
-			CoopNote($"{pp.Label} {why}: leaves with the host's next frame (host at tick {t}); {hub.Players.Length} players continue");
+			CoopNote($"{pp.Label} {why}: leaves after their last orders (host at tick {t}); {hub.Players.Length} players continue");
 			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
 		}
 		else if (pp.InGame && State == SessionState.Running && Lock is NetNextLockstep net)
 		{
+			net.FlushBatch();
 			long t = net.ForwardedThrough(pp.Slot);
 			if (t < 0)
 			{
@@ -4140,7 +4489,7 @@ public sealed partial class Session
 				w.Write((byte)slot);
 				w.Write(t);
 			});
-			CoopNote($"{pp.Label} {why}: dropped after tick {t - 1}; {net.Players.Length} players continue");
+			CoopNote($"{pp.Label} {why}: dropped after tick {t}; {net.Players.Length} players continue");
 			ShowNotice(pp.Label + " " + why + " - the game continues without them (they can rejoin)", 12000);
 		}
 		else
@@ -4150,50 +4499,15 @@ public sealed partial class Session
 	}
 
 	/// <summary>Sends the start state to one player (just the rest if its save went early on this connection).</summary>
-	private void PartySendStartState(PartyPeer pp)
+	private bool PartySendStartState(PartyPeer pp)
 	{
 		pp.Sent = true;
-		pp.Loaded = false;
-		pp.InGame = false;
-		bool flag = pp.Early != null && pp.Early == pp.P;
+		pp.Loaded = pp.InGame = false;
+		bool rest = pp.Early == pp.P;
 		pp.Early = null;
-		string[] obj = ((!flag) ? new string[5] { "header.txt", "session.zxsav", "session.zxcheck", "start.bin", "grid.bin" } : new string[3] { "header.txt", "start.bin", "grid.bin" });
-		if (flag)
-		{
-			PartySendTo(pp, MsgType.SyncRest, delegate
-			{
-			});
-		}
-		else
-		{
-			PartySendTo(pp, MsgType.SyncStart, delegate(BinaryWriter w)
-			{
-				w.Write(Path.GetFileName(_runDir));
-				w.Write(_startIsResync);
-				w.Write(value: false);
-			});
-		}
-		long num = 0L;
-		string[] array = obj;
-		foreach (string f in array)
-		{
-			string path = Path.Combine(_runDir, f);
-			if (!File.Exists(path))
-			{
-				Log.Warn("Co-op: start state file missing: " + f);
-				continue;
-			}
-			byte[] bytes = File.ReadAllBytes(path);
-			num += bytes.Length;
-			PartySendTo(pp, MsgType.File, delegate(BinaryWriter w)
-			{
-				w.Write(f);
-				w.Write(bytes.Length);
-				w.Write(bytes);
-			});
-		}
-		pp.P.Send(MsgType.SyncEnd, (byte[])null);
-		Log.Info(string.Format("Co-op: {0} sent to {1} ({2} KB)", flag ? "the rest of the start state" : "start state", pp.Label, num / 1024));
+		if (!SendStartFiles(pp.P, rest, pp.Label)) return false;
+		pp.SentAt = Now;
+		return true;
 	}
 
 	/// <summary>Every player has loaded: fixes the roster, begins the lockstep and sends the roster and Begin.</summary>
@@ -4209,6 +4523,7 @@ public sealed partial class Session
 			item.Sent = false;
 			item.Hashes.Clear();
 			item.Compared = 0L;
+			item.Rtt = -1.0;
 			item.FirstDesync = -1L;
 		}
 		Log.Info("Co-op: all players have loaded the start state; beginning with " + string.Join(", ", _roster.Select((int p) => p + " " + PlayerNameOf(p))));
@@ -4232,8 +4547,7 @@ public sealed partial class Session
 			w.Write(_cDelay);
 			ColonyMap.Write(w);
 		});
-		Status = "";
-		ShowNotice($"{roster.Length} players are in - press Space to play (anyone can pause)", 12000);
+		HostBegan($"{roster.Length} players are in - press Space to play (anyone can pause)");
 	}
 
 	/// <summary>Compares a player's checksum with the host's; a difference plans a full resync in 3 s (no repair with 3+ players).</summary>
@@ -4243,15 +4557,9 @@ public sealed partial class Session
 		{
 			return;
 		}
+		pp.Hashes.Remove(tick);
 		pp.Compared++;
 		CoopCompared = Math.Max(CoopCompared, pp.Compared);
-		if (tick % (10L * Driver.TickRate) == 0L)
-		{
-			foreach (long item in pp.Hashes.Keys.Where((long k) => k < tick - 20L * Driver.TickRate).ToList())
-			{
-				pp.Hashes.Remove(item);
-			}
-		}
 		if (value == value2 || pp.FirstDesync >= 0)
 		{
 			return;
@@ -4314,41 +4622,25 @@ public sealed partial class Session
 		Log.Info($"Desync report: compared with {_reportWho}; positions of tick {tick} kept; field dump at the end of tick {_dumpTick}");
 	}
 
-	/// <summary>The player list panel's text: each player with role and link, and the sync state.</summary>
-	public string PlayerListText()
+	/// <summary>Read-only display order. Lockstep publishes sorted snapshots as membership changes.</summary>
+	internal int[] ListedPlayers => Lock?.Players ?? (Party ? _roster : DirectPlayers);
+
+	private static readonly int[] DirectPlayers = { 0, 1 };
+
+	internal string RosterStatus
 	{
-		if (!Coop)
+		get
 		{
-			return "";
+			if (CoopFirstDesync >= 0) return "OUT OF SYNC";
+			foreach (var p in _pp)
+				if (p.InGame && p.FirstDesync >= 0) return "OUT OF SYNC";
+			if (State != SessionState.Running) return "NOT STARTED";
+			return CoopCompared > 0 ? "IN SYNC" : "VERIFYING";
 		}
-		int[] array = Lock?.Players ?? (Party ? _roster : new int[2] { 0, 1 });
-		StringBuilder stringBuilder = new StringBuilder();
-		stringBuilder.Append("PLAYERS  ·  ").Append(array.Length).Append((array.Length == 1) ? " player" : " players");
-		stringBuilder.Append('\n');
-		foreach (int item in array.OrderBy((int x) => x))
-		{
-			stringBuilder.Append('\n').Append(Pings.NameOf(item));
-			List<string> list = new List<string>();
-			if (item == 0)
-			{
-				list.Add("host");
-			}
-			if (item == Me)
-			{
-				list.Add("you");
-			}
-			else
-			{
-				list.Add(Link(item));
-			}
-			stringBuilder.Append("  -  ").Append(string.Join(", ", list));
-		}
-		stringBuilder.Append("\n\n").Append((CoopFirstDesync >= 0) ? "out of sync" : ((State == SessionState.Running) ? "in sync" : "not started yet"));
-		return stringBuilder.ToString();
 	}
 
 	/// <summary>A player's link state as this PC sees it (round trip, not connected, or "via the host" for another client).</summary>
-	private string Link(int slot)
+	internal string Link(int slot)
 	{
 		if (HostMode && Party)
 		{
@@ -4396,6 +4688,8 @@ public sealed partial class Session
 		{
 			cfg.ChecksumInterval = 1;
 		}
+		// 0.25.18: a new game hashes every unit's life (a replay or a client takes the start state header's word)
+		Checksum.HashLife = true;
 		// The host and the client hand out local (non-shared) ids from different bands, so they can never collide.
 		SimContext.SetRole(Replaying || IsClient);
 		Instance = this;
@@ -4473,6 +4767,7 @@ public sealed partial class Session
 	public void Pump()
 	{
 		Diag.Heartbeat();
+		if (SimulationError != null) return;
 		if (Bench.Enabled)
 		{
 			Bench.Frame();
@@ -4482,7 +4777,15 @@ public sealed partial class Session
 		{
 			long tn = Perf.T;
 			CoopPump();
+			// The previous tick has joined, and the network pump has processed any resync or
+			// disconnect. Don't make local orders wait for the next playable simulation tick.
+			if (IsClient && State == SessionState.Running && SimulationError == null && !RepairHolding &&
+				_peer?.Connected == true && Lock is LockstepHub hub && hub.TryFlushInput(out long progress, out var orders))
+			{
+				CoopSendInput(progress, orders);
+			}
 			Perf.Add(Perf.F.Network, tn);
+			if (SimulationError != null) return;
 		}
 		PumpPendingLoad();
 		LoadWatchdog();
@@ -4606,12 +4909,14 @@ public sealed partial class Session
 		_framesSinceShown = 0;
 		_stableFrames = 0;
 		_lastEntityCount = -1;
+		WaitingForOpening = false;
 		Log.Info("Level shown (expecting our load: " + _expectingLoad + ")");
 	}
 
 	/// <summary>
 	/// Every frame after a level is shown: the level is ready when the scene isn't changing, the setup is done, any intro
-	/// has finished (or been skipped) and the entity count has been stable for 15 frames.
+	/// has finished (or been skipped), a custom level's opening dialog has been answered (<see cref="WaitingForOpening"/>)
+	/// and the entity count has been stable for 15 frames.
 	/// </summary>
 	private void CheckLevelReady()
 	{
@@ -4627,7 +4932,15 @@ public sealed partial class Session
 		{
 			SkipIntro();
 		}
-		if (flag || !LevelSetupDone || flag2 || count == 0 || count != _lastEntityCount)
+		// A level of the player's own (not the session's load): its start script runs when the intro ends, and a save made
+		// while one of its windows is open would lose the rest of the script - the host answers it first.
+		bool script = HostMode && !_expectingLoad && Cfg.HostGame == "custom" && DXVision.GUI.DXModalScreen.IsInModal;
+		if (script && !WaitingForOpening)
+		{
+			Log.Info("Level start: waiting for the host to answer the custom level's opening window before sending the game");
+		}
+		WaitingForOpening = script;
+		if (flag || !LevelSetupDone || flag2 || script || count == 0 || count != _lastEntityCount)
 		{
 			_stableFrames = 0;
 			_lastEntityCount = count;
@@ -4638,7 +4951,7 @@ public sealed partial class Session
 		}
 		if (_framesSinceShown % 600 == 0)
 		{
-			Log.Info($"Waiting for level to settle: changingScene={flag} setupDone={LevelSetupDone} intro={flag2} entities={count}");
+			Log.Info($"Waiting for level to settle: changingScene={flag} setupDone={LevelSetupDone} intro={flag2} script={script} entities={count}");
 		}
 		if (_stableFrames >= 15)
 		{
@@ -4758,6 +5071,9 @@ public sealed partial class Session
 		}
 	}
 
+	/// <summary>Let the host see and answer a custom level's opening dialog through the loading screen.</summary>
+	internal bool WaitingForOpening { get; private set; }
+
 	/// <summary>The level's intro camera flight is running (the HUD's flag, or game input still disabled).</summary>
 	private static bool IntroRunning()
 	{
@@ -4854,7 +5170,24 @@ public sealed partial class Session
 				State = SessionState.Loading;
 				LoadHarnessSave();
 			}
-			else if (Recording)
+			else
+			{
+				PrepareStart();
+			}
+		}
+		else if (Recording && State != SessionState.Saving && State != SessionState.Loading)
+		{
+			StartRecordingSave();
+		}
+	}
+
+	// Both the ordinary load and a delayed SyncRest must refuse a partial start. A standalone replay can
+	// still open an older recording without the current protocol's grid and header fields.
+	private void PrepareStart()
+	{
+		try
+		{
+			if (Recording)
 			{
 				GenTestAfter();
 				BeginRecording();
@@ -4864,9 +5197,10 @@ public sealed partial class Session
 				BeginReplay();
 			}
 		}
-		else if (Recording && State != SessionState.Saving && State != SessionState.Loading)
+		catch (Exception ex) when (Coop && State != SessionState.Running)
 		{
-			StartRecordingSave();
+			Log.Error("Preparing the synchronized start failed", ex);
+			FailStart(IsClient ? "couldn't verify the host's start state" : "couldn't capture the start state");
 		}
 	}
 
@@ -4949,6 +5283,11 @@ public sealed partial class Session
 		catch (Exception ex)
 		{
 			Log.Error("Saving the start state failed", ex.InnerException ?? ex);
+			if (HostMode)
+			{
+				FailStart("couldn't save the game");
+				return;
+			}
 			Status = "Recording failed: couldn't save the game (" + (ex.InnerException ?? ex).Message + ")";
 			ShowNotice(Status, 15000);
 			State = SessionState.Idle;
@@ -4991,6 +5330,7 @@ public sealed partial class Session
 			list.Add("--parallel");
 			list.Add(cfg.Parallel.ToString(CultureInfo.InvariantCulture));
 		}
+		if (cfg.Dx11) list.Add("--dx11");
 		if (!string.IsNullOrEmpty(cfg.Window))
 		{
 			list.Add("--window");
@@ -5149,13 +5489,21 @@ public sealed partial class Session
 			GridSync.FreezeResources("captured for the recording");
 			// 0.20.1: the host's crops are made again from the map it sends, like the other players' (a load leaves crops
 			// under buildings for a few ticks, which the others' rebuilt fields don't have)
-			TABMP.Sim.Crops.Rebuild("the host's map, as sent");
+			TABMP.Sim.Crops.Rebuild("the host's map, as sent", required: HostMode);
+			if (HostMode)
+			{
+				_startDigest = Checksum.StartDigest(nextId);
+				Log.Info($"Co-op: captured start state {_startDigest:X16}");
+			}
 			// 0.11.2: where the start state's capture spends its time (a resync waits for it)
 			Log.Info($"Start state captured in {sw.ElapsedMilliseconds} ms: physics queue {tQueue}, static walls {tWalls - tQueue}, entity state {tState - tWalls}, start.bin {tWrite - tState}, grid {sw.ElapsedMilliseconds - tWrite}" + ResyncT);
 		}
-		catch (Exception e)
+		catch (Exception e) when (!HostMode)
 		{
 			Log.Error("Capturing the start state failed", e);
+			Status = "Recording failed: couldn't capture the start state";
+			State = SessionState.Idle;
+			return;
 		}
 		string text = GridHash();
 		Log.Info("World grid hash at the start: " + text);
@@ -5170,6 +5518,7 @@ public sealed partial class Session
 				num2.ToString()
 			},
 			{ "gridhash", text },
+			{ "startdigest", HostMode ? _startDigest.ToString("X16") : "" },
 			{
 				"resync",
 				_startIsResync ? "1" : "0"
@@ -5238,6 +5587,7 @@ public sealed partial class Session
 			new KeyValuePair<string, string>("nextid", nextId.ToString(CultureInfo.InvariantCulture)),
 			new KeyValuePair<string, string>("delay", delay.ToString()),
 			new KeyValuePair<string, string>("checksum", Cfg.ChecksumInterval.ToString(CultureInfo.InvariantCulture)),
+			new KeyValuePair<string, string>("checksumlife", Checksum.HashLife ? "1" : "0"),
 			new KeyValuePair<string, string>("loadhash", _loadHash.ToString("X16")),
 			new KeyValuePair<string, string>("loadids", _loadIds.ToString()),
 			new KeyValuePair<string, string>("census", _census.ToString("X16")),
@@ -5288,6 +5638,12 @@ public sealed partial class Session
 					Log.Warn($"The checksum interval {ci} in the start state's header doesn't divide 30 - hashing every tick");
 				}
 			}
+			// 0.25.18: life is in the checksum when the header says so (a recording made before has none in its checksums)
+			Checksum.HashLife = Get("checksumlife") == "1";
+			if (!Checksum.HashLife)
+			{
+				Log.Info("Checksums: without life, as this recording was made (before 0.25.18)");
+			}
 			if (!Cfg.TickStatsForced)
 			{
 				Cfg.TickStats = !_ref.TryGetValue("tickstats", out var value) || value != "0";
@@ -5310,7 +5666,7 @@ public sealed partial class Session
 			}
 			Cfg.Lean = (_ref.TryGetValue("lean", out var value5) ? (value5 == "1") : (_ref.TryGetValue("mode", out var value6) && value6.Contains("every=")));
 			Log.Info("Colony stats: " + (Cfg.TickStats ? "recomputed once per tick (driver)" : "recomputed every frame (HUD, original)"));
-			_refHashes = RunFiles.ReadHashes(_recDir);
+			_refHashes = RunFiles.ReadHashes(_recDir, requireComplete: Replaying && string.IsNullOrEmpty(Cfg.Reference));
 			_refTraces = RunFiles.ReadTraces(_recDir);
 			_refSnaps = RunFiles.ReadSnaps(_recDir);
 			_refCmds = RunWriter.ReadCommands(_recDir);
@@ -5325,18 +5681,26 @@ public sealed partial class Session
 				}
 				else
 				{
-					Log.Warn("Reference run not found: " + Cfg.Reference + " - comparing against the recording");
+					throw new InvalidDataException("Reference run not found: " + Cfg.Reference);
 				}
 			}
 			if (!string.IsNullOrEmpty(Cfg.Reference) && Directory.Exists(Cfg.Reference))
 			{
-				_refHashes = RunFiles.ReadHashes(Cfg.Reference);
+				_refHashes = RunFiles.ReadHashes(Cfg.Reference, requireComplete: true);
 				_refTraces = RunFiles.ReadTraces(Cfg.Reference);
 				_refSnaps = RunFiles.ReadSnaps(Cfg.Reference);
 				_refGlobals = RunWriter.ReadGlobals(Cfg.Reference);
 				Log.Info($"Comparing against the reference run {Path.GetFileName(Cfg.Reference)} ({_refHashes.Count} ticks), not the recording");
 			}
 			_lastTick = ((_refHashes.Count == 0) ? (-1) : _refHashes.Keys.Max());
+			// The file can also end cleanly one or more rows too soon. The recorder writes
+			// the last completed simulation tick, which may fall between two checksum ticks.
+			if (Replaying && long.TryParse(Get("lasttick"), out long end) && end >= 0)
+			{
+				if (Cfg.MaxTicks > 0) end = Math.Min(end, Cfg.MaxTicks - 1);
+				long lastCheck = end - end % Cfg.ChecksumInterval;
+				if (_lastTick < lastCheck) throw new InvalidDataException($"Missing final checksum at tick {lastCheck}");
+			}
 			if (Cfg.MaxTicks > 0 && _lastTick > Cfg.MaxTicks - 1)
 			{
 				_lastTick = Cfg.MaxTicks - 1;
@@ -5351,9 +5715,7 @@ public sealed partial class Session
 			}
 			if (_lastTick < 0)
 			{
-				Status = "The recording has no ticks";
-				ShowNotice(Status, 15000);
-				return;
+				throw new InvalidDataException("The recording has no ticks");
 			}
 			if (!_ref.ContainsKey("globals") && !Coop)   // 0.11.4: a co-op start state has no recorded ticks yet
 			{
@@ -5377,8 +5739,14 @@ public sealed partial class Session
 		catch (Exception ex)
 		{
 			Log.Error("Reading the recording failed", ex);
+			if (IsClient)
+			{
+				FailStart("couldn't read the host's save");
+				return;
+			}
 			Status = "Replay failed: " + ex.Message;
 			ShowNotice(Status, 15000);
+			if (Replaying && Cfg.QuitAtEnd) Environment.Exit(2);
 			return;
 		}
 		State = SessionState.Loading;
@@ -5416,6 +5784,11 @@ public sealed partial class Session
 		_loadRequestedAt = -1.0;
 		if (_loadRetries++ >= 2)
 		{
+			if (Coop)
+			{
+				FailStart("the game ignored the load 3 times");
+				return;
+			}
 			Status = "Loading the start state failed (the game ignored the load 3 times)";
 			ShowNotice(Status, 30000);
 			Log.Error(Status);
@@ -5449,6 +5822,10 @@ public sealed partial class Session
 		if (IsClient && _coopEarly)
 		{
 			_ref = RunFiles.ReadHeader(_recDir);
+		}
+		if (IsClient && (Get("checksumlife") != "1" || !Checksum.HashLife))
+		{
+			throw new InvalidDataException("Missing unit life checks in the start state");
 		}
 		if (Cfg.Affinity != 0L)
 		{
@@ -5511,24 +5888,36 @@ public sealed partial class Session
 				Stopwatch sw = Stopwatch.StartNew();
 				PhysicsRebuild.ReconcileWalls(list);
 				long tWalls = sw.ElapsedMilliseconds;
-				string text3 = StateSync.Apply(data);
+				string text3 = IsClient ? StateSync.ApplyRequired(data) : StateSync.Apply(data);
 				Log.Info("Recorded start state applied: " + text3 + $" (walls {tWalls} ms, entity state {sw.ElapsedMilliseconds - tWalls} ms)" + ResyncT);
 				_report.AppendLine("  recorded start state applied: " + text3);
 			}
 			_gridLoaded = GridHash();
 			string path = Path.Combine(_recDir, "grid.bin");
-			string text4 = (File.Exists(path) ? GridSync.CompareAndApply(File.ReadAllBytes(path), Cfg.GridFix) : "the recording has no grid.bin (recorded by TABMP before 0.2.5) - not compared");
+			string text4 = IsClient ? GridSync.ApplyRequired(File.ReadAllBytes(path))
+				: File.Exists(path) ? GridSync.CompareAndApply(File.ReadAllBytes(path), Cfg.GridFix)
+				: "the recording has no grid.bin (recorded by TABMP before 0.2.5) - not compared";
 			Log.Info("World grid vs the recording: " + text4);
 			_report.AppendLine("  world grid (hash after loading " + _gridLoaded + ", recording " + Get("gridhash") + "): " + text4);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!IsClient)
 		{
+			_replayFailure = "couldn't apply the recorded start state";
 			Log.Error("Applying the recorded start state failed", ex);
 			_report.AppendLine("  applying the recorded start state FAILED: " + ex.Message);
 		}
 		ulong seed = ulong.Parse(Get("seed"), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 		long nextId = long.Parse(Get("nextid"), CultureInfo.InvariantCulture);
 		int delay = int.Parse(Get("delay"), CultureInfo.InvariantCulture);
+		if (IsClient)
+		{
+			if (SimContext.NextIdAfter(Engine.Entities(DXGame.Current)) > nextId)
+				throw new InvalidDataException("A loaded entity exceeds the agreed next ID");
+			_startDigest = Checksum.StartDigest(nextId);
+			if (!ulong.TryParse(Get("startdigest"), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong expected)
+				|| expected != _startDigest)
+				throw new InvalidDataException($"Start state differs after application: host {expected:X16}, here {_startDigest:X16}");
+		}
 		WriteHeader(_runDir, seed, nextId, delay, new Dictionary<string, string>
 		{
 			{ "recording", _recDir },
@@ -5913,6 +6302,11 @@ public sealed partial class Session
 		catch (Exception ex)
 		{
 			Log.Error("Loading failed", ex.InnerException ?? ex);
+			if (Coop)
+			{
+				FailStart("couldn't load the saved game");
+				return;
+			}
 			Status = "Loading failed: " + (ex.InnerException ?? ex).Message;
 			ShowNotice(Status, 15000);
 			_expectingLoad = false;
@@ -6025,6 +6419,7 @@ public sealed partial class Session
 		Driver.Begin(DXGame.Current);
 		Driver.DeferredRanFor = -1L;
 		State = SessionState.Running;
+		Replay.ResetPlacements();
 		_betweenSeq = 0u;
 		_betweenDone = -1L;
 		_betweenPhaseDone = 0;
@@ -6037,17 +6432,19 @@ public sealed partial class Session
 		NetLog.Note(string.Format("lockstep begin ({0}): seed {1:X}, next id {2}, input delay {3}, {4} players", replay ? "replay" : "record", seed, nextId, delay, PlayerCount));
 		if (Coop && !replay)
 		{
+			StartFramePulse();
 			LoadScreen.Done();
 		}
 	}
 
-	/// <summary>Queues a command from this player for the lockstep (ignored in a replay, which runs the recorded ones).</summary>
-	public void QueueCommand(CmdKind kind, byte[] data)
+	/// <summary>Returns this player's actual command sequence, or null if no input was accepted.</summary>
+	public uint? QueueCommand(CmdKind kind, byte[] data)
 	{
-		if (Lock != null && !Replaying)
-		{
-			Lock.Queue((ushort)kind, data, (long)Now);
-		}
+		ILockstep ls = Lock;
+		if (ls == null || Replaying || State != SessionState.Running) return null;
+		int seat = Party ? Array.IndexOf(_roster, Me) : Me;
+		long key = NetCommand.IssueKey(ls.NextTick, seat, Party ? _roster.Length : 2);
+		return ls.Queue((ushort)kind, data, key);
 	}
 
 	/// <summary>The lockstep committed this player's commands for a tick: sends them to the other player(s).</summary>
@@ -6062,7 +6459,6 @@ public sealed partial class Session
 	/// <summary>The commands that run in tick <paramref name="n"/>: written to the recording.</summary>
 	public void OnTickCommands(long n, List<NetCommand> cmds)
 	{
-		Volatile.Write(ref NetLog.Tick, n);
 		if (Recording)
 		{
 			_w?.Commands(n, 0, cmds);
@@ -6072,12 +6468,12 @@ public sealed partial class Session
 	/// <summary>
 	/// Runs an event between two ticks instead of in one (e.g. a single player's recording of the mayor choice),
 	/// recording it with its position:
-	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it). The host sends it to the
-	/// other player(s), who apply it at the same point.
+	/// before tick N, phase 1 (before tick N's deferred work has run) or phase 2 (after it).
+	/// Co-op choices always go through the lockstep, not the recording's between-tick path.
 	/// </summary>
 	public void RecordBetweenTicks(CmdKind kind, byte[] data, int player = 0)
 	{
-		if (Lock != null)
+		if (!Coop && Recording && Lock != null)
 		{
 			long nextTick = Lock.NextTick;
 			byte b = (byte)((Driver.DeferredRanFor != nextTick) ? 1 : 2);
@@ -6086,37 +6482,35 @@ public sealed partial class Session
 				Player = (byte)player,
 				Kind = (ushort)kind,
 				Data = data,
-				IssueTime = (long)Now,
+				IssueTime = nextTick,
 				Seq = _betweenSeq++
 			};
-			_w?.Commands(nextTick, b, new List<NetCommand> { netCommand });
-			Log.Info($"Between-ticks event {kind} before tick {nextTick}, phase {b}");
-			if (HostMode)
+			try
 			{
-				CoopSendBetween(nextTick, b, netCommand);
+				_w?.Commands(nextTick, b, new List<NetCommand> { netCommand });
+				Log.Info($"Between-ticks event {kind} before tick {nextTick}, phase {b}");
+				ExecuteBetween(netCommand);
 			}
-			ExecuteBetween(netCommand);
+			catch (Exception e)
+			{
+				SimulationFailed(nextTick, e);
+			}
 		}
 	}
 
 	/// <summary>Runs a between-ticks event inside the simulation scope with its own random seed, then (BetweenFlush) the deferred work it made.</summary>
 	private void ExecuteBetween(NetCommand c)
 	{
+		Driver.WaitForSimulation();
 		Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
 		long num = Lock?.NextTick ?? (SimContext.Tick + 1);
+		SimContext.Tick = num;
 		SimContext.IdTraceUntil = Math.Max(SimContext.IdTraceUntil, num);
 		Log.Info($"Between-ticks event {(CmdKind)c.Kind}: NextId {SimContext.NextId} before");
 		using (SimContext.Enter())
 		{
 			SimContext.Reseed(199688192uL + (ulong)c.Seq, 0uL);
-			try
-			{
-				Replay.Execute(c, Me);
-			}
-			catch (Exception e)
-			{
-				Log.Error("Between-ticks event failed", e);
-			}
+			Replay.Execute(c, Me);
 		}
 		if (Cfg.BetweenFlush)
 		{
@@ -6240,6 +6634,7 @@ public sealed partial class Session
 		{
 			array[i] = 1469598103934665603uL;
 		}
+		bool life = Checksum.HashLife;
 		Checksum.Row[] buf = s.Buf;
 		for (int j = 0; j < s.Count; j++)
 		{
@@ -6250,6 +6645,10 @@ public sealed partial class Session
 			num2 = (num2 ^ (uint)row.Type) * 1099511628211L;
 			num2 = (num2 ^ row.X) * 1099511628211L;
 			num2 = (num2 ^ row.Y) * 1099511628211L;
+			if (life)
+			{
+				num2 = (num2 ^ (uint)row.Life) * 1099511628211L;
+			}
 			array[num] = num2;
 		}
 		return array;
@@ -6286,14 +6685,16 @@ public sealed partial class Session
 		}
 		if (Coop)
 		{
-			CoopChecksum(tick, hash, buckets);
-		}
-		if (Coop)
-		{
+			CoopChecksum(tick, hash);
 			DesyncAfterTick(tick);
 		}
 		if (!Replaying)
 		{
+			return;
+		}
+		if (!_refHashes.TryGetValue(tick, out var refRow))
+		{
+			_replayFailure ??= $"missing recording checksum at tick {tick}";
 			return;
 		}
 		_compared++;
@@ -6312,7 +6713,7 @@ public sealed partial class Session
 				_report.AppendLine(text);
 			}
 		}
-		if (_refHashes.TryGetValue(tick, out var refRow) && refRow.Hash != hash && _firstDiff < 0)
+		if (refRow.Hash != hash && _firstDiff < 0)
 		{
 			_firstDiff = tick;
 			List<int> list2 = (from i in Enumerable.Range(0, 64)
@@ -6466,7 +6867,24 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>The replay is over: writes report.txt with the comparison and statistics; with --quit-at-end exits (code 2 if it diverged).</summary>
+	/// <summary>Main thread only. Never advance, save or resync from the middle of a failed tick.</summary>
+	internal void SimulationFailed(long tick, Exception error)
+	{
+		if (SimulationError != null) return;
+		RecordSimulationError(tick, error);
+		if (DXGame.Current != null) SetLocalPaused(true);
+		if (Replaying) FinishReplay(SimulationError);
+		else End(SimulationError);
+	}
+
+	private void RecordSimulationError(long tick, Exception error)
+	{
+		SimulationError = SimulationStopped + tick + ". Return to the launcher and load the last good save.";
+		Log.Error(SimulationError, error);
+		Status = SimulationError;
+	}
+
+	/// <summary>The replay is over: with --quit-at-end only a complete verified replay exits successfully.</summary>
 	private void FinishReplay(string why)
 	{
 		if (State != SessionState.Running)
@@ -6474,9 +6892,10 @@ public sealed partial class Session
 			return;
 		}
 		double num = (Now - _startedAt) / 1000.0;
-		long nextTick = Lock.NextTick;
-		string text = ((_firstDiff < 0) ? ($"MATCH: all {_compared} compared ticks (0..{nextTick - 1}) have the recording's state checksum" + ((_firstTraceDiff >= 0) ? $" (but the trace hash differs from tick {_firstTraceDiff})" : "")) : $"DIVERGED at tick {_firstDiff} (the replay stops 2 snapshots after a divergence)");
-		_report.Insert(0, "RESULT: " + text + "\r\n\r\n");
+		long nextTick = Driver.TicksRun;
+		if (_closing) _replayFailure ??= why;
+		if (_compared == 0) _replayFailure ??= "no checksums compared";
+		if (nextTick <= Math.Min(_lastTick, _stopAt)) _replayFailure ??= "replay ended early";
 		_report.AppendLine($"  ran {nextTick} ticks in {num:0.0} s ({(double)nextTick / Math.Max(0.001, num):0} ticks/s), {why}");
 		if (CameraFollow)
 		{
@@ -6520,12 +6939,20 @@ public sealed partial class Session
 			_report.AppendLine($"  watch: {Watch.MethodsHit} watched methods called from outside the simulation, {Watch.TotalCalls} calls (watch.txt)");
 		}
 		End(why);
+		string failure = SimulationError ?? _replayFailure;
+		bool matched = failure == null && _firstDiff < 0;
+		string text = failure != null ? "FAILED: " + failure
+			: _firstDiff >= 0 ? $"DIVERGED at tick {_firstDiff} (the replay stops 2 snapshots after a divergence)"
+			: $"MATCH: all {_compared} compared ticks (0..{nextTick - 1}) have the recording's state checksum" + ((_firstTraceDiff >= 0) ? $" (but the trace hash differs from tick {_firstTraceDiff})" : "");
+		_report.Insert(0, "RESULT: " + text + "\r\n\r\n");
 		try
 		{
 			File.WriteAllText(Path.Combine(_runDir, "report.txt"), _report.ToString());
 		}
 		catch (Exception e)
 		{
+			matched = false;
+			text = "FAILED: couldn't write the replay report";
 			Log.Error("Writing the report failed", e);
 		}
 		Log.Info("Replay finished: " + text);
@@ -6539,7 +6966,7 @@ public sealed partial class Session
 		{
 			try
 			{
-				MessageBox.Show(text + "\n\nReport: " + Path.Combine(_runDir, "report.txt") + "\n\nThe game closes when you press OK.", "TABMP replay", MessageBoxButtons.OK, (_firstDiff < 0) ? MessageBoxIcon.Asterisk : MessageBoxIcon.Exclamation);
+				MessageBox.Show(text + "\n\nReport: " + Path.Combine(_runDir, "report.txt") + "\n\nThe game closes when you press OK.", "TABMP replay", MessageBoxButtons.OK, matched ? MessageBoxIcon.Asterisk : MessageBoxIcon.Exclamation);
 			}
 			catch
 			{
@@ -6547,7 +6974,7 @@ public sealed partial class Session
 		}
 		Log.Info("Quitting (replay done)");
 		Diag.Shutdown("replay done");
-		Environment.Exit((_firstDiff >= 0) ? 2 : 0);
+		Environment.Exit(matched ? 0 : 2);
 	}
 
 	/// <summary>
@@ -6556,7 +6983,15 @@ public sealed partial class Session
 	/// </summary>
 	private void End(string why)
 	{
-		Driver.SettlePhysics();
+		_framePulse?.Dispose();
+		_framePulse = null;
+		Exception fault = Driver.StopSimulation(_closing);
+		if (fault != null && SimulationError == null)
+		{
+			RecordSimulationError(Driver.TicksRun, fault);
+			why = SimulationError;
+		}
+		if (Cfg.Bot) Bot.StopClock();
 		string steamPhysics = SteamPhysicsPath.StateLine();
 		if (steamPhysics != null)
 		{
@@ -6581,8 +7016,7 @@ public sealed partial class Session
 		}
 		if (State == SessionState.Running)
 		{
-			ILockstep @lock = Lock;
-			long num = ((@lock != null) ? (@lock.NextTick - 1) : (-1));
+			long num = Driver.TicksRun - 1;
 			Log.Info($"Session ended ({why}) after tick {num}; effect ids moved out of the sim band: {SimContext.EffectIdsRebanded} ({SimContext.EffectIdsNotRolledBack} without rollback); building supply recomputes from tooltips skipped: {Patches.SupplyRecomputesSkipped}; build-mode reads in the sim neutralised: {Patches.BuildModeReadsInSim}; resource-cell checks that ignored local scenery: {Patches.LocalSceneryIgnored}; sim path cache {Paths.CacheHits} hits, {Paths.CacheResets} resets, {Paths.CacheResetsIgnored} outside resets ignored, {Paths.OutsideRequests} outside path requests");
 			LevelStats.End();
 			if (EngineHooks.Active)
@@ -6681,7 +7115,8 @@ public sealed partial class Session
 		if (_autoResumeAt > 0.0) { _autoResumeAt = 0.0; Log.Info("Co-op: the automatic resume is off (a player paused or unpaused)"); }
 		if (Coop)
 		{
-			CoopSendPause(paused);
+			ResetNetworkTiming();
+			if (HostMode) RequestPause(paused);
 		}
 	}
 
@@ -6693,6 +7128,7 @@ public sealed partial class Session
 		{
 			if (DXGame.Current.Paused != paused)
 			{
+				if (Coop && Lock != null) ResetNetworkTiming();
 				DXGame.Current.Paused = paused;
 			}
 		}
@@ -6755,8 +7191,10 @@ public sealed partial class Session
 		{
 			End(reason);
 		}
-		// the goodbye and the last logs are held for the send clock: out now, before the process ends
+		// Flush enqueues only; the writers get a bounded chance to deliver the last logs and goodbye.
 		Peer.FlushAll();
+		_peer?.Dispose();
+		foreach (PartyPeer player in _pp) player.P.Dispose();
 	}
 
 	/// <summary>Finishes the replay without exiting (the game is already closing).</summary>

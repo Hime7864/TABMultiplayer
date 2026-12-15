@@ -214,6 +214,7 @@ internal static class Program
 			config.SaveFilter = config2.SaveFilter;
 			config.HostGame = config2.HostGame;
 			config.HostSave = config2.HostSave;
+			config.CustomLevel = config2.CustomLevel;
 			config.NewSeed = config2.NewSeed;
 			config.NewGameName = config2.NewGameName;
 			config.NewTheme = config2.NewTheme;
@@ -228,6 +229,7 @@ internal static class Program
 			config.BenchSeconds = config2.BenchSeconds;
 		}
 		bool flag2 = false;
+		bool? rendererOverride = null;
 		string text12 = null;
 		string text13 = null;
 		int i;
@@ -292,6 +294,10 @@ internal static class Program
 				break;
 			case "--affinity":
 				long.TryParse(next().Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out config.Affinity);
+				break;
+			case "--dx11":
+			case "--dx9":
+				rendererOverride = text15 == "--dx11";
 				break;
 			case "--window":
 				config.Window = next();
@@ -647,6 +653,10 @@ internal static class Program
 				config.HostGame = "load";
 				config.HostSave = next();
 				break;
+			case "--custom-level":
+				config.HostGame = "custom";
+				config.CustomLevel = next();
+				break;
 			case "--game-name":
 				config.NewGameName = next();
 				break;
@@ -798,6 +808,7 @@ internal static class Program
 				// the game's window takes a while to appear: a starting window covers the wait
 				GameSplash.Show(config.Mode == Mode.Host ? "Hosting a co-op game" : (config.Mode == Mode.Join ? "Joining a co-op game" : (config.Mode == Mode.Off ? "Single player" : "")));
 			}
+			if (rendererOverride.HasValue) config.Dx11 = rendererOverride.Value;
 			config.ModDir = text;
 			// From here on the game pumps Steam's callbacks.
 			Steam.SteamService.StopPumping();

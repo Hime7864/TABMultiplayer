@@ -15,14 +15,14 @@ namespace TABMP.MP;
 /// per-tick host frame with NetNext's sparse commit/watermark buffer:
 /// <list type="bullet">
 /// <item>Every player commits its own commands for tick n + delay, or sends a watermark when it has none.</item>
-/// <item>The host forwards the new commits/watermarks in one batch per tick; no per-player relay.</item>
+/// <item>The host batches new commits/watermarks after draining its peers, even when its own tick is stalled.</item>
 /// <item>A tick runs when every active player has committed through it, so the command order is the same on every PC.</item>
 /// </list>
 /// The old <see cref="LockstepHub"/> remains the default; this path is opt-in with --netnext.
 /// </summary>
 public sealed class NetNextLockstep : ILockstep
 {
-	private sealed class Entry
+	private struct Entry
 	{
 		public byte Player;
 		public long Tick;
@@ -35,11 +35,11 @@ public sealed class NetNextLockstep : ILockstep
 	private readonly LockstepBuffer _buffer;
 	private readonly bool _host;
 	private readonly int _me;
-	private readonly int[] _roster;
+	private int[] _players;
 	private readonly List<Entry> _batch = new List<Entry>();
 	private readonly object _lock = new object();
 
-	/// <summary>The highest tick whose commands the host has already put on the wire for each player.</summary>
+	/// <summary>The inclusive shared horizon: initial empty ticks, then commits broadcast to every player.</summary>
 	private readonly long[] _forwardedThrough = new long[Config.MaxPlayers];
 
 	/// <summary>Commits that skipped ticks; kept for the stats line.</summary>
@@ -51,11 +51,11 @@ public sealed class NetNextLockstep : ILockstep
 		_session = session;
 		_me = me;
 		_host = host;
-		_roster = (players ?? Enumerable.Empty<int>()).Concat(new[] { me }).Distinct().OrderBy(p => p).ToArray();
-		_buffer = new LockstepBuffer(me, _roster.Where(p => p != me), delay, startTick, true);
+		_players = (players ?? Enumerable.Empty<int>()).Concat(new[] { me }).Distinct().OrderBy(p => p).ToArray();
+		_buffer = new LockstepBuffer(me, _players, delay, startTick, true);
 		for (int i = 0; i < _forwardedThrough.Length; i++)
 		{
-			_forwardedThrough[i] = -1L;
+			_forwardedThrough[i] = _host && _buffer.IsIn(i) ? _buffer.Committed(i) : -1L;
 		}
 	}
 
@@ -70,7 +70,7 @@ public sealed class NetNextLockstep : ILockstep
 
 	public int[] Players
 	{
-		get { return _roster.Where(p => _buffer.IsIn(p)).ToArray(); }
+		get { lock (_lock) { return _players; } }
 	}
 
 	public bool InAt(int player, long tick)
@@ -82,20 +82,33 @@ public sealed class NetNextLockstep : ILockstep
 	{
 		lock (_lock)
 		{
+			if (!_buffer.IsIn(player)) return;
+			_buffer.Drop(player, afterTick);
 			_batch.RemoveAll(e => e.Player == player && e.Tick > afterTick);
+			_players = Array.FindAll(_players, p => p != player);
 		}
-		_buffer.Drop(player, afterTick);
 	}
 
 	/// <summary>Host: the highest tick already forwarded for a player; a leave must not cut before it.</summary>
 	public long ForwardedThrough(int player)
 	{
-		return (player >= 0 && player < _forwardedThrough.Length) ? _forwardedThrough[player] : -1L;
+		lock (_lock)
+		{
+			return (player >= 0 && player < _forwardedThrough.Length) ? _forwardedThrough[player] : -1L;
+		}
 	}
 
 	public void AddPlayer(int player, long committedThrough)
 	{
-		_buffer.AddPlayer(player, committedThrough);
+		lock (_lock)
+		{
+			_buffer.AddPlayer(player, committedThrough);
+			if (_buffer.IsIn(player) && Array.IndexOf(_players, player) < 0)
+			{
+				_players = _players.Concat(new[] { player }).OrderBy(p => p).ToArray();
+				if (_host) _forwardedThrough[player] = committedThrough;
+			}
+		}
 	}
 
 	public bool Has(long tick, ushort kind)
@@ -113,9 +126,9 @@ public sealed class NetNextLockstep : ILockstep
 		throw new NotSupportedException("NetNextLockstep: the host receives NetCommit, a player receives NetBatch");
 	}
 
-	public void Queue(ushort kind, byte[] data, long issueTime)
+	public uint Queue(ushort kind, byte[] data, long issueTime)
 	{
-		_buffer.Queue(kind, data, issueTime);
+		return _buffer.Queue(kind, data, issueTime);
 	}
 
 	public bool CanRun(long tick)
@@ -136,37 +149,22 @@ public sealed class NetNextLockstep : ILockstep
 	public (long tick, List<NetCommand> cmds) CommitFor(long tick)
 	{
 		long commitTick = tick + Delay;
-		if (commitTick <= _buffer.Committed(_me))
-		{
-			return (-1L, null);
-		}
-		bool watermark = _buffer.PendingCount == 0;
-		NetNextCommand[] commands;
-		uint seq;
-		bool ok;
-		if (watermark)
-		{
-			ok = _buffer.CommitWatermark(commitTick, out seq);
-			commands = Array.Empty<NetNextCommand>();
-		}
-		else
-		{
-			ok = _buffer.CommitLocal(commitTick, out commands, out seq);
-		}
-		if (!ok)
-		{
-			return (-1L, null);
-		}
+		// Drain the queue and decide whether this was an empty commit in one operation.
+		bool advanced = _buffer.CommitLocal(commitTick, out var commands, out uint seq);
 		if (_host)
 		{
-			AddBatch(_me, commitTick, seq, watermark, commands);
+			if (advanced)
+			{
+				AddBatch(_me, commitTick, seq, commands.Length == 0, commands);
+			}
+			// A smaller delay can skip several local commits, but never hold back other seats.
 			FlushBatch();
 		}
-		else
+		else if (advanced)
 		{
 			_session.NetNextSendCommit(delegate(BinaryWriter w)
 			{
-				WriteCommit(w, commitTick, seq, watermark, commands);
+				WriteCommit(w, commitTick, seq, commands.Length == 0, commands);
 			});
 		}
 		return (-1L, null);
@@ -194,29 +192,21 @@ public sealed class NetNextLockstep : ILockstep
 	/// <summary>Host: a player's commit or watermark arrived on its connection.</summary>
 	public void ReceiveCommit(int player, BinaryReader r)
 	{
-		long tick;
-		uint seq;
-		bool watermark;
-		NetNextCommand[] commands;
-		ReadCommit(r, out tick, out seq, out watermark, out commands);
-		if (!_buffer.InAt(player, tick))
+		if (!_host) return;
+		ReadCommit(r, out long tick, out uint seq, out bool watermark, out var commands);
+		lock (_lock)
 		{
-			return;
+			if (Accept(player, tick, seq, watermark, commands))
+			{
+				AddBatch(player, tick, seq, watermark, commands);
+			}
 		}
-		if (watermark)
-		{
-			_buffer.ReceiveWatermark(player, tick, seq);
-		}
-		else
-		{
-			_buffer.ReceiveCommit(player, tick, commands, seq);
-		}
-		AddBatch(player, tick, seq, watermark, commands);
 	}
 
 	/// <summary>Player: the host's batch of new commits/watermarks.</summary>
 	public void ReceiveBatch(BinaryReader r)
 	{
+		if (_host) return;
 		int hostDelay = r.ReadInt32();
 		if (hostDelay > 0)
 		{
@@ -231,68 +221,60 @@ public sealed class NetNextLockstep : ILockstep
 			bool watermark;
 			NetNextCommand[] commands;
 			ReadEntry(r, out player, out tick, out seq, out watermark, out commands);
-			if (player == _me)
-			{
-				continue;
-			}
-			if (watermark)
-			{
-				_buffer.ReceiveWatermark(player, tick, seq);
-			}
-			else
-			{
-				_buffer.ReceiveCommit(player, tick, commands, seq);
-			}
+			Accept(player, tick, seq, watermark, commands);
 		}
+	}
+
+	private bool Accept(int player, long tick, uint seq, bool watermark, NetNextCommand[] commands)
+	{
+		if (!_buffer.TryReceiveCommit(player, tick, watermark ? null : commands, seq, out bool gap))
+		{
+			return false;
+		}
+		if (gap) Gaps++;
+		return true;
 	}
 
 	private void AddBatch(int player, long tick, uint seq, bool watermark, NetNextCommand[] commands)
 	{
 		lock (_lock)
 		{
+			if (_batch.Count == ushort.MaxValue) FlushBatch();
 			_batch.Add(new Entry
 			{
 				Player = (byte)player,
 				Tick = tick,
 				Seq = seq,
 				Watermark = watermark,
-				Commands = commands ?? Array.Empty<NetNextCommand>()
+				Commands = commands
 			});
 		}
 	}
 
-	private void FlushBatch()
+	/// <summary>Host: forward accepted entries before a leave notice or a wait for another seat.</summary>
+	internal void FlushBatch()
 	{
-		Entry[] entries;
 		lock (_lock)
 		{
-			if (_batch.Count == 0)
+			if (_batch.Count == 0) return;
+			// PartyBroadcast serializes synchronously; retain the entries until the send completes.
+			_session.NetNextSendBatch(WriteBatch);
+			for (int i = 0; i < _batch.Count; i++)
 			{
-				return;
-			}
-			entries = _batch.Where(e => _buffer.InAt(e.Player, e.Tick)).ToArray();
-			_batch.Clear();
-		}
-		if (entries.Length == 0)
-		{
-			return;
-		}
-		_session.NetNextSendBatch(delegate(BinaryWriter w)
-		{
-			w.Write(_buffer.Delay);
-			w.Write((ushort)entries.Length);
-			for (int i = 0; i < entries.Length; i++)
-			{
-				WriteEntry(w, entries[i]);
-			}
-		});
-		for (int i = 0; i < entries.Length; i++)
-		{
-			Entry e = entries[i];
-			if (e.Tick > _forwardedThrough[e.Player])
-			{
+				Entry e = _batch[i];
 				_forwardedThrough[e.Player] = e.Tick;
 			}
+			_batch.Clear();
+		}
+	}
+
+	private void WriteBatch(BinaryWriter w)
+	{
+		w.Write(_buffer.Delay);
+		w.Write((ushort)_batch.Count);
+		for (int i = 0; i < _batch.Count; i++)
+		{
+			WriteEntry(w, _batch[i]);
 		}
 	}
 
@@ -353,6 +335,7 @@ public sealed class NetNextLockstep : ILockstep
 	private static NetNextCommand[] ReadCommands(BinaryReader r)
 	{
 		int count = r.ReadUInt16();
+		if (count == 0) return Array.Empty<NetNextCommand>();
 		NetNextCommand[] commands = new NetNextCommand[count];
 		for (int i = 0; i < count; i++)
 		{

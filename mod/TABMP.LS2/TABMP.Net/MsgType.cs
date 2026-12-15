@@ -18,7 +18,7 @@ public enum MsgType : byte
 	SyncStart = 10,
 	SyncChunk = 11,
 	SyncEnd = 12,
-	/// <summary>Client to host: the start state is loaded and applied.</summary>
+	/// <summary>Client to host: the applied start state's seed, next ID, input delay and verified digest.</summary>
 	Loaded = 13,
 	/// <summary>Host to client: start the lockstep (seed, next id, input delay).</summary>
 	Begin = 14,
@@ -27,7 +27,7 @@ public enum MsgType : byte
 	DiagNote = 17,
 	/// <summary>A player's commands for a tick (2-player mode).</summary>
 	Input = 20,
-	/// <summary>A player paused or unpaused (at which tick).</summary>
+	/// <summary>Desired pause state: a request to the host, a decision from the host.</summary>
 	PauseState = 21,
 	/// <summary>A tick's state checksum, compared with this PC's.</summary>
 	Checksum = 22,
@@ -44,8 +44,7 @@ public enum MsgType : byte
 	Chat = 30,
 	/// <summary>Leaving (with the reason), so the other side doesn't wait for a timeout.</summary>
 	Bye = 31,
-	/// <summary>A between-ticks event (e.g. the mayor choice) that runs at a fixed point on every PC.</summary>
-	Between = 32,
+	// 32 reserved: live out-of-tick events retired; mayor choices are ordinary lockstep commands.
 	/// <summary>A map ping (presentation only).</summary>
 	MapPing = 35,
 	/// <summary>Reserved: before protocol 13, a player's commands for a tick in the 3+ player mode, relayed by the host to every other player.</summary>
@@ -75,5 +74,7 @@ public enum MsgType : byte
 	/// <summary>--netnext: a player's commit or watermark for a future tick, to the host.</summary>
 	NetCommit = 47,
 	/// <summary>--netnext: the host's batch of new commits/watermarks for every player.</summary>
-	NetBatch = 48
+	NetBatch = 48,
+	/// <summary>Client to host: the start state could not be applied. Do not start the session.</summary>
+	LoadFailed = 49
 }

@@ -73,7 +73,7 @@ public static class Crops
 	/// from the first tick. Called right after the map is copied: every farm's crops are made again from the shared map
 	/// and the buildings now in the world grid - the same cells on every PC.
 	/// </summary>
-	public static void Rebuild(string why)
+	public static void Rebuild(string why, bool required = false)
 	{
 		if (Config.Current != null && !Config.Current.CropFix)
 		{
@@ -87,11 +87,12 @@ public static class Crops
 				_dict = G.F("ZX.Components.CFarmer::dictionary_0");
 			}
 			Array array = G.T("Class53").GetProperty("TerrainResourceCells").GetValue(G.M("Class53::smethod_1").Invoke(null, null)) as Array;
-			DXEntityTemplate dXEntityTemplate = G.M("ZX.Components.CFarmer::smethod_1").Invoke(null, null) as DXEntityTemplate;
-			if (array == null || dXEntityTemplate == null || DXGame.Current == null)
+			if (array == null || DXGame.Current == null)
 			{
+				if (required) throw new InvalidOperationException("No world or terrain map for the farm fields");
 				return;
 			}
+			DXEntityTemplate crop = null;
 			int num = 0;
 			int num2 = 0;
 			int num3 = 0;
@@ -105,13 +106,15 @@ public static class Crops
 			foreach (object item2 in list)
 			{
 				DXEntity dXEntity = (item2 as DXComponent)?.Entity;
-				if (!(_dict.GetValue(item2) is IDictionary dictionary) || dXEntity == null || !dXEntity.InScene)
+				if (dXEntity == null || !dXEntity.InScene || !(_dict.GetValue(item2) is IDictionary dictionary))
 				{
 					continue;
 				}
 				num++;
 				object obj = item2.GetType().GetProperty("Params")?.GetValue(item2);
-				int num4 = Convert.ToInt32(obj?.GetType().GetProperty("ResourceCollectionRadius")?.GetValue(obj) ?? ((object)0));
+				object radius = obj?.GetType().GetProperty("ResourceCollectionRadius")?.GetValue(obj);
+				if (required && radius == null) throw new InvalidOperationException($"Missing field radius for farm #{dXEntity.ID:X}");
+				int num4 = Convert.ToInt32(radius);
 				System.Drawing.Rectangle cellArea = dXEntity.CellArea;
 				HashSet<System.Drawing.Point> hashSet = new HashSet<System.Drawing.Point>();
 				for (int i = cellArea.X - num4; i < cellArea.Right + num4; i++)
@@ -149,7 +152,10 @@ public static class Crops
 					fieldCells.Add(((long)dXEntity.ID & 0xFFFFFFFFL) * 1000003L ^ ((long)item5.X << 16) ^ item5.Y);
 					if (!dictionary.Contains(item5))
 					{
-						DXEntity dXEntity3 = dXEntityTemplate.CreateInstance();
+						// A map with no missing crops doesn't need the template.
+						crop ??= G.M("ZX.Components.CFarmer::smethod_1").Invoke(null, null) as DXEntityTemplate
+							?? throw new InvalidOperationException("Missing crop template");
+						DXEntity dXEntity3 = crop.CreateInstance();
 						dXEntity3.Cell = item5;
 						dXEntity3.AddToScene();
 						dictionary.Add(item5, dXEntity3);
@@ -166,7 +172,7 @@ public static class Crops
 			}
 			Log.Info($"Crops: farm fields made from the shared terrain map ({why}): {num} farms, {num2} crops removed, {num3} added; fields {fieldCells.Count} cells, hash {num7:X16} (the same on every PC)");
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!required)
 		{
 			Log.Warn("Crops: rebuilding the farm fields failed: " + (ex.InnerException ?? ex).Message);
 		}

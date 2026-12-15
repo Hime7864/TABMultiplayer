@@ -30,6 +30,17 @@ itself.
 
 All the details are in [CHANGES.md](CHANGES.md). In short:
 
+### Rendering and multiplayer pacing (0.26.2)
+- **In-game HUD:** stock and service buttons are at the left, orders are beside the clock, and the
+  minimap is on the right. The team and trade drawer opens from the upper right. Hold the backtick key for the roster,
+  press **Ctrl+Shift+S** for the team ledger, **Ctrl+Shift+T** to trade between colonies,
+  **Ctrl+Shift+N** for the network panel or **Ctrl+Shift+L** for performance details.
+- **Options > Display > Use Direct3D 11** enables the experimental renderer on this PC. The default is the
+  game's Direct3D 9 renderer. Players can mix both in a session. Direct3D 11 needs a feature level 11.0 GPU and
+  the [DirectX June 2010 runtime](https://www.microsoft.com/en-us/download/details.aspx?id=8109).
+- The simulation keeps its own tick rate. Slow PCs can catch up without skipping simulation steps or rendering
+  an extra frame just to wait for physics.
+
 ### Steam integration and a new launcher (0.21)
 - **Steam parties:** create a party from the launcher and invite Steam friends (with their names and avatars).
   Everyone readies up, the host presses Start, and everyone's game starts by itself.
@@ -48,8 +59,8 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
   mouse.
 - **Game-style markers:** command centers on the minimap and the other players' cursors use the game's own art in
   their team's colour.
-- **The launcher starts everything:** the game's main menu is gone for co-op. Every player sees a loading screen with
-  the progress until everyone is in sync, and the launcher opens again after the game.
+- **The launcher starts everything:** a train follows loading progress until everyone is in sync. Press **Tab**
+  to see connection details or **Esc** twice to leave. The launcher opens again after the game.
 - **No log text in the game:** notices and diagnostics go to the log only.
 - **Only players pause:** the game's own windows no longer pause the game for everyone.
 - **Steam invites** pop up as a card (in the launcher and in the game) with a Join button.
@@ -165,6 +176,11 @@ All the details are in [CHANGES.md](CHANGES.md). In short:
    - **Host:** pick Host and set up the map in **Game setup**, then send the invite link.
    - **Join:** paste the invite link, or type the host's address, port and password.
 
+**Custom maps (experimental):** as host, pick **Game setup → Custom level** and select a local editor level or a
+subscribed Steam Workshop level. Everyone shares one colony. The host answers any opening dialog before sharing the
+game. Install the same level on every PC for its text, pictures and sounds. Avoid levels with mid-game dialogs:
+their choices and timing aren't synchronized yet.
+
 Every player needs the same TABMP version; the launcher's **Update** button installs the newest. GOG and Steam
 players can play together over Advanced / direct IP. For a direct host, the launcher must be allowed through the
 Windows firewall and the router port must be open. UPnP usually opens it automatically; otherwise forward the port
@@ -202,8 +218,8 @@ The result is `dist\TABMP-<version>\` (run the exe in it) and `dist\TABMP-<versi
 
 The mod is compiled against the game's engine with the mod's hooks woven in. That engine is the game's code, so it
 isn't in this repository. On the first build, `tools/MakeRefs` makes it from your copy of the game, exactly as the mod
-does at runtime, and keeps it in `refs/`, which is never committed. It also takes out the game's Steamworks.NET, which
-the launcher compiles against. Run with `-RefreshEngine` after a game update. Harmony and Mono.Cecil come from NuGet.
+does at runtime, and keeps it in `refs/`, which is never committed. The build also keeps the game's Steamworks.NET
+and SlimDX references there. Run with `-RefreshEngine` after a game update. Harmony and Mono.Cecil come from NuGet.
 On Linux, `build.sh` builds the same, but it needs the `refs/` made on Windows.
 
 ### Layout
@@ -213,6 +229,7 @@ mod/TABMP.LS2/            the mod (TABMP.Multiplayer.dll)
   TABMP/                  start-up, configuration, game patches, overlay, logs
   TABMP.Game/             access to the game's obfuscated code
   TABMP.Net/              connections, handshake, messages, UPnP, status server
+  TABMP.Rendering/        Direct3D 11 desktop renderer, sprite batches and image handling
   TABMP.Sim/              the deterministic simulation: tick driver, checksums, state capture, tracing
   TABMP.MP/               the multiplayer session, lockstep, repair, in-game menu and co-op features
   TABMP.Weaving/          weaving the hooks into the player's engine

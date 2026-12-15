@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using TABMP.Net;
+using TABMP.Sim;
 
 namespace TABMP.MP;
 
@@ -10,8 +10,8 @@ namespace TABMP.MP;
 /// are committed for tick n + Delay and sent. A tick can run only when both players have committed up to it, so both
 /// PCs run every tick with the same commands. The input delay hides the network round trip: with a delay of d ticks a
 /// command takes d x 33 ms to take effect, and the game only waits if the other player's commit takes longer than that.
-/// <para>A commit covers one tick; when the delay grows, the ticks it skips over are committed empty (by both sides,
-/// see the gap filling). Solo (recording) and replay modes have no other player.</para>
+/// <para>A commit finalizes every tick through its horizon. Missing entries are empty. Solo (recording)
+/// and replay modes have no other player.</para>
 /// </summary>
 public sealed class Lockstep : ILockstep
 {
@@ -30,6 +30,14 @@ public sealed class Lockstep : ILockstep
 	/// <summary>This player's commands not yet committed.</summary>
 	private readonly List<NetCommand> _pending = new List<NetCommand>();
 
+	/// <summary>0.25.18: when the other player's commit for a tick arrived (<see cref="Driver.WallMs"/>), for the last
+	/// <see cref="ArrivalSlots"/> ticks (slot = tick % slots, with the tick it holds): the tick clocks' margin (<see cref="ClockSync"/>).</summary>
+	private const int ArrivalSlots = 256;
+
+	private readonly long[] _arrivalTick = new long[ArrivalSlots];
+
+	private readonly double[] _arrivalMs = new double[ArrivalSlots];
+
 	private readonly object _lock = new object();
 
 	private uint _seq;
@@ -38,8 +46,8 @@ public sealed class Lockstep : ILockstep
 	public int Gaps;
 	int ILockstep.Gaps => Gaps;
 
-	/// <summary>The most ticks a commit may skip: a real gap is a few ticks of grown delay, so anything near this is a broken or hostile message (the gap is filled one entry per tick).</summary>
-	private const long MaxGap = 100000L;
+	/// <summary>Even at 120 Hz a normal change of input delay only skips a handful of ticks.</summary>
+	private const long MaxGap = ArrivalSlots;
 
 	/// <summary>0.12.0: no commits of this player for ticks from here on (the repair holds the game; long.MaxValue = none).</summary>
 	public long HoldAt = long.MaxValue;
@@ -96,7 +104,7 @@ public sealed class Lockstep : ILockstep
 		{
 			foreach (KeyValuePair<long, List<NetCommand>> item in byTick)
 			{
-				_inputs[Me][item.Key] = new List<NetCommand>(item.Value);
+				if (item.Value.Count != 0) _inputs[Me][item.Key] = item.Value;
 			}
 			_committed[Me] = lastTick;
 		}
@@ -111,18 +119,20 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
-	public void Queue(ushort kind, byte[] data, long issueTime)
+	public uint Queue(ushort kind, byte[] data, long issueTime)
 	{
 		lock (_lock)
 		{
+			uint seq = _seq++;
 			_pending.Add(new NetCommand
 			{
 				Player = (byte)Me,
 				Kind = kind,
 				Data = data,
 				IssueTime = issueTime,
-				Seq = _seq++
+				Seq = seq
 			});
+			return seq;
 		}
 	}
 
@@ -142,7 +152,7 @@ public sealed class Lockstep : ILockstep
 		}
 	}
 
-	public int[] Players => new int[2] { 0, 1 };
+	public int[] Players { get; } = new[] { 0, 1 };
 
 	public bool InAt(int player, long tick)
 	{
@@ -153,7 +163,7 @@ public sealed class Lockstep : ILockstep
 	{
 		lock (_lock)
 		{
-			return _committed[Other] < tick ? new int[1] { Other } : new int[0];
+			return _committed[Other] < tick ? new[] { Other } : Array.Empty<int>();
 		}
 	}
 
@@ -176,37 +186,15 @@ public sealed class Lockstep : ILockstep
 			{
 				return (tick: -1L, cmds: null);
 			}
-			for (long num2 = _committed[Me] + 1; num2 < num; num2++)
-			{
-				_inputs[Me][num2] = new List<NetCommand>();
-			}
 			List<NetCommand> list = new List<NetCommand>(_pending);
 			_pending.Clear();
-			_inputs[Me][num] = list;
-			_ = _committed[Me];
+			if (list.Count != 0) _inputs[Me][num] = list;
 			_committed[Me] = num;
 			return (tick: num, cmds: list);
 		}
 	}
 
-	/// <summary>A player's committed commands for a range of ticks (to resend them).</summary>
-	public List<(long, List<NetCommand>)> TakeRange(int player, long from, long to)
-	{
-		List<(long, List<NetCommand>)> list = new List<(long, List<NetCommand>)>();
-		lock (_lock)
-		{
-			for (long num = from; num <= to; num++)
-			{
-				if (_inputs[player].TryGetValue(num, out var value))
-				{
-					list.Add((num, value));
-				}
-			}
-			return list;
-		}
-	}
-
-	/// <summary>The other player's commit for <paramref name="tick"/>: older or repeated commits are ignored, skipped ticks are filled empty.</summary>
+	/// <summary>Older or repeated commits are ignored. Skipped ticks were committed empty.</summary>
 	public void ReceiveRemote(long tick, List<NetCommand> cmds)
 	{
 		lock (_lock)
@@ -217,24 +205,39 @@ public sealed class Lockstep : ILockstep
 			}
 			if (tick - _committed[Other] > MaxGap)
 			{
-				Log.Warn("Co-op: ignored a commit for tick " + tick + " (" + (tick - _committed[Other]) + " ticks past the last one, " + _committed[Other] + ")");
-				return;
+				throw new System.IO.InvalidDataException($"Commit advanced from {_committed[Other]} to {tick}");
 			}
 			if (tick != _committed[Other] + 1)
 			{
 				Gaps++;
-				for (long num = _committed[Other] + 1; num < tick; num++)
-				{
-					_inputs[Other][num] = new List<NetCommand>();
-				}
+			}
+			// every tick this commit makes runnable arrived now (a gap's ticks too; one far behind keeps the last slots)
+			double now = Driver.WallMs;
+			for (long num2 = Math.Max(_committed[Other] + 1, tick - ArrivalSlots + 1); num2 <= tick; num2++)
+			{
+				int slot = (int)(num2 % ArrivalSlots);
+				_arrivalTick[slot] = num2 + 1;
+				_arrivalMs[slot] = now;
 			}
 			foreach (NetCommand cmd in cmds)
 			{
 				// The sender's player number isn't trusted: it is whoever this connection is.
 				cmd.Player = (byte)Other;
 			}
-			_inputs[Other][tick] = cmds;
+			if (cmds.Count != 0) _inputs[Other][tick] = cmds;
 			_committed[Other] = tick;
+		}
+	}
+
+	/// <summary>When the other player's commit for <paramref name="tick"/> arrived (false: not known - a tick both
+	/// started with, or too long ago).</summary>
+	public bool RemoteArrival(long tick, out double ms)
+	{
+		lock (_lock)
+		{
+			int slot = (int)(tick % ArrivalSlots);
+			ms = _arrivalMs[slot];
+			return tick >= 0 && _arrivalTick[slot] == tick + 1;
 		}
 	}
 
@@ -244,9 +247,10 @@ public sealed class Lockstep : ILockstep
 		{
 			for (int i = 0; i < 2; i++)
 			{
-				if (_inputs[i].TryGetValue(tick, out var value) && value.Any((NetCommand c) => c.Kind == kind))
+				if (!_inputs[i].TryGetValue(tick, out var commands)) continue;
+				foreach (NetCommand command in commands)
 				{
-					return true;
+					if (command.Kind == kind) return true;
 				}
 			}
 			return false;
@@ -257,19 +261,22 @@ public sealed class Lockstep : ILockstep
 	{
 		lock (_lock)
 		{
-			List<NetCommand> list = new List<NetCommand>();
+			List<NetCommand> list = null;
 			for (int i = 0; i < 2; i++)
 			{
-				if (_inputs[i].TryGetValue(tick, out var value))
-				{
-					list.AddRange(value);
-					_inputs[i].Remove(tick);
-				}
+				if (!_inputs[i].TryGetValue(tick, out var value)) continue;
+				_inputs[i].Remove(tick);
+				if (list == null) list = value;
+				else list.AddRange(value);
 			}
 			NextTick = tick + 1;
-			return (from c in list
-				orderby c.IssueTime, c.Player, c.Seq
-				select c).ToList();
+			if (list == null) return new List<NetCommand>();
+			// A replay already has the exact run order, including recordings made with wall-clock timestamps.
+			if (!ReplayMode && list.Count > 1)
+			{
+				list.Sort(NetCommand.Compare);
+			}
+			return list;
 		}
 	}
 }

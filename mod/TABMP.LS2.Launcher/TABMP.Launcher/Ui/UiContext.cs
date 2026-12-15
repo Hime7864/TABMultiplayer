@@ -247,6 +247,21 @@ internal sealed class UiContext
 			return "New survival: " + ThemeLabel(s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[s.NewDur]) + ", " + SeedBook.PopulationNames[s.NewPop]
 				+ ", " + (s.SeedRandom || s.NewSeed == "" ? "random seed" : "seed " + s.NewSeed) + size + colonies;
 		}
+		if (s.HostGame == "custom")
+		{
+			if (string.IsNullOrEmpty(s.CustomLevel))
+			{
+				return "Custom level: none picked yet";
+			}
+			CustomLevel level = HostCustomLevel();
+			if (level == null)
+			{
+				return "Custom level: its file wasn't found - pick it again";
+			}
+			// a level without a theme of its own takes the one chosen for it on Game setup
+			return "Custom level: " + level.Title + (level.Author.Length > 0 ? " by " + level.Author : "") + (level.Workshop ? " · Steam Workshop" : "")
+				+ (level.Theme == 0 ? " · " + ThemeLabel(s.NewTheme) : "");
+		}
 		if (string.IsNullOrEmpty(s.HostSave))
 		{
 			return "Load save: none picked yet";
@@ -328,8 +343,39 @@ internal sealed class UiContext
 		return string.Join(" ", a.Select(x => x.Length > 0 && x.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? x : "\"" + x.Replace("\"", "\\\"") + "\""));
 	}
 
-	/// <summary>True if the host's choice can't start yet (a save to load isn't picked, or it's gone).</summary>
-	public bool HostGameIncomplete => S.HostGame == "load" && (string.IsNullOrEmpty(S.HostSave) || SaveFiles.Find(Info.SaveDir, S.HostSave) == null);
+	/// <summary>True if the host's choice can't start yet (a save to load or a custom level isn't picked, or it's gone).</summary>
+	public bool HostGameIncomplete => S.HostGame == "load" ? string.IsNullOrEmpty(S.HostSave) || SaveFiles.Find(Info.SaveDir, S.HostSave) == null
+		: S.HostGame == "custom" && HostCustomLevel() == null;
+
+	/// <summary>The custom level read last (<see cref="HostCustomLevel"/>): its file, that file's time and what was read (null: unreadable).</summary>
+	private (string path, DateTime time, CustomLevel level) _customLevel;
+
+	/// <summary>
+	/// The host's picked custom level (its header, read again only when the file changed), or null when the host isn't
+	/// starting one, none is picked, or its file is gone or isn't a level.
+	/// </summary>
+	public CustomLevel HostCustomLevel()
+	{
+		string path = S.HostGame == "custom" ? S.CustomLevel : null;
+		if (string.IsNullOrEmpty(path))
+		{
+			return null;
+		}
+		DateTime time;
+		try
+		{
+			time = File.GetLastWriteTimeUtc(path);
+		}
+		catch
+		{
+			return null;
+		}
+		if (!string.Equals(_customLevel.path, path, StringComparison.OrdinalIgnoreCase) || _customLevel.time != time)
+		{
+			_customLevel = (path, time, CustomLevels.Read(path));
+		}
+		return _customLevel.level;
+	}
 
 	/// <summary>The name this PC plays under in the game (the Steam name, or the launcher's name without Steam).</summary>
 	public string MyPlayerName => MainForm.SteamName() ?? S.Name ?? "";
@@ -452,12 +498,13 @@ internal sealed class UiContext
 	}
 
 	/// <summary>
-	/// The plain game for single player: the mod only loads the engine (Mode.Off) - the game's own menus, campaign and
-	/// survival. The next co-op start sets its mode again from the settings.
+	/// Single player loads the engine and command desk without a co-op session. The game keeps its own
+	/// menus, campaign and survival. The next co-op start sets its mode again from the settings.
 	/// </summary>
 	public Config SinglePlayerConfig()
 	{
 		Cfg.Mode = Mode.Off;
+		Cfg.Dx11 = S.Dx11;
 		return Cfg;
 	}
 

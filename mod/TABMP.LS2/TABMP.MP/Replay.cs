@@ -49,7 +49,14 @@ public static class Replay
 	/// <summary>Placements already done this tick (command@position): a second identical one in the same tick is dropped.</summary>
 	private static long _buildTick = -1L;
 
-	private static readonly HashSet<string> _buildSpots = new HashSet<string>();
+	// A formatted point is rounded and depends on the PC's number format. Placement identity must not.
+	private static readonly HashSet<(int command, PointF position)> _buildSpots = new HashSet<(int, PointF)>();
+
+	internal static void ResetPlacements()
+	{
+		_buildTick = -1L;
+		_buildSpots.Clear();
+	}
 
 	public static bool ReadingRealKeys => _realKeyRead;
 
@@ -153,7 +160,19 @@ public static class Replay
 		{
 		case CmdKind.HudExecute:
 		case CmdKind.HudRightClick:
-			ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player, colony);
+			List<DXEntity> executed = null;
+			try
+			{
+				executed = ReplayHud(kind, HudSnapshot.Deserialize(c.Data), c.Player == me, c.Player, colony);
+			}
+			finally
+			{
+				// A missing HUD, a lost selection or a failure is a result too, even before the next draw.
+				if (kind == CmdKind.HudRightClick && c.Player == me)
+				{
+					ClientSim.OrderRan(c.Seq, SimContext.Tick, executed);
+				}
+			}
 			break;
 		case CmdKind.ChooseMayor:
 			Mayors.Apply(c.Data, c.Player == me, c.Player);
@@ -237,10 +256,6 @@ public static class Replay
 			Log.Info($"Replay RepairAll tick {SimContext.Tick} own={own}");
 			Hud.RepairAll.Invoke(obj, null);
 		}
-		catch (Exception ex)
-		{
-			Log.Error("Replay of RepairAll failed", ex.InnerException ?? ex);
-		}
 		finally
 		{
 			Active = false;
@@ -248,7 +263,6 @@ public static class Replay
 		}
 	}
 
-	/// <summary>Runs a HUD command or right click with the snapshot's HUD state (see the class summary). Units that no longer exist are left out of the selection.</summary>
 	/// <summary>mc26: a Build order whose building goes onto the builder itself (the Silent Beholder on a command center).</summary>
 	private static bool BuildsOnto(object cmd)
 	{
@@ -262,13 +276,14 @@ public static class Replay
 		}
 	}
 
-	private static void ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player, int colony)
+	/// <summary>Runs a command with the snapshot's HUD state. Returns the surviving, owned selection on success.</summary>
+	private static List<DXEntity> ReplayHud(CmdKind kind, HudSnapshot s, bool own, int player, int colony)
 	{
 		object obj = Hud.Current();
 		if (obj == null)
 		{
 			Log.Warn("Replay: no HUD");
-			return;
+			return null;
 		}
 		DXGame game = DXGame.Current;
 		List<DXEntity> list = (from id in s.Selection
@@ -277,10 +292,10 @@ public static class Replay
 			select e).ToList();
 		// mc14: a player's command moves only their colony's entities (the same cut on every PC)
 		list = Ownership.OwnOnly(list, colony);
-		if (list.Count == 0 && s.Selection.Length != 0)
+		if (list.Count == 0 && (s.Selection.Length != 0 || kind == CmdKind.HudRightClick))
 		{
 			Log.Debug("Replay: selection gone, skipping " + kind);
-			return;
+			return null;
 		}
 		object value = Hud.SelectionSet.GetValue(null);
 		object value2 = Hud.F_Command.GetValue(obj);
@@ -319,14 +334,10 @@ public static class Replay
 						_buildTick = SimContext.Tick;
 						_buildSpots.Clear();
 					}
-					string text = s.CommandId.ToString();
-					PointF pos = s.Target.Pos;
-					string item = text + "@" + pos.ToString();
-					if (!_buildSpots.Add(item))
+					if (!_buildSpots.Add((s.CommandId, s.Target.Pos)))
 					{
-						pos = s.Target.Pos;
-						Log.Debug("Replay: duplicate placement on " + pos.ToString() + " this tick, dropped");
-						return;
+						Log.Debug("Replay: duplicate placement on " + s.Target.Pos + " this tick, dropped");
+						return null;
 					}
 					// Two players can place on the same spot in the same tick; the game would place both (it checks only this PC's preview).
 					// mc26: the Silent Beholder is built onto the command center, not on a site: its "site" is wherever the mouse
@@ -334,7 +345,7 @@ public static class Replay
 					if (!BuildsOnto(Hud.F_Command.GetValue(obj)) && Builds.SiteHasPlayerStructure(Hud.F_Target.GetValue(obj), list.FirstOrDefault(), out var what))
 					{
 						Log.Info("Replay: placement overlaps " + what + ", dropped");
-						return;
+						return null;
 					}
 				}
 				object value9 = Hud.F_Command.GetValue(obj);
@@ -365,16 +376,8 @@ public static class Replay
 				{
 					OrderMarkers.OnRightClick(player, s, game);
 				}
-				else
-				{
-					// this player's move prediction follows the real units from now on
-					ClientSim.OrderRan(s, SimContext.Tick);
-				}
 			}
-		}
-		catch (Exception ex)
-		{
-			Log.Error("Replay of " + kind.ToString() + " failed (" + s?.ToString() + ")", ex.InnerException ?? ex);
+			return list;
 		}
 		finally
 		{

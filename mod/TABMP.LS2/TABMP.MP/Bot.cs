@@ -23,7 +23,7 @@ namespace TABMP.MP;
 /// <para>0.24.4: two actions go through the game's own code instead, as a player's input does, because that is where
 /// the desyncs of real games came from and queued commands never saw them: a right click on the minimap (the game's
 /// handler) and a save (the game's own, on this PC only).</para>
-/// <para>With --bot-minutes M the game closes itself M minutes after its first co-op game began (the host 15 s later,
+/// <para>With --bot-minutes M the game closes itself after M minutes in lockstep, excluding reloads (the host up to 15 s later,
 /// so the joining games end first and the host's log has the whole session). Each order is logged as "Bot: ...";
 /// the run's summary comes from the logs (see the script).</para>
 /// </summary>
@@ -32,6 +32,8 @@ public static class Bot
 	private static Random _r;
 
 	private static readonly Stopwatch _clock = new Stopwatch();
+
+	internal static void StopClock() => _clock.Stop();
 
 	private static double _next;
 
@@ -75,7 +77,7 @@ public static class Bot
 			if (!_clock.IsRunning)
 			{
 				_clock.Start();
-				_next = 3000.0;
+				if (_next == 0.0) _next = 3000.0;
 				Log.Info($"Bot: started (one action every ~{s.Cfg.BotInterval:0.#} s" + ((s.Cfg.BotMinutes > 0.0) ? $", closing after {s.Cfg.BotMinutes:0.#} min" : "") + ")");
 			}
 			double now = _clock.Elapsed.TotalMilliseconds;
@@ -156,7 +158,7 @@ public static class Bot
 	/// <summary>Right-clicks a random spot within 12 cells of a group of up to 8 soldiers.</summary>
 	private static bool Move(Session s, List<DXEntity> all)
 	{
-		List<DXEntity> army = all.Where((DXEntity e) => _army.IsInstanceOfType(e)).ToList();
+		List<DXEntity> army = all.Where((DXEntity e) => _army.IsInstanceOfType(e) && (!Ownership.On || Ownership.Of(e) == s.MyColony)).ToList();
 		if (army.Count == 0)
 		{
 			return false;
@@ -174,7 +176,10 @@ public static class Bot
 			MousePoint = DXWorldGrid.PointFromCell_Center(cell),
 			MouseCell = cell
 		};
-		s.QueueCommand(CmdKind.HudRightClick, snap.Serialize());
+		if (!ClientSim.QueueRightClick(s, snap))
+		{
+			return false;
+		}
 		Count("move");
 		Log.Info($"Bot: move {group.Count} soldier(s) to {cell.X},{cell.Y}");
 		return true;
@@ -387,10 +392,11 @@ public static class Bot
 	}
 
 	/// <summary>Logs what the bot did and closes the game (--bot-minutes).</summary>
-	private static void Finish(Session s)
+	internal static void Finish(Session s)
 	{
 		_exiting = true;
 		Log.Info($"Bot: done after {_clock.Elapsed.TotalMinutes:0.0} min: {_orders} actions (" + string.Join(", ", _counts.OrderBy((KeyValuePair<string, int> k) => k.Key).Select((KeyValuePair<string, int> k) => k.Key + " " + k.Value)) + ") - closing the game");
+		s.Shutdown("bot finished");
 		Environment.Exit(0);
 	}
 }

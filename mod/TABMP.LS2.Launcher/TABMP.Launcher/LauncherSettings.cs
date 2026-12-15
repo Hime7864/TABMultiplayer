@@ -40,6 +40,8 @@ internal sealed class LauncherSettings
 	/// <summary>Window size ("1280x720", "1600x900", "1920x1080"; "" = the game's setting).</summary>
 	public string Window = "";
 
+	public bool Dx11;
+
 	/// <summary>Quick start: the colony starts with 999 of every resource (for testing).</summary>
 	public bool QuickStart;
 
@@ -99,7 +101,7 @@ internal sealed class LauncherSettings
 	/// <summary>The engine to run: "woven" (the game's DXVision with the hooks woven in) is the only one offered.</summary>
 	public string Engine = "woven";
 
-	/// <summary>What the host starts: "new" survival map or "load" a save (an older file's "" - the game chosen by hand in the game's menu - reads as "new").</summary>
+	/// <summary>What the host starts: "new" survival map, "load" a save or "custom" level (an older file's "" - the game chosen by hand in the game's menu - reads as "new").</summary>
 	public string HostGame = "new";
 
 	/// <summary>A new map's name, seed (if not random), theme, and duration and population as indexes into <see cref="SeedBook"/>'s steps.
@@ -110,6 +112,9 @@ internal sealed class LauncherSettings
 
 	/// <summary>The save to host.</summary>
 	public string HostSave = "";
+
+	/// <summary>The custom level to host: the full path of its .TABLevel file (Ui.CustomLevels finds them).</summary>
+	public string CustomLevel = "";
 
 	public int NewTheme = 1;
 
@@ -242,6 +247,9 @@ internal sealed class LauncherSettings
 				case "window":
 					launcherSettings.Window = v;
 					break;
+				case "dx11":
+					launcherSettings.Dx11 = B();
+					break;
 				case "quickstart":
 					launcherSettings.QuickStart = B();
 					break;
@@ -306,7 +314,7 @@ internal sealed class LauncherSettings
 					launcherSettings.BugPrivacy = B();
 					break;
 				case "hostgame":
-					launcherSettings.HostGame = v == "load" ? "load" : "new";
+					launcherSettings.HostGame = v == "load" ? "load" : v == "custom" ? "custom" : "new";
 					break;
 				case "newname":
 					// the old fixed default "TABMP co-op" becomes the automatic name
@@ -320,6 +328,9 @@ internal sealed class LauncherSettings
 					break;
 				case "hostsave":
 					launcherSettings.HostSave = v;
+					break;
+				case "customlevel":
+					launcherSettings.CustomLevel = v;
 					break;
 				case "newtheme":
 					launcherSettings.NewTheme = I(1);
@@ -438,6 +449,7 @@ internal sealed class LauncherSettings
 			"join=" + JoinAddress,
 			"recent=" + Recent,
 			"window=" + Window,
+			"dx11=" + b(Dx11),
 			"quickstart=" + b(QuickStart),
 			"quicknoresearch=" + b(QuickNoResearch),
 			"multicore=" + b(MultiCore),
@@ -465,6 +477,7 @@ internal sealed class LauncherSettings
 			"newseed=" + NewSeed,
 			"seedrandom=" + b(SeedRandom),
 			"hostsave=" + HostSave,
+			"customlevel=" + CustomLevel,
 			"newtheme=" + NewTheme,
 			"newdur=" + NewDur,
 			"newpop=" + NewPop,

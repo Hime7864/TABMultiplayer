@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using DXVision;
 using HarmonyLib;
 using TABMP.Game;
@@ -32,7 +33,8 @@ namespace TABMP.Sim;
 /// latest tick for up to 35 ms: at a high tick rate (11 ms a tick at 90) the lockstep's waits outlasted that, and the
 /// units stopped and then jumped ahead - worse the higher the rate.</para>
 /// <para>This player's move orders are also drawn at the click, before they run: the move prediction
-/// (ClientSim.Predict.cs).</para>
+/// (ClientSim.Predict.cs). 0.25.18: when a prediction ends away from the real unit (the unit died, was moved, the order
+/// failed), what is left between the two fades out (<see cref="Track.Off"/>) instead of the unit jumping there.</para>
 /// <para>On or off is the host's game rule (<see cref="Config.ClientSim"/>: the launcher's Client simulation switch,
 /// next to the tick rate; a joining player's game takes it from the start state's header). Off, or --no-client-sim on one
 /// PC: the units are drawn on the ticks, as up to 0.25.15.</para>
@@ -51,7 +53,7 @@ public static partial class ClientSim
 
 		public bool Equals(DXEntity a, DXEntity b)
 		{
-			return a == b;
+			return ReferenceEquals(a, b);
 		}
 
 		public int GetHashCode(DXEntity o)
@@ -87,7 +89,7 @@ public static partial class ClientSim
 		public object[] Anim;
 
 		/// <summary>The unit's own values while the frame's drawing state is in (<see cref="Begin_Prefix"/> to <see cref="End"/>).</summary>
-		public bool Dynamic;
+		public DXPhysicBody SaveBody;
 
 		public PointF SavePos, SaveLast, SaveCur;
 
@@ -101,6 +103,20 @@ public static partial class ClientSim
 		public Pred P;
 
 		public object MoveAnim;
+
+		/// <summary>0.25.18: what an ended prediction left between where it drew the unit and where the unit is - position
+		/// and facing - added to the drawing between ticks and faded out (<see cref="HasOff"/>: there is some left).</summary>
+		public PointF Off;
+
+		public float OffAng;
+
+		public bool HasOff;
+
+		/// <summary>0.25.18: the unit's life at its last recording (Checksum.NoLife: not read) and the game time it last
+		/// fell: a unit being hurt is drawn close to where it really is (<see cref="CombatMs"/>).</summary>
+		public int Life = Checksum.NoLife;
+
+		public double HurtAt = double.NegativeInfinity;
 	}
 
 	/// <summary>The engine's physics step, 1/12 s of game time.</summary>
@@ -113,7 +129,7 @@ public static partial class ClientSim
 	private const double LateStepMs = 4.0;
 
 	/// <summary>The buffer shortens when it kept more than <see cref="SpareMs"/> of game time in hand for a whole window of
-	/// this many ms of wall time (by half the excess).</summary>
+	/// this many ms of uninterrupted play (by half the excess).</summary>
 	private const double ShrinkWindowMs = 3000.0;
 
 	private const double SpareMs = 4.0;
@@ -129,6 +145,9 @@ public static partial class ClientSim
 
 	private const double SnapMs = 1000.0;
 
+	/// <summary>Beyond this, rejoin the recorded ticks rather than learning from a missing frame.</summary>
+	private const double MaxFrameMs = 100.0;
+
 	/// <summary>A move of more than one cell in a tick is a jump (out of a building, a repair): drawn at once, not slid.</summary>
 	private const float JumpSq = 1f;
 
@@ -143,6 +162,8 @@ public static partial class ClientSim
 	/// <summary>DXEntity._Position, and DXGame._EntitiesPerType (every entity by its type and each of its base types). Made
 	/// by <see cref="Patch"/>, not by the type's initializer: End runs every frame and must never fail to load.</summary>
 	private static AccessTools.FieldRef<DXEntity, PointF> _position;
+
+	private static AccessTools.FieldRef<DXEntity, float> _angle;
 
 	private static AccessTools.FieldRef<DXGame, Dictionary<Type, HashSet<DXEntity>>> _perType;
 
@@ -161,6 +182,9 @@ public static partial class ClientSim
 
 	private static Func<object> _newBox;
 
+	/// <summary>Reads a unit's life (null: this game build's couldn't be read; then no unit counts as hurt).</summary>
+	private static Func<DXEntity, int> _life;
+
 	private static bool _ready;
 
 	private static bool _broken;
@@ -175,6 +199,9 @@ public static partial class ClientSim
 
 	private static readonly List<Track> _tracks = new List<Track>();
 
+	/// <summary>Reuse a bounded number of histories (including their animation boxes) across waves of units.</summary>
+	private static readonly Stack<Track> _spares = new Stack<Track>();
+
 	/// <summary>The units in their drawing state now (restored by <see cref="End"/>).</summary>
 	private static readonly List<Track> _applied = new List<Track>();
 
@@ -182,8 +209,6 @@ public static partial class ClientSim
 	/// bar) or before the next one's scene update (the camera that follows the selected unit) takes it from here.
 	/// Written and read on the frame's thread only.</summary>
 	private static readonly Dictionary<DXEntity, (ulong id, PointF at)> _drawn = new Dictionary<DXEntity, (ulong, PointF)>(RefEq.Instance);
-
-	private static bool _open;
 
 	/// <summary>The last recording: its number and the tick's game time. The history keeps the last <see cref="_ring"/>
 	/// recordings (enough for <see cref="MaxBufferMs"/> and two ticks at the session's tick rate).</summary>
@@ -203,10 +228,20 @@ public static partial class ClientSim
 
 	private static double _lastFrameMs = -1.0;
 
-	/// <summary>The least game time the drawing clock had in hand in this shrink window, and when the window started.</summary>
+	/// <summary>Pause and resume can both happen between frames. The driver marks any change of pacing anchor.</summary>
+	private static int _resetTiming;
+
+	private static bool _wasFrozen, _holding;
+
+	private static long _resumeGen;
+
+	/// <summary>Continuous network wait, excluding any explicit pause. A very old lead is handed back.</summary>
+	private static double _stallSince = -1.0;
+
+	/// <summary>Least time in hand in the shrink window, and how long it has sampled active play.</summary>
 	private static double _minMargin = double.MaxValue;
 
-	private static double _windowStart;
+	private static double _windowMs;
 
 	/// <summary>This frame's two recordings around the drawing clock (older, newer) and the way from one to the other.</summary>
 	private static long _sa, _sb;
@@ -252,6 +287,7 @@ public static partial class ClientSim
 		MethodInfo getSprite = G.M("ZX.Entities.ZXEntity::method_4");
 		_human = G.T("ZX.Entities.Human");
 		_position = AccessTools.FieldRefAccess<DXEntity, PointF>("_Position");
+		_angle = AccessTools.FieldRefAccess<DXEntity, float>("_Angle");
 		_perType = AccessTools.FieldRefAccess<DXGame, Dictionary<Type, HashSet<DXEntity>>>("_EntitiesPerType");
 		Type boxType = typeof(Box<>).MakeGenericType(anim.FieldType);
 		FieldInfo boxValue = boxType.GetField("V");
@@ -267,7 +303,7 @@ public static partial class ClientSim
 		_getStart = Expression.Lambda<Func<object, int>>(Expression.Field(sprite, start), s).Compile();
 		_setStart = Expression.Lambda<Action<object, int>>(Expression.Assign(Expression.Field(sprite, start), v), s, v).Compile();
 		_newBox = Expression.Lambda<Func<object>>(Expression.New(boxType)).Compile();
-		h.Patch(AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells"), new HarmonyMethod(typeof(ClientSim), "Begin_Prefix"));
+		h.Patch(AccessTools.Method(typeof(DXGame), "SetCamera"), null, null, new HarmonyMethod(typeof(ClientSim), nameof(Camera_Transpiler)));
 		_ready = true;
 		PatchPredict(spriteType, anim, boxType, boxValue);
 		// The life bar finds its unit's position as the frame draws, after End: it takes the drawn one.
@@ -291,24 +327,39 @@ public static partial class ClientSim
 		Log.Info($"Client simulation: the players' units are drawn between ticks (life bar sites {_meterSites}, camera follow sites {_followSites})");
 	}
 
+	/// <summary>Called on pacing changes, including pauses on the input thread. Only the frame touches the clock.</summary>
+	internal static void ResetTiming()
+	{
+		Interlocked.Exchange(ref _resetTiming, 1);
+	}
+
+	/// <summary>Old recordings, corrections and routes cannot describe a new or repaired world.</summary>
+	private static void ClearHistory()
+	{
+		_map.Clear();
+		_tracks.Clear();
+		_spares.Clear();
+		_drawn.Clear();
+		_gen = 0L;
+		_tickTime = 0.0;
+		_draw = 0.0;
+		_clockOn = _wasFrozen = _holding = false;
+		_resumeGen = 0L;
+		_lastFrameMs = _stallSince = -1.0;
+		_minMargin = double.MaxValue;
+		_windowMs = 0.0;
+		ResetTiming();
+	}
+
 	/// <summary>A new lockstep session (Driver.Begin): nothing recorded, the counters at zero, on unless --no-client-sim.</summary>
 	public static void Reset()
 	{
 		End();
-		_map.Clear();
-		_tracks.Clear();
-		_drawn.Clear();
-		_gen = 0L;
-		_tickTime = 0.0;
+		ClearHistory();
 		// the history covers the longest buffer and two ticks, at this session's tick rate
 		double tickMs = Driver.TickMs;
 		_ring = Math.Max(4, (int)Math.Ceiling((MaxBufferMs + 2.0 * tickMs) / tickMs) + 2);
-		_draw = 0.0;
-		_clockOn = false;
 		_buffer = tickMs + LateStepMs;
-		_lastFrameMs = -1.0;
-		_minMargin = double.MaxValue;
-		_windowStart = 0.0;
 		Frames = 0L;
 		UnitsDrawn = 0L;
 		FramesHeld = 0L;
@@ -322,6 +373,7 @@ public static partial class ClientSim
 		bool rule = cfg?.ClientSim ?? true;
 		bool here = !(cfg?.NoClientSim ?? false);
 		_on = _ready && !_broken && rule && here;
+		_life = _on ? Checksum.LifeAccessor() : null;
 		_offReason = _broken ? " (it failed, see the log)" : (!_ready ? " (not installed)" : (!here ? " (--no-client-sim on this PC)" : (!rule ? " (the host's choice for this game)" : "")));
 		Log.Info(_on ? $"Client simulation: the players' units are drawn at the frame rate, from a buffer of {_ring} ticks" : ("Client simulation: off" + _offReason));
 		ResetPredict();
@@ -333,7 +385,7 @@ public static partial class ClientSim
 	/// </summary>
 	public static void AfterTick(DXGame g, long n)
 	{
-		if (!_on)
+		if (!_on || Session.Instance?.RepairHolding == true)
 		{
 			return;
 		}
@@ -349,7 +401,7 @@ public static partial class ClientSim
 			{
 				foreach (DXEntity e in humans)
 				{
-					Record(e, gen, u);
+					Record(e, gen, u, t);
 				}
 			}
 			// units not recorded this tick (dead, gone, no longer a player's) are forgotten
@@ -362,6 +414,14 @@ public static partial class ClientSim
 					int last = _tracks.Count - 1;
 					_tracks[i] = _tracks[last];
 					_tracks.RemoveAt(last);
+					if (_spares.Count < 128)
+					{
+						tr.E = null;
+						tr.Sprite = tr.MoveAnim = null;
+						tr.P = null;
+						tr.Gen = -1L;
+						_spares.Push(tr);
+					}
 				}
 			}
 			_tickTime = t;
@@ -372,7 +432,7 @@ public static partial class ClientSim
 		}
 	}
 
-	private static void Record(DXEntity e, long gen, float u)
+	private static void Record(DXEntity e, long gen, float u, double t)
 	{
 		if (e.Disposed || !e.InScene || !Ownership.IsPlayers(e))
 		{
@@ -380,10 +440,8 @@ public static partial class ClientSim
 		}
 		if (!_map.TryGetValue(e, out Track tr))
 		{
-			tr = new Track
-			{
-				E = e
-			};
+			tr = _spares.Count == 0 ? new Track() : _spares.Pop();
+			tr.E = e;
 			_map.Add(e, tr);
 			_tracks.Add(tr);
 		}
@@ -394,6 +452,25 @@ public static partial class ClientSim
 			tr.Id = id;
 			tr.Gen = -1L;
 			tr.Sprite = _sprite(e);
+			if (tr.Sprite == null)
+			{
+				tr.Anim = null;
+			}
+			tr.MoveAnim = null;
+			tr.P = null;
+			tr.HasOff = false;
+			tr.Life = Checksum.NoLife;
+			tr.HurtAt = double.NegativeInfinity;
+		}
+		Func<DXEntity, int> lifeOf = _life;
+		if (lifeOf != null)
+		{
+			int life = lifeOf(e);
+			if (tr.Life != Checksum.NoLife && life < tr.Life)
+			{
+				tr.HurtAt = t;
+			}
+			tr.Life = life;
 		}
 		if (tr.Pos == null || tr.Pos.Length != _ring)
 		{
@@ -435,6 +512,12 @@ public static partial class ClientSim
 			if (dx * dx + dy * dy > JumpSq)
 			{
 				Jumps++;
+				// An old hand-back or predicted route must not pull a relocated unit back toward its old position.
+				tr.HasOff = false;
+				if (dx * dx + dy * dy >= TeleportCells * TeleportCells)
+				{
+					tr.P = null;
+				}
 			}
 			float d = Turn(tr.Ang[prev], tr.Ang[slot]);
 			if (d > MaxTurn || d < 0f - MaxTurn)
@@ -462,14 +545,57 @@ public static partial class ClientSim
 	}
 
 	/// <summary>
+	/// Bracket only the scene work in SetCamera. Its logic-lock finally runs even if UpdateVisibleCells or an
+	/// entity's scene callback throws, or the frame skips UpdateGameLogic. Restore before the lock is released.
+	/// If this build has no matching pair, do not install the drawing override at all.
+	/// </summary>
+	private static IEnumerable<CodeInstruction> Camera_Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		MethodInfo grid = AccessTools.Method(typeof(DXWorldGrid), "UpdateVisibleCells");
+		MethodInfo exit = AccessTools.Method(typeof(Monitor), nameof(Monitor.Exit));
+		bool began = false, inFinally = false, ended = false;
+		foreach (CodeInstruction ci in instructions)
+		{
+			if (ci.Calls(grid))
+			{
+				if (began)
+				{
+					throw new InvalidOperationException("Multiple scene updates in SetCamera");
+				}
+				began = true;
+				yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(ClientSim), nameof(Begin_Prefix)));
+			}
+			else if (began && !ended)
+			{
+				if (ci.blocks.Exists(b => b.blockType == ExceptionBlockType.BeginFinallyBlock))
+				{
+					inFinally = true;
+				}
+				if (inFinally && ci.Calls(exit))
+				{
+					// Monitor.Exit's argument stays on the evaluation stack across the parameterless call.
+					yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(ClientSim), nameof(End)));
+					ended = true;
+				}
+			}
+			yield return ci;
+		}
+		if (!ended)
+		{
+			throw new InvalidOperationException("No scene update with logic-lock cleanup in SetCamera");
+		}
+	}
+
+	/// <summary>
 	/// The frame's scene update is about to run (DXGame.SetCamera, under the logic lock, after the last tick finished):
 	/// the players' units on screen take the state the drawing clock reaches between two recorded ticks.
 	/// </summary>
 	private static void Begin_Prefix()
 	{
-		if (_open)
+		End();
+		if (SaveShots.Capturing)
 		{
-			End();
+			return;
 		}
 		if (_drawn.Count != 0)
 		{
@@ -486,6 +612,9 @@ public static partial class ClientSim
 		}
 		catch (Exception ex)
 		{
+			// Do not let the rest of the scene see a half-applied frame.
+			End();
+			_drawn.Clear();
 			Fail("drawing", ex);
 		}
 		Perf.Add(Perf.F.ClientSimDraw, t0);
@@ -500,17 +629,44 @@ public static partial class ClientSim
 		{
 			return;
 		}
+		if (s.RepairHolding)
+		{
+			// Repair can change the live units between ticks. Wait for a fresh recording, preserving the
+			// pending sequences so replay can still account for orders drawn before the hold.
+			ClearHistory();
+			return;
+		}
+		bool reset = Interlocked.Exchange(ref _resetTiming, 0) != 0;
 		double now = Driver.WallMs;
-		// the wall time since the last frame: the drawing clock and the predictions walk by it (none while paused; a
-		// hitch counts as 100 ms)
-		double frameDt = (_lastFrameMs < 0.0 || g.Paused) ? 0.0 : Math.Max(0.0, Math.Min(100.0, now - _lastFrameMs));
+		double elapsed = (_lastFrameMs < 0.0) ? 0.0 : Math.Max(0.0, now - _lastFrameMs);
 		_lastFrameMs = now;
-		bool held = UpdateClock(now, frameDt);
+		bool paused = g.Paused;
+		bool stalled = Driver.Stalled && !paused;
+		bool frozen = paused || stalled;
+		if (!stalled)
+		{
+			_stallSince = -1.0;
+		}
+		else if (_stallSince < 0.0)
+		{
+			_stallSince = now;
+		}
+		bool resume = reset || (_wasFrozen && !frozen) || elapsed > MaxFrameMs;
+		_wasFrozen = frozen;
+		// Play out recorded movement during a network wait, but never speculate or train on the wait.
+		double frameDt = paused ? 0.0 : Math.Min(MaxFrameMs, elapsed);
+		double before = _draw;
+		bool held = UpdateClock(frameDt, frozen, resume);
+		if (resume && !frozen)
+		{
+			// A low-FPS frame can span real ticks, but a pause between two frames need not span even one.
+			frameDt = Math.Min(frameDt, Math.Max(0.0, _draw - before));
+		}
 		Locate(_draw);
 		// the sprite's animation start moves by this, so its animation is at the drawing clock's time
 		int shift = g.GameTimeInt - (int)Math.Floor(_draw);
 		// this player's move orders: the predicted units' drawn state for this frame (ClientSim.Predict.cs)
-		PredictFrame(g, now, frameDt);
+		PredictFrame(g, now, frozen ? 0.0 : frameDt, frozen || held || resume);
 		RectangleF cam = scene.CameraArea;
 		cam.Inflate(CameraMargin, CameraMargin);
 		for (int i = 0; i < _tracks.Count; i++)
@@ -527,18 +683,43 @@ public static partial class ClientSim
 			}
 			Pred pred = tr.P;
 			Pair(tr, out int sa, out int sb, out float w);
-			PointF at = (pred != null) ? pred.Drawn : PosAt(tr, sa, sb, w);
+			PointF buffered = PosAt(tr, sa, sb, w);
+			PointF at = (pred != null) ? pred.Drawn : buffered;
+			float angle = (pred != null) ? pred.Angle : AngleAt(tr, sa, sb, w);
+			if (tr.HasOff)
+			{
+				// what an ended prediction left: added and faded (a new prediction took it over at its start)
+				if (pred != null || !FadeOff(tr, frameDt))
+				{
+					tr.HasOff = false;
+				}
+				else
+				{
+					at = new PointF(at.X + tr.Off.X, at.Y + tr.Off.Y);
+					angle = Wrap(angle + tr.OffAng);
+				}
+			}
+			if (pred != null || tr.HasOff)
+			{
+				// Measure the final visual error, including any carry-over from a previous order or its fade.
+				float dx = at.X - buffered.X;
+				float dy = at.Y - buffered.Y;
+				double error = Math.Sqrt(dx * dx + dy * dy);
+				_errorSum += error;
+				_errorMax = Math.Max(_errorMax, error);
+				_errorSamples++;
+			}
 			if (!cam.Contains(DXWorldGrid.ScenePointFromWorldPoint(at)))
 			{
 				continue;
 			}
 			// the unit's own values first, so End can put them back whatever happens below
 			DXPhysicBody body = e.Body;
-			tr.Dynamic = e.PhysicalType == DXBodyType.Dynamic && body != null && body.Handle != IntPtr.Zero;
+			tr.SaveBody = e.PhysicalType == DXBodyType.Dynamic && body != null && body.Handle != IntPtr.Zero ? body : null;
 			tr.SavePos = _position(e);
-			tr.SaveAngle = e.Angle;
+			tr.SaveAngle = _angle(e);
 			tr.SaveH = e.H;
-			if (tr.Dynamic)
+			if (tr.SaveBody != null)
 			{
 				tr.SaveLast = body.LastPositionComputed;
 				tr.SaveCur = body.PositionComputed;
@@ -550,17 +731,16 @@ public static partial class ClientSim
 				tr.SaveStart = _getStart(sprite);
 			}
 			_applied.Add(tr);
-			_open = true;
 			// the position: the scene update sets it from the body's interpolation, which gives it back unchanged when
 			// both ends are the drawn position (the setter then returns at once: the world grid is not touched)
 			_position(e) = at;
-			if (tr.Dynamic)
+			if (tr.SaveBody != null)
 			{
 				body.LastPositionComputed = at;
 				body.PositionComputed = at;
 			}
 			// the facing between the two ticks (a prediction's own)
-			e.Angle = (pred != null) ? pred.Angle : AngleAt(tr, sa, sb, w);
+			_angle(e) = angle;
 			// the animation at the drawing clock's time: the older tick's, which runs until the newer one (a prediction's
 			// walk or stance on its own clock)
 			if (sprite != null && tr.Anim != null)
@@ -607,45 +787,53 @@ public static partial class ClientSim
 	/// tick nor before the history. True: it caught up with the latest tick and holds there (a late tick; the buffer
 	/// grows by the lateness).
 	/// </summary>
-	private static bool UpdateClock(double now, double dt)
+	private static bool UpdateClock(double dt, bool frozen, bool resume)
 	{
 		double tickMs = Driver.TickMs;
 		double latest = _tickTime;
 		double oldest = latest - (Math.Min(_gen, _ring) - 1) * tickMs;
 		double target = latest - _buffer;
-		if (!_clockOn)
+		double gap = target - _draw;
+		if (!_clockOn || Math.Abs(gap) > SnapMs)
 		{
 			_clockOn = true;
 			_draw = target;
-			_windowStart = now;
+			resume = true;
+		}
+		else if (resume && !frozen)
+		{
+			// Rejoin the recorded timeline, never rewind or spend the gap walking beyond the latest tick.
+			_draw = Math.Max(_draw, target);
 		}
 		else
 		{
-			double gap = target - _draw;
-			if (gap > SnapMs || gap < 0.0 - SnapMs)
-			{
-				_draw = target;
-			}
-			else
-			{
-				_draw += dt * Math.Max(MinRate, Math.Min(MaxRate, 1.0 + gap / CatchMs));
-			}
+			_draw += dt * Math.Max(MinRate, Math.Min(MaxRate, 1.0 + gap / CatchMs));
 		}
-		bool held = false;
-		if (_draw > latest)
+		double late = _draw - latest;
+		bool held = late > 0.0;
+		_draw = Math.Max(oldest, Math.Min(_draw, latest));
+		if (frozen || resume)
 		{
-			// the next tick is later than the buffer allowed: hold at the latest, and keep that much more in hand
-			_buffer = Math.Min(MaxBufferMs, _buffer + (_draw - latest) + LateStepMs);
-			_draw = latest;
-			held = true;
+			_resumeGen = _gen;
 		}
-		if (_draw < oldest)
+		if (_gen == _resumeGen || oldest > target)
 		{
-			_draw = oldest;
+			// Neither a freeze nor a history still filling up says anything about normal tick jitter.
+			_holding = false;
+			_minMargin = double.MaxValue;
+			_windowMs = 0.0;
+			return held;
 		}
+		if (held)
+		{
+			// Charge headroom once per shortage, not once per redraw of the same late tick.
+			_buffer = Math.Min(MaxBufferMs, _buffer + late + (_holding ? 0.0 : LateStepMs));
+		}
+		_holding = held;
 		// a buffer that kept more than it needed for a whole window shortens by half the excess (at least a tick)
 		_minMargin = Math.Min(_minMargin, latest - _draw);
-		if (now - _windowStart >= ShrinkWindowMs)
+		_windowMs += dt;
+		if (_windowMs >= ShrinkWindowMs)
 		{
 			double spare = _minMargin - SpareMs;
 			if (spare > 0.0)
@@ -653,7 +841,7 @@ public static partial class ClientSim
 				_buffer = Math.Max(tickMs, _buffer - 0.5 * spare);
 			}
 			_minMargin = double.MaxValue;
-			_windowStart = now;
+			_windowMs = 0.0;
 		}
 		return held;
 	}
@@ -708,6 +896,19 @@ public static partial class ClientSim
 		return new PointF(p.X + dx * w, p.Y + dy * w);
 	}
 
+	/// <summary>
+	/// A hand-back shouldn't drag a stationary or dying unit across the ground. Halve the correction time
+	/// constant in combat and don't extend it for large offsets. False: nothing is left of it.
+	/// </summary>
+	private static bool FadeOff(Track tr, double dt)
+	{
+		double fade = _tickTime - tr.HurtAt < CombatMs ? FadeMs * 0.5 : FadeMs;
+		float keep = (float)Math.Exp(-dt / fade);
+		tr.Off = new PointF(tr.Off.X * keep, tr.Off.Y * keep);
+		tr.OffAng *= keep;
+		return tr.Off.X * tr.Off.X + tr.Off.Y * tr.Off.Y >= 0.004f * 0.004f || Math.Abs(tr.OffAng) >= 0.5f;
+	}
+
 	/// <summary>The drawn facing between two recordings (a turn of more than <see cref="MaxTurn"/> between them is drawn at once).</summary>
 	private static float AngleAt(Track tr, int sa, int sb, float w)
 	{
@@ -720,12 +921,12 @@ public static partial class ClientSim
 	}
 
 	/// <summary>
-	/// The frame's scene update is done (the frame's game-logic hook, before the ticks; also before any next scene update
-	/// and when a session starts): every unit's own values back, exactly.
+	/// The frame's scene update is done (SetCamera's finally, also before ticks and session resets):
+	/// every unit's own values back, exactly, including the original body if a scene callback replaced it.
 	/// </summary>
 	public static void End()
 	{
-		if (!_open)
+		if (_applied.Count == 0)
 		{
 			return;
 		}
@@ -737,13 +938,14 @@ public static partial class ClientSim
 			{
 				DXEntity e = tr.E;
 				_position(e) = tr.SavePos;
-				e.Angle = tr.SaveAngle;
+				_angle(e) = tr.SaveAngle;
 				e.H = tr.SaveH;
-				if (tr.Dynamic)
+				DXPhysicBody body = tr.SaveBody;
+				if (body != null)
 				{
-					DXPhysicBody body = e.Body;
 					body.LastPositionComputed = tr.SaveLast;
 					body.PositionComputed = tr.SaveCur;
+					tr.SaveBody = null;
 				}
 				if (tr.Sprite != null)
 				{
@@ -757,7 +959,6 @@ public static partial class ClientSim
 			}
 		}
 		_applied.Clear();
-		_open = false;
 		Perf.Add(Perf.F.ClientSimRestore, t0);
 	}
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using DXVision;
@@ -12,14 +13,17 @@ namespace TABMP.Sim;
 
 /// <summary>
 /// The per-tick state checksum the players compare to detect a desync. It hashes (FNV-1a, 64-bit) every shared unit's
-/// id, type and exact position (the float's bits), in id order, plus the "globals": the next sim id and the colony's
-/// public numbers (ZXLevelState properties: resources, production, counters). The colony's private fields and the
-/// zombie noise grid are recorded with each snapshot for the desync report but not hashed.
+/// id, type, exact position (the float's bits) and life, in id order, plus the "globals": the next sim id and the
+/// colony's public numbers (ZXLevelState properties: resources, production, counters). The colony's private fields and
+/// the zombie noise grid are recorded with each snapshot for the desync report but not hashed.
 /// The last 12 snapshots are kept, so a late-arriving checksum can still be compared and reported.
+/// <para>0.25.18: life is hashed (<see cref="HashLife"/>). Before, damage that differed between two PCs was only found
+/// when it moved or killed something: the unit then died on one PC first, and the repair moved it to its death on the
+/// other.</para>
 /// </summary>
 public static class Checksum
 {
-	/// <summary>One entity in a snapshot: id, type hash and position bits (Extra is unused, always 0).</summary>
+	/// <summary>One entity in a snapshot: id, type hash, position bits and life (<see cref="NoLife"/>: it has none).</summary>
 	public struct Row
 	{
 		public ulong Id;
@@ -30,7 +34,69 @@ public static class Checksum
 
 		public uint Y;
 
-		public int Extra;
+		public int Life;
+	}
+
+	/// <summary>A row's life when the entity has no life component, or life isn't read (<see cref="HashLife"/> off).</summary>
+	public const int NoLife = int.MinValue;
+
+	/// <summary>Follows a snapshot's rows in its bytes (<see cref="Serialize"/>) when their lives do: "LIFE". A reader
+	/// from before 0.25.18 stops at the rows; a snapshot from before has no such section (its lives read <see cref="NoLife"/>).</summary>
+	public const int LifeMarker = 0x4546494C;
+
+	/// <summary>
+	/// 0.25.18: every shared unit's life is in the checksum. A game rule of the session: the host's start state header
+	/// says so (checksumlife=1) and every player follows it; off while replaying a recording made before, whose
+	/// checksums have no life in them.
+	/// </summary>
+	public static bool HashLife = true;
+
+	private static Func<DXEntity, int> _lifeOf;
+
+	private static bool _lifeFailed;
+
+	/// <summary>This fill's life reader (null: life isn't read), for the worker threads' chunks.</summary>
+	private static Func<DXEntity, int> _fillLife;
+
+	/// <summary>The checksum's life reader: <see cref="LifeAccessor"/> while life is hashed, else null.</summary>
+	private static Func<DXEntity, int> LifeReader()
+	{
+		return HashLife ? LifeAccessor() : null;
+	}
+
+	/// <summary>
+	/// Reads a unit's life (<see cref="NoLife"/> without a life component): ZXEntity's cached CLife (its one
+	/// parameterless method that returns a CLife - found by its signature, the same on every game build) and CLife.Life.
+	/// Null when the reader couldn't be made (logged once: this PC then hashes no life, and desyncs with one that does).
+	/// </summary>
+	public static Func<DXEntity, int> LifeAccessor()
+	{
+		if (_lifeFailed)
+		{
+			return null;
+		}
+		if (_lifeOf != null)
+		{
+			return _lifeOf;
+		}
+		try
+		{
+			Type zx = Hud.ZXEntityType;
+			Type lifeType = G.T("ZX.Components.CLife");
+			MethodInfo get = zx.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).FirstOrDefault((MethodInfo m) => m.ReturnType == lifeType && m.GetParameters().Length == 0) ?? throw new MissingMethodException("ZXEntity has no CLife getter");
+			PropertyInfo life = lifeType.GetProperty("Life", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) ?? throw new MissingMemberException("CLife.Life");
+			ParameterExpression e = Expression.Parameter(typeof(DXEntity), "e");
+			ParameterExpression c = Expression.Variable(lifeType, "c");
+			Expression body = Expression.Block(new ParameterExpression[1] { c }, Expression.Assign(c, Expression.Call(Expression.Convert(e, zx), get)), Expression.Condition(Expression.Equal(c, Expression.Constant(null, lifeType)), Expression.Constant(NoLife), Expression.Property(c, life)));
+			_lifeOf = Expression.Lambda<Func<DXEntity, int>>(body, e).Compile();
+			Log.Info("Checksum: units' life is read from ZXEntity's CLife" + (HashLife ? " and hashed" : ""));
+		}
+		catch (Exception ex)
+		{
+			_lifeFailed = true;
+			Log.Error("Checksum: life can't be read on this game build - it is not hashed here (a desync with a PC that hashes it)", ex);
+		}
+		return _lifeOf;
 	}
 
 	/// <summary>One tick's checksum, its entity rows and its globals.</summary>
@@ -135,6 +201,7 @@ public static class Checksum
 		int num = ci * 4096;
 		int num2 = Math.Min(fillList.Count, num + 4096);
 		Row[] array = _chunkRows[ci] ?? (_chunkRows[ci] = new Row[4096]);
+		Func<DXEntity, int> lifeOf = _fillLife;
 		int num3 = 0;
 		Type type = null;
 		int type2 = 0;
@@ -154,7 +221,7 @@ public static class Checksum
 				array[num3].Type = type2;
 				array[num3].X = Bits(position.X);
 				array[num3].Y = Bits(position.Y);
-				array[num3].Extra = 0;
+				array[num3].Life = (lifeOf != null) ? lifeOf(dXEntity) : NoLife;
 				num3++;
 			}
 		}
@@ -259,6 +326,7 @@ public static class Checksum
 		finally
 		{
 			_fillList = null;
+			_fillLife = null;
 		}
 		int num2 = 0;
 		for (int i = 0; i < num; i++)
@@ -278,8 +346,43 @@ public static class Checksum
 		return num3;
 	}
 
-	/// <summary>Takes the checksum of the current state as tick <paramref name="tick"/>'s and keeps it with the recent ones.</summary>
-	public static Snapshot Take(long tick)
+	/// <summary>Before Begin the agreed next id is known, but the roster and carried colonies aren't installed yet.</summary>
+	internal static ulong StartDigest(long nextId) => BoundaryDigest(nextId);
+
+	/// <summary>At a repair include the running session's owners, colonies, wave assignments and the
+	/// canonical level values and noise grid, measured independently on each machine.</summary>
+	internal static ulong RepairDigest(byte[] level)
+	{
+		ulong hash = BoundaryDigest(null);
+		foreach (byte b in level) hash = (hash ^ b) * 1099511628211L;
+		return hash;
+	}
+
+	// Do not replace a tick's diagnostic snapshot or consume a slot in the history at a sync boundary.
+	private static ulong BoundaryDigest(long? startNextId)
+	{
+		Snapshot s = Measure(-1L, verify: true, startNextId);
+		try
+		{
+			for (int i = 1; i < s.Count; i++)
+			{
+				if (s.Buf[i].Id == s.Buf[i - 1].Id) throw new InvalidDataException($"Duplicate shared entity #{s.Buf[i].Id:X}");
+			}
+			ulong hash = (s.Hash ^ (uint)s.Count) * 1099511628211L;
+			hash = (hash ^ (uint)s.Globals.Length) * 1099511628211L;
+			foreach (PropertyInfo p in _resourceProps) hash = (hash ^ (uint)StableHash(p.Name)) * 1099511628211L;
+			return GridSync.VerifiedDigest(hash);
+		}
+		finally
+		{
+			lock (_recent)
+			{
+				if (_free.Count < 16) _free.Push(s.Buf);
+			}
+		}
+	}
+
+	private static Snapshot Measure(long tick, bool verify, long? startNextId)
 	{
 		DXGame current = DXGame.Current;
 		List<DXEntity> list = Engine.Entities(current);
@@ -298,8 +401,11 @@ public static class Checksum
 		int num = 0;
 		Type type = null;
 		int type2 = 0;
+		Func<DXEntity, int> lifeOf = LifeReader();
+		if (verify && HashLife && lifeOf == null) throw new InvalidOperationException("This game build cannot read unit life");
 		if (TilePhase.Threads > 0 && Driver.InTick && list.Count > 8192)
 		{
+			_fillLife = lifeOf;
 			num = FillParallel(list, ref array);
 		}
 		else
@@ -324,13 +430,13 @@ public static class Checksum
 					array[num].Type = type2;
 					array[num].X = Bits(position.X);
 					array[num].Y = Bits(position.Y);
-					array[num].Extra = 0;
+					array[num].Life = (lifeOf != null) ? lifeOf(dXEntity) : NoLife;
 					num++;
 				}
 			}
 		}
 		Array.Sort(array, 0, num, _byId);
-		long[] array2 = Globals();
+		long[] array2 = Globals(verify, startNextId ?? SimContext.NextId);
 		ulong num2 = 1469598103934665603uL;
 		for (int j = 0; j < num; j++)
 		{
@@ -338,23 +444,27 @@ public static class Checksum
 			num2 = (num2 ^ (uint)array[j].Type) * 1099511628211L;
 			num2 = (num2 ^ array[j].X) * 1099511628211L;
 			num2 = (num2 ^ array[j].Y) * 1099511628211L;
+			if (lifeOf != null)
+			{
+				num2 = (num2 ^ (uint)array[j].Life) * 1099511628211L;
+			}
 		}
 		for (int k = 0; k < array2.Length && k < HashedGlobals; k++)
 		{
 			num2 = (num2 ^ (ulong)array2[k]) * 1099511628211L;
 		}
-		if (TABMP.MP.Ownership.On)
+		if (!startNextId.HasValue && TABMP.MP.Ownership.On)
 		{
 			// mc14: who owns what is game state too
 			num2 = (num2 ^ TABMP.MP.Ownership.Hash) * 1099511628211L;
 		}
-		if (TABMP.MP.Colonies.On)
+		if (!startNextId.HasValue && TABMP.MP.Colonies.On)
 		{
 			num2 = (num2 ^ TABMP.MP.Colonies.ExtraHash()) * 1099511628211L;
 			// which colony each wave zombie goes for
 			num2 = (num2 ^ TABMP.MP.WaveSplit.Hash) * 1099511628211L;
 		}
-		Snapshot snapshot = new Snapshot
+		return new Snapshot
 		{
 			Tick = tick,
 			Hash = num2,
@@ -362,6 +472,12 @@ public static class Checksum
 			Count = num,
 			Globals = array2
 		};
+	}
+
+	/// <summary>Takes the checksum of the current state as tick <paramref name="tick"/>'s and keeps it with the recent ones.</summary>
+	public static Snapshot Take(long tick)
+	{
+		Snapshot snapshot = Measure(tick, verify: false, null);
 		lock (_recent)
 		{
 			if (_recent.TryGetValue(tick, out var value))
@@ -435,14 +551,15 @@ public static class Checksum
 	/// The globals, in a fixed order: next id, the level state's public numeric properties by name, its private numeric
 	/// fields by name, then the noise grid's hash. Floats are taken as bits.
 	/// </summary>
-	private static long[] Globals()
+	private static long[] Globals(bool verify, long nextId)
 	{
-		List<long> list = new List<long> { SimContext.NextId };
+		List<long> list = new List<long> { nextId };
 		// mc15: player 0's colony state, whichever PC this is (the others' are in Colonies.ExtraHash)
 		int savedActing = TABMP.MP.Ownership.Enter(0);
 		try
 		{
 			object obj = Hud.LevelState();
+			if (verify && obj == null) throw new InvalidOperationException("No level state for synchronisation");
 			if (obj != null)
 			{
 				if (_resourceProps == null)
@@ -465,18 +582,21 @@ public static class Checksum
 					Log.Info($"Checksum globals ({GlobalNames.Length}): " + string.Join(",", GlobalNames));
 				}
 				PropertyInfo[] resourceProps = _resourceProps;
+				if (verify && resourceProps.Length == 0) throw new InvalidOperationException("No public level values for synchronisation");
 				foreach (PropertyInfo propertyInfo in resourceProps)
 				{
 					try
 					{
 						object value = propertyInfo.GetValue(obj);
-						list.Add((value is float value2) ? BitConverter.ToInt32(BitConverter.GetBytes(value2), 0) : ((value is double value3) ? BitConverter.DoubleToInt64Bits(value3) : ((value is bool flag) ? (flag ? 1 : 0) : Convert.ToInt64(value))));
+						list.Add((value is float value2) ? (int)Bits(value2) : ((value is double value3) ? BitConverter.DoubleToInt64Bits(value3) : ((value is bool flag) ? (flag ? 1 : 0) : Convert.ToInt64(value))));
 					}
-					catch
+					catch when (!verify)
 					{
 						list.Add(-1L);
 					}
 				}
+				// These diagnostics aren't comparable at load. A repair verifies the actual level payload separately.
+				if (verify) return list.ToArray();
 				FieldInfo[] privateFields = _privateFields;
 				foreach (FieldInfo fieldInfo2 in privateFields)
 				{
@@ -493,7 +613,7 @@ public static class Checksum
 				list.Add((long)ActivityHash(obj));
 			}
 		}
-		catch
+		catch when (!verify)
 		{
 		}
 		finally
@@ -553,6 +673,12 @@ public static class Checksum
 			binaryWriter.Write(row.X);
 			binaryWriter.Write(row.Y);
 		}
+		// 0.25.18: the lives follow the rows, so a reader from before still reads the rows
+		binaryWriter.Write(LifeMarker);
+		for (int k = 0; k < s.Count; k++)
+		{
+			binaryWriter.Write(s.Buf[k].Life);
+		}
 		binaryWriter.Flush();
 		return memoryStream.ToArray();
 	}
@@ -578,10 +704,25 @@ public static class Checksum
 				Id = binaryReader.ReadUInt64(),
 				Type = binaryReader.ReadInt32(),
 				X = binaryReader.ReadUInt32(),
-				Y = binaryReader.ReadUInt32()
+				Y = binaryReader.ReadUInt32(),
+				Life = NoLife
 			};
 		}
+		Stream stream = binaryReader.BaseStream;
+		if (stream.Length - stream.Position >= 4 + 4L * array2.Length && binaryReader.ReadInt32() == LifeMarker)
+		{
+			for (int k = 0; k < array2.Length; k++)
+			{
+				array2[k].Life = binaryReader.ReadInt32();
+			}
+		}
 		return snapshot;
+	}
+
+	/// <summary>A row's life for a report: the number, or "-" without a life component.</summary>
+	public static string LifeText(int life)
+	{
+		return (life == NoLife) ? "-" : life.ToString();
 	}
 
 	private static string TName(int h)
@@ -629,6 +770,14 @@ public static class Checksum
 					stringBuilder.AppendLine($"  differs:     {row.Id:X16} {TName(row.Type)} mine ({F(row.X):0.###},{F(row.Y):0.###}) theirs ({F(value.X):0.###},{F(value.Y):0.###})");
 				}
 			}
+			else if (value.Life != row.Life)
+			{
+				Count(dictionary3, "life " + TName(row.Type));
+				if (num++ < max)
+				{
+					stringBuilder.AppendLine($"  life:        {row.Id:X16} {TName(row.Type)} at ({F(row.X):0.###},{F(row.Y):0.###}) mine {LifeText(row.Life)} theirs {LifeText(value.Life)}");
+				}
+			}
 		}
 		rows = theirs.Rows;
 		for (int i = 0; i < rows.Length; i++)
@@ -659,7 +808,7 @@ public static class Checksum
 		for (int i = 0; i < rows.Length; i++)
 		{
 			Row row = rows[i];
-			if (!dictionary2.TryGetValue(row.Id, out var value) || value.X != row.X || value.Y != row.Y || value.Type != row.Type)
+			if (!dictionary2.TryGetValue(row.Id, out var value) || value.X != row.X || value.Y != row.Y || value.Type != row.Type || value.Life != row.Life)
 			{
 				hashSet.Add(row.Id);
 			}

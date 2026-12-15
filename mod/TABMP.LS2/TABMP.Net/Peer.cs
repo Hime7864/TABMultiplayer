@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -21,16 +20,33 @@ public sealed class Peer : IDisposable
 	/// <summary>The largest frame (type byte + payload) either side accepts: 64 MB (a start state is a few MB); anything bigger means the stream is out of step.</summary>
 	public const int MaxFrame = 67108864;
 
-	private TcpListener _listener;
+	private PeerListener _listener;
+	private Socket _connecting;
+	private bool _everAttached;
 
 	private TcpClient _tcp;
 
-	private NetworkStream _stream;
-
+	// Protects the attachment, held batch and outbound FIFO. Never held during socket I/O.
 	private readonly object _send = new object();
 
-	/// <summary>Received messages for the main thread, each with when it may be taken (lag clock ms; 0 without simulated lag).</summary>
-	private readonly ConcurrentQueue<(MsgType, byte[], long)> _in = new ConcurrentQueue<(MsgType, byte[], long)>();
+	private Thread _writer;
+
+	// Include the held batch and in-flight write. The host can enqueue all five start files in one
+	// frame of the game; give large files their own budget without raising the normal traffic limit.
+	private const int MaxPendingBytes = MaxFrame + 4 + 8 * 1024 * 1024;
+	private const int MaxPendingFileBytes = 5 * (MaxFrame + 4);
+	private const int MaxPendingWrites = 1024;
+	private const int DrainMs = 100;
+
+	private readonly Queue<(byte[] Bytes, long Due)> _out = new Queue<(byte[], long)>();
+	private int _pendingBytes, _pendingFileBytes;
+
+	// One reader, one consumer. A full queue puts backpressure on TCP, not on the game's send path.
+	private const int MaxReceivedBytes = MaxFrame + 4;
+	private const int MaxReceivedMessages = 4096;
+	private readonly Queue<(MsgType Type, byte[] Data, long Due)> _in = new Queue<(MsgType, byte[], long)>();
+	private int _receivedBytes, _waitingBytes;
+	private bool _readClosed;
 
 	/// <summary>
 	/// Test (--net-lag MS, --net-jitter MS): this process's connections act as a slow link. Every message received is
@@ -56,10 +72,7 @@ public sealed class Peer : IDisposable
 		}
 	}
 
-	/// <summary>Simulated lag: writes waiting for their time, the thread writing them, and the latest due times each way.</summary>
-	private readonly ConcurrentQueue<(byte[], long)> _lagOut = new ConcurrentQueue<(byte[], long)>();
-
-	private long _lastInDue, _lastOutDue;
+	private long _lastOutDue;
 
 	private readonly Random _rxRandom = new Random(Environment.TickCount * 31 + 1);
 
@@ -68,7 +81,8 @@ public sealed class Peer : IDisposable
 	/// <summary>When a message sent or received now is due, after the simulated lag, never before the previous one.</summary>
 	private static long LagDue(Random r, ref long last)
 	{
-		long due = _lagClock.ElapsedMilliseconds + LagMs + ((JitterMs > 0) ? r.Next(JitterMs + 1) : 0);
+		int jitter = JitterMs;
+		long due = _lagClock.ElapsedMilliseconds + LagMs + (jitter > 0 ? r.Next(jitter == int.MaxValue ? jitter : jitter + 1) : 0);
 		if (due < last)
 		{
 			due = last;
@@ -77,43 +91,79 @@ public sealed class Peer : IDisposable
 		return due;
 	}
 
-	/// <summary>Writes bytes to the connection (under <see cref="_send"/>), or with simulated lag queues a copy for the lag writer.</summary>
-	private void WriteRaw(byte[] buf, int len)
+	/// <summary>Transfers ownership of a complete batch to the writer. Called under _send.</summary>
+	private void QueueWrite(byte[] bytes)
 	{
-		if (LagMs > 0 || JitterMs > 0)
+		long due = (LagMs > 0 || JitterMs > 0) ? LagDue(_txRandom, ref _lastOutDue) : 0;
+		_out.Enqueue((bytes, due));
+		if (_out.Count == 1)
 		{
-			byte[] copy = new byte[len];
-			Buffer.BlockCopy(buf, 0, copy, 0, len);
-			_lagOut.Enqueue((copy, LagDue(_txRandom, ref _lastOutDue)));
-			return;
+			Monitor.Pulse(_send);
 		}
-		_stream.Write(buf, 0, len);
 	}
 
-	/// <summary>Simulated lag: writes the queued bytes when they are due, in order.</summary>
-	private void LagWriter()
+	/// <summary>Only this peer's writer touches its send stream.</summary>
+	private void WriteLoop(TcpClient client, NetworkStream stream)
 	{
-		while (!_disposed && Connected)
+		while (true)
 		{
-			if (_lagOut.TryPeek(out var next) && next.Item2 <= _lagClock.ElapsedMilliseconds)
+			byte[] bytes;
+			lock (_send)
 			{
-				_lagOut.TryDequeue(out next);
-				try
+				if (_tcp != client)
 				{
-					_stream.Write(next.Item1, 0, next.Item1.Length);
+					return;
 				}
-				catch (Exception ex)
+				if (_out.Count == 0)
 				{
-					Error = "send failed: " + ex.Message;
-					if (Connected)
+					if (_disposed)
 					{
-						Lost = true;
+						return;
 					}
-					Connected = false;
+					Monitor.Wait(_send);
+					continue;
 				}
-				continue;
+				var head = _out.Peek();
+				if (!_disposed && head.Due != 0)
+				{
+					long wait = head.Due - _lagClock.ElapsedMilliseconds;
+					if (wait > 0)
+					{
+						Monitor.Wait(_send, (int)Math.Min(wait, int.MaxValue));
+						continue;
+					}
+				}
+				bytes = head.Bytes;
 			}
-			Thread.Sleep(1);
+			try
+			{
+				stream.Write(bytes, 0, bytes.Length);
+				Interlocked.Increment(ref TotalWrites);
+			}
+			catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is SocketException)
+			{
+				if (Fail(client, "send failed: " + ex.Message))
+				{
+					NetLog.SendFailed(this, bytes.Length > HoldMax ? (MsgType)bytes[4] : (MsgType)0, bytes.Length, ex.Message);
+				}
+				return;
+			}
+			lock (_send)
+			{
+				if (_tcp != client)
+				{
+					return;
+				}
+				_out.Dequeue();
+				if (bytes.Length > HoldMax && (MsgType)bytes[4] == MsgType.File)
+				{
+					_pendingFileBytes -= bytes.Length;
+				}
+				else
+				{
+					_pendingBytes -= bytes.Length;
+				}
+			}
 		}
 	}
 
@@ -149,15 +199,13 @@ public sealed class Peer : IDisposable
 
 	public long MessagesReceived;
 
-	private volatile string _dropWhy;
-
 	/// <summary>
-	/// Sends go out at the tick rate, not the frame rate: every message is held and the held messages of all peers are
-	/// written together, one TCP write per peer (one packet on the Steam tunnel), when a tick has run
+	/// Sends go out at the tick rate, not the frame rate: small messages are batched for the writer of each peer
+	/// (normally one TCP write per peer, one packet on the Steam tunnel) when a tick has run
 	/// (<see cref="FlushAll"/>, so a tick's commands leave at once: 30 writes a second per peer whatever the frame rate),
 	/// or by the send clock when no tick has run for <see cref="IdleFlushMs"/> (paused, menus, waiting for a player).
 	/// Ticks start on frames, so two of them are up to a frame more than 33 ms apart: the clock waits two tick lengths so
-	/// it never writes between two running ticks. A message over <see cref="HoldMax"/> (a start state file) is written
+	/// it never flushes between two running ticks. Full batches and large messages (a start state file) are queued
 	/// at once, after what is held, so the order never changes.
 	/// </summary>
 	public const double IdleFlushMs = 2000.0 / 30.0;
@@ -173,7 +221,7 @@ public sealed class Peer : IDisposable
 
 	private static readonly object _heldLock = new object();
 
-	private static readonly List<Peer> _heldPeers = new List<Peer>();
+	private static readonly HashSet<Peer> _heldPeers = new HashSet<Peer>();
 
 	/// <summary>This peer's held messages (under <see cref="_send"/>).</summary>
 	private readonly MemoryStream _held = new MemoryStream();
@@ -189,64 +237,78 @@ public sealed class Peer : IDisposable
 	{
 		while (true)
 		{
-			Thread.Sleep(2);
-			if (_sendClock.ElapsedMilliseconds - Interlocked.Read(ref _lastFlush) >= (long)IdleFlushMs)
-			{
-				FlushAll();
-			}
+			Flush(waitForIdle: true);
 		}
 	}
 
-	/// <summary>Writes every peer's held messages now, one write each (a tick has run, or the send clock).</summary>
-	public static void FlushAll()
+	/// <summary>Hands each held batch to its peer's writer without waiting for socket I/O.</summary>
+	public static void FlushAll() => Flush(waitForIdle: false);
+
+	private static void Flush(bool waitForIdle)
 	{
-		Interlocked.Exchange(ref _lastFlush, _sendClock.ElapsedMilliseconds);
 		Peer[] peers;
 		lock (_heldLock)
 		{
+			while (waitForIdle)
+			{
+				if (_heldPeers.Count == 0)
+				{
+					Monitor.Wait(_heldLock);
+					continue;
+				}
+				long remaining = (long)IdleFlushMs - (_sendClock.ElapsedMilliseconds - _lastFlush);
+				if (remaining <= 0)
+				{
+					break;
+				}
+				Monitor.Wait(_heldLock, (int)remaining);
+			}
+			_lastFlush = _sendClock.ElapsedMilliseconds;
 			if (_heldPeers.Count == 0)
 			{
 				return;
 			}
-			peers = _heldPeers.ToArray();
+			peers = new Peer[_heldPeers.Count];
+			_heldPeers.CopyTo(peers);
 			_heldPeers.Clear();
 		}
 		foreach (Peer p in peers)
 		{
 			lock (p._send)
 			{
-				p.WriteHeld();
+				p.QueueHeld();
 			}
 		}
 	}
 
-	/// <summary>Writes the held messages (under <see cref="_send"/>). A failed write marks the connection lost.</summary>
-	private void WriteHeld()
+	private void ScheduleFlush()
 	{
-		if (_held.Length == 0)
+		lock (_heldLock)
 		{
-			return;
-		}
-		int len = (int)_held.Length;
-		try
-		{
-			if (Connected)
+			if (_sendThread == null)
 			{
-				WriteRaw(_held.GetBuffer(), len);
-				Interlocked.Increment(ref TotalWrites);
+				_sendThread = new Thread(SendLoop)
+				{
+					IsBackground = true,
+					Name = "TABMP net send clock"
+				};
+				_sendThread.Start();
+			}
+			if (_heldPeers.Add(this) && _heldPeers.Count == 1)
+			{
+				Monitor.Pulse(_heldLock);
 			}
 		}
-		catch (Exception ex)
+	}
+
+	/// <summary>The writer owns the snapshot; the next tick can immediately reuse the staging buffer.</summary>
+	private void QueueHeld()
+	{
+		if (_held.Length != 0)
 		{
-			NetLog.SendFailed(this, (MsgType)0, len, ex.Message);
-			Error = "send failed: " + ex.Message;
-			if (Connected)
-			{
-				Lost = true;
-			}
-			Connected = false;
+			QueueWrite(_held.ToArray());
+			_held.SetLength(0);
 		}
-		_held.SetLength(0);
 	}
 
 	public string Remote { get; private set; } = "";
@@ -352,85 +414,23 @@ public sealed class Peer : IDisposable
 	public static Peer Listen(int port)
 	{
 		Peer p = new Peer();
-		p._listener = Bind(port);
-		// Tells the handshake whether the game is full - and flags a reconnect of the same player (or one replacing a silent connection).
-		Secure.Full = delegate(string ip)
-		{
-			if (!p.Connected)
-			{
-				return false;
-			}
-			if ((ip == p.RemoteIp || p.SilentMs > 5000) && !p.ReplaceRequested)
-			{
-				p.ReplacedBy = ip;
-				p.ReplaceRequested = true;
-			}
-			return true;
-		};
-		Thread thread = new Thread((ThreadStart)delegate
-		{
-			while (!p._disposed)
-			{
-				TcpClient c;
-				try
-				{
-					c = p._listener.AcceptTcpClient();
-				}
-				catch (Exception ex)
-				{
-					if (p._disposed)
-					{
-						break;
-					}
-					// The listener itself is gone: nothing more to accept.
-					if (ex is ObjectDisposedException || ex is InvalidOperationException)
-					{
-						if (!p.Connected)
-						{
-							p.Error = "listen: " + ex.Message;
-						}
-						break;
-					}
-					// A transient failure (e.g. a connection reset before it was accepted) must not stop accepting.
-					Log.Warn("Co-op: accept failed: " + ex.Message);
-					Thread.Sleep(100);
-					continue;
-				}
-				Thread thread2 = new Thread((ThreadStart)delegate
-				{
-					if (Secure.ServerHandshake(c, out var why))
-					{
-						lock (p._send)
-						{
-							if (p.Connected || p._disposed)
-							{
-								c.Close();
-							}
-							else
-							{
-								p.Attach(c);
-							}
-							return;
-						}
-					}
-					Secure.LogRefused(why);
-					try
-					{
-						c.Close();
-					}
-					catch
-					{
-					}
-				});
-				thread2.IsBackground = true;
-				thread2.Name = "TABMP net handshake";
-				thread2.Start();
-			}
-		});
-		thread.IsBackground = true;
-		thread.Name = "TABMP net accept";
-		thread.Start();
+		p._listener = PeerListener.Start(port, p);
 		return p;
+	}
+
+	/// <summary>Signal a reconnect to the session, which replaces the entire Peer after a loss.</summary>
+	internal bool Full(string ip)
+	{
+		lock (_send)
+		{
+			if (Connected && (ip == RemoteIp || SilentMs > 5000) && !ReplaceRequested)
+			{
+				ReplacedBy = ip;
+				ReplaceRequested = true;
+			}
+			// Lost is a notification the game clears, not permission to reuse this peer.
+			return _everAttached || _disposed;
+		}
 	}
 
 	/// <summary>A peer for a connection accepted (and handshaken) elsewhere - the 3+ player listener.</summary>
@@ -445,64 +445,70 @@ public sealed class Peer : IDisposable
 	public static Peer Connect(string host, int port)
 	{
 		Peer p = new Peer();
-		Thread thread = new Thread((ThreadStart)delegate
+		new Thread(() => p.ConnectLoop(host, port))
 		{
-			while (!p._disposed && !p.Connected)
-			{
-				try
-				{
-					TcpClient tcpClient = new TcpClient();
-					tcpClient.Connect(host, port);
-					if (Secure.ClientHandshake(tcpClient, out var why, out var wrongPassword))
-					{
-						p.AuthError = null;
-						p.WrongPassword = false;
-						p.Attach(tcpClient);
-						break;
-					}
-					try
-					{
-						tcpClient.Close();
-					}
-					catch
-					{
-					}
-					p.AuthError = why;
-					p.WrongPassword = wrongPassword;
-					p.Error = why;
-					Log.Warn("Co-op: " + why);
-					Thread.Sleep(wrongPassword ? 5000 : 2000);
-				}
-				catch (Exception ex)
-				{
-					p.Error = "connect: " + ex.Message;
-					Thread.Sleep(1000);
-				}
-			}
-		});
-		thread.IsBackground = true;
-		thread.Name = "TABMP net connect";
-		thread.Start();
+			IsBackground = true,
+			Name = "TABMP net connect"
+		}.Start();
 		return p;
 	}
 
-	/// <summary>Takes a handshaken connection into use: no Nagle delay, TCP keep-alive (10 s idle, 2 s interval), and starts the read thread.</summary>
-	private void Attach(TcpClient c)
+	private void ConnectLoop(string host, int port)
+	{
+		while (!_disposed)
+		{
+			int retryMs = 1000;
+			TcpClient client = null;
+			try
+			{
+				client = new TcpClient();
+				lock (_send)
+				{
+					if (_disposed) return;
+					// Dispose can interrupt Connect or the handshake. The worker owns the wrapper
+					// until Attach atomically transfers it to the reader and writer.
+					_connecting = client.Client;
+				}
+				client.Connect(host, port);
+				if (_disposed) return;
+				if (Secure.ClientHandshake(client, out string why, out bool wrongPassword))
+				{
+					if (Attach(client)) client = null;
+					return;
+				}
+				if (_disposed) return;
+				WrongPassword = wrongPassword;
+				AuthError = why;
+				Error = why;
+				Log.Warn("Co-op: " + why);
+				retryMs = wrongPassword ? 5000 : 2000;
+			}
+			catch (Exception ex) when (ex is SocketException || ex is IOException || ex is InvalidOperationException || ex is ArgumentException)
+			{
+				if (_disposed) return;
+				Error = "connect: " + ex.Message;
+			}
+			finally
+			{
+				if (client != null)
+				{
+					lock (_send) _connecting = null;
+					client.Close();
+				}
+			}
+			lock (_send)
+			{
+				if (!_disposed) Monitor.Wait(_send, retryMs);
+			}
+		}
+	}
+
+	/// <summary>Takes ownership only on success. A concurrent handshake cannot replace this connection or its queue.</summary>
+	internal bool Attach(TcpClient c)
 	{
 		c.NoDelay = true;
-		_tcp = c;
-		_stream = c.GetStream();
-		Remote = c.Client.RemoteEndPoint?.ToString() ?? "?";
-		try
-		{
-			RemoteIp = ((IPEndPoint)c.Client.RemoteEndPoint).Address.ToString();
-		}
-		catch
-		{
-			RemoteIp = "?";
-		}
-		AttachedAt = Environment.TickCount;
-		Volatile.Write(ref _lastRx, AttachedAt);
+		NetworkStream stream = c.GetStream();
+		EndPoint remote = c.Client.RemoteEndPoint;
 		try
 		{
 			c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, optionValue: true);
@@ -515,41 +521,52 @@ public sealed class Peer : IDisposable
 		catch
 		{
 		}
-		Error = null;
-		Connected = true;
-		Interlocked.Increment(ref LiveConnections);
-		if (LagMs > 0 || JitterMs > 0)
+		lock (_send)
 		{
-			new Thread(LagWriter)
+			if (_disposed || _everAttached)
+			{
+				return false;
+			}
+			Remote = remote?.ToString() ?? "?";
+			RemoteIp = (remote as IPEndPoint)?.Address.ToString() ?? "?";
+			AttachedAt = Environment.TickCount;
+			Volatile.Write(ref _lastRx, AttachedAt);
+			AuthError = null;
+			WrongPassword = false;
+			Error = null;
+			Thread writer = new Thread(() => WriteLoop(c, stream))
 			{
 				IsBackground = true,
-				Name = "TABMP net lag writer"
-			}.Start();
-		}
-		lock (_heldLock)
-		{
-			if (_sendThread == null)
+				Name = "TABMP net write"
+			};
+			writer.Start();
+			new Thread(() => ReadLoop(c, stream))
 			{
-				_sendThread = new Thread(SendLoop)
-				{
-					IsBackground = true,
-					Name = "TABMP net send clock"
-				};
-				_sendThread.Start();
-			}
+				IsBackground = true,
+				Name = "TABMP net read"
+			}.Start();
+			_connecting = null;
+			_tcp = c;
+			_writer = writer;
+			_everAttached = true;
+			Interlocked.Increment(ref LiveConnections);
+			Connected = true;
+			return true;
 		}
-		Thread thread = new Thread(ReadLoop);
-		thread.IsBackground = true;
-		thread.Name = "TABMP net read";
-		thread.Start();
 	}
 
 	/// <summary>The read thread: reads whole frames into the queue until the connection ends.</summary>
-	private void ReadLoop()
+	private void ReadLoop(TcpClient client, NetworkStream stream)
 	{
+		// Like the writer, wait for Attach to publish the connection before publishing any data.
+		lock (_send)
+		{
+			if (_tcp != client || _disposed) return;
+		}
+		long lastInDue = 0;
 		try
 		{
-			BinaryReader binaryReader = new BinaryReader(_stream);
+			BinaryReader binaryReader = new BinaryReader(stream);
 			while (!_disposed)
 			{
 				int num = binaryReader.ReadInt32();
@@ -557,47 +574,67 @@ public sealed class Peer : IDisposable
 				{
 					throw new IOException("bad frame length " + num);
 				}
-				MsgType item = (MsgType)binaryReader.ReadByte();
-				byte[] array = binaryReader.ReadBytes(num - 1);
-				if (array.Length != num - 1)
+				// Wait before allocating the payload. Only this reader adds bytes, so the available
+				// space can only grow while it reads, including across a multi-file start transfer.
+				lock (_in)
 				{
-					throw new EndOfStreamException();
+					while (!_readClosed && (_in.Count >= MaxReceivedMessages || _receivedBytes + num + 4 > MaxReceivedBytes))
+					{
+						_waitingBytes = num + 4;
+						Monitor.Wait(_in);
+					}
+					if (_readClosed) return;
 				}
-				Interlocked.Add(ref BytesReceived, num + 4);
-				Interlocked.Increment(ref MessagesReceived);
-				Interlocked.Add(ref TotalBytesReceived, num + 4);
-				Interlocked.Increment(ref TotalMessagesReceived);
-				Volatile.Write(ref _lastRx, Environment.TickCount);
-				NetLog.Received(this, item, array, num + 4);
-				_in.Enqueue((item, array, (LagMs > 0 || JitterMs > 0) ? LagDue(_rxRandom, ref _lastInDue) : 0L));
+				MsgType item = (MsgType)binaryReader.ReadByte();
+				byte[] array = num == 1 ? Array.Empty<byte>() : new byte[num - 1];
+				for (int offset = 0; offset < array.Length;)
+				{
+					int n = stream.Read(array, offset, array.Length - offset);
+					if (n == 0) throw new EndOfStreamException();
+					offset += n;
+				}
+				lock (_in)
+				{
+					if (_readClosed) return;
+					Interlocked.Add(ref BytesReceived, num + 4);
+					Interlocked.Increment(ref MessagesReceived);
+					Interlocked.Add(ref TotalBytesReceived, num + 4);
+					Interlocked.Increment(ref TotalMessagesReceived);
+					Volatile.Write(ref _lastRx, Environment.TickCount);
+					NetLog.Received(this, item, array, num + 4);
+					_in.Enqueue((item, array, (LagMs > 0 || JitterMs > 0) ? LagDue(_rxRandom, ref lastInDue) : 0L));
+					_receivedBytes += num + 4;
+				}
 			}
 		}
 		catch (Exception ex)
 		{
-			if (!_disposed)
-			{
-				Error = _dropWhy ?? ("connection lost: " + ex.Message);
-			}
-		}
-		finally
-		{
-			if (Connected)
-			{
-				Lost = true;
-			}
-			Connected = false;
-			Interlocked.Decrement(ref LiveConnections);
+			Fail(client, "connection lost: " + ex.Message);
 		}
 	}
 
 	/// <summary>The next received message, if any (main thread).</summary>
 	public bool TryReceive(out MsgType type, out byte[] data)
 	{
-		// simulated lag: a message waits until it is due (the ones after it wait behind it)
-		if (_in.TryPeek(out var head) && (head.Item3 == 0L || head.Item3 <= _lagClock.ElapsedMilliseconds) && _in.TryDequeue(out var result))
+		lock (_in)
 		{
-			(type, data, _) = result;
-			return true;
+			if (_in.Count != 0)
+			{
+				// At EOF the session drains once before replacing this peer. Don't strand a
+				// final goodbye (or anything ordered before it) behind simulated lag.
+				long due = _in.Peek().Due;
+				if (_readClosed || due == 0 || due <= _lagClock.ElapsedMilliseconds)
+				{
+					(type, data, _) = _in.Dequeue();
+					_receivedBytes -= data.Length + 5;
+					if (_waitingBytes != 0 && _receivedBytes + _waitingBytes <= MaxReceivedBytes)
+					{
+						_waitingBytes = 0;
+						Monitor.Pulse(_in);
+					}
+					return true;
+				}
+			}
 		}
 		type = (MsgType)0;
 		data = null;
@@ -611,66 +648,84 @@ public sealed class Peer : IDisposable
 		{
 			return;
 		}
-		payload = payload ?? new byte[0];
-		// The other side drops the connection on a frame over its cap: don't send one.
-		if (payload.Length > MaxFrame - 1)
+		payload = payload ?? Array.Empty<byte>();
+		int length = payload.Length + 5;
+		TcpClient failed;
+		string failure;
+		lock (_send)
 		{
-			Log.Error("Co-op: not sending " + type + ": " + payload.Length + " bytes is over the " + MaxFrame + " byte frame limit");
-			return;
-		}
-		byte[] array = new byte[5 + payload.Length];
-		BitConverter.GetBytes(payload.Length + 1).CopyTo(array, 0);
-		array[4] = (byte)type;
-		Buffer.BlockCopy(payload, 0, array, 5, payload.Length);
-		// logged before the write, so an answer can't appear before it
-		NetLog.Sent(this, type, payload, array.Length);
-		try
-		{
-			lock (_send)
+			if (!Connected)
 			{
-				if (array.Length <= HoldMax)
+				return;
+			}
+			bool split = _held.Length != 0 && _held.Length + length > HoldMax;
+			bool file = type == MsgType.File && length > HoldMax;
+			if (payload.Length > MaxFrame - 1)
+			{
+				failure = type + " exceeds the " + MaxFrame + " byte frame limit";
+			}
+			else if ((file ? _pendingFileBytes + length > MaxPendingFileBytes : _pendingBytes + length > MaxPendingBytes)
+				|| _out.Count + (split ? 2 : 1) > MaxPendingWrites)
+			{
+				failure = "send queue limit exceeded";
+			}
+			else
+			{
+				NetLog.Sent(this, type, payload, length);
+				if (split)
 				{
-					if (_held.Length == 0)
-					{
-						lock (_heldLock)
-						{
-							_heldPeers.Add(this);
-						}
-					}
-					_held.Write(array, 0, array.Length);
+					QueueHeld();
+				}
+				if (length <= HoldMax)
+				{
+					int offset = (int)_held.Length;
+					if (offset == 0) ScheduleFlush();
+					_held.SetLength(offset + length);
+					Frame(_held.GetBuffer(), offset, type, payload);
 				}
 				else
 				{
-					WriteHeld();
-					WriteRaw(array, array.Length);
-					Interlocked.Increment(ref TotalWrites);
+					byte[] bytes = new byte[length];
+					Frame(bytes, 0, type, payload);
+					QueueWrite(bytes);
 				}
+				if (file) _pendingFileBytes += length;
+				else _pendingBytes += length;
+				Interlocked.Add(ref BytesSent, length);
+				Interlocked.Increment(ref MessagesSent);
+				Interlocked.Add(ref TotalBytesSent, length);
+				Interlocked.Increment(ref TotalMessagesSent);
+				return;
 			}
-			Interlocked.Add(ref BytesSent, array.Length);
-			Interlocked.Increment(ref MessagesSent);
-			Interlocked.Add(ref TotalBytesSent, array.Length);
-			Interlocked.Increment(ref TotalMessagesSent);
+			failed = Detach("send failed: " + failure);
 		}
-		catch (Exception ex)
-		{
-			NetLog.SendFailed(this, type, array.Length, ex.Message);
-			Error = "send failed: " + ex.Message;
-			if (Connected)
-			{
-				Lost = true;
-			}
-			Connected = false;
-		}
+		failed.Close();
+		NetLog.SendFailed(this, type, length, failure);
+	}
+
+	/// <summary>Write the little-endian frame directly into the batch or the large message's own buffer.</summary>
+	private static void Frame(byte[] bytes, int offset, MsgType type, byte[] payload)
+	{
+		int size = payload.Length + 1;
+		bytes[offset] = (byte)size;
+		bytes[offset + 1] = (byte)(size >> 8);
+		bytes[offset + 2] = (byte)(size >> 16);
+		bytes[offset + 3] = (byte)(size >> 24);
+		bytes[offset + 4] = (byte)type;
+		Buffer.BlockCopy(payload, 0, bytes, offset + 5, payload.Length);
 	}
 
 	/// <summary>Sends a message whose payload is written by <paramref name="write"/>.</summary>
 	public void Send(MsgType type, Action<BinaryWriter> write)
 	{
+		if (!Connected) return;
 		using MemoryStream memoryStream = new MemoryStream();
 		using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
 		write(binaryWriter);
 		binaryWriter.Flush();
-		Send(type, memoryStream.ToArray());
+		// A large file write normally grew the stream to exactly its final size. Framing
+		// already takes a snapshot; don't make another full copy for the call to Send.
+		Send(type, memoryStream.Length == memoryStream.Capacity ? memoryStream.GetBuffer() : memoryStream.ToArray());
 	}
 
 	/// <summary>
@@ -679,71 +734,110 @@ public sealed class Peer : IDisposable
 	/// </summary>
 	public void StopListening()
 	{
-		try
+		_listener?.StopListening();
+	}
+
+	private void CloseInput(bool discard)
+	{
+		lock (_in)
 		{
-			_listener?.Stop();
+			_readClosed = true;
+			if (discard)
+			{
+				_in.Clear();
+				_receivedBytes = 0;
+			}
+			Monitor.Pulse(_in);
 		}
-		catch
+	}
+
+	/// <summary>Retires the attachment under _send. The caller closes its socket outside the lock.</summary>
+	private TcpClient Detach(string error)
+	{
+		TcpClient client = _tcp;
+		_tcp = null;
+		_writer = null;
+		_out.Clear();
+		_held.SetLength(0);
+		_pendingBytes = _pendingFileBytes = 0;
+		lock (_heldLock)
 		{
+			_heldPeers.Remove(this);
 		}
-		_listener = null;
+		Monitor.PulseAll(_send);
+		Interlocked.Decrement(ref LiveConnections);
+		if (!_disposed)
+		{
+			CloseInput(discard: false);
+			Error = error;
+			Lost = true;
+		}
+		Connected = false;
+		return client;
+	}
+
+	/// <summary>The first failure wins. During orderly shutdown the writer still gets its bounded drain.</summary>
+	private bool Fail(TcpClient client, string error)
+	{
+		lock (_send)
+		{
+			if (_tcp != client || _disposed)
+			{
+				return false;
+			}
+			Detach(error);
+		}
+		client.Close();
+		return true;
 	}
 
 	/// <summary>Closes the connection on purpose; the reason shows as its error.</summary>
 	public void Drop(string why)
 	{
+		TcpClient client;
 		lock (_send)
 		{
-			WriteHeld();
+			if (_tcp == null || _disposed)
+			{
+				return;
+			}
+			client = Detach(why);
 		}
-		_dropWhy = why;
-		try
-		{
-			_stream?.Dispose();
-		}
-		catch
-		{
-		}
-		try
-		{
-			_tcp?.Close();
-		}
-		catch
-		{
-		}
+		client.Close();
 	}
 
 	public void Dispose()
 	{
-		if (_stream != null)
+		Thread writer;
+		Socket connecting;
+		lock (_send)
 		{
+			if (_disposed)
+			{
+				return;
+			}
+			_disposed = true;
+			Connected = false;
+			connecting = _connecting;
+			_connecting = null;
+			writer = _writer;
+			CloseInput(discard: true);
+			QueueHeld();
+			// Drain final messages in order without waiting out simulated lag.
+			Monitor.PulseAll(_send);
+		}
+		StopListening();
+		connecting?.Close();
+		if (writer != null)
+		{
+			writer.Join(DrainMs);
+			TcpClient client;
 			lock (_send)
 			{
-				WriteHeld();
+				client = Detach(null);
 			}
+			// Also interrupts a blocked write if the bounded drain timed out.
+			client.Close();
 		}
-		_disposed = true;
-		try
-		{
-			_listener?.Stop();
-		}
-		catch
-		{
-		}
-		try
-		{
-			_stream?.Dispose();
-		}
-		catch
-		{
-		}
-		try
-		{
-			_tcp?.Close();
-		}
-		catch
-		{
-		}
-		Connected = false;
 	}
 }

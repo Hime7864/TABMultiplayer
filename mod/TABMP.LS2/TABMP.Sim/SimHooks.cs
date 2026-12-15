@@ -49,7 +49,7 @@ internal sealed class SimHooks : DXSimHooks
 
 	public override void PausedChanged(DXGame game, bool paused)
 	{
-		Patches.Paused_Postfix(paused);
+		Patches.Paused_Postfix(paused, true);
 	}
 
 	public override bool NextRandom(DXRandom random, out uint value)

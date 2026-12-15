@@ -115,7 +115,6 @@ public static class InviteCard
 			HudKit.SetScale(Math.Max(0.25f, screen.Width / 3840f));
 		}
 		float k = HudKit.K;
-		float u = Math.Max(0.5f, screen.Height / 1080f);
 		if (_join == null)
 		{
 			HudKit.Art button = HudKit.GameImage(0uL, "ButtonRectangularSmall", null) ?? HudKit.GameImage(0uL, "ButtonSquareSmall", null);
@@ -141,7 +140,7 @@ public static class InviteCard
 		if (_card == null || size != _cardSize)
 		{
 			DXImage old = _cardImg;
-			_cardImg = DXImageBitmap.From(HudArt.PanelFrame(w, h, k), "TABMPInviteCard");
+			_cardImg = DXImageBitmap.From(HudBrass.Plate(w, h, 2f * k), "TABMPInviteCard");
 			_cardSize = size;
 			if (_card == null)
 			{
@@ -155,10 +154,9 @@ public static class InviteCard
 			}
 			HudKit.Dispose(old);
 		}
-		float rise = (float)Math.Ceiling(HudArt.OrnamentRise * k);
-		float x = screen.Width - w - 24f * u;
-		float y = 24f * u + rise;
-		HudKit.Place(scene, _card, x, y - rise, w, h + rise, TopZ);
+		float x = (screen.Width - w) / 2f;
+		float y = (float)Math.Round(screen.Height * .18f);
+		HudKit.Place(scene, _card, x, y, w, h, TopZ);
 		float tx = x + pad;
 		float ty = y + 36f * k;
 		HudKit.PlaceText(scene, _title, tx, ty, _title.H, TopZ + 3);

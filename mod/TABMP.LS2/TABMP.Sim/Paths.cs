@@ -127,7 +127,7 @@ public static class Paths
 			}
 			if (++num > 100000)
 			{
-				break;
+				throw new InvalidOperationException("Path queue runaway");
 			}
 			if (pathFindingRequest.Cancel)
 			{
@@ -145,14 +145,12 @@ public static class Paths
 				pathFindingRequest.OnPathFound?.Invoke(pathFindingRequest);
 				pathFindingRequest.Status = DXWorldGrid.PathFindingRequest.TStatus.Finished;
 			}
-			catch (Exception e)
+			catch (Exception e) when (pathFindingRequest.Cancel || pathFindingRequest.UserData is DXEntity { Disposed: true })
 			{
-				Log.Error("Path request failed", e);
-				pathFindingRequest.Status = DXWorldGrid.PathFindingRequest.TStatus.Finished;
+				Log.Debug("Path request no longer applicable: " + e.Message);
+				pathFindingRequest.Status = DXWorldGrid.PathFindingRequest.TStatus.Cancelled;
 			}
 		}
-		Log.Warn("Path queue runaway; dropping remaining requests");
-		Clear();
 	}
 
 	/// <summary>0.13.8: forgets the recent paths and resets the path finders' search state, as at a session start (a repair:

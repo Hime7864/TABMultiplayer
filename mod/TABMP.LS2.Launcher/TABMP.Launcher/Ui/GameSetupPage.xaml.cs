@@ -17,8 +17,9 @@ namespace TABMP.Launcher.Ui;
 
 /// <summary>
 /// The Game setup page (<see cref="MainForm"/>'s BuildGameSetup, ported): the new survival map the host starts (theme,
-/// duration, population, name, seed, size, zombies, colonies) and the list of maps played (<see cref="SeedBook"/>). A save
-/// to load is picked on the Play page. The game starts it by itself: there is no choosing in the game's menu.
+/// duration, population, name, seed, size, zombies, colonies) and the list of maps played (<see cref="SeedBook"/>), or
+/// the custom level the host starts (<see cref="CustomLevels"/>). A save to load is picked on the Play page. The game
+/// starts it by itself: there is no choosing in the game's menu.
 /// </summary>
 internal partial class GameSetupPage : UserControl, IPage
 {
@@ -56,6 +57,14 @@ internal partial class GameSetupPage : UserControl, IPage
 	private Process _preview;
 
 	private bool _previewCancelled;
+
+	/// <summary>The custom levels found on this PC (null: not looked for yet), and whether the search is running.</summary>
+	private List<CustomLevel> _levels;
+
+	private bool _levelsLoading;
+
+	/// <summary>The custom level whose scripts were looked at last: its file, what they do (null: unreadable) and whether the look is done.</summary>
+	private (string path, CustomLevelTraits traits, bool done) _traits;
 
 	public GameSetupPage(LauncherWindow w)
 	{
@@ -158,10 +167,30 @@ internal partial class GameSetupPage : UserControl, IPage
 
 	// ---------------------------------------------------------------- the new map
 
-	/// <summary>The note on a save to load, and the size, zombie and colony options and the preview for the colonies planned now.</summary>
+	/// <summary>
+	/// What the host starts (a new survival map or a custom level; neither while a save is picked) with its cards, the
+	/// note on a save to load, and the size, zombie and colony options and the preview for the colonies planned now.
+	/// </summary>
 	private void ShowSetup()
 	{
 		bool load = S.HostGame == "load";
+		bool custom = S.HostGame == "custom";
+		_loading = true;
+		try
+		{
+			KindNew.IsChecked = S.HostGame == "new";
+			KindCustom.IsChecked = custom;
+		}
+		finally
+		{
+			_loading = false;
+		}
+		MapCard.Visibility = PreviewCard.Visibility = SizeCard.Visibility = ColonyCard.Visibility = RecentCard.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
+		CustomCard.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+		if (custom)
+		{
+			ShowLevels();
+		}
 		LoadNote.Visibility = load ? Visibility.Visible : Visibility.Collapsed;
 		LoadNoteText.Text = load ? "You're loading " + (string.IsNullOrEmpty(S.HostSave) ? "a save (none picked yet)" : "the save \"" + S.HostSave + "\"") + " - picked on the Play page. These settings are for a new survival game." : "";
 		ZombieOptionsEnabled();
@@ -176,6 +205,287 @@ internal partial class GameSetupPage : UserControl, IPage
 		S.HostGame = "new";
 		Ctx.SaveSettings();
 		Ctx.RaiseSetupChanged();
+	}
+
+	/// <summary>The switch at the top: the host starts a new survival map, or a custom level (the one picked last, if any).</summary>
+	private void Kind_Checked(object sender, RoutedEventArgs e)
+	{
+		if (_loading)
+		{
+			return;
+		}
+		string kind = ReferenceEquals(sender, KindCustom) ? "custom" : "new";
+		if (S.HostGame != kind)
+		{
+			S.HostGame = kind;
+			Ctx.SaveSettings();
+			Ctx.RaiseSetupChanged();
+		}
+	}
+
+	// ---------------------------------------------------------------- custom levels
+
+	private static bool SamePath(string a, string b)
+	{
+		return !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+	}
+
+	/// <summary>The custom levels card: looks for the levels the first time it shows, then shows the picked one.</summary>
+	private void ShowLevels()
+	{
+		if (_levels == null)
+		{
+			LoadLevels();
+			return;
+		}
+		ShowLevel();
+	}
+
+	/// <summary>Looks for the custom levels on this PC (reading their files off the UI thread) and lists them.</summary>
+	private async void LoadLevels()
+	{
+		if (_levelsLoading)
+		{
+			return;
+		}
+		_levelsLoading = true;
+		Levels.Visibility = Visibility.Collapsed;
+		LevelDetails.Visibility = Visibility.Collapsed;
+		LevelsEmpty.Text = "Looking for custom levels...";
+		LevelsEmpty.Visibility = Visibility.Visible;
+		string saveDir = Ctx.Info.SaveDir;
+		string gameDir = Ctx.GameDir;
+		List<CustomLevel> found;
+		try
+		{
+			found = await Task.Run(() => CustomLevels.Find(saveDir, gameDir));
+		}
+		catch (Exception ex)
+		{
+			LauncherLog.Warn("Custom levels: looking for them failed: " + ex.Message);
+			found = new List<CustomLevel>();
+		}
+		_levelsLoading = false;
+		_levels = found;
+		LauncherLog.Info("Custom levels: " + found.Count + " found in " + (CustomLevels.LocalDir(saveDir) ?? "(no CustomLevels folder)") + " and " + (CustomLevels.WorkshopDir(gameDir) ?? "(no Workshop folder)")
+			+ (found.Count > 0 ? ": " + string.Join(", ", found.Select(l => l.Title + (l.Workshop ? " (Workshop " + l.WorkshopId + ")" : ""))) : ""));
+		DrawLevels();
+	}
+
+	private void LevelsRefresh_Click(object sender, RoutedEventArgs e)
+	{
+		_levels = null;
+		_traits = default;
+		LoadLevels();
+	}
+
+	/// <summary>A level's line under its title: author, difficulty and map theme.</summary>
+	private string LevelLine(CustomLevel l)
+	{
+		List<string> parts = new List<string>();
+		if (l.Author.Length > 0)
+		{
+			parts.Add("by " + l.Author);
+		}
+		if (l.Difficulty.Length > 0)
+		{
+			parts.Add(l.DifficultyText);
+		}
+		parts.Add(l.Theme == 0 ? "any map theme" : Ctx.ThemeLabel(l.Theme));
+		return string.Join("  ·  ", parts);
+	}
+
+	/// <summary>A level's preview picture decoded <paramref name="width"/> pixels wide, or null without one.</summary>
+	private static BitmapSource LevelPicture(byte[] png, int width)
+	{
+		if (png == null || png.Length == 0)
+		{
+			return null;
+		}
+		try
+		{
+			BitmapImage b = new BitmapImage();
+			b.BeginInit();
+			b.CacheOption = BitmapCacheOption.OnLoad;
+			b.DecodePixelWidth = width;
+			b.StreamSource = new MemoryStream(png);
+			b.EndInit();
+			b.Freeze();
+			return b;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	/// <summary>Lists the levels found (picture, title, author, difficulty, theme, where it is from), the picked one selected.</summary>
+	private void DrawLevels()
+	{
+		_loading = true;
+		try
+		{
+			Levels.Items.Clear();
+			bool any = _levels.Count > 0;
+			Levels.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+			LevelsEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+			LevelsEmpty.Text = "No custom levels found. Make one in the game's editor, or subscribe to one on the game's Steam Workshop page and let Steam download it - then press Refresh.";
+			foreach (CustomLevel entry in _levels)
+			{
+				CustomLevel l = entry;
+				Grid row = new Grid();
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				Border thumb = new Border
+				{
+					Width = 64,
+					Height = 64,
+					Margin = new Thickness(0, 0, 12, 0),
+					BorderThickness = new Thickness(1),
+					BorderBrush = (Brush)FindResource("BrassDarkBrush"),
+					Background = Brushes.Black,
+					Child = new Image { Source = LevelPicture(l.Preview, 128), Stretch = Stretch.UniformToFill }
+				};
+				RenderOptions.SetBitmapScalingMode(thumb, BitmapScalingMode.HighQuality);
+				StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+				text.Children.Add(new TextBlock { Text = l.Title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+				text.Children.Add(new TextBlock { Text = LevelLine(l), Foreground = Fx.Sub, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
+				TextBlock origin = new TextBlock { Text = l.Workshop ? "Steam Workshop" : "Your levels", Foreground = Fx.Sub, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+				Grid.SetColumn(text, 1);
+				Grid.SetColumn(origin, 2);
+				row.Children.Add(thumb);
+				row.Children.Add(text);
+				row.Children.Add(origin);
+				ListBoxItem item = new ListBoxItem { Content = row, Tag = l, Padding = new Thickness(10, 6, 12, 6), ToolTip = l.Path };
+				AutomationProperties.SetName(item, l.Title);
+				Levels.Items.Add(item);
+				if (SamePath(l.Path, S.CustomLevel))
+				{
+					item.IsSelected = true;
+				}
+			}
+		}
+		finally
+		{
+			_loading = false;
+		}
+		ShowLevel();
+	}
+
+	/// <summary>A level was picked in the list: it is the level the host starts.</summary>
+	private void Levels_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (!_loading && (Levels.SelectedItem as ListBoxItem)?.Tag is CustomLevel l && !SamePath(l.Path, S.CustomLevel))
+		{
+			S.CustomLevel = l.Path;
+			Ctx.SaveSettings();
+			// the setup changed: this page shows the level (ShowSetup), the Play page its summary
+			Changed();
+		}
+	}
+
+	/// <summary>The picked level's picture, title, description, its theme choice (a level without a theme of its own) and the notes on it.</summary>
+	private void ShowLevel()
+	{
+		CustomLevel l = _levels?.FirstOrDefault(x => SamePath(x.Path, S.CustomLevel));
+		LevelDetails.Visibility = l != null ? Visibility.Visible : Visibility.Collapsed;
+		if (l == null)
+		{
+			return;
+		}
+		LevelArt.Source = SaveFiles.Picture(l.Preview);
+		LevelTitle.Text = l.Title;
+		LevelInfo.Text = LevelLine(l) + "  ·  " + (l.Workshop ? "Steam Workshop item " + l.WorkshopId : "from your CustomLevels folder");
+		LevelDescription.Text = l.Description;
+		LevelDescription.ToolTip = l.Description.Length > 0 ? l.Description : null;
+		LevelDescription.Visibility = l.Description.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+		LevelThemePanel.Visibility = l.Theme == 0 ? Visibility.Visible : Visibility.Collapsed;
+		if (l.Theme == 0)
+		{
+			List<(int type, string name, bool locked, int order, string description)> themes = Ctx.Info.Themes.OrderBy(x => x.order).ToList();
+			_loading = true;
+			try
+			{
+				if (LevelTheme.Items.Count != themes.Count)
+				{
+					LevelTheme.Items.Clear();
+					foreach (var theme in themes)
+					{
+						LevelTheme.Items.Add(new ComboBoxItem { Content = theme.name, Tag = theme.type });
+					}
+				}
+				LevelTheme.SelectedIndex = themes.FindIndex(x => x.type == S.NewTheme);
+			}
+			finally
+			{
+				_loading = false;
+			}
+		}
+		ShowLevelNote(l);
+	}
+
+	/// <summary>The map theme of a level without one of its own: the theme setting a new survival map uses too.</summary>
+	private void LevelTheme_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (!_loading && (LevelTheme.SelectedItem as ComboBoxItem)?.Tag is int type && type != S.NewTheme)
+		{
+			S.NewTheme = type;
+			RefreshThemes();
+			Changed();
+		}
+	}
+
+	/// <summary>
+	/// The notes under the picked level: what co-op does with it, from a look at its scripts (the level's own data, read
+	/// off the UI thread the first time the level shows).
+	/// </summary>
+	private async void ShowLevelNote(CustomLevel l)
+	{
+		string path = l.Path;
+		if (!SamePath(_traits.path, path))
+		{
+			_traits = (path, null, false);
+			LevelNote.Visibility = Visibility.Collapsed;
+			CustomLevelTraits read = await Task.Run(() => CustomLevels.Traits(path));
+			if (!SamePath(_traits.path, path))
+			{
+				// another level was picked meanwhile
+				return;
+			}
+			_traits = (path, read, true);
+		}
+		if (!_traits.done || !SamePath(S.CustomLevel, path))
+		{
+			return;
+		}
+		CustomLevelTraits t = _traits.traits;
+		List<string> notes = new List<string>();
+		if (t == null)
+		{
+			notes.Add("This level's map couldn't be read here, so the game may not be able to start it.");
+		}
+		else
+		{
+			if (t.RandomMap)
+			{
+				notes.Add("The game makes a new random map for this level every time; the level sets its rules and events.");
+			}
+			if (t.Opening > 0)
+			{
+				notes.Add("Its opening message shows on your PC only: once you have answered it, your game is sent to the other players.");
+			}
+			if (t.Windows > 0)
+			{
+				notes.Add("Its scripts open windows during the game (" + t.Windows + " in its scripts" + (t.Choices > 0 ? ", " + t.Choices + " with a choice to make" : "")
+					+ "). These windows are not synchronized. Even answering at different times can put the games out of sync. For reliable co-op, choose a level without them.");
+			}
+		}
+		notes.Add("The texts and pictures a level keeps in its folder show only for players who have the level too ("
+			+ (l.Workshop ? "subscribed to it on Steam" : "the same folder in their CustomLevels") + "); the others see text codes.");
+		LevelNote.Text = string.Join("\n", notes);
+		LevelNote.Foreground = t == null || t.Windows > 0 ? Fx.Warn : Fx.Sub;
+		LevelNote.Visibility = Visibility.Visible;
 	}
 
 	/// <summary>The theme tiles, from the game info (locked maps marked).</summary>

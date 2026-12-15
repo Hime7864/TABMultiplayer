@@ -219,6 +219,9 @@ public static class Embedded
 	private static Assembly OnResolve(object sender, ResolveEventArgs args)
 	{
 		string text = new AssemblyName(args.Name).Name.ToUpperInvariant();
+		// The desktop assembly is loaded from bytes. Its renderer factory must use this game
+		// domain's mod instance, not a second copy from another install.
+		if (args.Name == typeof(Embedded).Assembly.FullName) return typeof(Embedded).Assembly;
 		(string, string)[] items = Items;
 		for (int i = 0; i < items.Length; i++)
 		{
@@ -271,6 +274,18 @@ public static class Embedded
 					else
 					{
 						array2 = Extract(resource);
+						if (text2 == "DXPLATFORM_DESKTOP" && Config.Current.Dx11 && string.IsNullOrEmpty(Config.Current.MapPreview))
+						{
+							try
+							{
+								array2 = RendererWeaver.Weave(array2);
+								text3 = "DX11 desktop";
+							}
+							catch (InvalidDataException error)
+							{
+								Log.Warn("Incompatible desktop platform; using Direct3D 9: " + error.Message);
+							}
+						}
 					}
 					value = Assembly.Load(array2);
 					_loaded[text2] = value;

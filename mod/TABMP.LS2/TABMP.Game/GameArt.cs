@@ -282,10 +282,43 @@ public static class GameArt
 		{
 			throw new InvalidDataException("unsupported texture format " + fourCC);
 		}
+		return DecodeBlocks(f, 128, (pageW + 3) / 4 * 16, dxt5, e);
+	}
+
+	/// <summary>Decode a mapped top-level BC2/BC3 texture. The returned bitmap belongs to the caller.</summary>
+	internal static Bitmap DecodeAtlas(Stream f, int pitch, Size size, bool dxt5) =>
+		DecodeBlocks(f, 0, pitch, dxt5, new Entry { W = size.Width, H = size.Height });
+
+	private static Bitmap DecodeBlocks(Stream f, int start, int pitch, bool dxt5, Entry e)
+	{
 		int fw = (e.OW > 0) ? e.OW : e.W;
 		int fh = (e.OH > 0) ? e.OH : e.H;
-		int[] px = new int[fw * fh];
-		int blocksW = pageW / 4;
+		var bitmap = new Bitmap(fw, fh, PixelFormat.Format32bppArgb);
+		try
+		{
+			var data = bitmap.LockBits(new Rectangle(0, 0, fw, fh), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+			try
+			{
+				ReadBlocks(f, start, pitch, dxt5, e, data);
+			}
+			finally
+			{
+				bitmap.UnlockBits(data);
+			}
+			return bitmap;
+		}
+		catch
+		{
+			bitmap.Dispose();
+			throw;
+		}
+	}
+
+	private static void ReadBlocks(Stream f, int start, int pitch, bool dxt5, Entry e, BitmapData data)
+	{
+		int fw = data.Width, fh = data.Height;
+		// Four scan lines suffice, even for 16K sheets.
+		int[] px = new int[4 * e.W];
 		int bx0 = e.X / 4;
 		int bx1 = (e.X + e.W - 1) / 4;
 		byte[] row = new byte[(bx1 - bx0 + 1) * 16];
@@ -293,7 +326,7 @@ public static class GameArt
 		int[] alphas = new int[8];
 		for (int by = e.Y / 4; by <= (e.Y + e.H - 1) / 4; by++)
 		{
-			f.Position = 128 + ((long)by * blocksW + bx0) * 16;
+			f.Position = start + (long)by * pitch + bx0 * 16;
 			int got = 0;
 			while (got < row.Length)
 			{
@@ -334,30 +367,19 @@ public static class GameArt
 						}
 						int i = py * 4 + pxi;
 						int a = dxt5 ? alphas[(int)((abits >> (3 * i)) & 7)] : (((row[o + (i >> 1)] >> ((i & 1) * 4)) & 0xF) * 17);
-						int dx = sx + e.OX;
-						int dy = sy + e.OY;
-						if (dx < fw && dy < fh)
-						{
-							px[dy * fw + dx] = (a << 24) | colors[(int)((idx >> (2 * i)) & 3)];
-						}
+						px[py * e.W + sx] = (a << 24) | colors[(int)((idx >> (2 * i)) & 3)];
 					}
 				}
 			}
-		}
-		Bitmap bitmap = new Bitmap(fw, fh, PixelFormat.Format32bppArgb);
-		BitmapData data = bitmap.LockBits(new Rectangle(0, 0, fw, fh), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-		try
-		{
-			for (int y = 0; y < fh; y++)
+			int first = Math.Max(0, -e.OX), end = Math.Min(e.W, fw - e.OX);
+			for (int py = 0; py < 4 && end > first; py++)
 			{
-				Marshal.Copy(px, y * fw, data.Scan0 + y * data.Stride, fw);
+				int sy = by * 4 + py - e.Y;
+				int dy = sy + e.OY;
+				if ((uint)sy < (uint)e.H && (uint)dy < (uint)fh)
+					Marshal.Copy(px, py * e.W + first, data.Scan0 + dy * data.Stride + (first + e.OX) * 4, end - first);
 			}
 		}
-		finally
-		{
-			bitmap.UnlockBits(data);
-		}
-		return bitmap;
 	}
 
 	/// <summary>The four colours (RGB, no alpha) of a DXT colour block (always the four-colour mode in DXT3/5).</summary>

@@ -6,16 +6,8 @@ using TABMP.Game;
 namespace TABMP.MP;
 
 /// <summary>
-/// The co-op panel: the mod's part of the game's HUD, made from the HUD's own art so it reads as one piece with it. It
-/// sits on the bottom bar's right end, left of the idle army buttons, and goes with the HUD (hidden when the game hides
-/// it). On its left a column of buttons in the HUD's own button art with the mod's icons (<see cref="HudArt"/>):
-/// <list type="bullet">
-/// <item>Team (Ctrl+Shift+S): the team table (<see cref="TeamHud"/>).</item>
-/// <item>Trade (Ctrl+Shift+T; multi-colony games): sending supplies to a teammate (<see cref="TradeHud"/>).</item>
-/// </list>
-/// Clicking a page's button again folds the panel to its buttons. The frame is one image composed from the bar's
-/// resource panel frame and its brass ornaments at the panel's size (<see cref="HudArt.PanelFrame"/>); it and the
-/// buttons take the mouse, so a click on the panel never reaches the map. Presentation only, main thread only.
+/// The co-op console hangs from the top right, opposite the network panel. The tabs toggle the team
+/// ledger (Ctrl+Shift+S) and supply dispatch (Ctrl+Shift+T, separate colonies only). Presentation only.
 /// </summary>
 public static class CoopHud
 {
@@ -27,19 +19,24 @@ public static class CoopHud
 	}
 
 	/// <summary>The frame's insets and the button column, in art pixels of the bottom bar.</summary>
-	private const float PadL = 46f;
+	private const float Pad = 24f;
 
-	private const float PadR = 42f;
+	private const float Btn = 76f;
 
-	private const float PadT = 36f;
+	private const float BtnGap = 8f;
 
-	private const float PadB = 34f;
+	private const float ColGap = 30f;
 
-	private const float Btn = 84f;
+	internal static readonly Color Ivory = Color.FromArgb(239, 230, 201);
+	internal static readonly Color Gold = Color.FromArgb(218, 186, 115);
+	internal static readonly Color Brass = Color.FromArgb(151, 112, 64);
+	internal static readonly Color Lime = Color.FromArgb(201, 239, 138);
+	internal static readonly Color Coral = Color.FromArgb(250, 147, 109);
 
-	private const float BtnGap = 10f;
-
-	private const float ColGap = 26f;
+	private static DXImage _white;
+	private static DXObject _divider;
+	private static DXObject _indicator;
+	private static DXObject _tipBack;
 
 	/// <summary>The bottom bar art's width: the HUD's scale is the bar's width on screen over it.</summary>
 	private const float ArtW = 3840f;
@@ -56,8 +53,6 @@ public static class CoopHud
 	private static DXObject_ProjectClip _root;
 
 	private static DXObject _hudBar;
-
-	private static DXObject _armyArea;
 
 	private static DXObject _frame;
 
@@ -77,7 +72,11 @@ public static class CoopHud
 
 	private static HudKit.Cell _tip;
 
-	private static DXObject _hovered;
+	private sealed class Hint
+	{
+		internal readonly string Text;
+		internal Hint(string text) => Text = text;
+	}
 
 	private static int _errors;
 
@@ -85,7 +84,7 @@ public static class CoopHud
 	public static Page Current => _page ?? ((Session.Instance?.Cfg?.ShowTeamHud ?? true) ? Page.Team : Page.None);
 
 	/// <summary>The Trade page was opened with Ctrl+Shift+T: its keys work (<see cref="Supplies.Frame"/>).</summary>
-	public static bool TradeKeys => Current == Page.Trade && _tradeKeys;
+	public static bool TradeKeys => Current == Page.Trade && _tradeKeys && !DXVision.GUI.DXModalScreen.IsInModal;
 
 	/// <summary>Trading makes sense: each player has a colony.</summary>
 	private static bool CanTrade => Colonies.On && Colonies.Players >= 2;
@@ -111,15 +110,15 @@ public static class CoopHud
 	/// <summary>Every frame of a running co-op game (not in replays): the Team key and the panel.</summary>
 	public static void Frame(Session s)
 	{
-		KeyFrame(s);
 		DXScene scene = DXGame.Current?.Scene;
-		if (scene == null || !FindHud(scene))
+		if (scene == null || DXVision.GUI.DXModalScreen.IsInModal || !FindHud(scene))
 		{
 			HideAll();
 			return;
 		}
 		try
 		{
+			KeyFrame(s);
 			Draw(s, scene);
 		}
 		catch (Exception e)
@@ -171,9 +170,67 @@ public static class CoopHud
 			_root = clip;
 			HudKit.Root = clip;
 			_hudBar = clip.GetObjectFromID("@GUIBackgroundControls", throwException: false);
-			_armyArea = clip.GetObjectFromID("@AreaArmy", throwException: false);
 		}
 		return true;
+	}
+
+	// A single owned mask for rules, annunciators and button faces, independent of scale.
+	internal static DXObject Strip(string id, Color color, float opacity = 1f)
+	{
+		DXObject o = HudKit.NewImage(id, _white, additive: false);
+		o.ColorHue = color;
+		o.Opacity = opacity;
+		return o;
+	}
+
+	internal static bool Contains(Point pixel) => _frame != null && _frame.Visible && _frame.PixelArea.Contains(pixel);
+
+	internal static DXObject Button(string id, Color color, string hint, Action click)
+	{
+		DXObject o = HudKit.NewButton(id, null, _white, click);
+		o.ColorHue = color;
+		o.Tag = new Hint(hint);
+		return o;
+	}
+
+	/// <summary>Fit names at compose time; avoid splitting surrogate pairs at the ellipsis.</summary>
+	internal static string Name(string text, float width)
+	{
+		text = text.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Trim();
+		if (HudKit.Measure(HudKit.KName, text) <= width)
+		{
+			return text;
+		}
+		int lo = 0, hi = text.Length;
+		while (lo + 1 < hi)
+		{
+			int mid = (lo + hi) / 2;
+			if (HudKit.Measure(HudKit.KName, text.Substring(0, mid) + "…") <= width)
+			{
+				lo = mid;
+			}
+			else
+			{
+				hi = mid;
+			}
+		}
+		if (lo > 0 && char.IsHighSurrogate(text[lo - 1]))
+		{
+			lo--;
+		}
+		return text.Substring(0, lo) + "…";
+	}
+
+	/// <summary>Keep exact readouts in their lanes, condensing only unusually wide values.</summary>
+	internal static void Cell(DXScene scene, HudKit.Cell c, float x, float y, float width, float height, int z, float align = 0.5f)
+	{
+		float w = Math.Min(c.W, width);
+		float h = Math.Min(c.H, height);
+		if (c.T.Width != w || c.T.Height != h)
+		{
+			c.T.Size = new SizeF(w, h);
+		}
+		HudKit.PlaceText(scene, c, x + (width - w) * align, y + (c.H - h) / 2f, height, z);
 	}
 
 	/// <summary>The buttons and their icons (the icons made again for a new scale).</summary>
@@ -181,31 +238,27 @@ public static class CoopHud
 	{
 		if (_teamBtn == null)
 		{
-			HudKit.Art art = HudKit.GameImage(0uL, "ButtonSquareSmall", "@ButtonOptions");
-			DXImage fallback = DXImage.FromColor(Color.FromArgb(230, 120, 70, 35));
-			_teamBtn = HudKit.NewButton("_TABMPTeamButton", art, fallback, delegate
+			Bitmap mask = new Bitmap(1, 1);
+			mask.SetPixel(0, 0, Color.White);
+			_white = DXImageBitmap.From(mask, "TABMPCoopMask");
+			_divider = Strip("_TABMPCoopDivider", Brass);
+			_indicator = Strip("_TABMPCoopIndicator", Lime);
+			_tipBack = Strip("_TABMPCoopTipBack", Color.FromArgb(18, 26, 23));
+			_teamBtn = Button("_TABMPTeamButton", Color.White, "Team (Ctrl+Shift+S)", delegate
 			{
 				Toggle(Page.Team);
 			});
-			_tradeBtn = HudKit.NewButton("_TABMPTradeButton", art, fallback, delegate
+			_tradeBtn = Button("_TABMPTradeButton", Color.White, "Send supplies (Ctrl+Shift+T)", delegate
 			{
 				Toggle(Page.Trade);
 			});
-			_teamBtn.MouseEnter += delegate(DXObject o)
-			{
-				_hovered = o;
-			};
-			_tradeBtn.MouseEnter += delegate(DXObject o)
-			{
-				_hovered = o;
-			};
-			_teamBtn.MouseLeave += Unhover;
-			_tradeBtn.MouseLeave += Unhover;
 		}
 		if (_iconGen != HudKit.Gen)
 		{
 			_iconGen = HudKit.Gen;
-			int size = Math.Max(8, (int)Math.Round(Btn * HudKit.K * 0.78f));
+			int tab = (int)Math.Round(Btn * HudKit.K);
+			_teamBtn.Image = _tradeBtn.Image = HudKit.Image("coop-tab", () => HudBrass.Keycap(tab));
+			int size = (int)Math.Round(Btn * HudKit.K * 0.69f);
 			DXImage team = HudKit.Image("glyph-team-" + size, () => HudArt.Icon(HudArt.Glyph.Team, size));
 			DXImage trade = HudKit.Image("glyph-trade-" + size, () => HudArt.Icon(HudArt.Glyph.Trade, size));
 			if (_teamIcon == null)
@@ -218,20 +271,13 @@ public static class CoopHud
 				_teamIcon.Image = team;
 				_tradeIcon.Image = trade;
 			}
-		}
-	}
-
-	private static void Unhover(DXObject o)
-	{
-		if (_hovered == o)
-		{
-			_hovered = null;
+			HudKit.DropOldImages();
 		}
 	}
 
 	/// <summary>
 	/// Every frame: the page's size, the frame for it (composed again only when the size or the HUD's scale changed),
-	/// docked on the bar's right end left of the idle army buttons, then the buttons and the page.
+	/// hung from the right edge. The rail stays put when the ledger or supply drawer opens to its left.
 	/// </summary>
 	private static void Draw(Session s, DXScene scene)
 	{
@@ -251,7 +297,11 @@ public static class CoopHud
 			Show(Page.None);
 		}
 		Page page = Current;
-		SizeF content = (page == Page.Team) ? TeamHud.Measure(s) : ((page == Page.Trade) ? TradeHud.Measure(s) : SizeF.Empty);
+		float barScale = (hasBar ? bar.Width : screen.Width) / ArtW;
+		float top = hasBar ? bar.Top : (screen.Height - 593f * barScale);
+		// Leave room for the frame and its hover label even on a short ultrawide display.
+		float ledgerHeight = top - (2f * Pad + 90f) * k;
+		SizeF content = (page == Page.Team) ? TeamHud.Measure(s, ledgerHeight) : ((page == Page.Trade) ? TradeHud.Measure(s) : SizeF.Empty);
 		if (page != Page.Team)
 		{
 			TeamHud.Hide();
@@ -266,24 +316,26 @@ public static class CoopHud
 		bool hasContent = content.Width > 0f && content.Height > 0f;
 		float innerW = column + (hasContent ? (ColGap * k + content.Width) : 0f);
 		float innerH = Math.Max(columnH, content.Height);
-		// whole pixels, the width in steps of 8 so a changing number doesn't compose the frame every time
-		int w = (int)Math.Ceiling(((PadL + PadR) * k + innerW) / 8f) * 8;
-		int h = (int)Math.Ceiling((PadT + PadB) * k + innerH);
-		float top = hasBar ? bar.Top : (screen.Height - 593f * k);
-		float right = hasBar ? bar.Right : screen.Width;
-		// left of the idle army buttons (the HUD's army area at the right edge); without it, the buttons' usual width
-		RectangleF army = (_armyArea != null) ? _armyArea.PixelArea : RectangleF.Empty;
-		right = (army.Width > 1f && army.Left > screen.Width * 0.6f && army.Left < right) ? army.Left : (right - 140f * k);
-		right -= 6f * k;
-		float x = (float)Math.Round(right - w);
-		// right of the bar's big gear it comes down onto the resource panel's pipes; else it stands on the whole bar
-		float bottom = (hasBar && x >= bar.Left + 3200f * k) ? (top + 100f * k) : (top - 4f * k);
-		float y = (float)Math.Round(bottom - h);
-		// just above the HUD (its windows and menus come over it)
+		int w = (int)Math.Ceiling(2f * Pad * k + innerW);
+		int h = (int)Math.Ceiling(2f * Pad * k + innerH);
+		float x = (float)Math.Round(screen.Width - w - 21f * k);
+		float y = (float)Math.Round(30f * k);
 		int z = _root.Z + 1;
-		PlaceFrame(scene, x, y, w, h, k, z);
-		float bx = x + PadL * k;
-		float by = y + PadT * k + (innerH - columnH) / 2f;
+		PlaceFrame(scene, x, y, w, h, 2f * k, z);
+		float bx = x + w - Pad * k - column;
+		float by = y + Pad * k;
+		if (hasContent)
+		{
+			HudKit.Place(scene, _divider, bx - ColGap * k / 2f, y + Pad * k, 2f * k, innerH, z + 1);
+		}
+		else
+		{
+			HudKit.Hide(_divider);
+		}
+		if (page == Page.None)
+		{
+			HudKit.Hide(_indicator);
+		}
 		PlaceButton(scene, _teamBtn, _teamIcon, bx, by, column, page == Page.Team, z + 2);
 		if (canTrade)
 		{
@@ -294,8 +346,8 @@ public static class CoopHud
 			HudKit.Hide(_tradeBtn);
 			HudKit.Hide(_tradeIcon);
 		}
-		float cx = bx + column + ColGap * k;
-		float cy = y + PadT * k + (innerH - content.Height) / 2f;
+		float cx = x + Pad * k;
+		float cy = y + Pad * k + (innerH - content.Height) / 2f;
 		if (page == Page.Team && hasContent)
 		{
 			TeamHud.Place(scene, cx, cy, z + 1);
@@ -308,8 +360,7 @@ public static class CoopHud
 		{
 			TradeHud.Place(s, scene, cx, cy, content.Width, z + 1);
 		}
-		PlaceTip(scene, z + 4);
-		HudKit.DropOldImages();
+		PlaceTip(scene, z + 10);
 	}
 
 	/// <summary>The frame image for a w x h panel (composed again when the size changed) at (x, y).</summary>
@@ -319,13 +370,14 @@ public static class CoopHud
 		if (_frame == null || size != _frameSize)
 		{
 			DXImage old = _frameImg;
-			_frameImg = DXImageBitmap.From(HudArt.PanelFrame(w, h, k), "TABMPCoopFrame");
+			_frameImg = DXImageBitmap.From(HudBrass.Ledger(w, h, k), "TABMPCoopFrame");
 			_frameSize = size;
 			if (_frame == null)
 			{
 				_frame = HudKit.NewImage("_TABMPCoopFrame", _frameImg, additive: false);
-				// the panel takes the mouse where it is drawn (not the clear space around the ornaments)
+				// The chamfered corners leave the map clickable outside the frame.
 				_frame.PixelVisibilityMode = DXObject.TPixelVisibilityMode.PixelImage;
+				_frame.MouseClickInteractionEnabled = true;
 			}
 			else
 			{
@@ -333,40 +385,51 @@ public static class CoopHud
 			}
 			HudKit.Dispose(old);
 		}
-		float rise = (float)Math.Ceiling(HudArt.OrnamentRise * k);
+		int rise = _frameImg.Size.Height - h;
 		HudKit.Place(scene, _frame, x, y - rise, w, h + rise, z);
 	}
 
 	private static void PlaceButton(DXScene scene, DXObject button, DXObject icon, float x, float y, float size, bool active, int z)
 	{
 		HudKit.Place(scene, button, x, y, size, size, z);
-		float i = size * 0.78f;
+		float i = size * 0.69f;
 		HudKit.Place(scene, icon, x + (size - i) / 2f, y + (size - i) / 2f, i, i, z + 1);
-		// the open page's button is lit in the HUD's green
-		icon.ColorHue = active ? Color.FromArgb(190, 240, 110) : Color.White;
-		if (button != _hovered)
+		bool hovered = button == scene.CurrentObjectAtMouse;
+		icon.ColorHue = active ? Lime : (hovered ? Ivory : Gold);
+		if (active)
 		{
-			button.Brightness = active ? 1.15f : 1f;
+			HudKit.Place(scene, _indicator, x - 6f * HudKit.K, y + size * 0.18f, 5f * HudKit.K, size * 0.64f, z + 1);
 		}
+		button.Brightness = hovered ? 1.3f : active ? 1.15f : 1f;
 	}
 
-	/// <summary>The hovered button's name and key, above it.</summary>
+	/// <summary>Keep the hint outside the drawer, including when switching pages under the pointer.</summary>
 	private static void PlaceTip(DXScene scene, int z)
 	{
-		DXObject b = _hovered;
-		if (b == null || !b.Visible || b.Scene != scene)
+		DXObject b = scene.CurrentObjectAtMouse;
+		if (!(b?.Tag is Hint hint) || !b.Visible || b.Scene != scene)
 		{
 			HudKit.Hide(_tip);
+			HudKit.Hide(_tipBack);
 			return;
 		}
-		string text = (b == _teamBtn) ? "Team (Ctrl+Shift+S)" : "Send supplies (Ctrl+Shift+T)";
-		HudKit.Put(ref _tip, HudKit.KNote, text, Color.FromArgb(245, 240, 220));
-		HudKit.PlaceText(scene, _tip, b.X + b.Width + 8f * HudKit.K, b.Y, b.Height, z);
+		HudKit.Put(ref _tip, HudKit.KName, hint.Text, Ivory);
+		float pad = 14f * HudKit.K;
+		Rectangle screen = DXScene.ScreenArea;
+		float w = Math.Min(screen.Width, _tip.W + 2f * pad);
+		float h = _tip.H + pad;
+		float x = Math.Max(0, Math.Min(b.CenterX - w / 2, _frame.Right - w));
+		float y = Math.Min(_frame.Bottom + pad / 2, screen.Height - h);
+		HudKit.Place(scene, _tipBack, x, y, w, h, z);
+		Cell(scene, _tip, x + pad, y, w - 2f * pad, h, z + 1);
 	}
 
 	private static void HideAll()
 	{
 		HudKit.Hide(_frame);
+		HudKit.Hide(_indicator);
+		HudKit.Hide(_divider);
+		HudKit.Hide(_tipBack);
 		HudKit.Hide(_teamBtn);
 		HudKit.Hide(_tradeBtn);
 		HudKit.Hide(_teamIcon);
@@ -380,7 +443,7 @@ public static class CoopHud
 	public static void Reset()
 	{
 		HideAll();
-		foreach (DXObject o in new DXObject[5] { _frame, _teamBtn, _tradeBtn, _teamIcon, _tradeIcon })
+		foreach (DXObject o in new[] { _frame, _teamBtn, _tradeBtn, _teamIcon, _tradeIcon, _indicator, _divider, _tipBack })
 		{
 			HudKit.Remove(o);
 		}
@@ -389,13 +452,14 @@ public static class CoopHud
 		_frame = (_teamBtn = (_tradeBtn = (_teamIcon = (_tradeIcon = null))));
 		_frameImg = null;
 		_frameSize = Size.Empty;
-		_hovered = null;
 		_iconGen = -1;
 		_root = null;
 		_hudBar = null;
-		_armyArea = null;
 		_tradeKeys = false;
 		TradeHud.Reset();
+		_indicator = _divider = _tipBack = null;
+		HudKit.Dispose(_white);
+		_white = null;
 		HudKit.Reset();
 	}
 }

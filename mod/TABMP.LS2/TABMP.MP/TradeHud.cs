@@ -15,47 +15,42 @@ namespace TABMP.MP;
 internal static class TradeHud
 {
 	/// <summary>Sizes in art pixels of the bottom bar (times the HUD's scale on screen).</summary>
-	private const float RowH = 52f;
-
-	private const float TileW = 96f;
-
-	private const float TileH = 112f;
-
-	private const float TileGap = 10f;
-
-	private const float TileIcon = 52f;
-
+	private const float RowH = 56f;
+	private const float LabelW = 86f;
+	private const float TileH = 110f;
+	private const float Gap = 8f;
+	private const float TileIcon = 46f;
 	private const float CtrlH = 76f;
-
 	private const float TrackH = 14f;
-
 	private const float ThumbW = 18f;
-
 	private const float ThumbH = 44f;
-
-	/// <summary>The page's width: the same whatever it shows, so the panel never changes size.</summary>
-	private const float PageW = 600f;
-
-	private const float SendW = 160f;
-
-	private const float SendH = 80f;
-
-	private const float NoteH = 42f;
-
+	private const float PageW = 768f;
+	private const float SendW = 162f;
+	private const float SendH = 60f;
+	private const float NoteH = 46f;
 	private const int MaxTeam = 8;
+	private const int PerLine = 4;
 
-	/// <summary>The game's resource icons (as the resource panel shows them), by resource number.</summary>
-	private static readonly string[] Icons = new string[5] { "IconFGold", "IconFWood", "IconFStone", "IconFIron", "IconFOil" };
-
-	private static readonly Color Light = Color.FromArgb(255, 170, 220, 110);
-
-	private static readonly Color ArriveColor = Color.FromArgb(205, 230, 120);
-
-	private static readonly Color WarnColor = Color.FromArgb(225, 140, 100);
-
-	private static readonly Color OverColor = Color.FromArgb(255, 220, 62, 40);
+	private static readonly string[] Icons = { "IconFGold", "IconFWood", "IconFStone", "IconFIron", "IconFOil" };
+	private static readonly string Tax = Supplies.TaxPercent + "% tax";
+	private static readonly Color Face = Color.FromArgb(53, 36, 24);
+	private static readonly Color Selected = Color.FromArgb(50, 72, 45);
 
 	private static bool _made;
+	private static int _namesGen = -1;
+	private static int _namesTime;
+	private static int _namesColony;
+	private static int _sent;
+	private static int _arrive;
+	private static int _chosen;
+	private static int _cap;
+	private static readonly int[] _stock = new int[Supplies.ResourceCount];
+	private static readonly HudKit.Cell[] _labels = new HudKit.Cell[Supplies.ResourceCount];
+	private static HudKit.Cell _status;
+	private static HudKit.Cell _tax;
+	private static DXObject _rule;
+	private static DXObject _sendEdge;
+	private static DXObject[] _parts;
 
 	private static HudKit.Cell _toLabel;
 
@@ -118,16 +113,11 @@ internal static class TradeHud
 		{
 			return;
 		}
-		_made = true;
-		DXImage clear = DXImage.FromColor(Color.FromArgb(1, 0, 0, 0));
-		DXImage light = DXImage.FromColor(Light);
-		HudKit.Art button = HudKit.GameImage(0uL, "ButtonSquareSmall", "@ButtonOptions");
-		DXImage fallback = DXImage.FromColor(Color.FromArgb(230, 120, 70, 35));
 		for (int i = 0; i < Supplies.ResourceCount; i++)
 		{
 			int res = i;
 			_icon[i] = HudKit.NewImage("_TABMPTradeRes" + i, HudKit.GameImage(0uL, Icons[i], null), additive: true);
-			_tileHit[i] = HudKit.NewButton("_TABMPTradeTile" + i, null, clear, delegate
+			_tileHit[i] = CoopHud.Button("_TABMPTradeTile" + i, Face, "Choose " + Supplies.ResourceName(i) + " to send", delegate
 			{
 				Supplies.Resource = res;
 			});
@@ -135,7 +125,7 @@ internal static class TradeHud
 		for (int j = 0; j < MaxTeam; j++)
 		{
 			int slot = j;
-			_teamHit[j] = HudKit.NewButton("_TABMPTradeTeam" + j, null, clear, delegate
+			_teamHit[j] = CoopHud.Button("_TABMPTradeTeam" + j, Face, "Choose this colony as the recipient", delegate
 			{
 				Session s = Session.Instance;
 				if (s != null)
@@ -144,24 +134,24 @@ internal static class TradeHud
 				}
 			});
 		}
-		_tileLight = HudKit.NewImage("_TABMPTradeTileLight", light, additive: false);
-		_tileLight.Opacity = 0.16f;
-		_teamLight = HudKit.NewImage("_TABMPTradeTeamLight", light, additive: false);
-		_teamLight.Opacity = 0.16f;
-		_track = HudKit.NewImage("_TABMPTradeTrack", DXImage.FromColor(Color.FromArgb(225, 18, 20, 12)), additive: false);
-		_fill = HudKit.NewImage("_TABMPTradeFill", DXImage.FromColor(Color.FromArgb(255, 150, 200, 92)), additive: false);
-		_over = HudKit.NewImage("_TABMPTradeOver", DXImage.FromColor(OverColor), additive: false);
-		_over.Opacity = 0.4f;
-		_overFill = HudKit.NewImage("_TABMPTradeOverFill", DXImage.FromColor(OverColor), additive: false);
-		_capMark = HudKit.NewImage("_TABMPTradeCap", DXImage.FromColor(Color.FromArgb(255, 250, 236, 200)), additive: false);
-		_thumbEdge = HudKit.NewImage("_TABMPTradeThumbEdge", DXImage.FromColor(Color.FromArgb(255, 52, 38, 18)), additive: false);
-		_thumb = HudKit.NewImage("_TABMPTradeThumb", DXImage.FromColor(Color.FromArgb(255, 232, 200, 118)), additive: false);
-		_trackHit = HudKit.NewButton("_TABMPTradeSlider", null, clear, delegate
+		_tileLight = CoopHud.Strip("_TABMPTradeTileLight", CoopHud.Lime);
+		_teamLight = CoopHud.Strip("_TABMPTradeTeamLight", CoopHud.Gold);
+		_rule = CoopHud.Strip("_TABMPTradeRule", CoopHud.Brass);
+		_sendEdge = CoopHud.Strip("_TABMPTradeSendEdge", CoopHud.Gold);
+		_track = CoopHud.Strip("_TABMPTradeTrack", Color.FromArgb(75, 71, 54));
+		_fill = CoopHud.Strip("_TABMPTradeFill", CoopHud.Lime);
+		_over = CoopHud.Strip("_TABMPTradeOver", CoopHud.Coral, 0.4f);
+		_overFill = CoopHud.Strip("_TABMPTradeOverFill", CoopHud.Coral);
+		_capMark = CoopHud.Strip("_TABMPTradeCap", CoopHud.Ivory);
+		_thumbEdge = CoopHud.Strip("_TABMPTradeThumbEdge", Face);
+		_thumb = CoopHud.Strip("_TABMPTradeThumb", CoopHud.Gold);
+		_trackHit = CoopHud.Button("_TABMPTradeSlider", Color.Black, "Drag to set the amount. Red exceeds storage.", delegate
 		{
 			_drag = true;
 			Drag();
 		});
-		_send = HudKit.NewButton("_TABMPTradeSend", HudKit.GameImage(0uL, "ButtonRectangularSmall", null) ?? button, fallback, delegate
+		_trackHit.Opacity = 1f / 255f;
+		_send = CoopHud.Button("_TABMPTradeSend", Selected, "Send supplies after " + Tax, delegate
 		{
 			Session s = Session.Instance;
 			if (s != null)
@@ -169,6 +159,8 @@ internal static class TradeHud
 				Supplies.Send(s);
 			}
 		});
+		_parts = new[] { _track, _fill, _over, _overFill, _capMark, _thumbEdge, _thumb, _trackHit, _send, _sendEdge, _rule, _teamLight, _tileLight };
+		_made = true;
 	}
 
 	/// <summary>While the slider is dragged: the amount follows the mouse along the groove; letting go ends it.</summary>
@@ -194,139 +186,150 @@ internal static class TradeHud
 		Drag();
 		float k = HudKit.K;
 		string why = Supplies.Unavailable(s);
-		SizeF size = new SizeF(PageW * k, (RowH + TileH + CtrlH + NoteH) * k);
 		if (why != null)
 		{
-			AllOff();
 			_drag = false;
-			HudKit.Put(ref _reason, HudKit.KNote, why, WarnColor);
-			return size;
+			HudKit.Put(ref _reason, HudKit.KText, why, CoopHud.Coral);
+			return new SizeF(PageW * k, RowH * k);
 		}
 		HudKit.Off(_reason);
-		// the other colonies (teams: named by their players, in the team's colour)
-		HudKit.Put(ref _toLabel, HudKit.KLabel, "Send to", Color.Empty);
-		_teamCount = 0;
-		for (int p = 0; p < Colonies.Players && _teamCount < MaxTeam; p++)
+		// NamesOf builds a list. Refresh roster labels at the ledger cadence, not on each drag frame.
+		int now = Environment.TickCount;
+		int count = Math.Min(MaxTeam, Colonies.Players - 1);
+		if (_namesGen != HudKit.Gen || _teamCount != count || _namesColony != s.MyColony || unchecked((uint)(now - _namesTime)) >= 500u)
 		{
-			if (p == s.MyColony)
+			_teamCount = count;
+			int slot = 0;
+			for (int p = 0; p < Colonies.Players && slot < count; p++)
 			{
-				continue;
+				if (p == s.MyColony)
+				{
+					continue;
+				}
+				_teamPlayer[slot] = p;
+				string name = ColonyMap.NamesOf(p) ?? ("Colony " + (p + 1));
+				HudKit.Put(ref _teamNames[slot], HudKit.KName, CoopHud.Name(name, RecipientWidth() - 20f * k), Pings.Colors[ColonyMap.ColonyColor(p)]);
+				slot++;
 			}
-			_teamPlayer[_teamCount] = p;
-			HudKit.Put(ref _teamNames[_teamCount], HudKit.KName, Name(p), Pings.Colors[ColonyMap.ColonyColor(p)]);
-			_teamCount++;
+			_namesTime = now;
+			_namesGen = HudKit.Gen;
+			_namesColony = s.MyColony;
 		}
-		for (int i = _teamCount; i < MaxTeam; i++)
-		{
-			HudKit.Off(_teamNames[i]);
-		}
+		HudKit.Put(ref _toLabel, HudKit.KName, CoopHud.TradeKeys ? "TAB" : "TO", CoopHud.Gold);
 		for (int r = 0; r < Supplies.ResourceCount; r++)
 		{
-			HudKit.Put(ref _have[r], HudKit.KNum, Supplies.Have(s.MyColony, r).ToString(), Color.Empty);
+			int have = Supplies.Have(s.MyColony, r);
+			bool selected = r == Supplies.Resource;
+			string value = _have[r] != null && _stock[r] == have ? _have[r].Text : have.ToString();
+			_stock[r] = have;
+			HudKit.Put(ref _have[r], HudKit.KText, value, have == 0 ? CoopHud.Coral : selected ? CoopHud.Lime : CoopHud.Ivory);
+			HudKit.Put(ref _labels[r], HudKit.KName, Supplies.ResourceName(r), selected ? CoopHud.Lime : CoopHud.Gold);
 		}
-		bool capped;
-		int arrive = Supplies.Arriving(s, out capped);
-		HudKit.Put(ref _amount, HudKit.KNum, $"{Supplies.ToSend(s)} \u2192 {arrive}", (arrive > 0) ? ArriveColor : WarnColor);
-		HudKit.Put(ref _sendText, HudKit.KName, "SEND", Color.FromArgb(245, 240, 220));
-		return size;
+		_chosen = Supplies.Chosen(s);
+		_cap = Supplies.Cap(s);
+		int sent = Math.Min(_chosen, _cap);
+		int arrive = Supplies.Arriving(s, out bool capped);
+		string amount = _amount != null && _sent == sent && _arrive == arrive ? _amount.Text : $"{sent} → {arrive}";
+		_sent = sent;
+		_arrive = arrive;
+		string status = _cap == 0 ? "Storage full" : _stock[Supplies.Resource] == 0 ? "No stock"
+			: _chosen == 0 ? (CoopHud.TradeKeys ? "+ / -  Amount" : "Set amount")
+			: arrive == 0 ? "Below tax minimum" : capped ? "Storage limit" : "Ready";
+		HudKit.Put(ref _amount, HudKit.KText, amount, arrive > 0 ? CoopHud.Lime : CoopHud.Ivory);
+		HudKit.Put(ref _tax, HudKit.KName, Tax, CoopHud.Gold);
+		HudKit.Put(ref _status, HudKit.KName, status, capped || _cap == 0 || _stock[Supplies.Resource] == 0 || (_chosen > 0 && arrive == 0) ? CoopHud.Coral : CoopHud.Ivory);
+		HudKit.Put(ref _sendText, HudKit.KText, CoopHud.TradeKeys ? "SEND ↵" : "SEND", arrive > 0 ? CoopHud.Lime : CoopHud.Ivory);
+		return new SizeF(PageW * k, RecipientHeight() + (TileH + CtrlH + NoteH) * k);
 	}
 
-	/// <summary>A colony's name on the page: its team's names, or "Colony n" when nobody plays it (at most 24 characters).</summary>
-	private static string Name(int colony)
-	{
-		string text = ColonyMap.NamesOf(colony);
-		if (string.IsNullOrEmpty(text))
-		{
-			text = "Colony " + (colony + 1);
-		}
-		text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
-		return (text.Length <= 24) ? text : (text.Substring(0, 23) + "..");
-	}
+	private static float RecipientWidth() => (PageW - LabelW + Gap) * HudKit.K / Math.Min(_teamCount, PerLine);
 
-	/// <summary>Places the page with its top left at (x, y), <paramref name="w"/> wide (after <see cref="Measure"/>).</summary>
+	private static float RecipientHeight() => ((_teamCount + PerLine - 1) / PerLine) * RowH * HudKit.K;
+
 	internal static void Place(Session s, DXScene scene, float x, float y, float w, int z)
 	{
 		float k = HudKit.K;
-		int zLight = z + 1;
-		int zButton = z + 2;
-		int zText = z + 3;
+		int button = z + 1;
+		int text = z + 2;
 		if (_reason != null && _reason.On)
 		{
 			HideControls();
-			HudKit.PlaceText(scene, _reason, x, y, RowH * k, zText);
+			CoopHud.Cell(scene, _reason, x, y, w, RowH * k, text);
 			return;
 		}
 		HudKit.Hide(_reason);
-		// the teammates
+		float gap = Gap * k;
 		float rowH = RowH * k;
-		HudKit.PlaceText(scene, _toLabel, x, y, rowH, zText);
-		float nx = x + _toLabel.W + 18f * k;
+		CoopHud.Cell(scene, _toLabel, x, y, (LabelW - Gap) * k, rowH - gap, text);
 		int to = Supplies.Recipient(s);
-		bool lit = false;
+		float step = RecipientWidth();
 		for (int i = 0; i < MaxTeam; i++)
 		{
-			HudKit.Cell c = _teamNames[i];
-			if (i >= _teamCount || c == null || !c.On)
+			if (i >= _teamCount)
 			{
-				HudKit.Hide(c);
+				HudKit.Hide(_teamNames[i]);
 				HudKit.Hide(_teamHit[i]);
 				continue;
 			}
-			HudKit.PlaceText(scene, c, nx, y, rowH, zText);
-			HudKit.Place(scene, _teamHit[i], nx - 8f * k, y, c.W + 16f * k, rowH, zButton);
-			if (_teamPlayer[i] == to)
+			bool selected = _teamPlayer[i] == to;
+			float nx = x + LabelW * k + (i % PerLine) * step;
+			float ny = y + (i / PerLine) * rowH;
+			_teamHit[i].ColorHue = selected ? Selected : Face;
+			HudKit.Place(scene, _teamHit[i], nx, ny, step - gap, rowH - gap, button);
+			CoopHud.Cell(scene, _teamNames[i], nx + 6f * k, ny, step - 20f * k, rowH - gap, text);
+			if (selected)
 			{
-				HudKit.Place(scene, _teamLight, nx - 8f * k, y + 4f * k, c.W + 16f * k, rowH - 8f * k, zLight);
-				lit = true;
+				HudKit.Place(scene, _teamLight, nx, ny + rowH - gap - 4f * k, step - gap, 4f * k, text);
 			}
-			nx += c.W + 18f * k;
 		}
-		if (!lit)
-		{
-			HudKit.Hide(_teamLight);
-		}
-		// the resources
-		float ty = y + rowH;
-		float tileW = TileW * k;
+		float ty = y + RecipientHeight();
+		float tileW = (w + gap) / Supplies.ResourceCount - gap;
 		float icon = TileIcon * k;
 		for (int r = 0; r < Supplies.ResourceCount; r++)
 		{
-			float tx = x + r * (TileW + TileGap) * k;
-			HudKit.Place(scene, _icon[r], tx + (tileW - icon) / 2f, ty + 10f * k, icon, icon, zText);
-			HudKit.PlaceText(scene, _have[r], tx + (tileW - HudKit.W(_have[r])) / 2f, ty + 66f * k, 40f * k, zText);
-			HudKit.Place(scene, _tileHit[r], tx, ty, tileW, TileH * k, zButton);
-			if (r == Supplies.Resource)
+			float tx = x + r * (tileW + gap);
+			bool selected = r == Supplies.Resource;
+			_tileHit[r].ColorHue = selected ? Selected : Face;
+			HudKit.Place(scene, _tileHit[r], tx, ty, tileW, TileH * k, button);
+			float inset = _icon[r] == null ? 0f : icon;
+			HudKit.Place(scene, _icon[r], tx + 4f * k, ty + 6f * k, icon, icon, text);
+			CoopHud.Cell(scene, _labels[r], tx + inset + 4f * k, ty + 6f * k, tileW - inset - 8f * k, icon, text);
+			CoopHud.Cell(scene, _have[r], tx + 5f * k, ty + 52f * k, tileW - 10f * k, 46f * k, text);
+			if (selected)
 			{
-				HudKit.Place(scene, _tileLight, tx, ty + 4f * k, tileW, TileH * k - 8f * k, zLight);
+				HudKit.Place(scene, _tileLight, tx, ty + (TileH - 5f) * k, tileW, 5f * k, text);
 			}
 		}
-		// the slider and Send
 		float cy = ty + TileH * k;
 		float ctrlH = CtrlH * k;
 		float sw = SendW * k;
 		float sh = SendH * k;
 		float sx = x + w - sw;
-		float thumbW = ThumbW * k;
-		_trackX = x + thumbW / 2f;
-		_trackW = Math.Max(1f, sx - 30f * k - thumbW - x);
-		PlaceSlider(s, scene, cy, ctrlH, z);
-		bool capped;
-		bool canSend = Supplies.Arriving(s, out capped) > 0;
-		HudKit.Place(scene, _send, sx, cy + (ctrlH - sh) / 2f, sw, sh, zButton);
-		_send.Opacity = canSend ? 1f : 0.55f;
-		HudKit.PlaceText(scene, _sendText, sx + (sw - HudKit.W(_sendText)) / 2f, cy + (ctrlH - sh) / 2f, sh, zText);
-		_sendText.T.Opacity = canSend ? 1f : 0.6f;
-		// sent → arrives
-		HudKit.PlaceText(scene, _amount, x, cy + ctrlH, NoteH * k, zText);
+		float sy = cy + (ctrlH - sh) / 2f;
+		_trackX = x + ThumbW * k / 2f;
+		_trackW = sx - (30f + ThumbW) * k - x;
+		PlaceSlider(scene, cy, ctrlH, z);
+		float edge = Math.Max(1f, 3f * k);
+		_sendEdge.ColorHue = _arrive > 0 ? CoopHud.Gold : CoopHud.Brass;
+		HudKit.Place(scene, _sendEdge, sx - edge, sy - edge, sw + 2f * edge, sh + 2f * edge, z);
+		_send.ColorHue = _arrive > 0 ? Selected : Face;
+		HudKit.Place(scene, _send, sx, sy, sw, sh, button);
+		CoopHud.Cell(scene, _sendText, sx + gap, sy, sw - 2f * gap, sh, text);
+		_sendText.T.Opacity = _arrive > 0 ? 1f : 0.65f;
+		float noteY = cy + ctrlH;
+		HudKit.Place(scene, _rule, x, noteY, w, 2f * k, z);
+		CoopHud.Cell(scene, _amount, x, noteY, 302f * k, NoteH * k, text, 0f);
+		CoopHud.Cell(scene, _tax, x + 312f * k, noteY, 144f * k, NoteH * k, text);
+		CoopHud.Cell(scene, _status, x + 466f * k, noteY, 302f * k, NoteH * k, text, 1f);
 	}
 
-	/// <summary>The slider: 0 at the left, all this colony has at the right; red beyond what the teammate's storage takes.</summary>
-	private static void PlaceSlider(Session s, DXScene scene, float cy, float ctrlH, int z)
+	/// <summary>The red section exceeds the destination's storage. The thumb still tracks the full requested amount.</summary>
+	private static void PlaceSlider(DXScene scene, float cy, float ctrlH, int z)
 	{
 		float k = HudKit.K;
-		int have = Supplies.Have(s.MyColony, Supplies.Resource);
-		int chosen = Supplies.Chosen(s);
-		int cap = Supplies.Cap(s);
+		int have = _stock[Supplies.Resource];
+		int chosen = _chosen;
+		int cap = _cap;
 		float trackH = TrackH * k;
 		float ty = cy + (ctrlH - trackH) / 2f;
 		float x0 = _trackX;
@@ -376,33 +379,21 @@ internal static class TradeHud
 		HudKit.Place(scene, _trackHit, x0 - thumbW / 2f, cy, tw + thumbW, ctrlH, z + 7);
 	}
 
-	private static void AllOff()
-	{
-		HudKit.Off(_toLabel);
-		HudKit.Off(_amount);
-		HudKit.Off(_sendText);
-		for (int i = 0; i < MaxTeam; i++)
-		{
-			HudKit.Off(_teamNames[i]);
-		}
-		for (int r = 0; r < Supplies.ResourceCount; r++)
-		{
-			HudKit.Off(_have[r]);
-		}
-	}
-
 	private static void HideControls()
 	{
+		if (!_made)
+		{
+			return;
+		}
 		HudKit.Hide(_toLabel);
 		HudKit.Hide(_amount);
 		HudKit.Hide(_sendText);
-		HudKit.Hide(_tileLight);
-		HudKit.Hide(_teamLight);
-		foreach (DXObject o in SliderParts())
+		HudKit.Hide(_status);
+		HudKit.Hide(_tax);
+		foreach (DXObject o in _parts)
 		{
 			HudKit.Hide(o);
 		}
-		HudKit.Hide(_send);
 		for (int i = 0; i < MaxTeam; i++)
 		{
 			HudKit.Hide(_teamNames[i]);
@@ -411,14 +402,10 @@ internal static class TradeHud
 		for (int r = 0; r < Supplies.ResourceCount; r++)
 		{
 			HudKit.Hide(_have[r]);
+			HudKit.Hide(_labels[r]);
 			HudKit.Hide(_icon[r]);
 			HudKit.Hide(_tileHit[r]);
 		}
-	}
-
-	private static DXObject[] SliderParts()
-	{
-		return new DXObject[8] { _track, _fill, _over, _overFill, _capMark, _thumbEdge, _thumb, _trackHit };
 	}
 
 	/// <summary>Hides the page (another page is shown, the panel is folded, or the HUD is hidden).</summary>
@@ -433,6 +420,8 @@ internal static class TradeHud
 	internal static void Reset()
 	{
 		HudKit.Remove(ref _toLabel);
+		HudKit.Remove(ref _status);
+		HudKit.Remove(ref _tax);
 		HudKit.Remove(ref _amount);
 		HudKit.Remove(ref _sendText);
 		HudKit.Remove(ref _reason);
@@ -445,21 +434,23 @@ internal static class TradeHud
 		for (int r = 0; r < Supplies.ResourceCount; r++)
 		{
 			HudKit.Remove(ref _have[r]);
+			HudKit.Remove(ref _labels[r]);
 			HudKit.Remove(_icon[r]);
 			HudKit.Remove(_tileHit[r]);
 			_icon[r] = null;
 			_tileHit[r] = null;
 		}
-		foreach (DXObject o in SliderParts())
+		if (_parts != null)
 		{
-			HudKit.Remove(o);
+			foreach (DXObject o in _parts)
+			{
+				HudKit.Remove(o);
+			}
 		}
-		foreach (DXObject o in new DXObject[3] { _tileLight, _teamLight, _send })
-		{
-			HudKit.Remove(o);
-		}
-		_track = (_fill = (_over = (_overFill = (_capMark = (_thumbEdge = (_thumb = (_trackHit = null)))))));
-		_tileLight = (_teamLight = (_send = null));
+		_parts = null;
+		_track = _fill = _over = _overFill = _capMark = _thumbEdge = _thumb = _trackHit = null;
+		_tileLight = _teamLight = _send = _sendEdge = _rule = null;
+		_namesGen = -1;
 		_made = false;
 		_drag = false;
 		_teamCount = 0;

@@ -6,6 +6,7 @@ using DXVision;
 using HarmonyLib;
 using TABMP.Game;
 using TABMP.Net;
+using TABMP.Sim;
 
 namespace TABMP.MP;
 
@@ -87,12 +88,12 @@ public static class ColonySaves
 	/// and no zombies at all - and its .tabmp, made from the live game, no longer matched it. The save runs as player 0, so
 	/// the gathered state is the one written.</para>
 	/// </summary>
-	private static void Save_Prefix(string __0, bool __2, out int __state)
+	private static bool Save_Prefix(string __0, bool __2, out int __state)
 	{
 		__state = -1;
 		if (__2)
 		{
-			return;
+			return true;
 		}
 		// The game pauses around its save, and that pause waits for the running tick. In a co-op game the pause is
 		// skipped (PauseGate), so the wait is made here: the save reads the game between two ticks.
@@ -100,11 +101,12 @@ public static class ColonySaves
 		{
 			try
 			{
-				Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+				Driver.WaitForSimulation();
 			}
 			catch (Exception e)
 			{
-				Log.Warn("Save: waiting for the running tick failed: " + (e.InnerException ?? e).Message);
+				Log.Error("Save skipped: the simulation did not reach a safe boundary", e);
+				return false;
 			}
 		}
 		if (Colonies.On)
@@ -117,7 +119,7 @@ public static class ColonySaves
 			string path = SidecarFor(text);
 			if (string.Equals(Path.GetFileNameWithoutExtension(path), Session.RecSave, StringComparison.OrdinalIgnoreCase))
 			{
-				return;
+				return true;
 			}
 			// mc43: also right after the session (the game's "save and exit" saves again once the level is left: mc42
 			// emptied the .tabmp there) - the colonies are still in memory; a single-colony game writes nothing (a
@@ -125,7 +127,7 @@ public static class ColonySaves
 			if (!Ownership.On)
 			{
 				SaveShots.Request(text, path, null);
-				return;
+				return true;
 			}
 			Ownership.SnapshotForSave();
 			Colonies.SnapshotForSave();
@@ -135,7 +137,7 @@ public static class ColonySaves
 			{
 				Log.Info("Colony saves: \"" + text + "\" - no owners to keep (not a multi-colony game any more); its .tabmp is left as it is");
 				SaveShots.Request(text, path, null);
-				return;
+				return true;
 			}
 			string[] array = NamesForSave();
 			SaveShots.Request(text, path, array);
@@ -156,6 +158,7 @@ public static class ColonySaves
 		{
 			Log.Warn("Colony saves: writing the colonies beside \"" + __0 + "\" failed: " + ex.Message);
 		}
+		return true;
 	}
 
 	private static Exception Save_Finalizer(Exception __exception, int __state)

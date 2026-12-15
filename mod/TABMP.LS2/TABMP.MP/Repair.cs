@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
 using DXVision;
 using TABMP.Game;
 using TABMP.Net;
@@ -19,17 +18,14 @@ namespace TABMP.MP;
 ///   2. both take a field dump of every shared entity at R-1; the client's goes to the host (desync message, kind 4);
 ///   3. the host compares them, and sends the full state (StateSync, as for a start state) of every entity that differs
 ///      (plus the moving units next to them), the colony's level-state numbers and the world grid (kind 5);
-///   4. the client applies them and takes the checksum of R-1 again (kind 6; the host took its own when it held, so
-///      the comparison doesn't need R-1 to be a checksummed tick). If it now equals the host's, the host
+///   4. the client applies them and reports success and its digest (kind 6). Both digests cover the sealed
+///      boundary before R, including grids and level state not in the tick checksum. If they match, the host
 ///      lets the lockstep go on (kind 7); if not - or if an entity exists on one side only, or it takes too long, or
 ///      4 repairs already succeeded in the last minute - the host falls back to the full resync (kind 8).
 /// After a repair both games rebuild the physics world at tick R and forget their recent paths, so neither carries
 /// hidden state from before the repair.
 /// The repair's two dumps also make the desync report. --no-repair turns it off (full resync, as before).
-/// Messages ride on MsgType.DesyncDump (kinds 3 to 9), so the network protocol is unchanged.
-/// 0.25.1: co-op compares checksums every N ticks (10), so "the first differing tick" is the first checksummed tick
-/// after the divergence; the repair works from whole field dumps, so the gap doesn't matter to it, and the host takes
-/// the checksum of R-1 itself (it may not be a checksummed tick).
+/// Messages ride on MsgType.DesyncDump (kinds 3 to 9). No repair digest goes into the normal tick comparison.
 /// </summary>
 public sealed partial class Session
 {
@@ -60,6 +56,9 @@ public sealed partial class Session
 	private const double RepairWindowMs = 60000.0;
 
 	private bool _repairDumped;           // this machine's dump at R-1 is taken (host) / sent (client)
+
+	/// <summary>Host: measured with the corrections. Client: measured only after they were applied successfully.</summary>
+	private ulong? _repairDigest;
 
 	/// <summary>Host: its own field dump at R-1 and the client's (packed), compared once both are here.</summary>
 	private Dictionary<ulong, string> _repairMine;
@@ -196,6 +195,7 @@ public sealed partial class Session
 		ls.HoldAt = _repairR;
 		_repairStarted = Now;
 		_repairDumped = false;
+		_repairDigest = null;
 		_repairMine = null;
 		_repairTheirs = null;
 		_dumpTick = -1L;          // the repair's dumps make the desync report
@@ -220,9 +220,9 @@ public sealed partial class Session
 			// Round trips measured during the hold are not normal network delay: the automatic input delay ignores them.
 			QuietAutoDelay();
 		}
-		QuietAutoDelay();
 		_repairR = -1L;
 		_repairDumped = false;
+		_repairDigest = null;
 		_repairMine = null;
 		_repairTheirs = null;
 		if (Lock is Lockstep ls)
@@ -231,20 +231,11 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Both games have run every tick before R and none is running.</summary>
+	/// <summary>Tick R-1 and the deferred work before R have finished. No game logic may still be running.</summary>
 	private bool AtHold()
 	{
-		if (_repairR < 0 || Lock == null || State != SessionState.Running || Driver.InTick)
-		{
-			return false;
-		}
-		// 0.25.1: R-1 needn't have a checksum (co-op compares every N ticks): it is taken with the field dump.
-		if (Lock.NextTick != _repairR)
-		{
-			return false;
-		}
-		Task task = DXGame.Current != null ? Engine.TaskLogic(DXGame.Current) : null;
-		return task == null || task.IsCompleted;
+		return _repairR >= 0 && State == SessionState.Running && Lock?.NextTick == _repairR
+			&& DXGame.Current != null && Driver.AtBoundary(_repairR);
 	}
 
 	/// <summary>Every frame (Pump).</summary>
@@ -265,32 +256,27 @@ public sealed partial class Session
 		}
 		_repairDumped = true;
 		var sw = System.Diagnostics.Stopwatch.StartNew();
-		Dictionary<ulong, string> dump;
 		try
 		{
-			dump = StateDump.Take();
+			var dump = StateDump.Take();
+			Log.Info($"Repair: field dump of {dump.Count} entities before tick {_repairR} ({sw.ElapsedMilliseconds} ms)" + ResyncT);
+			if (!HostMode)
+			{
+				byte[] packed = StateDump.Pack(dump);
+				SendDump(RepTheirs, _repairR - 1, packed);
+				Log.Info($"Repair: sent this game's field dump to the host ({packed.Length / 1024} KB)");
+				return;
+			}
+			_repairMine = dump;
 		}
 		catch (Exception e)
 		{
 			Log.Error("Repair: field dump failed", e);
 			if (HostMode) RepairFail("the field dump failed");
+			else SendRepairResult(null, "the field dump failed");
 			return;
 		}
-		Log.Info($"Repair: field dump of {dump.Count} entities at the end of tick {_repairR - 1} ({sw.ElapsedMilliseconds} ms)" + ResyncT);
-		if (HostMode)
-		{
-			_repairMine = dump;
-			// 0.25.1: R-1 may not be a checksummed tick: take its checksum now, while both games are at the end of
-			// R-1, for the comparison with the client's checksum after the repair (kind 6)
-			_myHashes[_repairR - 1] = Checksum.Take(_repairR - 1).Hash;
-			TryRepair();
-		}
-		else
-		{
-			byte[] packed = StateDump.Pack(dump);
-			SendDump(RepTheirs, _repairR - 1, packed);
-			Log.Info($"Repair: sent this game's field dump to the host ({packed.Length / 1024} KB)");
-		}
+		TryRepair();
 	}
 
 	/// <summary>Repair messages (OnDesyncDump, kinds 3 to 8).</summary>
@@ -299,10 +285,11 @@ public sealed partial class Session
 		switch (kind)
 		{
 		case RepHold:
-			if (IsClient)
+			if (IsClient && _repairR < 0 && tick >= 0)
 			{
 				_repairR = tick;
 				_repairDumped = false;
+				_repairDigest = null;
 				_dumpTick = -1L;
 				_repairStarted = Now;
 				if (!_resyncClock.IsRunning) _resyncClock.Restart();
@@ -311,7 +298,7 @@ public sealed partial class Session
 			}
 			break;
 		case RepTheirs:
-			if (HostMode && _repairR >= 0 && tick == _repairR - 1)
+			if (HostMode && _repairR >= 0 && tick == _repairR - 1 && _repairTheirs == null)
 			{
 				_repairTheirs = b;
 				Log.Info($"Repair: the other player's field dump arrived ({b.Length / 1024} KB)" + ResyncT);
@@ -319,7 +306,7 @@ public sealed partial class Session
 			}
 			break;
 		case RepData:
-			if (IsClient && _repairR >= 0 && tick == _repairR - 1)
+			if (IsClient && _repairR >= 0 && tick == _repairR - 1 && !_repairDigest.HasValue)
 			{
 				ApplyRepair(b);
 			}
@@ -327,26 +314,36 @@ public sealed partial class Session
 		case RepResult:
 			if (HostMode && _repairR >= 0 && tick == _repairR - 1)
 			{
-				ulong theirs = BitConverter.ToUInt64(b, 0);
-				string summary = b.Length > 8 ? System.Text.Encoding.UTF8.GetString(b, 8, b.Length - 8) : "";
-				_myHashes.TryGetValue(tick, out var mine);
-				if (theirs == mine)
+				if (b.Length < 9 || b[0] != 1)
 				{
-					RepairSucceeded(summary);
+					if (b.Length > 1 && b[0] == 0) Log.Warn("Repair: " + System.Text.Encoding.UTF8.GetString(b, 1, b.Length - 1));
+					RepairFail("the other game could not apply the repair");
+					break;
 				}
-				else
+				ulong theirs = BitConverter.ToUInt64(b, 1);
+				string summary = System.Text.Encoding.UTF8.GetString(b, 9, b.Length - 9);
+				if (!_repairDigest.HasValue || !AtHold())
 				{
-					Log.Warn($"Repair: after the repair the other game's checksum of tick {tick} is {theirs:X16}, this one's {mine:X16} ({summary})");
+					RepairFail("repair result outside the verified hold");
+				}
+				else if (theirs != _repairDigest.Value)
+				{
+					Log.Warn($"Repair: before tick {_repairR} the other game's digest is {theirs:X16}, this one's {_repairDigest.Value:X16} ({summary})");
 					RepairFail("the games still differed after the repair");
 				}
+				else RepairSucceeded(summary);
 			}
 			break;
 		case RepDone:
-			if (IsClient)
+			if (IsClient && _repairR >= 0 && tick == _repairR)
 			{
+				if (!_repairDigest.HasValue || !AtHold())
+				{
+					CoopAbort("the repair completed outside the verified hold");
+					break;
+				}
 				long from = _repairR;
-				QuietAutoDelay();
-				_repairR = -1L;
+				RepairReset();
 				Driver.RebuildPhysicsAt = from;
 				// 0.13.8: recent paths are game state: a path found on one PC only (the unit that went out of step) would be reused
 				// there for a nearby request and worked out afresh on the other PC - both forget them at the same point
@@ -368,10 +365,9 @@ public sealed partial class Session
 			}
 			break;
 		case RepAbort:
-			if (IsClient)
+			if (IsClient && _repairR >= 0)
 			{
-				QuietAutoDelay();
-				_repairR = -1L;
+				RepairReset();
 				Log.Info("Co-op: the repair was given up - the host resyncs" + ResyncT);
 			}
 			break;
@@ -387,6 +383,11 @@ public sealed partial class Session
 	{
 		if (!HostMode || _repairR < 0 || _repairMine == null || _repairTheirs == null)
 		{
+			return;
+		}
+		if (!AtHold())
+		{
+			RepairFail("the game left the repair boundary");
 			return;
 		}
 		Dictionary<ulong, string> theirs;
@@ -434,6 +435,7 @@ public sealed partial class Session
 			state = StateSync.Capture(new HashSet<ulong>(ids));
 			level = LevelBytes();
 			grid = GridSync.Capture();
+			_repairDigest = Checksum.RepairDigest(level);
 		}
 		catch (Exception e3)
 		{
@@ -455,39 +457,46 @@ public sealed partial class Session
 		}
 	}
 
-	/// <summary>Client: applies the host's corrections and sends back the new checksum of R-1 with a summary (kind 6).</summary>
+	/// <summary>Client: verify the resulting live state, never just the bytes that were received.</summary>
 	private void ApplyRepair(byte[] b)
 	{
 		var sw = System.Diagnostics.Stopwatch.StartNew();
 		string summary;
-		ulong hash = 0;
 		try
 		{
-			byte[] state, level, grid;
-			using (var r = new BinaryReader(new MemoryStream(b)))
-			{
-				state = r.ReadBlock();
-				level = r.ReadBlock();
-				grid = r.ReadBlock();
-			}
-			string s1 = StateSync.Apply(state, complete: false, out int missing, out int _);
-			string s2 = ApplyLevel(level);
-			string s3 = GridSync.CompareAndApply(grid, apply: true);
-			hash = Checksum.Take(_repairR - 1).Hash;
-			summary = $"units: {s1}; level: {s2}; grid: {s3}";
-			if (missing > 0) summary = $"{missing} units missing here; " + summary;
+			if (!_repairDumped || !AtHold()) throw new InvalidOperationException("Not at the repair boundary");
+			using var r = new BinaryReader(new MemoryStream(b));
+			string units = StateSync.ApplyRepair(r.ReadBlock());
+			string level = ApplyLevel(r.ReadBlock());
+			string grid = GridSync.ApplyRequired(r.ReadBlock());
+			if (r.Remaining() != 0) throw new InvalidDataException("Trailing repair data");
+			summary = $"units: {units}; level: {level}; grid: {grid}";
+			_repairDigest = Checksum.RepairDigest(LevelBytes());
 		}
 		catch (Exception e)
 		{
 			Log.Error("Repair: applying the host's state failed", e);
 			summary = "applying failed: " + e.Message;
+			_repairDigest = null;
 		}
-		Log.Info($"Repair applied in {sw.ElapsedMilliseconds} ms: {summary}; checksum of tick {_repairR - 1} now {hash:X16}" + ResyncT);
-		CoopNote("repair applied: " + summary);
-		byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Length > 2000 ? summary.Substring(0, 2000) : summary);
-		byte[] payload = new byte[8 + text.Length];
-		BitConverter.GetBytes(hash).CopyTo(payload, 0);
-		text.CopyTo(payload, 8);
+		Log.Info($"Repair in {sw.ElapsedMilliseconds} ms: {summary}; digest before tick {_repairR}: {_repairDigest:X16}" + ResyncT);
+		CoopNote("repair: " + summary);
+		SendRepairResult(_repairDigest, summary);
+	}
+
+	// Kind 6: success byte, only on success the digest (zero is valid), then a UTF-8 summary.
+	private void SendRepairResult(ulong? digest, string summary)
+	{
+		if (summary.Length > 2000) summary = summary.Substring(0, 2000);
+		var utf8 = System.Text.Encoding.UTF8;
+		int offset = digest.HasValue ? 9 : 1;
+		byte[] payload = new byte[offset + utf8.GetByteCount(summary)];
+		if (digest.HasValue)
+		{
+			payload[0] = 1;
+			BitConverter.GetBytes(digest.Value).CopyTo(payload, 1);
+		}
+		utf8.GetBytes(summary, 0, summary.Length, payload, offset);
 		SendDump(RepResult, _repairR - 1, payload);
 	}
 
@@ -564,11 +573,13 @@ public sealed partial class Session
 		if (_levelFields == null)
 		{
 			var list = new List<FieldInfo>();
+			var clock = Checksum.WallClockFields(ls.GetType());
 			for (Type t = ls.GetType(); t != null && t != typeof(object); t = t.BaseType)
 			{
 				list.AddRange(t.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-					.Where(f => f.FieldType.IsPrimitive && f.FieldType != typeof(IntPtr) && f.FieldType != typeof(UIntPtr)));
+					.Where(f => f.FieldType.IsPrimitive && StateSync.IsPlain(f.FieldType) && !clock.Contains(f.Name)));
 			}
+			if (list.Count == 0) throw new InvalidDataException("No shared level values");
 			_levelFields = list.OrderBy(LevelKey, StringComparer.Ordinal).ToArray();
 		}
 		return _levelFields;
@@ -628,13 +639,42 @@ public sealed partial class Session
 		return added;
 	}
 
-	/// <summary>The colony's numbers (every primitive field of the level state), its noise grid and the next id.</summary>
+	/// <summary>The game state only: no PC's clock, pause or save bookkeeping. Binary plain values preserve
+	/// exact float bits and also cover the per-colony nullable, boolean and point fields.</summary>
 	private static byte[] LevelBytes()
 	{
 		int savedActing = Ownership.Enter(0);
 		try
 		{
-			return LevelBytes0();
+			object ls = Hud.LevelState() ?? throw new InvalidDataException("No level state");
+			using var ms = new MemoryStream();
+			using var w = new BinaryWriter(ms);
+			w.Write(SimContext.NextId);
+			FieldInfo[] fields = LevelFields(ls);
+			w.Write(fields.Length);
+			foreach (FieldInfo f in fields)
+			{
+				w.Write(LevelKey(f));
+				StateSync.WriteValue(w, f.FieldType, f.GetValue(ls));
+			}
+			int[,] act = RequiredActivity(ls);
+			w.Write(act.GetLength(0));
+			w.Write(act.GetLength(1));
+			foreach (int x in act) w.Write(x);
+			int players = RepairPlayers();
+			w.Write(players);
+			for (int p = 1; p < players; p++)
+			{
+				var values = ColonyValues(p, ls);
+				w.Write(values.Length);
+				foreach (var v in values)
+				{
+					w.Write(v.name);
+					StateSync.WriteValue(w, v.f.FieldType, v.value);
+				}
+			}
+			w.Flush();
+			return ms.ToArray();
 		}
 		finally
 		{
@@ -642,145 +682,80 @@ public sealed partial class Session
 		}
 	}
 
-	private static byte[] LevelBytes0()
+	private static int[,] RequiredActivity(object ls)
 	{
-		object ls = Hud.LevelState();
-		using var ms = new MemoryStream();
-		using (var w = new BinaryWriter(ms))
-		{
-			w.Write(SimContext.NextId);
-			FieldInfo[] fs = ls == null ? new FieldInfo[0] : LevelFields(ls);
-			w.Write(fs.Length);
-			foreach (FieldInfo f in fs)
-			{
-				w.Write(LevelKey(f));
-				object v = f.GetValue(ls);
-				w.Write(Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "");
-				w.Write(f.FieldType == typeof(float) ? BitConverter.ToInt32(BitConverter.GetBytes((float)v), 0)
-					: f.FieldType == typeof(double) ? BitConverter.DoubleToInt64Bits((double)v) : 0L);
-			}
-			int[,] act = Checksum.Activity(ls);
-			if (act == null)
-			{
-				w.Write(-1);
-			}
-			else
-			{
-				w.Write(act.GetLength(0)); w.Write(act.GetLength(1));
-				foreach (int x in act) w.Write(x);
-			}
-			// mc15: the other players' colony numbers
-			int players = Colonies.On ? Colonies.Players : 1;
-			w.Write(players);
-			for (int p = 1; p < players; p++)
-			{
-				var vals = Colonies.PlayerValues(p).ToList();
-				w.Write(vals.Count);
-				foreach (var v in vals)
-				{
-					w.Write(v.name);
-					w.Write(Convert.ToString(v.value, System.Globalization.CultureInfo.InvariantCulture) ?? "");
-					w.Write(v.f.FieldType == typeof(float) ? BitConverter.ToInt32(BitConverter.GetBytes((float)v.value), 0) : 0L);
-				}
-			}
-		}
-		return ms.ToArray();
+		int[,] act = Checksum.Activity(ls);
+		if (act == null || act.Length == 0) throw new InvalidDataException("No level noise grid");
+		return act;
 	}
 
-	/// <summary>
-	/// Applies <see cref="LevelBytes"/> from the host: NextId, each level-state field (floats and doubles by their exact
-	/// bits, the rest from text) and the noise grid. Returns what was corrected, or "the same".
-	/// </summary>
+	private static int RepairPlayers()
+	{
+		if (!Colonies.On) return 1;
+		if (Colonies.Players < 2) throw new InvalidDataException("Missing colony states");
+		return Colonies.Players;
+	}
+
+	private static (string name, object value, FieldInfo f)[] ColonyValues(int player, object ls)
+	{
+		var clock = Checksum.WallClockFields(ls.GetType());
+		var values = Colonies.PlayerValues(player).Where(v => !clock.Contains(v.f.Name)).ToArray();
+		if (values.Length == 0 || values.Any(v => !StateSync.IsPlain(v.f.FieldType)))
+			throw new InvalidDataException($"Missing or incompatible values for colony {player}");
+		return values;
+	}
+
 	private static string ApplyLevel(byte[] b)
 	{
 		int savedActing = Ownership.Enter(0);
 		try
 		{
-			return ApplyLevel0(b);
+			object ls = Hud.LevelState() ?? throw new InvalidDataException("No level state");
+			using var r = new BinaryReader(new MemoryStream(b));
+			int changed = 0;
+			var names = new List<string>();
+			long nextId = r.ReadInt64();
+			if (SimContext.NextId != nextId) { names.Add($"NextId {SimContext.NextId}->{nextId}"); SimContext.NextId = nextId; changed++; }
+			FieldInfo[] fields = LevelFields(ls);
+			if (r.ReadInt32() != fields.Length) throw new InvalidDataException("Level field count mismatch");
+			foreach (FieldInfo f in fields) ApplyField(ls, f, LevelKey(f), f.GetValue(ls));
+
+			int[,] act = RequiredActivity(ls);
+			if (r.ReadInt32() != act.GetLength(0) || r.ReadInt32() != act.GetLength(1))
+				throw new InvalidDataException("Noise grid size mismatch");
+			int diff = 0;
+			for (int i = 0; i < act.GetLength(0); i++)
+				for (int j = 0; j < act.GetLength(1); j++)
+				{
+					int x = r.ReadInt32();
+					if (act[i, j] != x) { act[i, j] = x; diff++; }
+				}
+			if (diff > 0) { names.Add($"noise grid cells x{diff}"); changed++; }
+			int players = RepairPlayers();
+			if (r.ReadInt32() != players) throw new InvalidDataException("Colony count mismatch");
+			for (int p = 1; p < players; p++)
+			{
+				object state = Colonies.StateOf(p) ?? throw new InvalidDataException($"Missing colony {p}");
+				var values = ColonyValues(p, ls);
+				if (r.ReadInt32() != values.Length) throw new InvalidDataException($"Field count mismatch for colony {p}");
+				foreach (var v in values) ApplyField(state, v.f, v.name, v.value);
+			}
+			if (r.Remaining() != 0) throw new InvalidDataException("Trailing level state");
+			return changed == 0 ? "the same" : $"{changed} corrected ({string.Join(", ", names)})";
+
+			void ApplyField(object state, FieldInfo f, string expected, object current)
+			{
+				if (r.ReadStringBounded(65536) != expected) throw new InvalidDataException($"Missing level field {expected}");
+				object value = StateSync.ReadValue(r, f.FieldType);
+				if (Equals(current, value)) return;
+				f.SetValue(state, value);
+				changed++;
+				if (names.Count < 12) names.Add(G.ReadableFieldName("ZX.ZXLevelState", f.Name) + $" {current}->{value}");
+			}
 		}
 		finally
 		{
 			Ownership.Restore(savedActing);
 		}
-	}
-
-	private static string ApplyLevel0(byte[] b)
-	{
-		object ls = Hud.LevelState();
-		if (ls == null) return "no level state here";
-		int changed = 0;
-		var names = new List<string>();
-		using (var r = new BinaryReader(new MemoryStream(b)))
-		{
-			long nextId = r.ReadInt64();
-			if (SimContext.NextId != nextId) { names.Add($"NextId {SimContext.NextId}->{nextId}"); SimContext.NextId = nextId; changed++; }
-			var byName = LevelFields(ls).ToDictionary(LevelKey);
-			int n = r.ReadInt32();
-			for (int i = 0; i < n; i++)
-			{
-				string name = r.ReadStringBounded(65536); string text = r.ReadStringBounded(65536); long bits = r.ReadInt64();
-				if (!byName.TryGetValue(name, out var f)) continue;
-				object v;
-				if (f.FieldType == typeof(float)) v = BitConverter.ToSingle(BitConverter.GetBytes((int)bits), 0);
-				else if (f.FieldType == typeof(double)) v = BitConverter.Int64BitsToDouble(bits);
-				else if (f.FieldType == typeof(bool)) v = text == "True";
-				else if (f.FieldType == typeof(char)) v = text.Length > 0 ? text[0] : '\0';
-				else v = Convert.ChangeType(text, f.FieldType, System.Globalization.CultureInfo.InvariantCulture);
-				object cur = f.GetValue(ls);
-				if (!Equals(cur, v))
-				{
-					f.SetValue(ls, v);
-					changed++;
-					if (names.Count < 12) names.Add(G.ReadableFieldName("ZX.ZXLevelState", f.Name) + $" {cur}->{v}");
-				}
-			}
-			int d0 = r.ReadInt32();
-			if (d0 >= 0)
-			{
-				int d1 = r.ReadInt32();
-				int[,] act = Checksum.Activity(ls);
-				int diff = 0;
-				bool same = act != null && act.GetLength(0) == d0 && act.GetLength(1) == d1;
-				for (int i = 0; i < d0; i++)
-					for (int j = 0; j < d1; j++)
-					{
-						int x = r.ReadInt32();
-						if (same && act[i, j] != x) { act[i, j] = x; diff++; }
-					}
-				if (diff > 0) { names.Add($"noise grid cells x{diff}"); changed++; }
-			}
-			// mc15: the other players' colony numbers
-			if (r.BaseStream.Position < r.BaseStream.Length)
-			{
-				int players = r.ReadInt32();
-				for (int p = 1; p < players; p++)
-				{
-					var mine = Colonies.PlayerValues(p).ToDictionary(x => x.name);
-					object lsP = Colonies.StateOf(p);
-					int cnt = r.ReadInt32();
-					for (int i = 0; i < cnt; i++)
-					{
-						string name = r.ReadStringBounded(65536); string text = r.ReadStringBounded(65536); long bits = r.ReadInt64();
-						if (lsP == null || !mine.TryGetValue(name, out var cur)) continue;
-						FieldInfo f = cur.f;
-						object v;
-						try
-						{
-							if (f.FieldType == typeof(float)) v = BitConverter.ToSingle(BitConverter.GetBytes((int)bits), 0);
-							else if (f.FieldType == typeof(int)) v = int.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
-							else continue;
-						}
-						catch { continue; }
-						if (!Equals(cur.value, v))
-						{
-							f.SetValue(lsP, v);
-							changed++;
-							if (names.Count < 12) names.Add($"player {p} " + G.ReadableFieldName("ZX.ZXLevelState", f.Name) + $" {cur.value}->{v}");
-						}
-					}
-				}
-			}
-		}
-		return changed == 0 ? "the same" : $"{changed} corrected ({string.Join(", ", names)})";
 	}
 }

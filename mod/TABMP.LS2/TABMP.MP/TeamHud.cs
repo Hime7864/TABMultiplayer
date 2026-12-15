@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -39,7 +38,7 @@ namespace TABMP.MP;
 /// The standing part is read every <see cref="Every"/> ticks after the tick (<see cref="AfterTick"/>); the loss
 /// counters are carried over resyncs and game saves (start.bin, the save's .tabmp) like the owners. Neither is part of
 /// the checksum, and nothing here writes game state. The table is the Team page of the co-op panel
-/// (<see cref="CoopHud"/>), in the HUD's own number font and icons. The final scores are written to the log when the
+/// (<see cref="CoopHud"/>), with the HUD's own icons. The final scores are written to the log when the
 /// session ends.
 /// </summary>
 public static class TeamHud
@@ -175,78 +174,33 @@ public static class TeamHud
 	private const ulong ImgVictory = 528829249000669640uL;
 
 	/// <summary>Sizes in art pixels of the bottom bar (times the HUD's scale on screen).</summary>
-	private const float RowH = 52f;
-
+	private const float RowH = 54f;
 	private const float IconSize = 40f;
+	private const int Cols = 6;
+	private const int NamesPerLine = 4;
+	private const float PageW = 992f;
 
-	private const float Gap = 22f;
-
-	private static bool _artMade;
-
-	private static DXObject _mine;
-
-	private static DXImage _mineImg;
+	// Fixed lanes keep the panel still as the counts change. Losses are buildings / units.
+	private static readonly float[] Edges = { 0f, 326f, 430f, 522f, 650f, 818f, PageW };
+	private static readonly HudKit.Cell[] _headers = new HudKit.Cell[Cols];
+	private static readonly HudKit.Cell[,] _cells = new HudKit.Cell[Max, Cols];
+	private static readonly HudKit.Cell[] _names = new HudKit.Cell[Max];
+	private static readonly DXObject[] _bands = new DXObject[Max];
+	private static readonly DXObject[] _flags = new DXObject[Max];
 
 	private static DXObject _iconCiv;
-
 	private static DXObject _iconArmy;
-
 	private static DXObject _iconScore;
-
-	private static HudKit.Cell _lostLabel;
-
-	private static HudKit.Cell _killsLabel;
-
-	private static HudKit.Cell _scoreLabel;
-
-	/// <summary>Header words used only when the game's icon isn't found.</summary>
-	private static HudKit.Cell _civLabel;
-
-	private static HudKit.Cell _armyLabel;
-
-	/// <summary>Per row: name, colonists, army, kills, losses, score.</summary>
-	private static readonly HudKit.Cell[,] _cells = new HudKit.Cell[Max, Cols];
-
-	private const int Cols = 6;
-
-	/// <summary>Shared colony: the players' names on one line, with separators.</summary>
-	private static readonly HudKit.Cell[] _names = new HudKit.Cell[Max];
-
-	private static readonly HudKit.Cell[] _seps = new HudKit.Cell[Max];
+	private static DXObject _rule;
+	private static DXObject _scoreRail;
+	private static DXObject _mine;
 
 	private static Snapshot _drawn;
-
-	/// <summary>The HUD scale generation the texts were made for.</summary>
 	private static int _composedGen = -1;
-
 	private static int _rows;
-
 	private static int _nameCount;
-
 	private static int _myRow = -1;
-
-	/// <summary>Column widths (screen pixels) from the last compose.</summary>
-	private static float _wName;
-
-	private static float _wCiv;
-
-	private static float _wArmy;
-
-	private static float _wKills;
-
-	private static float _wLost;
-
-	private static float _wScore;
-
-	private static float _wNames;
-
-	private static readonly Color MineColor = Color.FromArgb(255, 170, 220, 110);
-
-	private static readonly Color SepColor = Color.FromArgb(150, 160, 140);
-
-	private static readonly Color ColonyColor = Color.FromArgb(235, 232, 210);
-
-	private static readonly Color LostColor = Color.FromArgb(225, 140, 100);
+	private static float _lineHeight;
 
 	public static void Patch(Harmony h)
 	{
@@ -690,7 +644,7 @@ public static class TeamHud
 	/// The page's size in pixels at the HUD's current scale: the texts are made again when a new reading is in (twice a
 	/// second at most) or the scale changed. Empty before the first reading.
 	/// </summary>
-	internal static SizeF Measure(Session s)
+	internal static SizeF Measure(Session s, float availableHeight)
 	{
 		Snapshot snap = _snap;
 		if (snap == null)
@@ -702,279 +656,206 @@ public static class TeamHud
 		{
 			Compose(s, snap);
 		}
-		float k = HudKit.K;
-		float rowH = RowH * k;
-		int rows = 1 + _rows + ((_nameCount > 0) ? 1 : 0);
-		float w = Math.Max(_wName + _wCiv + _wArmy + _wKills + _wLost + _wScore + 5f * Gap * k, _wNames);
-		return new SizeF(w, rows * rowH);
+		int lines = 1 + _rows + (_nameCount + NamesPerLine - 1) / NamesPerLine;
+		_lineHeight = Math.Min(RowH * HudKit.K, Math.Max(1f, availableHeight / lines));
+		return new SizeF(PageW * HudKit.K, lines * _lineHeight);
 	}
 
-	/// <summary>The page's images: the HUD's colonist, soldier and trophy icons; the light behind this PC's row.</summary>
 	private static void MakeArt()
 	{
-		if (!_artMade)
+		if (_rule != null)
 		{
-			_artMade = true;
-			_iconCiv = HudKit.NewImage("_TABMPTeamCiv", HudKit.GameImage(ImgColonist, "IconFColonist", "@ColonistsLabel"), additive: true);
-			_iconArmy = HudKit.NewImage("_TABMPTeamArmy", HudKit.GameImage(ImgMilitary, "IconMilitary", null), additive: true);
-			_iconScore = HudKit.NewImage("_TABMPTeamScore", HudKit.GameImage(ImgVictory, "IconFVictoryPoints", null), additive: true);
+			return;
 		}
-		if (_mine == null)
-		{
-			_mineImg = DXImage.FromColor(MineColor);
-			_mine = HudKit.NewImage("_TABMPTeamMine", _mineImg, additive: false);
-			_mine.Opacity = 0.13f;
-		}
+		_iconCiv = HudKit.NewImage("_TABMPTeamCiv", HudKit.GameImage(ImgColonist, "IconFColonist", "@ColonistsLabel"), additive: true);
+		_iconArmy = HudKit.NewImage("_TABMPTeamArmy", HudKit.GameImage(ImgMilitary, "IconMilitary", null), additive: true);
+		_iconScore = HudKit.NewImage("_TABMPTeamScore", HudKit.GameImage(ImgVictory, "IconFVictoryPoints", null), additive: true);
+		_rule = CoopHud.Strip("_TABMPTeamRule", CoopHud.Gold);
+		_scoreRail = CoopHud.Strip("_TABMPTeamRail", CoopHud.Brass);
+		_mine = CoopHud.Strip("_TABMPTeamMine", CoopHud.Lime, 0.16f);
 	}
 
-	/// <summary>A player's name for the panel (at most 14 characters).</summary>
-	private static string PlayerName(int p)
-	{
-		string text = Session.Instance?.PlayerNameOf(p);
-		if (string.IsNullOrEmpty(text))
-		{
-			text = "Player " + (p + 1);
-		}
-		text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
-		if (text.Length <= 14)
-		{
-			return text;
-		}
-		return text.Substring(0, 13) + "..";
-	}
-
-	/// <summary>A colony's row name: its team's names (at most 24 characters), or "Colony n" when nobody plays it.</summary>
-	private static string TeamName(int colony)
-	{
-		List<int> players = ColonyMap.PlayersOf(colony).ToList();
-		if (players.Count == 1)
-		{
-			return PlayerName(players[0]);
-		}
-		string text = ColonyMap.NamesOf(colony) ?? ("Colony " + (colony + 1));
-		text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
-		if (text.Length <= 24)
-		{
-			return text;
-		}
-		return text.Substring(0, 23) + "..";
-	}
-
-	/// <summary>The cells' texts and the columns' widths.</summary>
 	private static void Compose(Session s, Snapshot snap)
 	{
-		_drawn = snap;
-		_composedGen = HudKit.Gen;
-		AllCellsOff();
 		float k = HudKit.K;
-		float icon = IconSize * k;
-		HudKit.Put(ref _lostLabel, HudKit.KLabel, "Lost", Color.Empty);
-		HudKit.Put(ref _killsLabel, HudKit.KLabel, "Kills", Color.Empty);
-		HudKit.Put(ref _scoreLabel, HudKit.KLabel, "Score", Color.Empty);
-		float wCiv = icon;
-		float wArmy = icon;
+		HudKit.Put(ref _headers[0], HudKit.KName, snap.PerPlayer ? "ALLIES" : "SHARED", CoopHud.Gold);
 		if (_iconCiv == null)
 		{
-			wCiv = HudKit.Put(ref _civLabel, HudKit.KLabel, "Civil", Color.Empty).W;
+			HudKit.Put(ref _headers[1], HudKit.KName, "Civil", CoopHud.Gold);
 		}
 		if (_iconArmy == null)
 		{
-			wArmy = HudKit.Put(ref _armyLabel, HudKit.KLabel, "Army", Color.Empty).W;
+			HudKit.Put(ref _headers[2], HudKit.KName, "Army", CoopHud.Gold);
 		}
-		float wName = 0f;
-		float wLost = _lostLabel.W;
-		float wKills = _killsLabel.W;
-		float wScore = ((_iconScore != null) ? (icon + 4f * k) : 0f) + _scoreLabel.W;
+		HudKit.Put(ref _headers[3], HudKit.KName, "Kills", CoopHud.Gold);
+		HudKit.Put(ref _headers[4], HudKit.KName, "Lost B/U", CoopHud.Gold);
+		HudKit.Put(ref _headers[5], HudKit.KName, "Score", CoopHud.Gold);
 		_rows = Math.Min(snap.Rows.Length, Max);
 		_myRow = -1;
 		for (int i = 0; i < _rows; i++)
 		{
 			Row row = snap.Rows[i];
-			bool perPlayer = snap.PerPlayer;
-			wName = Math.Max(wName, HudKit.Put(ref _cells[i, 0], HudKit.KName, perPlayer ? TeamName(row.Player) : "Colony", perPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : ColonyColor).W);
-			wCiv = Math.Max(wCiv, HudKit.Put(ref _cells[i, 1], HudKit.KNum, row.Colonists.ToString(), Color.Empty).W);
-			wArmy = Math.Max(wArmy, HudKit.Put(ref _cells[i, 2], HudKit.KNum, row.Army.ToString(), Color.Empty).W);
-			wKills = Math.Max(wKills, HudKit.Put(ref _cells[i, 5], HudKit.KNum, row.Kills.ToString(), Color.Empty).W);
-			HudKit.Cell lost = HudKit.Put(ref _cells[i, 3], HudKit.KNote, row.LostBuildings + "/" + row.LostUnits, LostColor);
-			wLost = Math.Max(wLost, lost.W);
-			wScore = Math.Max(wScore, HudKit.Put(ref _cells[i, 4], HudKit.KNum, row.Score.ToString(), Color.Empty).W);
-			if (perPlayer && row.Player == s.MyColony)
+			bool mine = snap.PerPlayer && row.Player == s.MyColony;
+			if (mine)
 			{
 				_myRow = i;
 			}
-		}
-		// the shared colony: who plays it, each name in their colour, on one line
-		_nameCount = 0;
-		_wNames = 0f;
-		if (!snap.PerPlayer)
-		{
-			int[] players = s.Lock?.Players;
-			int n = Math.Min(Max, (players != null) ? players.Length : s.PlayerCount);
-			for (int j = 0; j < n; j++)
+			if (_bands[i] == null)
 			{
-				int p = (players != null) ? players[j] : j;
-				if (j > 0)
-				{
-					_wNames += HudKit.Put(ref _seps[j], HudKit.KNote, "·", SepColor).W + 8f * k;
-				}
-				_wNames += HudKit.Put(ref _names[j], HudKit.KName, PlayerName(p), Pings.ColorOf(p)).W;
+				_bands[i] = CoopHud.Strip("_TABMPTeamBand" + i, CoopHud.Gold, 0.07f);
+				_flags[i] = CoopHud.Strip("_TABMPTeamFlag" + i, CoopHud.Gold);
 			}
-			_nameCount = n;
+			_flags[i].ColorHue = snap.PerPlayer ? Pings.Colors[ColonyMap.ColonyColor(row.Player)] : CoopHud.Gold;
+			string name = snap.PerPlayer ? ColonyMap.NamesOf(row.Player) ?? ("Colony " + (row.Player + 1)) : "Colony";
+			HudKit.Put(ref _cells[i, 0], HudKit.KName, CoopHud.Name(name, (Edges[1] - 30f) * k), mine ? CoopHud.Lime : CoopHud.Ivory);
+			HudKit.Put(ref _cells[i, 1], HudKit.KText, row.Colonists.ToString(), CoopHud.Ivory);
+			HudKit.Put(ref _cells[i, 2], HudKit.KText, row.Army.ToString(), CoopHud.Ivory);
+			HudKit.Put(ref _cells[i, 3], HudKit.KText, row.Kills.ToString(), CoopHud.Ivory);
+			bool lost = row.LostBuildings != 0 || row.LostUnits != 0;
+			HudKit.Put(ref _cells[i, 4], HudKit.KName, row.LostBuildings + "/" + row.LostUnits, lost ? CoopHud.Coral : CoopHud.Ivory);
+			HudKit.Put(ref _cells[i, 5], HudKit.KText, row.Score.ToString(), row.Score < 0 ? CoopHud.Coral : CoopHud.Lime);
 		}
-		_wName = wName;
-		_wCiv = wCiv;
-		_wArmy = wArmy;
-		_wLost = wLost;
-		_wScore = wScore;
+		int[] players = s.Lock?.Players;
+		_nameCount = snap.PerPlayer ? 0 : Math.Min(Max, players?.Length ?? s.PlayerCount);
+		for (int j = 0; j < _nameCount; j++)
+		{
+			int p = players != null ? players[j] : j;
+			string name = s.PlayerNameOf(p);
+			if (string.IsNullOrEmpty(name))
+			{
+				name = "Player " + (p + 1);
+			}
+			HudKit.Put(ref _names[j], HudKit.KName, CoopHud.Name(name, NameWidth() - 12f * k), Pings.ColorOf(p));
+		}
+		for (int i = _nameCount; i < Max; i++)
+		{
+			HudKit.Hide(_names[i]);
+		}
+		for (int i = _rows; i < Max; i++)
+		{
+			HideRow(i);
+		}
+		_drawn = snap;
+		_composedGen = HudKit.Gen;
 	}
 
-	private static void AllCellsOff()
-	{
-		HudKit.Off(_lostLabel);
-		HudKit.Off(_killsLabel);
-		HudKit.Off(_scoreLabel);
-		HudKit.Off(_civLabel);
-		HudKit.Off(_armyLabel);
-		for (int i = 0; i < Max; i++)
-		{
-			for (int j = 0; j < Cols; j++)
-			{
-				HudKit.Off(_cells[i, j]);
-			}
-			HudKit.Off(_names[i]);
-			HudKit.Off(_seps[i]);
-		}
-	}
+	private static float NameWidth() => PageW * HudKit.K / Math.Min(NamesPerLine, _nameCount);
 
-	/// <summary>Places the page with its top left at (x, y) (after <see cref="Measure"/>): a header of icons, a row per player.</summary>
 	internal static void Place(DXScene scene, float x, float y, int z)
 	{
 		float k = HudKit.K;
-		float rowH = RowH * k;
-		float gap = Gap * k;
-		float xCiv = x + _wName + gap;
-		float xArmy = xCiv + _wCiv + gap;
-		float xKills = xArmy + _wArmy + gap;
-		float xLost = xKills + _wKills + gap;
-		float xScore = xLost + _wLost + gap;
-		int zText = z + 2;
-		// the header: the HUD's colonist icon, the soldier icon, "Kills", "Lost", the trophy and "Score"
-		float icon = IconSize * k;
-		PlaceIcon(scene, _iconCiv, xCiv + (_wCiv - icon) / 2f, y + (rowH - icon) / 2f, icon, zText);
-		PlaceIcon(scene, _iconArmy, xArmy + (_wArmy - icon) / 2f, y + (rowH - icon) / 2f, icon, zText);
-		HudKit.PlaceText(scene, _civLabel, xCiv + (_wCiv - HudKit.W(_civLabel)) / 2f, y, rowH, zText);
-		HudKit.PlaceText(scene, _armyLabel, xArmy + (_wArmy - HudKit.W(_armyLabel)) / 2f, y, rowH, zText);
-		HudKit.PlaceText(scene, _killsLabel, xKills + (_wKills - HudKit.W(_killsLabel)) / 2f, y, rowH, zText);
-		HudKit.PlaceText(scene, _lostLabel, xLost + (_wLost - HudKit.W(_lostLabel)) / 2f, y, rowH, zText);
-		float xScoreLabel = xScore + _wScore - HudKit.W(_scoreLabel);
-		HudKit.PlaceText(scene, _scoreLabel, xScoreLabel, y, rowH, zText);
-		PlaceIcon(scene, _iconScore, xScoreLabel - 4f * k - icon, y + (rowH - icon) / 2f, icon, zText);
+		float h = _lineHeight;
+		float icon = Math.Min(IconSize * k, h);
+		float w = PageW * k;
+		int text = z + 2;
+		HudKit.Place(scene, _rule, x, y + h - 2f * k, w, 2f * k, z + 1);
+		HudKit.Place(scene, _scoreRail, x + Edges[5] * k, y, 2f * k, (_rows + 1) * h, z + 1);
+		for (int j = 0; j < Cols; j++)
+		{
+			float left = x + Edges[j] * k;
+			float width = (Edges[j + 1] - Edges[j]) * k;
+			DXObject image = j == 1 ? _iconCiv : j == 2 ? _iconArmy : j == 5 ? _iconScore : null;
+			if (image != null)
+			{
+				float ix = j == 5 ? left + 8f * k : left + (width - icon) / 2f;
+				HudKit.Place(scene, image, ix, y + (h - icon) / 2f, icon, icon, text);
+				left += icon;
+				width -= icon;
+			}
+			if (_headers[j] != null)
+			{
+				CoopHud.Cell(scene, _headers[j], left + 8f * k, y, width - 16f * k, h, text, j == 0 ? 0f : j == 5 ? 1f : 0.5f);
+			}
+		}
 		for (int i = 0; i < _rows; i++)
 		{
-			float top = y + (i + 1) * rowH;
-			HudKit.PlaceText(scene, _cells[i, 0], x, top, rowH, zText);
-			HudKit.PlaceText(scene, _cells[i, 1], xCiv + (_wCiv - HudKit.W(_cells[i, 1])) / 2f, top, rowH, zText);
-			HudKit.PlaceText(scene, _cells[i, 2], xArmy + (_wArmy - HudKit.W(_cells[i, 2])) / 2f, top, rowH, zText);
-			HudKit.PlaceText(scene, _cells[i, 5], xKills + (_wKills - HudKit.W(_cells[i, 5])) / 2f, top, rowH, zText);
-			HudKit.PlaceText(scene, _cells[i, 3], xLost + (_wLost - HudKit.W(_cells[i, 3])) / 2f, top, rowH, zText);
-			HudKit.PlaceText(scene, _cells[i, 4], xScore + _wScore - HudKit.W(_cells[i, 4]), top, rowH, zText);
+			float top = y + (i + 1) * h;
+			if (i == _myRow || i % 2 == 0)
+			{
+				HudKit.Hide(_bands[i]);
+			}
+			else
+			{
+				HudKit.Place(scene, _bands[i], x, top, w, h, z);
+			}
+			HudKit.Place(scene, _flags[i], x + 5f * k, top + 10f * k, 8f * k, h - 20f * k, z + 1);
+			CoopHud.Cell(scene, _cells[i, 0], x + 22f * k, top, (Edges[1] - 30f) * k, h, text, 0f);
+			for (int j = 1; j < Cols; j++)
+			{
+				CoopHud.Cell(scene, _cells[i, j], x + (Edges[j] + 8f) * k, top, (Edges[j + 1] - Edges[j] - 16f) * k, h, text, j == 5 ? 1f : 0.5f);
+			}
 		}
-		// this PC's own row: a faint light behind it
 		if (_myRow >= 0)
 		{
-			float w = _wName + _wCiv + _wArmy + _wKills + _wLost + _wScore + 5f * gap;
-			HudKit.Place(scene, _mine, x - 10f * k, y + (_myRow + 1) * rowH, w + 20f * k, rowH, z + 1);
+			HudKit.Place(scene, _mine, x, y + (_myRow + 1) * h, w, h, z);
 		}
 		else
 		{
 			HudKit.Hide(_mine);
 		}
-		if (_nameCount > 0)
+		for (int j = 0; j < _nameCount; j++)
 		{
-			float top2 = y + (1 + _rows) * rowH;
-			float nx = x;
-			for (int j = 0; j < _nameCount; j++)
-			{
-				if (j > 0)
-				{
-					nx += 4f * k;
-					HudKit.PlaceText(scene, _seps[j], nx, top2, rowH, zText);
-					nx += HudKit.W(_seps[j]) + 4f * k;
-				}
-				HudKit.PlaceText(scene, _names[j], nx, top2, rowH, zText);
-				nx += HudKit.W(_names[j]);
-			}
-		}
-		HudKit.HideOff(_lostLabel);
-		HudKit.HideOff(_scoreLabel);
-		HudKit.HideOff(_civLabel);
-		HudKit.HideOff(_armyLabel);
-		HudKit.HideOff(_killsLabel);
-		for (int i = 0; i < Max; i++)
-		{
-			for (int j = 0; j < Cols; j++)
-			{
-				HudKit.HideOff(_cells[i, j]);
-			}
-			HudKit.HideOff(_names[i]);
-			HudKit.HideOff(_seps[i]);
+			float nx = x + (j % NamesPerLine) * NameWidth();
+			CoopHud.Cell(scene, _names[j], nx + 6f * k, y + (1 + _rows + j / NamesPerLine) * h, NameWidth() - 12f * k, h, text);
 		}
 	}
 
-	private static void PlaceIcon(DXScene scene, DXObject o, float x, float y, float size, int z)
+	private static void HideRow(int i)
 	{
-		HudKit.Place(scene, o, x, y, size, size, z);
+		HudKit.Hide(_bands[i]);
+		HudKit.Hide(_flags[i]);
+		for (int j = 0; j < Cols; j++)
+		{
+			HudKit.Hide(_cells[i, j]);
+		}
 	}
 
-	/// <summary>Hides the page (another page is shown, the panel is folded, or the HUD is hidden).</summary>
 	internal static void Hide()
 	{
+		HudKit.Hide(_rule);
+		HudKit.Hide(_scoreRail);
 		HudKit.Hide(_mine);
 		HudKit.Hide(_iconCiv);
 		HudKit.Hide(_iconArmy);
 		HudKit.Hide(_iconScore);
-		HudKit.Hide(_lostLabel);
-		HudKit.Hide(_killsLabel);
-		HudKit.Hide(_scoreLabel);
-		HudKit.Hide(_civLabel);
-		HudKit.Hide(_armyLabel);
-		for (int i = 0; i < Max; i++)
+		foreach (HudKit.Cell header in _headers)
 		{
-			for (int j = 0; j < Cols; j++)
-			{
-				HudKit.Hide(_cells[i, j]);
-			}
+			HudKit.Hide(header);
+		}
+		for (int i = 0; i < _rows; i++)
+		{
+			HideRow(i);
+		}
+		for (int i = 0; i < _nameCount; i++)
+		{
 			HudKit.Hide(_names[i]);
-			HudKit.Hide(_seps[i]);
 		}
 	}
 
-	/// <summary>Removes the page's screen objects (session end or resync); the counters stay for the carry.</summary>
+	/// <summary>Remove screen objects only; counters stay for the carry.</summary>
 	private static void Reset()
 	{
+		HudKit.Remove(_rule);
+		HudKit.Remove(_scoreRail);
 		HudKit.Remove(_mine);
 		HudKit.Remove(_iconCiv);
 		HudKit.Remove(_iconArmy);
 		HudKit.Remove(_iconScore);
-		_mine = null;
-		_mineImg = null;
-		_iconCiv = null;
-		_iconArmy = null;
-		_iconScore = null;
-		_artMade = false;
-		HudKit.Remove(ref _lostLabel);
-		HudKit.Remove(ref _killsLabel);
-		HudKit.Remove(ref _scoreLabel);
-		HudKit.Remove(ref _civLabel);
-		HudKit.Remove(ref _armyLabel);
+		_rule = _scoreRail = _mine = _iconCiv = _iconArmy = _iconScore = null;
+		for (int j = 0; j < Cols; j++)
+		{
+			HudKit.Remove(ref _headers[j]);
+		}
 		for (int i = 0; i < Max; i++)
 		{
+			HudKit.Remove(_bands[i]);
+			HudKit.Remove(_flags[i]);
+			_bands[i] = _flags[i] = null;
 			for (int j = 0; j < Cols; j++)
 			{
 				HudKit.Remove(ref _cells[i, j]);
 			}
 			HudKit.Remove(ref _names[i]);
-			HudKit.Remove(ref _seps[i]);
 		}
 		_drawn = null;
 		_composedGen = -1;

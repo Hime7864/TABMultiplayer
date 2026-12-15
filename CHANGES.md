@@ -3,6 +3,56 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.26.2: command desk, Direct3D 11 and multiplayer pacing
+
+- New in-game HUD: stock and service controls on the left, a working astronomical clock, commands beside
+  the selection, a right-hand minimap and a pull-out team and trade ledger at the top right. Same shortcuts.
+- The desk now looks salvaged from a fallen colony. Quick clicks use the button under the pointer, and
+  tooltips follow the relocated controls without covering the buttons.
+
+- Try **Options > Display > Use Direct3D 11** on this PC. Leave it off for the game's original renderer.
+  Everyone in the same game can choose independently.
+- A slow frame no longer costs an extra frame for every background physics step. Players catch up after
+  brief delays without skipping simulation updates. The slowest PC can still limit the party's speed.
+- The multi-core simulation now uses one worker per physical core by default. Use `--parallel N` to
+  choose a different number of workers locally.
+- In games with three or more players, clients can send orders while waiting for the host's next tick.
+  The host still puts every player's orders into a single agreed order.
+
+## 0.25.20: shared simulation, reconnections and loading
+
+- Starts check the next entity ID and input delay as well as the world. A simulation failure stops play instead
+  of advancing with a partial tick. A replay needs matching reference checksums to report success.
+- Pauses, network stalls and repairs no longer train the movement predictor. Temporary drawing positions are
+  restored before the next simulation update.
+- Party games keep orders already sent by a departing player. NetNext passes orders on even while the host
+  is waiting and accounts for both legs of a relayed connection. Automatic resume now works in parties too.
+- A train tracks the loading stages from launch to play. Press **Tab** for connection details or **Esc** twice
+  to return to the launcher. Earlier releases cannot join a 0.25.20 game.
+
+## 0.25.19: verified starts and repairs, movement and shared controls
+
+- Games start or resume only after the players have checked the same starting state. Repairs also check the
+  world grids. A failed repair triggers a reload instead of saying the game is back in sync.
+- Repeated move orders no longer give a unit a fresh head start on every click. A move that already ran during
+  catch-up isn't predicted again. Orders that couldn't be shared no longer run on one PC alone.
+- Players using different physics timing settings run commands at the same point in a tick.
+- The host settles simultaneous pauses. Simultaneous orders for a shared unit no longer favor whoever launched first.
+- Slow network writes no longer block the game thread. Automatic delay filters each connection separately and
+  recovers at the same pace at higher tick rates. Pauses don't count as network delay.
+
+## 0.25.18: unit health, movement in combat and experimental custom levels
+
+- **Health is checked** alongside position. Damage that differs between players can now be detected before a unit
+  dies. Older recordings still use their original checksums.
+- **Move orders** still answer at the click, but the unit's on-screen head start now shrinks as it walks, faster
+  after taking damage. When prediction ends, including on death, the remaining difference fades instead of snapping.
+- **Two-player games** now balance how early orders arrive on each PC, so one PC isn't left waiting each tick while
+  the other has time to spare. Automatic input delay waits longer before dropping a tick on an uneven connection.
+- **Game setup → Custom level** lists local editor levels and subscribed Steam Workshop maps. One shared colony.
+  The host answers opening dialogs before sharing the game. Install the same level on every PC for its extra content.
+  Mid-game script windows and choices are **not synchronized** and can cause desyncs.
+
 ## 0.25.17: tick rates 12 to 120, the fog of war at any tick rate, smooth units at high tick rates
 
 - **Tick rate 12 to 120** (it was 15 to 90). 30, the game's own, stays the default, and so does the client

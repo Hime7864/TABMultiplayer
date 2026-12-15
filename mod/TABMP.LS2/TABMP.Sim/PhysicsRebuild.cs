@@ -143,6 +143,21 @@ public static class PhysicsRebuild
 	/// <summary>The old handles, to put back if the rebuild fails half way.</summary>
 	private static readonly List<(DXPhysicBody, IntPtr)> _undo = new List<(DXPhysicBody, IntPtr)>();
 
+	/// <summary>Before switching spaces the old world is still valid, even if Wine abandoned the rebuild.</summary>
+	internal static void RestoreHandles()
+	{
+		if (_undo.Count == 0)
+		{
+			return;
+		}
+		foreach (var (body, handle) in _undo)
+		{
+			body.Handle = handle;
+		}
+		Log.Warn($"Physics rebuild undone ({_undo.Count} bodies back on their original handles)");
+		_undo.Clear();
+	}
+
 	private static MethodInfo M(string n)
 	{
 		return N.GetMethod(n, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
@@ -197,13 +212,9 @@ public static class PhysicsRebuild
 					kinds[k] = c + 1;
 				}
 			}
-			catch (Exception ex)
+			catch (Exception) when (e.Disposed)
 			{
 				skipped++;
-				if (skipped <= 3)
-				{
-					Log.Warn("Physics: making a new body for " + e.GetType().Name + " failed: " + (ex.InnerException ?? ex).Message);
-				}
 			}
 		}
 		if (made + skipped > 0)
@@ -553,7 +564,7 @@ public static class PhysicsRebuild
 	/// <summary>
 	/// The rebuild: run the queued actions, read every body, sort them canonically, create a new space with the same
 	/// callbacks, create every body again in that order with its state, switch the engine to the new space and reorder
-	/// its body list to match. On any failure the old handles are restored.
+	/// its body list to match. Up to the switch a failure restores the old handles.
 	/// </summary>
 	public static void Run()
 	{
@@ -578,6 +589,7 @@ public static class PhysicsRebuild
 				DXPostMethodManager obj = typeof(DXPhysicWorld).GetField("PostMethods", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) as DXPostMethodManager;
 				ConcurrentQueue<Action> concurrentQueue = typeof(DXPostMethodManager).GetField("_PendingMethods", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj) as ConcurrentQueue<Action>;
 				Log.Info($"Physics: running {concurrentQueue?.Count ?? (-1)} queued physics actions");
+				text = Doing = "running queued actions";
 				int num = 0;
 				Action result;
 				while (concurrentQueue != null && num < QueueGuard && concurrentQueue.TryDequeue(out result))
@@ -623,12 +635,15 @@ public static class PhysicsRebuild
 				list2.Sort((Rec a, Rec c) => a.K.CompareTo(c.K));
 				text = Doing = "creating space";
 				IntPtr intPtr = (IntPtr)Call("Space_Create", 0f, 0f, 10);
+				if (intPtr == IntPtr.Zero)
+				{
+					throw new InvalidOperationException("Unable to create the replacement physics space");
+				}
 				object value2 = typeof(DXPhysicWorld).GetField("CollisionCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
 				object value3 = typeof(DXPhysicWorld).GetField("SeparationCallback", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
 				Call("Space_SetCollisionCallback", intPtr, value2);
 				Call("Space_SetSeparationCallback", intPtr, value3);
 				int num2 = 0;
-				int num3 = 0;
 				int num4 = 0;
 				text = Doing = "recreating bodies";
 				foreach (Rec item6 in list2)
@@ -646,8 +661,8 @@ public static class PhysicsRebuild
 					};
 					if (intPtr2 == IntPtr.Zero)
 					{
-						num3++;
-						continue;
+						// Never switch to a space missing a live body. The old handles are still recoverable.
+						throw new InvalidOperationException("Unable to recreate a physics body");
 					}
 					_undo.Add((b2, item6.Handle));
 					b2.Handle = intPtr2;
@@ -701,7 +716,7 @@ public static class PhysicsRebuild
 						field.SetValue(bodies[i], i);
 					}
 				}
-				Log.Info($"Physics space rebuilt: {num2} bodies in canonical order ({num3} failed, {num4} changed size, {list5.Count} without native body)");
+				Log.Info($"Physics space rebuilt: {num2} bodies in canonical order ({num4} changed size, {list5.Count} without native body)");
 				// 0.12.4: bodies that couldn't be read stayed in the old space, which is no longer stepped: their units froze
 				// (colonists that were inside a building at a resync walked on the spot once they came out). Each one's
 				// entity now makes a fresh body in the new space, the way the game makes one (its own CreateBody).
@@ -715,23 +730,23 @@ public static class PhysicsRebuild
 					HoldsSync = false;
 				}
 			}
-			Doing = null;
 		}
 		catch (Exception ex)
 		{
-			Doing = null;
-			Log.Error("Physics rebuild failed while " + text, ex.InnerException ?? ex);
-			if (!flag && _undo.Count > 0)
+			// Reading native state and constructing a replacement are optional. A consumed action or a
+			// half-installed world, on the other hand, cannot be repaired by restoring the old handles.
+			if (flag || Doing == "running queued actions")
 			{
-				foreach (var item8 in _undo)
-				{
-					DXPhysicBody item2 = item8.Item1;
-					IntPtr item3 = item8.Item2;
-					item2.Handle = item3;
-				}
-				Log.Warn($"Physics rebuild undone ({_undo.Count} bodies back on their original handles)");
+				throw;
 			}
+			Log.Error("Physics rebuild failed while " + text, ex.InnerException ?? ex);
+			RestoreHandles();
 		}
-		_undo.Clear();
+		finally
+		{
+			Doing = null;
+			Reading = null;
+			_undo.Clear();
+		}
 	}
 }

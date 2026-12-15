@@ -528,7 +528,7 @@ public static class NetLog
 			case MsgType.File:
 				return $"{r.Str()} ({r.I32()} bytes)";
 			case MsgType.Loaded:
-				return r.Left >= 8 ? $"load hash {r.U64():X16}" : "";
+				return $"seed {r.U64():X}, next id {r.I64()}, input delay {r.I32()}, start digest {r.U64():X16}";
 			case MsgType.Begin:
 				return $"seed {r.U64():X}, next id {r.I64()}, input delay {r.I32()}";
 			case MsgType.Input:
@@ -567,17 +567,6 @@ public static class NetLog
 			case MsgType.Bye:
 			case MsgType.Chat:
 				return "\"" + r.Str() + "\"";
-			case MsgType.Between:
-			{
-				long tick = r.I64();
-				int phase = r.U8();
-				int player = r.U8();
-				ushort kind = r.U16();
-				r.I64();
-				uint seq = r.U32();
-				int len = r.I32();
-				return $"before t{tick} phase {phase}: {(CmdKind)kind} of P{player} #{seq} ({len} bytes)";
-			}
 			case MsgType.MapPing:
 				return $"P{r.U8()} at ({r.F32():0},{r.F32():0})";
 			case MsgType.Drop:
@@ -598,7 +587,8 @@ public static class NetLog
 				StringBuilder sb = new StringBuilder();
 				for (int i = 0; i < n; i++)
 				{
-					sb.Append(i > 0 ? ", " : "").Append('P').Append(r.I32()).Append(" \"").Append(r.Str()).Append('"');
+					sb.Append(i > 0 ? ", " : "").Append('P').Append(r.I32()).Append(" \"").Append(r.Str()).Append('"')
+						.Append(" colour ").Append(r.U8()).Append(" colony ").Append(r.U8());
 				}
 				return n + " players: " + sb;
 			}

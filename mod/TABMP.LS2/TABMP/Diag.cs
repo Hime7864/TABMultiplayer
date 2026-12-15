@@ -265,7 +265,8 @@ public static class Diag
 			return false;
 		}
 		s.Wall = _clock.Elapsed.TotalSeconds;
-		s.Ticks = (long)_fIA.GetValue(value);
+		// IAIteration counts native 30 Hz steps, not lockstep ticks. Using it also skewed bytes per tick.
+		s.Ticks = _cfg.Mode == Mode.Off ? (long)_fIA.GetValue(value) : Interlocked.Read(ref Driver.TicksRun);
 		s.GameTime = (double)_pGameTime.GetValue(value);
 		object value2 = _pScene.GetValue(value);
 		s.Frames = ((value2 != null) ? ((int)_pRenderIt.GetValue(value2)) : 0);
@@ -425,7 +426,8 @@ public static class Diag
 						{
 							double num11 = s.Wall - sample.Wall;
 							long num12 = Interlocked.Read(ref _exTotal);
-							Log.Info($"stats: logic {(double)(s.Ticks - sample.Ticks) / num11:F1} ticks/s, {(double)(s.Frames - sample.Frames) / num11:F1} fps, " + $"game time x{(s.GameTime - sample.GameTime) / 1000.0 / num11:F2} of wall, tick {s.Ticks}, entities {entities}, " + $"tick {Driver.AvgTickMs:F1} ms avg, paused={paused}, exceptions {num12} (+{num12 - num}), managed heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB");
+							long elapsedTicks = s.Ticks >= sample.Ticks ? s.Ticks - sample.Ticks : s.Ticks;
+							Log.Info($"stats: logic {elapsedTicks / num11:F1} ticks/s, {(double)(s.Frames - sample.Frames) / num11:F1} fps, " + $"game time x{(s.GameTime - sample.GameTime) / 1000.0 / num11:F2} of wall, tick {s.Ticks}, entities {entities}, " + $"tick {Driver.AvgTickMs:F1} ms avg, paused={paused}, exceptions {num12} (+{num12 - num}), managed heap {GC.GetTotalMemory(forceFullCollection: false) / 1048576} MB");
 							long ticksTimed = Driver.TicksTimed;
 							long checksumsTaken = Driver.ChecksumsTaken;
 							int num13 = GC.CollectionCount(0);
@@ -471,7 +473,7 @@ public static class Diag
 								LogBurst(num12 - num);
 							}
 							num = num12;
-							LogNetLoad(num11, s.Ticks - sample.Ticks);
+							LogNetLoad(num11, elapsedTicks);
 						}
 						else
 						{

@@ -1,7 +1,7 @@
 <UserControl x:Class="TABMP.Launcher.Ui.GameBox" x:ClassModifier="internal"
 	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-	<!-- "The game": the host's choice in one line with New game / Load save, or (a client) the host's game read-only;
+	<!-- "The game": the host's choice in one line with New game / Custom level / Load save, or (a client) the host's game read-only;
 	     under it the host's game rules, the tick rate and the client simulation -->
 	<Border Style="{StaticResource SubCard}">
 		<StackPanel>
@@ -25,6 +25,12 @@
 					<StackPanel Orientation="Horizontal">
 						<TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
 						<TextBlock Text="New game" VerticalAlignment="Center"/>
+					</StackPanel>
+				</Button>
+				<Button x:Name="CustomBtn" Margin="0,0,8,0" Click="Custom_Click" ToolTip="Host a custom level: one made in the game's editor or subscribed from the Steam Workshop (Game setup).">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="&#xE707;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<TextBlock Text="Custom level" VerticalAlignment="Center"/>
 					</StackPanel>
 				</Button>
 				<Button x:Name="LoadBtn" Click="Load_Click" ToolTip="Continue a saved game.">

@@ -82,7 +82,7 @@ public static class TilePhase
 
 	public static readonly long[] PassJobTicks = new long[(int)Pass.Count];
 
-	private static Thread[] _workers = new Thread[0];
+	private static Thread[] _workers = Array.Empty<Thread>();
 
 	private static readonly object _gate = new object();
 
@@ -128,7 +128,7 @@ public static class TilePhase
 	/// How long an idle worker (and a caller waiting for its batch) spins before it sleeps: 50 µs. 0.25.12: was 0.5 ms,
 	/// longer than most gaps between a tick's 19 batches, so every worker spun through the whole tick.
 	/// </summary>
-	private static long _spinTicks = Stopwatch.Frequency / 20000;
+	private static readonly long _spinTicks = Stopwatch.Frequency / 20000;
 
 	private static readonly Action<int> _tileJob = delegate(int i)
 	{
@@ -209,11 +209,7 @@ public static class TilePhase
 		_workers = new Thread[n];
 		for (int i = 0; i < n; i++)
 		{
-			int me = i;
-			Thread thread = new Thread((ThreadStart)delegate
-			{
-				WorkerLoop(me);
-			}, 4194304)
+			Thread thread = new Thread(WorkerLoop, 4194304)
 			{
 				IsBackground = true,
 				Name = "TABMP sim worker " + i
@@ -226,7 +222,7 @@ public static class TilePhase
 	}
 
 	/// <summary>A worker: waits for a new batch (spins briefly, then sleeps), then takes its jobs until none are left.</summary>
-	private static void WorkerLoop(int me)
+	private static void WorkerLoop()
 	{
 		SimContext.Enter();
 		Perf.NoteThread(Perf.RoleWorker);
@@ -263,17 +259,17 @@ public static class TilePhase
 		}
 	}
 
-	/// <summary>Takes the batch's next job until none are left; whoever finishes the last one wakes the caller.</summary>
+	/// <summary>Claim individually for load balancing, publish completion and time once per worker.
+	/// Left counts jobs, not workers: a late wake on an exhausted batch owes no completion.</summary>
 	private static void RunJobs(Batch b)
 	{
-		while (true)
+		if (Volatile.Read(ref b.Next) >= b.Count) return;
+		int i = Interlocked.Increment(ref b.Next) - 1;
+		if (i >= b.Count) return;
+		long start = Stopwatch.GetTimestamp();
+		int completed = 0;
+		do
 		{
-			int i = Interlocked.Increment(ref b.Next) - 1;
-			if (i >= b.Count)
-			{
-				return;
-			}
-			long t = Stopwatch.GetTimestamp();
 			try
 			{
 				b.Job(i);
@@ -282,14 +278,15 @@ public static class TilePhase
 			{
 				b.Failure = failure;
 			}
-			Interlocked.Add(ref PassJobTicks[b.Pass], Stopwatch.GetTimestamp() - t);
-			if (Interlocked.Decrement(ref b.Left) == 0)
-			{
-				lock (_doneGate)
-				{
-					Monitor.PulseAll(_doneGate);
-				}
-			}
+			completed++;
+			i = Interlocked.Increment(ref b.Next) - 1;
+		}
+		while (i < b.Count);
+
+		Interlocked.Add(ref PassJobTicks[b.Pass], Stopwatch.GetTimestamp() - start);
+		if (Interlocked.Add(ref b.Left, -completed) == 0)
+		{
+			lock (_doneGate) Monitor.Pulse(_doneGate);
 		}
 	}
 
@@ -312,7 +309,6 @@ public static class TilePhase
 		{
 			_cur = null;
 		}
-		Interlocked.Increment(ref TilesRun);
 	}
 
 	/// <summary>
@@ -337,15 +333,14 @@ public static class TilePhase
 		};
 		_batch = b;
 		Interlocked.Increment(ref _gen);
-		int wake = Math.Min(Volatile.Read(ref _sleepers), count);
-		if (wake > 0)
+		if (Volatile.Read(ref _sleepers) > 0)
 		{
 			lock (_gate)
 			{
-				for (int i = 0; i < wake; i++)
-				{
-					Monitor.Pulse(_gate);
-				}
+				// While we acquired the gate, spinning workers may already have drained a short pass.
+				int unclaimed = count - Volatile.Read(ref b.Next);
+				if (unclaimed >= _sleepers) Monitor.PulseAll(_gate);
+				else for (int i = 0; i < unclaimed; i++) Monitor.Pulse(_gate);
 			}
 		}
 		long until = Stopwatch.GetTimestamp() + _spinTicks;
@@ -394,6 +389,7 @@ public static class TilePhase
 		_update = update;
 		int num = Math.Min(_workers.Length, count);
 		ParallelFor(count, _tileJob, threads, pass);
+		TilesRun += count;
 		ColoursRun++;
 		if (num > 1)
 		{
@@ -416,14 +412,8 @@ public static class TilePhase
 			List<Action> ops = tiles[k].Ops;
 			for (int l = 0; l < ops.Count; l++)
 			{
-				try
-				{
-					ops[l]();
-				}
-				catch (Exception e)
-				{
-					Log.Error("Tile update: a deferred write failed", e);
-				}
+				// These writes are part of the shared update, just as if run on the tick thread.
+				ops[l]();
 			}
 			ops.Clear();
 		}

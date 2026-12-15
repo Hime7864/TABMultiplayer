@@ -23,7 +23,9 @@ namespace TABMP.Sim;
 /// </summary>
 public static class StateSync
 {
-	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> _supported = new System.Collections.Concurrent.ConcurrentDictionary<Type, bool>();
+	// A struct may be plain on its own but too deep within another struct. Parallel capture and
+	// serial apply must classify the same fields regardless of which type was encountered first.
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Type, int), bool> _supported = new System.Collections.Concurrent.ConcurrentDictionary<(Type, int), bool>();
 
 	private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> _structFields = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
 
@@ -66,7 +68,7 @@ public static class StateSync
 
 	private static bool Supported(Type t, int depth = 0)
 	{
-		if (_supported.TryGetValue(t, out var value))
+		if (_supported.TryGetValue((t, depth), out var value))
 		{
 			return value;
 		}
@@ -84,7 +86,7 @@ public static class StateSync
 			Type underlyingType = Nullable.GetUnderlyingType(t);
 			flag = (((object)underlyingType != null) ? Supported(underlyingType, depth + 1) : (t.IsValueType && depth < 3 && StructFields(t).All((FieldInfo f) => Supported(f.FieldType, depth + 1))));
 		}
-		return _supported.GetOrAdd(t, flag);
+		return _supported.GetOrAdd((t, depth), flag);
 	}
 
 	private static void Write(BinaryWriter w, Type t, object v)
@@ -369,7 +371,7 @@ public static class StateSync
 	}
 
 	/// <summary>The fields that aren't plain data, each as DeepState bytes (skipped: delegates, and values DeepState can't write).</summary>
-	private static void WriteDeep(BinaryWriter w, List<(object owner, FieldInfo f, string name)> fl)
+	private static void WriteDeep(BinaryWriter w, List<(object owner, FieldInfo f, string name)> fl, bool repair)
 	{
 		List<(int, byte[])> list = new List<(int, byte[])>();
 		for (int i = 0; i < fl.Count; i++)
@@ -384,7 +386,7 @@ public static class StateSync
 			{
 				array = DeepState.Bytes(fieldInfo.GetValue(obj));
 			}
-			catch
+			catch when (!repair)
 			{
 				continue;
 			}
@@ -394,6 +396,7 @@ public static class StateSync
 			}
 			if (array.Length > 65536)
 			{
+				if (repair) throw new InvalidDataException($"Deep field {text} is too large for repair");
 				bool first; lock (_bigLogged) first = _bigLogged.Add(text);
 				if (first)
 				{
@@ -519,7 +522,8 @@ public static class StateSync
 			List<DXEntity> list = Shared();
 			if (only != null)
 			{
-				list = list.Where((DXEntity e) => only.Contains(e.ID)).ToList();
+				list.RemoveAll(e => !only.Contains(e.ID));
+				if (list.Count != only.Count) throw new InvalidDataException($"Only {list.Count} of {only.Count} requested shared entities available");
 			}
 			binaryWriter.Write(list.Count);
 			// 0.11.2: each entity's fields and deep state are read in parallel (read-only; the game logic is stopped and
@@ -550,15 +554,7 @@ public static class StateSync
 					var (obj, fieldInfo, _) = tuple;
 					if (!Skip(tuple.Item3) && Supported(fieldInfo.FieldType))
 					{
-						object value;
-						try
-						{
-							value = fieldInfo.GetValue(obj);
-						}
-						catch
-						{
-							continue;
-						}
+						object value = fieldInfo.GetValue(obj);
 						binaryWriter2.Write(i);
 						// 0.20.0: each value with its length, so a field the other PC hasn't got can be skipped
 						using (MemoryStream valueStream = new MemoryStream())
@@ -581,7 +577,7 @@ public static class StateSync
 				bw.Flush();
 				using MemoryStream ms3 = new MemoryStream();
 				using BinaryWriter bw3 = new BinaryWriter(ms3);
-				WriteDeep(bw3, list2);
+				WriteDeep(bw3, list2, repair: only != null);
 				bw3.Flush();
 				parts[k] = (ms.ToArray(), ms3.ToArray());
 			};
@@ -617,6 +613,11 @@ public static class StateSync
 		return Apply(data, complete: true, out missing, out extra);
 	}
 
+	/// <summary>A live start must describe exactly the shared population. A repair names only the corrected subset.</summary>
+	internal static string ApplyRequired(byte[] data) => ApplyCore(data, complete: true, required: true, out _, out _);
+
+	internal static string ApplyRepair(byte[] data) => ApplyCore(data, complete: false, required: true, out _, out _);
+
 	/// <summary>The most fields one entity's segment map may declare (a real entity has a few thousand at most).</summary>
 	private const int MaxFields = 1048576;
 
@@ -626,6 +627,11 @@ public static class StateSync
 	/// units only this PC has are counted as <paramref name="extra"/> (a capture of everything should match exactly).
 	/// </summary>
 	public static string Apply(byte[] data, bool complete, out int missing, out int extra)
+	{
+		return ApplyCore(data, complete, required: false, out missing, out extra);
+	}
+
+	private static string ApplyCore(byte[] data, bool complete, bool required, out int missing, out int extra)
 	{
 		int num = 0;
 		int num2 = 0;
@@ -662,7 +668,11 @@ public static class StateSync
 				}
 				int num7 = binaryReader.ReadInt32();
 				int count = binaryReader.ReadInt32();
-				hashSet.Add(num5);
+				if (!hashSet.Add(num5) && required) throw new InvalidDataException($"Duplicate shared entity #{num5:X}");
+				if (required && (theirSeg == null || theirSeg.Count == 0 || num7 < 0))
+				{
+					throw new InvalidDataException($"Missing entity layout or bad field count for #{num5:X}");
+				}
 				byte[] buffer = binaryReader.ReadBlock(count);
 				if (theirSeg != null)
 				{
@@ -670,7 +680,7 @@ public static class StateSync
 					long segTotal = 0L;
 					foreach ((int key, int count) seg in theirSeg)
 					{
-						if (seg.count < 0)
+						if (seg.count < 0 || (required && seg.count == 0))
 						{
 							throw new InvalidDataException($"bad segment length {seg.count}");
 						}
@@ -685,10 +695,16 @@ public static class StateSync
 				List<(int, byte[])> list = ReadDeepBlobs(binaryReader);
 				DXEntity entityByID = current.GetEntityByID(num5);
 				DeepState.Owner = entityByID;
-				if (entityByID == null || entityByID.Disposed)
+				if (entityByID == null || entityByID.Disposed || (required && (entityByID.ID != num5 || SimContext.IsPrivate(num5) || !Hud.ZXEntityType.IsInstanceOfType(entityByID))))
 				{
+					if (required) throw new InvalidDataException($"Missing shared entity #{num5:X}");
 					missing++;
 					continue;
+				}
+				// Older recordings can still supply the body even if their single layout hash differs.
+				if (required && (a != null) != (entityByID.Body != null && entityByID.Body.Handle != IntPtr.Zero))
+				{
+					throw new InvalidDataException($"Physics body mismatch for #{num5:X}");
 				}
 				if (ApplyBody(entityByID, a))
 				{
@@ -709,7 +725,13 @@ public static class StateSync
 				}
 				else
 				{
-					map = MapSegments(theirSeg, Segments(list2));
+					var local = Segments(list2);
+					// Only a component may be absent on the other build, never the entity itself.
+					if (required && (local.Count == 0 || theirSeg[0] != local[0]))
+					{
+						throw new InvalidDataException($"Incompatible entity type or layout for #{num5:X}");
+					}
+					map = MapSegments(theirSeg, local);
 					if (map != null)
 					{
 						num2++;
@@ -717,14 +739,22 @@ public static class StateSync
 					}
 				}
 				num++;
+				int senderFields = map?.Length ?? list2.Count;
+				int previous = -1;
 				foreach (var (num8a, array) in list)
 				{
+					if (required && (num8a <= previous || num8a >= senderFields || array.Length == 0))
+					{
+						throw new InvalidDataException($"Bad deep field {num8a} for #{num5:X}");
+					}
+					previous = num8a;
 					int num8 = ((map == null) ? num8a : ((num8a >= 0 && num8a < map.Length) ? map[num8a] : (-1)));
 					if (num8 < 0 || num8 >= list2.Count)
 					{
 						continue;
 					}
 					var (obj, fieldInfo, text) = list2[num8];
+					if (required && (Skip(text) || Supported(fieldInfo.FieldType))) throw new InvalidDataException($"Invalid deep field {text} on #{num5:X}");
 					try
 					{
 						object value2 = fieldInfo.GetValue(obj);
@@ -733,13 +763,25 @@ public static class StateSync
 						{
 							continue;
 						}
-						object obj2 = DeepState.Read(new BinaryReader(new MemoryStream(array)), fieldInfo.FieldType, value2);
-						if (!DeepState.IsKeep(obj2))
+						using var deep = new BinaryReader(new MemoryStream(array));
+						object obj2 = DeepState.Read(deep, fieldInfo.FieldType, value2);
+						if (required && deep.Remaining() != 0) throw new InvalidDataException("Trailing deep state");
+						// Loading can lack an optional object on which to overlay data (tags 7/8).
+						// A repair must not claim to have fixed a field it couldn't restore.
+						bool verifyCopy = required && !complete && !text.StartsWith("[ZX.Components.CSprite]", StringComparison.Ordinal);
+						if (DeepState.IsKeep(obj2))
+						{
+							if (verifyCopy || (required && array[0] != 7 && array[0] != 8))
+								throw new InvalidDataException("Unresolved deep state");
+						}
+						else
 						{
 							if (obj2 != value2)
 							{
 								fieldInfo.SetValue(obj, obj2);
 							}
+							if (verifyCopy && !DeepState.Bytes(fieldInfo.GetValue(obj)).SequenceEqual(array))
+								throw new InvalidDataException("Deep state differs after copying");
 							num3++;
 							dictionary.TryGetValue(text, out var value3);
 							dictionary[text] = value3 + 1;
@@ -747,16 +789,30 @@ public static class StateSync
 					}
 					catch (Exception ex)
 					{
+						if (required) throw new InvalidDataException($"Failed to restore #{num5:X} {text}: {ex.Message}", ex);
 						if (_deepErrors++ < 10)
 						{
 							Log.Warn("Deep state " + text + ": " + (ex.InnerException ?? ex).Message);
 						}
 					}
 				}
-				BinaryReader binaryReader2 = new BinaryReader(new MemoryStream(buffer));
+				// Plain fields, unlike optional deep objects, are always sent for every matched segment.
+				int remaining = 0;
+				if (required)
+				{
+					for (int f = 0; f < senderFields; f++)
+					{
+						int local = map == null ? f : map[f];
+						if (local >= 0 && !Skip(list2[local].Item3) && Supported(list2[local].Item2.FieldType)) remaining++;
+					}
+				}
+				previous = -1;
+				using var binaryReader2 = new BinaryReader(new MemoryStream(buffer));
 				for (int j = 0; j < num7; j++)
 				{
 					int index0 = binaryReader2.ReadInt32();
+					if (required && (index0 <= previous || index0 >= senderFields)) throw new InvalidDataException($"Bad plain field {index0} for #{num5:X}");
+					previous = index0;
 					byte[] valueBytes = null;
 					if (theirSeg != null)
 					{
@@ -775,12 +831,16 @@ public static class StateSync
 					object item = tuple3.Item1;
 					FieldInfo item2 = tuple3.Item2;
 					string item3 = tuple3.Item3;
+					if (required && (Skip(item3) || !Supported(item2.FieldType))) throw new InvalidDataException($"Invalid plain field {item3} on #{num5:X}");
+					remaining--;
 					object obj3;
 					try
 					{
-						obj3 = ((valueBytes != null) ? Read(new BinaryReader(new MemoryStream(valueBytes)), item2.FieldType) : Read(binaryReader2, item2.FieldType));
+						using var valueReader = valueBytes == null ? null : new BinaryReader(new MemoryStream(valueBytes));
+						obj3 = Read(valueReader ?? binaryReader2, item2.FieldType);
+						if (required && valueReader.Remaining() != 0) throw new InvalidDataException($"Bad field size for #{num5:X} {item3}");
 					}
-					catch
+					catch when (!required)
 					{
 						if (valueBytes == null)
 						{
@@ -793,7 +853,7 @@ public static class StateSync
 					{
 						value4 = item2.GetValue(item);
 					}
-					catch
+					catch when (!required)
 					{
 						continue;
 					}
@@ -816,25 +876,38 @@ public static class StateSync
 						{
 							item2.SetValue(item, obj3);
 						}
+						if (required && !Equals(item2.GetValue(item), obj3)) throw new InvalidDataException($"Failed to restore #{num5:X} {item3}");
 						num3++;
 						dictionary.TryGetValue(item3, out var value5);
 						dictionary[item3] = value5 + 1;
 					}
-					catch
+					catch when (!required)
 					{
 					}
 				}
+				if (required && (remaining != 0 || binaryReader2.Remaining() != 0)) throw new InvalidDataException($"Incomplete plain state for #{num5:X}");
+				if (required && !complete && a != null)
+				{
+					// Position setters can also change a body. Verify what will actually be rebuilt at R.
+					DXPhysicBody body = entityByID.Body;
+					if (body == null || body.Handle == IntPtr.Zero || body.PhysicPosition != a[0] || body.PhysicVelocity != a[1] ||
+						body.Velocity != a[2] || body.PositionComputed != a[3] || body.LastPositionComputed != a[4] || _getForce(body.Handle) != a[5])
+						throw new InvalidDataException($"Physics body differs after repairing #{num5:X}");
+				}
 			}
+			if (required && binaryReader.Remaining() != 0) throw new InvalidDataException("Trailing entity state");
 		}
 		if (complete)
 		{
 			foreach (DXEntity item4 in Shared())
 			{
-				if (!hashSet.Contains(item4.ID))
+				if (required ? !hashSet.Remove(item4.ID) : !hashSet.Contains(item4.ID))
 				{
+					if (required) throw new InvalidDataException($"Extra shared entity #{item4.ID:X}");
 					extra++;
 				}
 			}
+			if (required && hashSet.Count != 0) throw new InvalidDataException($"{hashSet.Count} shared entities missing after synchronisation");
 		}
 		return $"{num3} values corrected on {num} entities ({missing} missing here, {extra} only here, {num2} with a different component layout); " + string.Join(", ", from x in dictionary.OrderByDescending((KeyValuePair<string, int> x) => x.Value).Take(15)
 			select x.Key + " x" + x.Value);

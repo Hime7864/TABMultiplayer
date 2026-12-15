@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace TABMP.Game;
 
-/// <summary>This PC's CPU for the logs: its physical cores next to the logical processors the simulation's threads follow.</summary>
+/// <summary>Physical core count for the tile pool, with the logical count for comparison in the log.</summary>
 public static class Hardware
 {
 	[StructLayout(LayoutKind.Sequential)]

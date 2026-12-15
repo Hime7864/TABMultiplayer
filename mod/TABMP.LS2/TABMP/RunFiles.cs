@@ -35,6 +35,9 @@ public static class RunFiles
 		public uint X;
 
 		public uint Y;
+
+		/// <summary>0.25.18: the entity's life (Checksum.NoLife: none, or a snapshot from before).</summary>
+		public int Life;
 	}
 
 	/// <summary>A snapshot of every shared entity at one tick, with the tick's checksum and global values.</summary>
@@ -47,6 +50,9 @@ public static class RunFiles
 		public long[] Globals;
 
 		public SnapRow[] Rows;
+
+		/// <summary>The rows have their lives (a snapshot made by 0.25.18 or later).</summary>
+		public bool HasLife;
 	}
 
 	public const int Buckets = 64;
@@ -83,7 +89,7 @@ public static class RunFiles
 		File.WriteAllLines(Path.Combine(dir, "header.txt"), kv.Select((KeyValuePair<string, string> k) => k.Key + "=" + k.Value));
 	}
 
-	public static Dictionary<long, HashRow> ReadHashes(string dir)
+	public static Dictionary<long, HashRow> ReadHashes(string dir, bool requireComplete = false)
 	{
 		Dictionary<long, HashRow> dictionary = new Dictionary<long, HashRow>();
 		string path = Path.Combine(dir, "hashes.bin");
@@ -93,8 +99,9 @@ public static class RunFiles
 		}
 		using BinaryReader binaryReader = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
 		long length = binaryReader.BaseStream.Length;
-		// A row is the tick (8), the hash (8) and 64 bucket hashes (512 bytes); a cut-off last row is ignored.
-		long num = 528L;
+		// Inspectors may read a live recording. A replay must not certify a partial final row.
+		const long num = 8 + 8 + 64 * 8;
+		if (requireComplete && length % num != 0) throw new InvalidDataException("Incomplete final checksum in hashes.bin");
 		while (binaryReader.BaseStream.Position + num <= length)
 		{
 			HashRow hashRow = default(HashRow);
@@ -166,8 +173,19 @@ public static class RunFiles
 				Id = binaryReader.ReadUInt64(),
 				Type = binaryReader.ReadInt32(),
 				X = binaryReader.ReadUInt32(),
-				Y = binaryReader.ReadUInt32()
+				Y = binaryReader.ReadUInt32(),
+				Life = TABMP.Sim.Checksum.NoLife
 			};
+		}
+		// 0.25.18: the lives follow the rows (Checksum.Serialize)
+		Stream stream = binaryReader.BaseStream;
+		if (stream.Length - stream.Position >= 4 + 4L * snap.Rows.Length && binaryReader.ReadInt32() == TABMP.Sim.Checksum.LifeMarker)
+		{
+			snap.HasLife = true;
+			for (int k = 0; k < snap.Rows.Length; k++)
+			{
+				snap.Rows[k].Life = binaryReader.ReadInt32();
+			}
 		}
 		return snap;
 	}
@@ -278,6 +296,14 @@ public static class RunFiles
 					stringBuilder.AppendLine($"  differs: {snapRow.Id:X16} {T(snapRow.Type)} {nameA} ({F(snapRow.X):0.###}, {F(snapRow.Y):0.###}) {nameB} ({F(value.X):0.###}, {F(value.Y):0.###}) dist {Math.Sqrt(num4 * num4 + num5 * num5):0.####}");
 				}
 			}
+			else if (a.HasLife && b.HasLife && value.Life != snapRow.Life)
+			{
+				C("life differs: " + T(snapRow.Type));
+				if (num3++ < max)
+				{
+					stringBuilder.AppendLine($"  life differs: {snapRow.Id:X16} {T(snapRow.Type)} at ({F(snapRow.X):0.###}, {F(snapRow.Y):0.###}) {nameA} {TABMP.Sim.Checksum.LifeText(snapRow.Life)} {nameB} {TABMP.Sim.Checksum.LifeText(value.Life)}");
+				}
+			}
 		}
 		rows = b.Rows;
 		for (int j = 0; j < rows.Length; j++)
@@ -292,7 +318,7 @@ public static class RunFiles
 				}
 			}
 		}
-		stringBuilder.AppendLine((counts.Count == 0) ? "  no entity differences (only globals or non-position state differ)" : ("  summary: " + string.Join("; ", from k in counts
+		stringBuilder.AppendLine((counts.Count == 0) ? "  no entity differences (only globals or state other than position and life differ)" : ("  summary: " + string.Join("; ", from k in counts
 			orderby k.Value descending
 			select k.Key + " x" + k.Value)));
 		return stringBuilder.ToString();

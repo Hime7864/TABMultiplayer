@@ -9,10 +9,14 @@ namespace TABMP.MP;
 /// needed is about half the round trip (the commit's trip one way) plus one tick plus a 10 ms margin, taken at the
 /// 90th percentile of the last 3 s of round trips after dropping the two highest, so one hitch or a short burst doesn't
 /// hold the delay up. It goes up at once (at most 2 ticks per measurement, and only on a measurement that is itself
-/// high), and comes down one tick every 1.5 s once the lower value has been enough. If the other player reports having
-/// to wait for this PC's commands, a bonus tick is added (up to 2, each one decays after 5 s); waits that were a slow
-/// PC rather than the link (either side under <see cref="SlowTicks"/> ticks a second) don't count. The first 10 s are
-/// ignored.
+/// high), and comes down by 33 ms every 1.5 s once the lower value has been enough for <see cref="HoldMs"/>. If the
+/// other player reports having to wait for this PC's commands, a bonus tick is added (up to 2, each one decays after
+/// 5 s); waits that were a slow PC rather than the link (either side under <see cref="SlowTicks"/> ticks a second)
+/// don't count. Ignore startup, then collect a full filter window before adapting.
+/// <para>0.25.18: the delay holds for <see cref="HoldMs"/> before it comes down. On a connection whose round trip
+/// moved around a tick's edge it went up and down every few seconds (19 changes in a 5-minute game): each way down
+/// was followed by a wait and the way back up, and a delay that changes is felt more than a longer steady one
+/// (Bettner and Terrano, "1500 Archers on a 28.8").</para>
 /// </summary>
 public sealed class AutoDelay
 {
@@ -40,8 +44,14 @@ public sealed class AutoDelay
 	/// <summary>The highest round trips ignored before taking the percentile: one or two pings can't move it.</summary>
 	private const int TrimHigh = 2;
 
-	/// <summary>How long the lower value has to be enough before the delay comes down a tick.</summary>
-	private const double DecayMs = 1500.0;
+	/// <summary>Time per tick of decay. Keep the same milliseconds of input delay removed per second at every rate.</summary>
+	private static double DecayMs => 1500.0 * Config.DefaultTickRate / Driver.TickRate;
+
+	/// <summary>The delay comes down only to the most the measurements asked for in this long (ms).</summary>
+	public const double HoldMs = 8000.0;
+
+	/// <summary>What the measurements asked for lately (ticks, when), for <see cref="HoldMs"/>.</summary>
+	private readonly List<(int ticks, double at)> _asked = new List<(int, double)>();
 
 	/// <summary>How long a bonus tick lasts after the waits that added it.</summary>
 	private const double BonusDecayMs = 5000.0;
@@ -49,9 +59,38 @@ public sealed class AutoDelay
 	/// <summary>The most bonus ticks the other player's waits can add.</summary>
 	private const int BonusMax = 2;
 
-	private readonly List<(double ms, double at)> _rtt = new List<(double, double)>();
+	// A slow reply from one link must not re-enter the filter each time any other player replies.
+	private sealed class Link
+	{
+		private readonly (double ms, double at)[] _samples = new (double, double)[MaxSamples];
+		private int _first, _count;
 
-	private double _now;
+		public void Push(double ms, double now)
+		{
+			_samples[(_first + _count) % MaxSamples] = (ms, now);
+			if (_count == MaxSamples) _first = (_first + 1) % MaxSamples;
+			else _count++;
+		}
+
+		public double Percentile(double now, double[] scratch)
+		{
+			while (_count > 0 && _samples[_first].at < now - WindowMs)
+			{
+				_first = (_first + 1) % MaxSamples;
+				_count--;
+			}
+			if (_count < 5) return -1.0;
+			for (int i = 0; i < _count; i++)
+			{
+				scratch[i] = _samples[(_first + i) % MaxSamples].ms;
+			}
+			Array.Sort(scratch, 0, _count);
+			return scratch[(int)Math.Ceiling(0.9 * (_count - TrimHigh - 1))];
+		}
+	}
+
+	private readonly Link[] _links = new Link[Config.MaxPlayers];
+	private readonly double[] _sorted = new double[MaxSamples];
 
 	private int _bonus;
 
@@ -78,7 +117,12 @@ public sealed class AutoDelay
 
 	private long _tickCount;
 
-	public const double WarmUpMs = 10000.0;
+	public const double WarmUpMs = 2000.0;
+
+	// NetNext forwards a commit from a client through the host to another client. Its one-way
+	// budget is half the sum of the two worst *different* filtered round trips.
+	internal bool Relayed;
+	private double _secondLeg;
 
 	private readonly double _start;
 
@@ -104,57 +148,58 @@ public sealed class AutoDelay
 		Current = Math.Max(Min, Math.Min(Max, start));
 		Lowest = (Highest = Current);
 		_start = now;
-		_now = now;
 	}
 
-	/// <summary>The round trips of the last 3 s (newest last).</summary>
-	private List<double> Recent()
+	internal void Forget(int player)
 	{
-		double since = _now - WindowMs;
-		List<double> list = new List<double>();
-		foreach ((double ms, double at) item in _rtt)
-		{
-			if (item.at >= since)
-			{
-				list.Add(item.ms);
-			}
-		}
-		return list;
+		_links[player] = null;
+		_asked.Clear();
+		_lowerSince = -1.0;
+	}
+
+	/// <summary>Do not earn decay or carry wait reports through a pause/repair. Keep the current delay and metrics.</summary>
+	internal void ResetSamples()
+	{
+		Array.Clear(_links, 0, _links.Length);
+		_asked.Clear();
+		_secondLeg = 0.0;
+		P90 = -1.0;
+		_lowerSince = -1.0;
+		_bonus = IgnoredWaits = 0;
 	}
 
 	/// <summary>The delay the measurements ask for.</summary>
 	public int Wanted()
 	{
-		List<double> recent = Recent();
-		if (recent.Count < 5)
-		{
-			return Current;
-		}
-		recent.Sort();
-		int kept = recent.Count - TrimHigh;
-		if (kept < 1)
-		{
-			return Current;
-		}
-		// The 90th percentile of what is left after the highest one or two samples are dropped.
-		P90 = recent[Math.Min(kept - 1, (int)Math.Ceiling(0.9 * (double)(kept - 1)))];
-		int ticks = (int)Math.Ceiling((P90 / 2.0 + TickMs + 10.0) / TickMs);
+		if (P90 < 0.0) return Current;
+		int ticks = (int)Math.Ceiling(((P90 + _secondLeg) / 2.0 + TickMs + 10.0) / TickMs);
 		return Math.Max(Min, Math.Min(Max, ticks + _bonus * Unit));
 	}
 
 	/// <summary>Adds a round-trip measurement and returns the delay to use now.</summary>
-	public int OnRoundTrip(double ms, double now)
+	public int OnRoundTrip(double ms, double now, int player = 0)
 	{
-		_now = now;
 		if (now - _start < WarmUpMs)
 		{
 			Ignored++;
 			return Current;
 		}
-		_rtt.Add((ms, now));
-		while (_rtt.Count > 0 && (_rtt[0].at < now - WindowMs || _rtt.Count > MaxSamples))
+		(_links[player] ??= new Link()).Push(ms, now);
+		double here = -1.0;
+		P90 = -1.0;
+		_secondLeg = 0.0;
+		for (int i = 0; i < _links.Length; i++)
 		{
-			_rtt.RemoveAt(0);
+			if (_links[i] == null) continue;
+			double p = _links[i].Percentile(now, _sorted);
+			if (i == player) here = p;
+			if (Relayed) _secondLeg = Math.Max(_secondLeg, Math.Min(P90, p));
+			P90 = Math.Max(P90, p);
+		}
+		if (P90 < 0.0)
+		{
+			_lowerSince = -1.0;
+			return Current;
 		}
 		if (_bonus > 0 && now - _bonusAt > BonusDecayMs)
 		{
@@ -162,15 +207,27 @@ public sealed class AutoDelay
 			_bonusAt = now;
 		}
 		int wanted = Wanted();
+		// the most asked for in the last HoldMs: the delay comes down to that, not to the latest value
+		_asked.Add((wanted, now));
+		int held = wanted;
+		for (int i = _asked.Count - 1; i >= 0; i--)
+		{
+			if (_asked[i].at < now - HoldMs)
+			{
+				_asked.RemoveRange(0, i + 1);
+				break;
+			}
+			held = Math.Max(held, _asked[i].ticks);
+		}
 		int before = Current;
-		if (wanted > Current && ms >= P90)
+		if (wanted > Current && (here == P90 || (_secondLeg > 0 && here == _secondLeg)) && ms >= here)
 		{
 			// Rise at once, but never more than 2 ticks (at 30 a second) for one measurement, and only when this
 			// measurement is itself high (the older high samples still in the window don't keep adding ticks).
 			Current = Math.Min(wanted, Current + 2 * Unit);
 			_lowerSince = -1.0;
 		}
-		else if (wanted < Current)
+		else if (held < Current)
 		{
 			if (_lowerSince < 0.0)
 			{
@@ -178,8 +235,10 @@ public sealed class AutoDelay
 			}
 			else if (now - _lowerSince >= DecayMs)
 			{
-				Current--;
-				_lowerSince = now;
+				// Preserve fractional credit across the 500 ms ping cadence (one tick costs 375 ms at 120 Hz).
+				int drop = Math.Min(Current - held, (int)((now - _lowerSince) / DecayMs));
+				Current -= drop;
+				_lowerSince = Current == held ? -1.0 : _lowerSince + drop * DecayMs;
 			}
 		}
 		else

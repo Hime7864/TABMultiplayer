@@ -13,8 +13,23 @@ public sealed class NetCommand
 
 	public ushort Kind;
 
-	/// <summary>When it was given, on the giver's clock (ms). Commands of one tick run in (IssueTime, Player, Seq) order on every PC.</summary>
+	/// <summary>Logical issue tick and rotating seat priority. Earlier recordings used local milliseconds.</summary>
 	public long IssueTime;
+
+	// Seats come from the agreed starting roster, not a local view of who is still connected.
+	// Keep one player's orders together, in sequence, but rotate who gets the last word on simultaneous orders.
+	internal static long IssueKey(long tick, int seat, int seats)
+	{
+		return tick * Config.MaxPlayers + (tick + seat) % seats;
+	}
+
+	internal static int Compare(NetCommand a, NetCommand b)
+	{
+		int order = a.IssueTime.CompareTo(b.IssueTime);
+		if (order != 0) return order;
+		order = a.Player.CompareTo(b.Player);
+		return order != 0 ? order : a.Seq.CompareTo(b.Seq);
+	}
 
 	/// <summary>Per player, counts up (breaks ties; also seeds the command's random stream).</summary>
 	public uint Seq;
@@ -47,6 +62,7 @@ public sealed class NetCommand
 	/// <summary>Writes a list (count as ushort, then each command).</summary>
 	public static void WriteList(BinaryWriter w, List<NetCommand> l)
 	{
+		if (l.Count > ushort.MaxValue) throw new InvalidDataException("Too many commands for one tick.");
 		w.Write((ushort)l.Count);
 		foreach (NetCommand item in l)
 		{

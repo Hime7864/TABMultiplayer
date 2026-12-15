@@ -82,6 +82,8 @@
 							<ComboBox x:Name="OMonitor" SelectionChanged="Changed"/>
 						</StackPanel>
 					</Grid>
+					<CheckBox x:Name="ODx11" Content="Use Direct3D 11 (experimental)" Margin="0,12,0,0" Checked="Changed" Unchecked="Changed"
+							ToolTip="Changes how this PC draws the game. Other players can use Direct3D 9. Uncheck to restore the game's original renderer."/>
 				</StackPanel>
 			</Border>
 

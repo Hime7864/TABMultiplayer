@@ -423,8 +423,9 @@ internal partial class PlayPage : UserControl, IPage
 	}
 
 	/// <summary>
-	/// The "The game" boxes: the host's choice (with New game / Load save), or what the party's host chose (a member);
-	/// a save's picture of the player's own base and its players in their colonies' colours with it.
+	/// The "The game" boxes: the host's choice (with New game / Custom level / Load save), or what the party's host chose
+	/// (a member); a save's picture of the player's own base and its players in their colonies' colours with it, or a
+	/// custom level's own picture.
 	/// </summary>
 	private void UpdateGame()
 	{
@@ -432,6 +433,12 @@ internal partial class PlayPage : UserControl, IPage
 		bool warn = Ctx.HostGameIncomplete;
 		SaveShot own = Ctx.HostGameShot(out string ownCaption);
 		ImageSource ownImg = SaveFiles.Picture(own?.Jpeg);
+		CustomLevel level = Ctx.HostCustomLevel();
+		if (level?.Preview != null)
+		{
+			ownImg = SaveFiles.Picture(level.Preview);
+			ownCaption = level.Title;
+		}
 		SaveTeams ownTeams = Ctx.HostSaveFile?.Teams;
 		DirectGame.Show("The game", mine, warn, canChange: true, ownImg, ownCaption);
 		DirectGame.ShowTeams(ownTeams);
@@ -1199,8 +1206,33 @@ internal partial class PlayPage : UserControl, IPage
 		_w.Navigate("game");
 	}
 
+	/// <summary>The host's Custom level: Game setup, on its custom levels (the level picked last, if any, is the game again).</summary>
+	private void CustomGame_Click(object sender, RoutedEventArgs e)
+	{
+		if (S.HostGame != "custom")
+		{
+			S.HostGame = "custom";
+			Ctx.SaveSettings();
+			Ctx.RaiseSetupChanged();
+		}
+		_w.Navigate("game");
+	}
+
 	/// <summary>The host's Load save: the save picker.</summary>
 	private void LoadSave_Click(object sender, RoutedEventArgs e) => _w.PickSave();
+
+	/// <summary>The host's game can't start yet: opens where it is picked (the save picker; Game setup for a custom level) and says so.</summary>
+	private void AskForGame()
+	{
+		if (S.HostGame == "custom")
+		{
+			_w.Navigate("game");
+			_w.Toast("Pick the custom level to host first.", ToastKind.Warn);
+			return;
+		}
+		_w.PickSave();
+		_w.Toast("Pick the save to load first.", ToastKind.Warn);
+	}
 
 	/// <summary>The host's tick rate slider: a game rule every player's game runs; the party sees it in the game's summary.</summary>
 	private void OnTickRate(int rate)
@@ -1390,8 +1422,7 @@ internal partial class PlayPage : UserControl, IPage
 	{
 		if (Ctx.HostGameIncomplete)
 		{
-			_w.PickSave();
-			_w.Toast("Pick the save to load first.", ToastKind.Warn);
+			AskForGame();
 			return;
 		}
 		int players = Math.Max(2, SteamParty.Members.Count);
@@ -1922,8 +1953,7 @@ internal partial class PlayPage : UserControl, IPage
 		}
 		if (S.Hosting && Ctx.HostGameIncomplete)
 		{
-			_w.PickSave();
-			_w.Toast("Pick the save to load first.", ToastKind.Warn);
+			AskForGame();
 			return;
 		}
 		if (!S.Hosting)

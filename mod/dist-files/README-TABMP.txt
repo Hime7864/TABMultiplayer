@@ -13,6 +13,44 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.26.2 (community build). Every player needs 0.26.2.
+- Command desk: resources and service keys on the left, commands alongside the clock, map on the right.
+  The ledger pulls out at the upper right. Hold the backtick key for the roster. Ctrl+Shift+S
+  toggles the team ledger, Ctrl+Shift+T opens trade between colonies, Ctrl+Shift+N toggles the network
+  instruments, and Ctrl+Shift+L toggles the performance panel.
+- The desk now looks salvaged from a fallen colony. Quick clicks use the button under the pointer,
+  and tooltips follow the relocated controls without covering the buttons.
+- Options > Display > Use Direct3D 11 enables the experimental renderer for your PC only. You can play
+  with people using either renderer. Leave it off for the original Direct3D 9 renderer. Direct3D 11
+  needs a feature level 11.0 graphics card and the DirectX June 2010 runtime.
+- Slow PCs can catch up after brief delays without skipping simulation updates or waiting a whole
+  extra frame for physics. A PC that can't run the simulation fast enough can still slow the game.
+- The multi-core simulation uses one worker per physical core by default. This leaves more CPU time
+  for drawing and receiving other players' orders on PCs with simultaneous multithreading.
+
+TABMP 0.25.20 (community build). Every player needs 0.25.20.
+- The new loading screen follows your progress. Tab shows connection details. Esc twice leaves.
+- A start also checks the next unit ID and input delay. A failed simulation tick now stops the game.
+- Pauses and stalls no longer distort movement predictions. Party games keep a departing player's
+  last orders, resume automatically after a resync and relay NetNext orders without waiting for a host tick.
+
+0.25.19:
+- Starting and resyncing check that each player loaded the same state. Repairs also check the world grids.
+- Repeated moves can't build up a head start, and a move already run while catching up isn't predicted again.
+  Orders that couldn't be shared no longer run locally.
+- Commands run at the same point in the tick with or without background physics.
+- The host settles competing pauses. Shared orders no longer favor whoever launched first.
+- Slow writes don't block the game thread. Input delay filters each link separately, recovers at the same
+  pace at high tick rates, and ignores pauses.
+
+TABMP 0.25.18 (community build). Every player needs 0.25.18.
+- Desync checks now include unit health.
+- Units still move at the click, but their head start shrinks as they walk, faster after taking damage. On death
+  the remaining difference fades instead of snapping back.
+- Two-player games balance how early orders arrive on each PC. Automatic delay waits longer before going down.
+- Experimental: Game setup > Custom level, for local and Steam Workshop maps. One shared colony. Install the level
+  on all PCs for its extra content. Avoid mid-game scripted dialogs: they aren't synchronized yet.
+
 TABMP 0.25.17 (community build). Every player needs 0.25.17.
 - Tick rate 12 to 120 (30, the game's own, is still the default).
 - Fog of war, health regeneration and the minimap keep the game's pace at any tick rate: below 30 some units never

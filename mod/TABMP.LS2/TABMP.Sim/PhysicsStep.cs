@@ -15,18 +15,15 @@ namespace TABMP.Sim;
 /// (about 12 ms at x2), and while a tick runs the engine draws no frame (the next frame waits for the tick's task), so
 /// those ticks made the frames uneven.</para>
 /// <para>Now a tick's physics step runs before the tick, between ticks: <see cref="Pre"/> (the engine's start-of-step
-/// work on the main thread, in simulation scope), the native <c>Space_Step</c> on a worker thread while the frame draws,
-/// then <see cref="Post"/> (the new positions into the units) at the start of the next frame, before the tick's
-/// commands. The work and its order are the engine's own (DXPhysicWorld.UpdateDefaultTime, split in three), so the
-/// result doesn't depend on whether the native step ran on its own thread or not (--no-async-physics runs it in place).
-/// What changed for every game is where the step sits: before the tick's commands instead of after them (an order only
-/// ever reaches the physics one step, 83 ms, later). Collision callbacks during the native step only answer "do these
-/// collide?" (Fire, TrapLava) and change nothing.</para>
+/// work on the main thread, in simulation scope), the native <c>Space_Step</c> inline or on a worker while the frame
+/// draws, then <see cref="Post"/> (the new positions into the units). The final step's Post always runs in the tick
+/// task, after commands, so commands read the same positions in live play and replay. Collision callbacks during the
+/// native step only answer "do these collide?" (Fire, TrapLava) and change nothing.</para>
 /// </summary>
 public static class PhysicsStep
 {
 	/// <summary>The native step in flight, if any.</summary>
-	private static Task _task;
+	private static volatile Task _task;
 
 	/// <summary>Native step time on the worker thread, and the time a frame waited for it (Stopwatch ticks), for the profile and the stats.</summary>
 	public static long AsyncStepTicks, AsyncWaitTicks, AsyncSteps;
@@ -37,7 +34,7 @@ public static class PhysicsStep
 
 	private static MethodInfo _executeAll;
 
-	/// <summary>True while a native step runs on its own thread (its Post hasn't run yet).</summary>
+	/// <summary>The final step still needs its Post, whether or not its native work ran on a worker.</summary>
 	public static bool Pending { get; private set; }
 
 	private static void Init()
@@ -123,29 +120,48 @@ public static class PhysicsStep
 		Post(g);
 	}
 
-	/// <summary>Starts the native step on a worker thread (after <see cref="Pre"/>); <see cref="Finish"/> completes it.</summary>
-	public static void StartNative()
+	/// <summary>Runs the final native step after <see cref="Pre"/>. Only the worker can overlap a frame;
+	/// both paths leave publication to <see cref="Finish"/>. Returns true only if a worker was started.</summary>
+	public static bool StartNative(bool runAsync)
 	{
-		Pending = true;
-		if (!DXPhysicWorld.Initialized || !DXPhysicWorld.Enabled)
+		if (Pending)
 		{
-			_task = null;
-			return;
+			throw new InvalidOperationException("The previous physics step has not finished");
 		}
-		_task = Task.Factory.StartNew(delegate
+		if (DXPhysicWorld.Initialized && DXPhysicWorld.Enabled)
 		{
-			long t = Stopwatch.GetTimestamp();
-			try
+			if (runAsync)
+			{
+				// One short step at a time. Use the pool, not a new thread for every step.
+				_task = Task.Run(delegate
+				{
+					long t = Stopwatch.GetTimestamp();
+					Native();
+					AsyncStepTicks += Stopwatch.GetTimestamp() - t;
+					AsyncSteps++;
+				});
+			}
+			else
 			{
 				Native();
 			}
-			catch (Exception e)
+		}
+		Pending = true;
+		return _task != null;
+	}
+
+	/// <summary>A save callback on another thread must neither block the step nor consume its result.</summary>
+	internal static void ObserveCompleted()
+	{
+		Task task = _task;
+		if (task != null)
+		{
+			if (!task.IsCompleted)
 			{
-				Log.Warn("Physics step: " + e.Message);
+				throw new InvalidOperationException("Physics is still running");
 			}
-			AsyncStepTicks += Stopwatch.GetTimestamp() - t;
-			AsyncSteps++;
-		}, TaskCreationOptions.LongRunning);
+			task.GetAwaiter().GetResult();
+		}
 	}
 
 	/// <summary>Waits for a native step in flight (the next frame, a session change). Doesn't run <see cref="Post"/>.</summary>
@@ -156,27 +172,36 @@ public static class PhysicsStep
 		{
 			return;
 		}
-		if (!task.IsCompleted)
+		long t = task.IsCompleted ? 0L : Stopwatch.GetTimestamp();
+		try
 		{
-			long t = Stopwatch.GetTimestamp();
-			try
-			{
-				task.Wait();
-			}
-			catch
-			{
-			}
-			AsyncWaitTicks += Stopwatch.GetTimestamp() - t;
+			// IsCompleted includes faults and cancellations. Observe them even when no wait is needed.
+			task.GetAwaiter().GetResult();
 		}
-		_task = null;
+		catch
+		{
+			Pending = false;
+			throw;
+		}
+		finally
+		{
+			_task = null;
+			if (t != 0L)
+			{
+				AsyncWaitTicks += Stopwatch.GetTimestamp() - t;
+			}
+		}
 	}
 
 	/// <summary>Joins the native step and runs its <see cref="Post"/>.</summary>
 	public static void Finish(DXGame g)
 	{
 		Join();
-		Pending = false;
-		Post(g);
+		if (Pending)
+		{
+			Pending = false;
+			Post(g);
+		}
 	}
 
 	/// <summary>A new session (or the end of one): waits for any step in flight and forgets it (its Post never runs: the state is replaced).</summary>

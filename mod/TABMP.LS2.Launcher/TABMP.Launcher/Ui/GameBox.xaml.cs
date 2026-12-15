@@ -8,12 +8,15 @@ namespace TABMP.Launcher.Ui;
 
 /// <summary>
 /// "The game" box on the Play page (the Steam party and the direct host panel): the host's game in one line with
-/// New game / Load save and the tick rate under it, or, for a party member, the game the host published, read-only.
+/// New game / Custom level / Load save and the tick rate under it, or, for a party member, the game the host published, read-only.
 /// </summary>
 internal partial class GameBox : UserControl
 {
 	/// <summary>New game: set up a new survival map.</summary>
 	public event RoutedEventHandler NewGame;
+
+	/// <summary>Custom level: pick a custom level to host.</summary>
+	public event RoutedEventHandler CustomGame;
 
 	/// <summary>Load save: pick a save to continue.</summary>
 	public event RoutedEventHandler LoadSave;
@@ -35,8 +38,8 @@ internal partial class GameBox : UserControl
 	}
 
 	/// <summary>
-	/// Shows the game; <paramref name="canChange"/> offers New game / Load save (the host). <paramref name="shot"/>: a
-	/// picture of the player's own base in the save (null: the icon), <paramref name="shotCaption"/> what it shows.
+	/// Shows the game; <paramref name="canChange"/> offers New game / Custom level / Load save (the host). <paramref name="shot"/>: a
+	/// picture of the player's own base in the save, or of the custom level (null: the icon), <paramref name="shotCaption"/> what it shows.
 	/// </summary>
 	public void Show(string caption, string text, bool warn, bool canChange, ImageSource shot = null, string shotCaption = null)
 	{
@@ -137,6 +140,8 @@ internal partial class GameBox : UserControl
 	}
 
 	private void New_Click(object sender, RoutedEventArgs e) => NewGame?.Invoke(this, e);
+
+	private void Custom_Click(object sender, RoutedEventArgs e) => CustomGame?.Invoke(this, e);
 
 	private void Load_Click(object sender, RoutedEventArgs e) => LoadSave?.Invoke(this, e);
 }

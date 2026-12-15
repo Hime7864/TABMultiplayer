@@ -207,7 +207,7 @@ internal static class SyncHintView
 			_ => Color.FromArgb(205, 230, 120)
 		};
 		HudKit.Put(ref _text, HudKit.KName, text, color);
-		float h = (float)Math.Round(70f * k);
+		float h = Math.Max(27f, (float)Math.Round(82f * k));
 		float iconSize = (float)Math.Round(h * 0.62f);
 		float pad = (float)Math.Round(h * 0.3f);
 		float w = (float)Math.Round(pad + iconSize + pad * 0.7f + _text.W + pad);
@@ -215,7 +215,7 @@ internal static class SyncHintView
 		float y = (float)Math.Round(Math.Max(8f, screen.Height * 0.06f));
 		int pw = Math.Max(8, (int)w);
 		int ph = Math.Max(8, (int)h);
-		DXImage plate = HudKit.Image($"synchint-plate-{pw}x{ph}", () => Plate(pw, ph));
+		DXImage plate = HudKit.Image($"synchint-plate-{pw}x{ph}", () => HudBrass.Plate(pw, ph, 2f * k));
 		int isz = Math.Max(8, (int)iconSize);
 		SyncHintKind kind = _shown;
 		DXImage icon = HudKit.Image($"synchint-icon-{(int)kind}-{isz}", () => Icon(kind, isz));
@@ -242,28 +242,6 @@ internal static class SyncHintView
 		}
 		HudKit.PlaceText(scene, _text, x + pad + iconSize + pad * 0.7f, y, h, Z + 1);
 		_text.T.Opacity = _opacity;
-	}
-
-	/// <summary>A dark plate with a thin brass rim and rounded ends.</summary>
-	private static Bitmap Plate(int w, int h)
-	{
-		Bitmap bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-		using Graphics g = Graphics.FromImage(bitmap);
-		g.SmoothingMode = SmoothingMode.AntiAlias;
-		float r = h / 2f - 1f;
-		using GraphicsPath path = new GraphicsPath();
-		path.AddArc(1f, 1f, 2f * r, 2f * r, 90f, 180f);
-		path.AddArc(w - 1f - 2f * r, 1f, 2f * r, 2f * r, 270f, 180f);
-		path.CloseFigure();
-		using (LinearGradientBrush fill = new LinearGradientBrush(new PointF(0f, 0f), new PointF(0f, h), Color.FromArgb(225, 34, 38, 24), Color.FromArgb(225, 16, 18, 11)))
-		{
-			g.FillPath(fill, path);
-		}
-		using (Pen rim = new Pen(Color.FromArgb(230, 150, 115, 60), Math.Max(1.5f, h / 30f)))
-		{
-			g.DrawPath(rim, path);
-		}
-		return bitmap;
 	}
 
 	/// <summary>The hint's icon: an hourglass (waiting), a warning mark (out of sync), a disk (the host left: saving),

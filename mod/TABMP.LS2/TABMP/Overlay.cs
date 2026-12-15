@@ -1,106 +1,122 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using DXVision;
 using TABMP.MP;
 
 namespace TABMP;
 
-/// <summary>
-/// The mod's only free text on the game screen: the player list (colours, connection, sync), shown while the ~ key
-/// is held in a co-op game. Status, notices and diagnostics go to the log only. Drawn as one of the engine's own text
-/// objects in the scene.
-/// </summary>
+/// <summary>The momentary player list. Only visible while the local player holds the roster key.</summary>
 public static class Overlay
 {
-	private static DXTextObject _list;
+	private static DXObject _board;
+	private static long _refresh;
+	private static Size _screen;
+	private static int _count;
+	private static string _status;
+	private static readonly Row[] Rows = new Row[Config.MaxPlayers];
 
-	private static string _lastList;
-
-	private static float _scale = 1f;
-
-	private static bool _listShown;
-
-	private static int _frame;
-
-	/// <summary>Makes the list's text object: pixel-sized, black border, always on top, not clickable.</summary>
-	private static void Create()
+	private readonly struct Row
 	{
-		// sizes are for 1080p and scaled up for larger screens
-		_scale = Math.Max(1f, (float)DXScene.ScreenArea.Height / 1080f);
-		DXTextObject t = new DXTextObject();
-		try
+		internal readonly int Player;
+		internal readonly Color Tint;
+		internal readonly string Name, Role, Link;
+
+		internal Row(Session session, int p)
 		{
-			t.TextRenderer.Font = new Font("Arial", 13f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+			Player = p;
+			Tint = Pings.ColorOf(p);
+			Name = Pings.NameOf(p);
+			Role = p == 0 ? "HOST" : "ALLY";
+			Link = p == session.Me ? "You" : session.Link(p);
 		}
-		catch
-		{
-			t.TextRenderer.Font = DXTextRenderer.DefaultFont;
-		}
-		t.TextRenderer.BorderWidth = 2f * _scale;
-		t.TextRenderer.ColorBorder = Color.Black;
-		t.TextRenderer.ColorText = Color.FromArgb(235, 238, 245);
-		t.TextRenderer.TextAlign = ContentAlignment.TopLeft;
-		t.TextRenderer.Renderer = TextRenderingHint.AntiAliasGridFit;
-		t.ImageFilter = DXObject.TImageFilter.Point;
-		t.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
-		t.PixelVisibilityMode = DXObject.TPixelVisibilityMode.Invisible;
-		t.Width = 520f * _scale;
-		t.Opacity = 0.95f;
-		t.Z = int.MaxValue;
-		_list = t;
 	}
 
-	/// <summary>Called every frame (see the frame patch): the player list while ~ is held (the real keyboard).</summary>
 	public static void Update(DXGame g)
 	{
-		if (g?.Scene == null)
+		var s = Session.Instance;
+		if (g.Scene == null || s == null || !s.Coop || LoadScreen.Active || !Replay.IsRealKeyDown(DXKeys.Oemtilde))
 		{
+			if (_board?.Visible == true) HudKit.Hide(_board);
+			_refresh = 0;
 			return;
 		}
-		bool held = false;
-		try
+		long now = Stopwatch.GetTimestamp();
+		Size screen = DXScene.ScreenArea.Size;
+		bool resized = screen != _screen;
+		if (!resized && now < _refresh) return;
+		_refresh = now + Stopwatch.Frequency / 4;
+		int[] players = s.ListedPlayers;
+		string state = s.RosterStatus;
+		bool changed = resized || players.Length != _count || _status != state;
+		for (int i = 0; i < players.Length; i++)
 		{
-			held = Replay.IsRealKeyDown(DXKeys.Oemtilde);
+			var row = new Row(s, players[i]);
+			ref Row last = ref Rows[i];
+			changed |= row.Player != last.Player || row.Name != last.Name || row.Link != last.Link || row.Tint != last.Tint;
+			last = row;
 		}
-		catch
+		if (changed || _board == null)
 		{
-		}
-		if (held == _listShown && ++_frame % 9 != 0)
-		{
-			return;
-		}
-		_listShown = held;
-		try
-		{
-			if (_list == null)
+			var image = DXImageBitmap.From(Paint(screen, players.Length, state), "TABMPRoster");
+			if (_board == null)
 			{
-				Create();
+				_board = HudKit.NewImage("_TABMPRoster", image, additive: false);
+				_board.ImageFilter = DXObject.TImageFilter.Point;
 			}
-			Session s = Session.Instance;
-			string text = (held && s != null && s.Coop) ? s.PlayerListText() : "";
-			if (text != _lastList)
+			else
 			{
-				_lastList = text;
-				_list.Text = (text.Length == 0) ? " " : text;
-				_list.Image = null;
-				_list.Create(520f * _scale);
+				DXImage old = _board.Image;
+				_board.Image = image;
+				HudKit.Dispose(old);
 			}
-			_list.X = ((float)DXScene.ScreenArea.Width - 520f * _scale) / 2f;
-			_list.Y = 150f * _scale;
-			_list.Visible = text.Length != 0;
-			if (_list.Scene != g.Scene)
-			{
-				_list.RemoveFromParent();
-				g.Scene.AddObjectSafe(_list);
-			}
+			_screen = screen;
+			_count = players.Length;
+			_status = state;
 		}
-		catch (Exception ex)
+		var size = _board.Image.Size;
+		HudKit.Place(g.Scene, _board, (screen.Width - size.Width) * .5f,
+			Math.Min(screen.Height * .16f, (screen.Height - size.Height) * .5f), size.Width, size.Height, int.MaxValue);
+	}
+
+	private static Bitmap Paint(Size screen, int count, string state)
+	{
+		const int width = 508, rowHeight = 32;
+		int height = 66 + count * rowHeight;
+		float k = Math.Min(Math.Min(screen.Width * .91f / width, screen.Height * .75f / height), Math.Max(.8f, screen.Height / 1080f));
+		var board = HudBrass.Plate((int)Math.Ceiling(width * k), (int)Math.Ceiling(height * k), k);
+		using var g = Graphics.FromImage(board);
+		g.ScaleTransform(k, k);
+		g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+		g.SmoothingMode = SmoothingMode.AntiAlias;
+		using var header = new Font("Georgia", 16, FontStyle.Bold, GraphicsUnit.Pixel);
+		using var text = new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel);
+		using var small = new Font("Segoe UI", 12, FontStyle.Bold, GraphicsUnit.Pixel);
+		using var gold = new SolidBrush(Color.FromArgb(218, 186, 115));
+		using var ivory = new SolidBrush(Color.FromArgb(239, 230, 201));
+		using var good = new SolidBrush(Color.FromArgb(201, 239, 138));
+		using var bad = new SolidBrush(Color.FromArgb(250, 147, 109));
+		using var rule = new Pen(Color.FromArgb(110, 151, 112, 64));
+		using var fit = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+		g.DrawString("Colony roster   /   " + count, header, gold, new RectangleF(22, 9, 280, 34), fit);
+		fit.Alignment = StringAlignment.Far;
+		g.DrawString(state, small, state == "IN SYNC" ? good : state == "OUT OF SYNC" ? bad : gold, new RectangleF(310, 9, 175, 34), fit);
+		for (int i = 0; i < count; i++)
 		{
-			if (_frame % 600 == 0)
-			{
-				Log.Warn("Overlay: " + ex.Message);
-			}
+			int y = 46 + i * rowHeight;
+			var row = Rows[i];
+			g.DrawLine(rule, 20, y, width - 20, y);
+			using var flag = new SolidBrush(row.Tint);
+			g.FillPolygon(flag, new[] { new Point(29, y + 9), new Point(36, y + 16), new Point(29, y + 23), new Point(22, y + 16) });
+			fit.Alignment = StringAlignment.Near;
+			g.DrawString(row.Name, text, ivory, new RectangleF(44, y, 229, rowHeight), fit);
+			g.DrawString(row.Role, small, gold, new RectangleF(280, y, 50, rowHeight), fit);
+			fit.Alignment = StringAlignment.Far;
+			bool issue = row.Link == "NOT CONNECTED" || row.Link.EndsWith("DESYNC", StringComparison.Ordinal);
+			g.DrawString(row.Link, text, issue ? bad : good, new RectangleF(329, y, 156, rowHeight), fit);
 		}
+		return board;
 	}
 }

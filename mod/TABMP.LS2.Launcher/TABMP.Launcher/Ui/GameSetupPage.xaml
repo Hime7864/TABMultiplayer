@@ -81,8 +81,18 @@
 		<StackPanel Margin="34,6,30,30">
 			<StackPanel Margin="0,0,0,18">
 				<TextBlock Text="Game setup" Style="{StaticResource H1}"/>
-				<TextBlock Text="The new survival map you start when you host - for your Steam party or a direct connection. Load a save from the Play page." Style="{StaticResource Hint}" FontSize="13.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+				<TextBlock Text="The game you start when you host: a new survival map or a custom level - for your Steam party or a direct connection. Load a save from the Play page." Style="{StaticResource Hint}" FontSize="13.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
 			</StackPanel>
+
+			<!-- What the host starts from this page (neither while a save is picked) -->
+			<Border Style="{StaticResource SegmentTrack}" Margin="0,0,0,18">
+				<StackPanel Orientation="Horizontal">
+					<RadioButton x:Name="KindNew" Style="{StaticResource Segment}" GroupName="setupkind" Content="New survival map" Checked="Kind_Checked"
+							ToolTip="The game makes a new survival map from the settings below."/>
+					<RadioButton x:Name="KindCustom" Style="{StaticResource Segment}" GroupName="setupkind" Content="Custom level" Checked="Kind_Checked"
+							ToolTip="A level made in the game's editor, or one you subscribed to on the Steam Workshop."/>
+				</StackPanel>
+			</Border>
 
 			<!-- The host picked a save to load (the Play page's Load save): these settings are for a new game -->
 			<Border x:Name="LoadNote" Style="{StaticResource Banner}" Visibility="Collapsed">
@@ -98,8 +108,51 @@
 				</Grid>
 			</Border>
 
+			<!-- Custom levels: the player's own and the Steam Workshop's, to host one (shown instead of the new map's cards) -->
+			<Border x:Name="CustomCard" Style="{StaticResource Card}" Visibility="Collapsed">
+				<StackPanel>
+					<Grid Margin="0,0,0,4">
+						<TextBlock Text="Custom levels" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+						<Button HorizontalAlignment="Right" Click="LevelsRefresh_Click" AutomationProperties.Name="Look for custom levels again"
+								ToolTip="Look for levels again, e.g. after subscribing to one on Steam or saving one in the game's editor.">
+							<StackPanel Orientation="Horizontal">
+								<TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+								<TextBlock Text="Refresh" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Button>
+					</Grid>
+					<TextBlock Style="{StaticResource Hint}" Margin="0,0,0,12" TextWrapping="Wrap"
+							Text="Pick a level from your CustomLevels folder or Steam Workshop. Everyone shares one colony. Install the same level on every PC for matching text and pictures. Levels with scripted choices during play are experimental."/>
+					<ListBox x:Name="Levels" MaxHeight="320" SelectionChanged="Levels_SelectionChanged" AutomationProperties.Name="Custom levels"/>
+					<TextBlock x:Name="LevelsEmpty" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,4,0,0" TextWrapping="Wrap"/>
+					<!-- The picked level -->
+					<Grid x:Name="LevelDetails" Margin="0,16,0,0" Visibility="Collapsed">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="Auto"/>
+							<ColumnDefinition Width="20"/>
+							<ColumnDefinition Width="*"/>
+						</Grid.ColumnDefinitions>
+						<Border Width="240" Height="240" VerticalAlignment="Top" CornerRadius="3" BorderThickness="1" BorderBrush="{StaticResource BrassDarkBrush}" Background="#FF0B0C07" ClipToBounds="True">
+							<Image x:Name="LevelArt" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+						</Border>
+						<StackPanel Grid.Column="2">
+							<TextBlock x:Name="LevelTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+							<TextBlock x:Name="LevelInfo" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+							<TextBlock x:Name="LevelDescription" Margin="0,12,0,0" TextWrapping="Wrap" MaxHeight="140" TextTrimming="CharacterEllipsis"/>
+							<!-- A level without a map theme of its own: the host chooses it, as in the game's own custom level window -->
+							<StackPanel x:Name="LevelThemePanel" Width="260" HorizontalAlignment="Left" Margin="0,14,0,0" Visibility="Collapsed">
+								<TextBlock Text="Map theme" Style="{StaticResource Caption}"/>
+								<ComboBox x:Name="LevelTheme" SelectionChanged="LevelTheme_SelectionChanged" AutomationProperties.Name="Map theme"
+										ToolTip="This level has no map theme of its own: choose the one it is played on."/>
+							</StackPanel>
+							<TextBlock x:Name="LevelNote" Style="{StaticResource Hint}" Margin="0,14,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+						</StackPanel>
+					</Grid>
+				</StackPanel>
+			</Border>
+
 			<!-- The new map -->
-			<Border Style="{StaticResource Card}">
+			<Border x:Name="MapCard" Style="{StaticResource Card}">
 				<StackPanel>
 					<TextBlock Text="Map settings" Style="{StaticResource H2}" Margin="0,0,0,14"/>
 					<StackPanel x:Name="NewPanel">
@@ -277,7 +330,7 @@
 			</Border>
 
 			<!-- Recent maps -->
-			<Border Style="{StaticResource Card}">
+			<Border x:Name="RecentCard" Style="{StaticResource Card}">
 				<StackPanel>
 					<TextBlock Text="Recent and favourite maps" Style="{StaticResource H2}"/>
 					<TextBlock Text="Every co-op game you play (host or not) is added here. Favourites stay; of the others only the last 10 games are kept." Style="{StaticResource Hint}" Margin="0,4,0,12"/>

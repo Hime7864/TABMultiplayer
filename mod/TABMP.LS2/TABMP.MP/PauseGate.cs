@@ -109,14 +109,25 @@ public static class PauseGate
 
 	private static bool Paused_Prefix(DXGame __instance, bool value)
 	{
-		if (_manual > 0 || !Session.LockstepRunning || EndGame.Active || (_inKeys > 0 && FromPauseKey()))
+		Session s = Session.Instance;
+		if (!Session.LockstepRunning || EndGame.Active || !s.Coop || s.Replaying || s.ApplyingRemotePause)
 		{
 			return true;
 		}
-		Session s = Session.Instance;
-		if (s == null || !s.Coop || s.Replaying || s.ApplyingRemotePause || __instance.Paused == value)
+		if (__instance.Paused == value)
 		{
-			return true;
+			return false;
+		}
+		if (_manual > 0 || (_inKeys > 0 && FromPauseKey()))
+		{
+			// The host applies its own key immediately. Other players wait for its ordered echo, including
+			// the requester: two crossing requests cannot leave one PC playing and the other paused.
+			if (s.HostMode)
+			{
+				return true;
+			}
+			s.RequestPause(value);
+			return false;
 		}
 		Log.Info("Pause " + (value ? "on" : "off") + " by one of the game's own windows: skipped (in co-op only a player pauses)");
 		return false;

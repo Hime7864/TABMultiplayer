@@ -16,8 +16,8 @@ public interface ILockstep
 	/// <summary>Replay: every tick's commands are known in advance (from the recording).</summary>
 	void Preload(IDictionary<long, List<NetCommand>> byTick, long lastTick);
 
-	/// <summary>Queues a command from this player; it is sent with the next commit.</summary>
-	void Queue(ushort kind, byte[] data, long issueTime);
+	/// <summary>Queues a command for the next commit and returns its per-player sequence, including zero.</summary>
+	uint Queue(ushort kind, byte[] data, long issueTime);
 
 	/// <summary>True when every player's commands for the tick are here.</summary>
 	bool CanRun(long tick);

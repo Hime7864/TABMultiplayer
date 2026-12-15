@@ -118,7 +118,8 @@ public sealed class Config
 	/// <summary>Host: ask the router to forward the port while hosting.</summary>
 	public bool Upnp;
 
-	/// <summary>Host: what it starts by itself once the game is up: "new" (a new survival game with the New* settings) or "load" (the save HostSave).</summary>
+	/// <summary>Host: what it starts by itself once the game is up: "new" (a new survival game with the New* settings),
+	/// "load" (the save HostSave) or "custom" (the custom level CustomLevel).</summary>
 	public string HostGame = "new";
 
 	/// <summary>A game started from the launcher: once a co-op game has ended and the main menu is back, the game closes and the launcher opens again.</summary>
@@ -131,6 +132,11 @@ public sealed class Config
 
 	/// <summary>Host: the save to load (its name in the game's save folder).</summary>
 	public string HostSave = "";
+
+	/// <summary>Host: the custom level to start (--custom-level): the full path of its .TABLevel file - one made in the
+	/// game's editor (the game's CustomLevels folder) or a Steam Workshop item's CustomLevel.TABLevel. Only the host
+	/// needs the file: the other players get the host's save.</summary>
+	public string CustomLevel = "";
 
 	public int NewTheme = 1;
 
@@ -394,6 +400,9 @@ public sealed class Config
 
 	public string WindowPos = "";
 
+	/// <summary>Local desktop renderer only. Not part of the multiplayer rules or a recording.</summary>
+	public bool Dx11;
+
 	/// <summary>The co-op port (TCP).</summary>
 	public int Port = 27077;
 
@@ -439,8 +448,8 @@ public sealed class Config
 	/// <summary>The mod's folder (set by <see cref="Boot"/>).</summary>
 	public string ModDir = "";
 
-	/// <summary>The worker thread count: one per logical processor. The threads aren't pinned: Windows spreads them over the cores.</summary>
-	public static int AutoThreads => Environment.ProcessorCount;
+	/// <summary>One tile worker per physical core. Leave SMT capacity for rendering, networking and physics.</summary>
+	public static int AutoThreads => Hardware.Cores;
 
 	/// <summary>True when tick <paramref name="t"/> gets the detail / field dump (--detail-window and --fields-every).</summary>
 	public bool InDetailWindow(long t)
@@ -551,6 +560,7 @@ public sealed class Config
 		if (k == "asyncphysics") { AsyncPhysics = v != "0"; return; }
 		if (k == "clientsim") { ClientSim = v != "0"; return; }
 		if (k == "noclientsim") { NoClientSim = v == "1"; return; }
+		if (k == "dx11") { Dx11 = v == "1"; return; }
 		if (k == "predictmoves") { PredictMoves = v != "0"; return; }
 		if (k == "mapscale") { double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out MapScale); return; }
 		if (k == "zombiespread") { int.TryParse(v, out ZombieSpread); return; }
@@ -558,6 +568,7 @@ public sealed class Config
 		if (k == "zombieextras") { int.TryParse(v, out ZombieExtras); return; }
 		if (k == "quitaftermap") { QuitAfterMap = v == "1"; return; }
 		if (k == "mappreview") { MapPreview = v; return; }
+		if (k == "customlevel") { CustomLevel = v; return; }
 		if (k == "nofog") { NoFog = v == "1"; return; }
 		if (k == "showfullmap") { ShowFullMap = v == "1"; return; }
 		if (k == "quicktechs") { QuickTechs = v != "0"; return; }
@@ -799,7 +810,7 @@ public sealed class Config
 				}
 				else
 				{
-					HostGame = v == "load" ? "load" : "new";
+					HostGame = v == "load" ? "load" : v == "custom" ? "custom" : "new";
 				}
 				break;
 			case 'v':
@@ -1170,6 +1181,7 @@ public sealed class Config
 		A("instance", Instance);
 		A("verbose", Verbose ? 1 : 0);
 		A("window", Window);
+		A("dx11", Dx11 ? 1 : 0);
 		A("monitor", Monitor);
 		A("camerajitter", CameraJitter);
 		A("fast", Fast ? 1 : 0);
@@ -1253,6 +1265,7 @@ public sealed class Config
 		A("newgamename", NewGameName);
 		A("newseed", NewSeed);
 		A("hostsave", HostSave);
+		A("customlevel", CustomLevel);
 		A("newtheme", NewTheme);
 		A("newduration", NewDuration.ToString(CultureInfo.InvariantCulture));
 		A("newpopulation", NewPopulation.ToString(CultureInfo.InvariantCulture));
@@ -1323,6 +1336,7 @@ public sealed class Config
 	public string Describe()
 	{
 		StringBuilder stringBuilder = new StringBuilder(Mode.ToString().ToLowerInvariant() + " " + Engine);
+		if (Dx11) stringBuilder.Append(" dx11");
 		if (CameraJitter > 0.0)
 		{
 			stringBuilder.Append(" camjitter=").Append(CameraJitter.ToString(CultureInfo.InvariantCulture)).Append("s");

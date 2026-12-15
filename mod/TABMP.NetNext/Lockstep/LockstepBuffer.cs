@@ -98,13 +98,14 @@ namespace TABMP.NetNext.Lockstep
             }
         }
 
-        public void Queue(ushort kind, byte[] data, long issueTime)
+        public uint Queue(ushort kind, byte[] data, long issueTime)
         {
             lock (_lock)
             {
                 Command c = new Command(kind, issueTime, _localSeq++, data);
                 c.Player = (byte)_me;
                 _pending.Add(c);
+                return c.Seq;
             }
         }
 
@@ -150,7 +151,6 @@ namespace TABMP.NetNext.Lockstep
                 _committed[_me] = tick;
                 _lastCommitSeq[_me] = ++_localCommitSeq;
                 commitSeq = _lastCommitSeq[_me];
-                Trim();
                 return true;
             }
         }
@@ -164,7 +164,7 @@ namespace TABMP.NetNext.Lockstep
             lock (_lock)
             {
                 commitSeq = _lastCommitSeq[_me];
-                if (throughTick <= _committed[_me])
+                if (_pending.Count != 0 || throughTick <= _committed[_me])
                 {
                     return false;
                 }
@@ -175,31 +175,37 @@ namespace TABMP.NetNext.Lockstep
                 _committed[_me] = throughTick;
                 _lastCommitSeq[_me] = ++_localCommitSeq;
                 commitSeq = _lastCommitSeq[_me];
-                Trim();
                 return true;
             }
         }
 
         public void ReceiveCommit(int player, long tick, Command[] commands, uint commitSeq)
         {
+            TryReceiveCommit(player, tick, commands, commitSeq, out _);
+        }
+
+        public void ReceiveWatermark(int player, long throughTick, uint commitSeq)
+        {
+            TryReceiveCommit(player, throughTick, null, commitSeq, out _);
+        }
+
+        /// <summary>Accepts a commit or empty watermark. A relay must only forward advances accepted here.</summary>
+        public bool TryReceiveCommit(int player, long tick, Command[] commands, uint commitSeq, out bool gap)
+        {
             lock (_lock)
             {
-                if (!Valid(player) || player == _me)
+                gap = false;
+                if (!Valid(player) || player == _me || tick > _until[player] ||
+                    (commitSeq != 0 && commitSeq < _lastCommitSeq[player]) || tick <= _committed[player])
                 {
-                    return;
+                    return false;
                 }
-                if (commitSeq != 0 && commitSeq < _lastCommitSeq[player])
+                long advance = tick - _committed[player];
+                if (advance > MaxGap)
                 {
-                    return;
+                    return false;
                 }
-                if (tick <= _committed[player])
-                {
-                    return;
-                }
-                if (tick - _committed[player] > MaxGap)
-                {
-                    return;
-                }
+                gap = advance > 1;
                 if (commands != null && commands.Length > 0)
                 {
                     for (int i = 0; i < commands.Length; i++)
@@ -213,36 +219,7 @@ namespace TABMP.NetNext.Lockstep
                 {
                     _lastCommitSeq[player] = commitSeq;
                 }
-                Trim();
-            }
-        }
-
-        public void ReceiveWatermark(int player, long throughTick, uint commitSeq)
-        {
-            lock (_lock)
-            {
-                if (!Valid(player) || player == _me)
-                {
-                    return;
-                }
-                if (commitSeq != 0 && commitSeq < _lastCommitSeq[player])
-                {
-                    return;
-                }
-                if (throughTick <= _committed[player])
-                {
-                    return;
-                }
-                if (throughTick - _committed[player] > MaxGap)
-                {
-                    return;
-                }
-                _committed[player] = throughTick;
-                if (commitSeq > _lastCommitSeq[player])
-                {
-                    _lastCommitSeq[player] = commitSeq;
-                }
-                Trim();
+                return true;
             }
         }
 
@@ -301,21 +278,29 @@ namespace TABMP.NetNext.Lockstep
         {
             lock (_lock)
             {
-                List<int> waiting = new List<int>(ProtocolLimits.MaxPlayers);
+                List<int> waiting = null;
                 for (int p = 0; p < ProtocolLimits.MaxPlayers; p++)
                 {
                     if (p != _me && !Ready(p, tick))
                     {
+                        if (waiting == null) waiting = new List<int>();
                         waiting.Add(p);
                     }
                 }
-                return waiting.ToArray();
+                return waiting == null ? Array.Empty<int>() : waiting.ToArray();
             }
         }
 
         public bool WaitingForPartner(long tick)
         {
-            return WaitingFor(tick).Length > 0;
+            lock (_lock)
+            {
+                for (int p = 0; p < ProtocolLimits.MaxPlayers; p++)
+                {
+                    if (p != _me && !Ready(p, tick)) return true;
+                }
+                return false;
+            }
         }
 
         /// <summary>Takes the tick's commands in deterministic order. Missing entries are empty commits.</summary>
@@ -343,8 +328,8 @@ namespace TABMP.NetNext.Lockstep
                         _inputs[p].Remove(tick);
                     }
                 }
-                Command[] result = _scratch.ToArray();
-                Array.Sort(result, Compare);
+                Command[] result = _scratch.Count == 0 ? Array.Empty<Command>() : _scratch.ToArray();
+                if (result.Length > 1) Array.Sort(result, Compare);
                 _nextTick = tick + 1;
                 Trim();
                 return result;
@@ -415,6 +400,10 @@ namespace TABMP.NetNext.Lockstep
                 {
                     return;
                 }
+                if (_until[player] != long.MaxValue)
+                {
+                    _lastCommitSeq[player] = 0;
+                }
                 _in[player] = true;
                 _until[player] = long.MaxValue;
                 if (_committed[player] < committedThrough)
@@ -432,6 +421,12 @@ namespace TABMP.NetNext.Lockstep
                 if (player >= 0 && player < ProtocolLimits.MaxPlayers && _in[player] && _until[player] == long.MaxValue)
                 {
                     _until[player] = afterTick;
+                    // Never resurrect discarded future inputs when this seat is reused.
+                    if (_committed[player] > afterTick)
+                    {
+                        _committed[player] = afterTick;
+                        Trim();
+                    }
                 }
             }
         }
@@ -477,7 +472,7 @@ namespace TABMP.NetNext.Lockstep
                 List<long> remove = null;
                 foreach (long tick in _inputs[p].Keys)
                 {
-                    if (tick < cutoff)
+                    if (tick < cutoff || tick > _until[p])
                     {
                         if (remove == null) remove = new List<long>();
                         remove.Add(tick);

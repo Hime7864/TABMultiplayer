@@ -24,8 +24,9 @@ namespace TABMP.MP;
 /// </summary>
 public sealed class LockstepHub : ILockstep
 {
-	/// <summary>Ticks the host may run past the delay ahead of a player's acknowledged tick before it waits for it (500 ms).</summary>
+	/// <summary>Half a second of progress at the default rate, scaled to the session clock.</summary>
 	public const int Slack = 15;
+	private readonly int _slack;
 
 	/// <summary>A player acknowledges its progress at least every this many ticks (sooner when it has commands).</summary>
 	public const int AckEvery = 3;
@@ -36,6 +37,9 @@ public sealed class LockstepHub : ILockstep
 
 	/// <summary>The players in the game (this one included), in slot order.</summary>
 	private readonly int[] _roster;
+
+	/// <summary>Sorted snapshot, replaced only when membership changes.</summary>
+	private int[] _players;
 
 	/// <summary>Per player: the first tick it no longer plays (long.MaxValue while it plays).</summary>
 	private readonly Dictionary<int, long> _leftAt = new Dictionary<int, long>();
@@ -52,7 +56,7 @@ public sealed class LockstepHub : ILockstep
 	/// <summary>This player's commands not sent yet; on the host also the players' commands not put in a frame yet.</summary>
 	private readonly List<NetCommand> _pending = new List<NetCommand>();
 
-	/// <summary>Host: the players leaving, put in the next frame.</summary>
+	/// <summary>Host: the players leaving, announced in the first new frame without their commands.</summary>
 	private readonly List<int> _leaving = new List<int>();
 
 	private readonly object _lock = new object();
@@ -75,9 +79,11 @@ public sealed class LockstepHub : ILockstep
 	{
 		Me = me;
 		Host = host;
+		_slack = Math.Max(1, (Slack * Sim.Driver.TickRate + Config.DefaultTickRate - 1) / Config.DefaultTickRate);
 		Delay = Math.Max(1, delay);
 		NextTick = startTick;
 		_roster = players.Concat(new int[1] { me }).Distinct().OrderBy((int p) => p).ToArray();
+		_players = _roster;
 		foreach (int p in _roster)
 		{
 			_leftAt[p] = long.MaxValue;
@@ -106,7 +112,7 @@ public sealed class LockstepHub : ILockstep
 		{
 			lock (_lock)
 			{
-				return _roster.Where((int p) => _leftAt[p] == long.MaxValue && !_leaving.Contains(p)).ToArray();
+				return _players;
 			}
 		}
 	}
@@ -115,7 +121,7 @@ public sealed class LockstepHub : ILockstep
 	{
 		lock (_lock)
 		{
-			return _leftAt.TryGetValue(p, out var at) && at == long.MaxValue && !_leaving.Contains(p);
+			return Array.IndexOf(_players, p) >= 0;
 		}
 	}
 
@@ -138,52 +144,52 @@ public sealed class LockstepHub : ILockstep
 		throw new NotSupportedException("LockstepHub: the host takes ReceiveFrom, a player ReceiveFrame");
 	}
 
-	public void Queue(ushort kind, byte[] data, long issueTime)
+	public uint Queue(ushort kind, byte[] data, long issueTime)
 	{
 		lock (_lock)
 		{
+			uint seq = _seq++;
 			_pending.Add(new NetCommand
 			{
 				Player = (byte)Me,
 				Kind = kind,
 				Data = data,
 				IssueTime = issueTime,
-				Seq = _seq++
+				Seq = seq
 			});
+			return seq;
 		}
 	}
 
 	/// <summary>Host: the players whose progress holds the tick (more than delay + slack behind it).</summary>
 	private bool Behind(int p, long tick)
 	{
-		return _leftAt[p] == long.MaxValue && !_leaving.Contains(p) && tick - _ranTo[p] > Delay + Slack;
+		return p != Me && tick - _ranTo[p] > Delay + _slack;
 	}
 
 	public bool CanRun(long tick)
 	{
 		lock (_lock)
 		{
-			if (tick > _last)
-			{
-				return false;
-			}
-			if (Host)
-			{
-				foreach (int p in _ranTo.Keys)
-				{
-					if (Behind(p, tick))
-					{
-						return false;
-					}
-				}
-			}
-			return true;
+			return tick <= _last && (!Host || !HeldByPlayer(tick));
 		}
 	}
 
 	public bool WaitingForPartner(long tick)
 	{
-		return WaitingFor(tick).Length > 0;
+		lock (_lock)
+		{
+			return Host ? HeldByPlayer(tick) : tick > _last;
+		}
+	}
+
+	private bool HeldByPlayer(long tick)
+	{
+		foreach (int p in _players)
+		{
+			if (Behind(p, tick)) return true;
+		}
+		return false;
 	}
 
 	/// <summary>Who the tick waits for: the host for a player; the players too far behind for the host.</summary>
@@ -193,10 +199,44 @@ public sealed class LockstepHub : ILockstep
 		{
 			if (!Host)
 			{
-				return (tick > _last) ? new int[1] : new int[0];
+				return (tick > _last) ? new int[1] : Array.Empty<int>();
 			}
-			return _ranTo.Keys.Where((int p) => Behind(p, tick)).OrderBy((int p) => p).ToArray();
+			List<int> waiting = null;
+			foreach (int p in _players)
+			{
+				if (Behind(p, tick))
+				{
+					if (waiting == null) waiting = new List<int>();
+					waiting.Add(p);
+				}
+			}
+			return waiting == null ? Array.Empty<int>() : waiting.ToArray();
 		}
+	}
+
+	/// <summary>Client only. The game thread can hand off input before its next tick is due, including
+	/// when waiting for a frame. Never claim to have run a tick just because its packet arrived.</summary>
+	internal bool TryFlushInput(out long progress, out List<NetCommand> orders)
+	{
+		lock (_lock)
+		{
+			progress = NextTick - 1;
+			if (Host || _pending.Count == 0)
+			{
+				orders = null;
+				return false;
+			}
+			orders = DrainInput(progress);
+			return true;
+		}
+	}
+
+	private List<NetCommand> DrainInput(long tick)
+	{
+		_acked = tick;
+		var orders = new List<NetCommand>(_pending);
+		_pending.Clear();
+		return orders;
 	}
 
 	/// <summary>
@@ -211,33 +251,38 @@ public sealed class LockstepHub : ILockstep
 		{
 			if (!Host)
 			{
-				if (_pending.Count == 0 && tick - _acked < AckEvery)
+				// Normally piggyback on orders or report every third tick. When several frames
+				// are queued, let the host see catch-up without waiting for another two ticks.
+				int interval = _last - tick >= _slack ? 1 : AckEvery;
+				if (_pending.Count == 0 && tick - _acked < interval)
 				{
 					return (tick: -1L, cmds: null);
 				}
-				_acked = tick;
-				List<NetCommand> up = new List<NetCommand>(_pending);
-				_pending.Clear();
-				return (tick: tick, cmds: up);
+				return (tick: tick, cmds: DrainInput(tick));
 			}
 			long num = tick + Delay;
 			if (num <= _last)
 			{
 				return (tick: -1L, cmds: null);
 			}
-			for (long t = _last + 1; t < num; t++)
-			{
-				_frames[t] = new List<NetCommand>();
-			}
-			List<NetCommand> frame = _pending.OrderBy((NetCommand c) => c.IssueTime).ThenBy((NetCommand c) => c.Player).ThenBy((NetCommand c) => c.Seq).ToList();
+			// _last covers skipped ticks; Take treats a missing frame as empty.
+			List<NetCommand> frame = new List<NetCommand>(_pending);
 			_pending.Clear();
+			if (frame.Count > 1)
+			{
+				frame.Sort(NetCommand.Compare);
+			}
 			_frames[num] = frame;
 			_last = num;
-			foreach (int p in _leaving)
+			for (int i = _leaving.Count - 1; i >= 0; i--)
 			{
+				int p = _leaving[i];
+				// A leave is effective at the start of its frame. Finish accepted orders
+				// while the sender is still in-game, without waiting for another ack.
+				if (frame.Exists(c => c.Player == p)) continue;
 				_leftAt[p] = num;
+				_leaving.RemoveAt(i);
 			}
-			_leaving.Clear();
 			return (tick: num, cmds: frame);
 		}
 	}
@@ -247,7 +292,16 @@ public sealed class LockstepHub : ILockstep
 	{
 		lock (_lock)
 		{
-			return _roster.Where((int p) => _leftAt[p] == tick).ToArray();
+			List<int> leaving = null;
+			foreach (int p in _roster)
+			{
+				if (_leftAt[p] == tick)
+				{
+					if (leaving == null) leaving = new List<int>();
+					leaving.Add(p);
+				}
+			}
+			return leaving == null ? Array.Empty<int>() : leaving.ToArray();
 		}
 	}
 
@@ -260,7 +314,9 @@ public sealed class LockstepHub : ILockstep
 			{
 				return;
 			}
-			if (ranTo > _ranTo[player])
+			// _last is the last frame this host has actually issued. Future reports must not
+			// disable backpressure or prevent a later genuine acknowledgement being applied.
+			if (ranTo > _ranTo[player] && ranTo <= _last)
 			{
 				_ranTo[player] = ranTo;
 			}
@@ -273,15 +329,16 @@ public sealed class LockstepHub : ILockstep
 		}
 	}
 
-	/// <summary>Host: a player left; the next frame says so, and from its tick on nobody waits for or runs that player.</summary>
+	/// <summary>Host: stop waiting now, then sequence the departure after the player's final commands.</summary>
 	public void Leave(int player)
 	{
 		lock (_lock)
 		{
-			if (Host && _leftAt.TryGetValue(player, out var at) && at == long.MaxValue && !_leaving.Contains(player))
+			if (Host && player != Me && Array.IndexOf(_players, player) >= 0)
 			{
+				_players = Array.FindAll(_players, p => p != player);
 				_leaving.Add(player);
-				Log.Info($"LockstepHub: player {player} leaves with the frame after {_last} (next tick {NextTick})");
+				Log.Info($"LockstepHub: player {player} leaving after pending orders (last frame {_last}, next tick {NextTick})");
 			}
 		}
 	}
@@ -298,10 +355,6 @@ public sealed class LockstepHub : ILockstep
 			if (tick != _last + 1)
 			{
 				Gaps++;
-				for (long t = _last + 1; t < tick; t++)
-				{
-					_frames[t] = new List<NetCommand>();
-				}
 			}
 			_frames[tick] = cmds;
 			_last = tick;
@@ -312,6 +365,10 @@ public sealed class LockstepHub : ILockstep
 					_leftAt[p] = tick;
 				}
 			}
+			if (leaving.Length != 0)
+			{
+				_players = Array.FindAll(_players, p => _leftAt[p] == long.MaxValue);
+			}
 		}
 	}
 
@@ -319,7 +376,14 @@ public sealed class LockstepHub : ILockstep
 	{
 		lock (_lock)
 		{
-			return _frames.TryGetValue(tick, out var value) && value.Any((NetCommand c) => c.Kind == kind);
+			if (_frames.TryGetValue(tick, out var frame))
+			{
+				foreach (NetCommand c in frame)
+				{
+					if (c.Kind == kind) return true;
+				}
+			}
+			return false;
 		}
 	}
 

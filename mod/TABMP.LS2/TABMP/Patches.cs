@@ -392,6 +392,7 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class49::OnKeyUp"), Pre("MenuKeyUp_Prefix"));
 		});
+		P("MapGUI: command desk", () => CommandDesk.Install(_h));
 		// LevelSetupDone tells the session when the game has finished setting a level up (it waits for it before loading).
 		P("LevelSetup", delegate
 		{
@@ -1018,11 +1019,15 @@ public static class Patches
 	}
 
 	/// <summary>
-	/// Pausing is shared: when this player pauses or unpauses, the session tells the others. Not for the remote pause
-	/// being applied here, the mayor window's own pause, or after the game has ended.
+	/// A pause that passed PauseGate is shared unless it was applied by the session or the game has ended.
 	/// </summary>
-	internal static void Paused_Postfix(bool value)
+	internal static void Paused_Postfix(bool value, bool __runOriginal)
 	{
+		// Harmony can run the postfix even when PauseGate skipped the setter.
+		if (!__runOriginal || DXGame.Current == null || DXGame.Current.Paused != value)
+		{
+			return;
+		}
 		Session instance = Session.Instance;
 		if (Session.LockstepRunning)
 		{
@@ -1030,11 +1035,7 @@ public static class Patches
 		}
 		if (instance != null && !instance.ApplyingRemotePause && Session.LockstepRunning)
 		{
-			if (Mayors.SuppressPauseBroadcast)
-			{
-				Log.Info("  (the mayor window's own pause: not sent to the other player)");
-			}
-			else if (EndGame.Active)
+			if (EndGame.Active)
 			{
 				Log.Info("  (after the end of the game: not sent to the other player)");
 			}
@@ -1550,6 +1551,10 @@ public static class Patches
 				return false;
 			}
 			HudSnapshot hudSnapshot = HudSnapshot.Capture(__instance);
+			if (hudSnapshot.Selection.Length == 0)
+			{
+				return false;
+			}
 			hudSnapshot.Flag = false;
 			byte[] array = hudSnapshot.Serialize();
 			double now = Session.Instance.Now;
@@ -1567,15 +1572,18 @@ public static class Patches
 				LocalCommandUiTail(__instance, value);
 				return false;
 			}
-			_lastCapture = array2;
-			_lastCaptureAt = now;
 			// The order's marker and voice played here already (instant feedback): flag 256 tells the replay not to repeat them.
 			if (Feedback.OnCommand(__instance, value, hudSnapshot))
 			{
-				hudSnapshot.Extra |= 256;
+				hudSnapshot.Extra |= Feedback.Played;
 				array = hudSnapshot.Serialize();
 			}
-			Session.Instance.QueueCommand(CmdKind.HudExecute, array);
+			if (!Session.Instance.QueueCommand(CmdKind.HudExecute, array).HasValue)
+			{
+				return false;
+			}
+			_lastCapture = array2;
+			_lastCaptureAt = now;
 			Blackbox.Crumb($"captured {value.GetType().Name}{SlotText(value)} for {list.Count} ({Breadcrumbs.Describe(list[0])}{((list.Count > 1) ? ", ..." : "")}) -> {hudSnapshot.Target.Pos}");
 			Log.Debug("Captured HudExecute " + hudSnapshot);
 			if (Colonies.On)
@@ -1590,8 +1598,8 @@ public static class Patches
 		}
 		catch (Exception e)
 		{
+			// Even the local UI tail can fail after the order is already queued. Never also run it here.
 			Log.Error("HudExecute capture failed", e);
-			return true;
 		}
 		return false;
 	}
@@ -1625,13 +1633,14 @@ public static class Patches
 		}
 		try
 		{
-			Session.Instance.QueueCommand(CmdKind.RepairAll, new byte[0]);
-			Log.Info("Captured RepairAll");
+			if (Session.Instance.QueueCommand(CmdKind.RepairAll, Array.Empty<byte>()).HasValue)
+			{
+				Log.Info("Captured RepairAll");
+			}
 		}
 		catch (Exception e)
 		{
 			Log.Error("RepairAll capture failed", e);
-			return true;
 		}
 		return false;
 	}
@@ -1738,6 +1747,19 @@ public static class Patches
 		}
 	}
 
+	private static bool CaptureRightClick(object hud, HudSnapshot snapshot)
+	{
+		if (snapshot.Selection.Length == 0)
+		{
+			return false;
+		}
+		if (Feedback.OnRightClick(hud, snapshot))
+		{
+			snapshot.Extra |= Feedback.Played;
+		}
+		return ClientSim.QueueRightClick(Session.Instance, snapshot);
+	}
+
 	/// <summary>A right click with units selected (move / attack) becomes a lockstep command.</summary>
 	private static bool HudRightClick_Prefix(object __instance)
 	{
@@ -1761,12 +1783,10 @@ public static class Patches
 				return true;
 			}
 			HudSnapshot hudSnapshot = HudSnapshot.Capture(__instance);
-			if (Feedback.OnRightClick(__instance, hudSnapshot))
+			if (!CaptureRightClick(__instance, hudSnapshot))
 			{
-				hudSnapshot.Extra |= 256;
+				return false;
 			}
-			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
-			ClientSim.Order(hudSnapshot);
 			Blackbox.Crumb($"captured an order (right click) -> {hudSnapshot.Target.Pos}, target {hudSnapshot.Target.Entity:X}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured HudRightClick " + hudSnapshot);
 			(AccessTools.Field(Hud.HudType, G.OrigFieldName("Class54", "dxselectorByArea_0")).GetValue(__instance) as DXSelectorByArea)?.Hide();
@@ -1774,7 +1794,6 @@ public static class Patches
 		catch (Exception e)
 		{
 			Log.Error("HudRightClick capture failed", e);
-			return true;
 		}
 		return false;
 	}
@@ -1810,12 +1829,17 @@ public static class Patches
 		}
 		try
 		{
-			object hud = Hud.Current();
 			List<DXEntity> sel = Hud.SelectedEntities();
 			// the game's own rule: only with a unit selected (it does nothing otherwise)
-			if (hud == null || sel.Count == 0 || !_unitType.IsInstanceOfType(sel[0]))
+			if (sel.Count == 0 || !_unitType.IsInstanceOfType(sel[0]))
 			{
 				return true;
+			}
+			__result = false;
+			object hud = Hud.Current();
+			if (hud == null)
+			{
+				return false;
 			}
 			// the point as the game takes it
 			PointF p = __instance.PixelPointToObjectPoint((PointF)DXMouseState.Current.WindowPosition);
@@ -1827,12 +1851,10 @@ public static class Patches
 			hudSnapshot.MouseEntity = 0uL;
 			hudSnapshot.MousePoint = p;
 			hudSnapshot.MouseCell = DXWorldGrid.CellFromPoint(p);
-			if (Feedback.OnRightClick(hud, hudSnapshot))
+			if (!CaptureRightClick(hud, hudSnapshot))
 			{
-				hudSnapshot.Extra |= 256;
+				return false;
 			}
-			Session.Instance.QueueCommand(CmdKind.HudRightClick, hudSnapshot.Serialize());
-			ClientSim.Order(hudSnapshot);
 			Blackbox.Crumb($"captured an order (minimap right click) -> {p}, for {hudSnapshot.Selection.Length} selected");
 			Log.Debug("Captured a minimap right click " + hudSnapshot);
 		}

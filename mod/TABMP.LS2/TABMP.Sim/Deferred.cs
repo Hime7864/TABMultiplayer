@@ -136,9 +136,9 @@ public static class Deferred
 				{
 					item.Action();
 				}
-				catch (Exception e2)
+				catch (Exception e) when (e is OperationCanceledException || item.Action.Target is DXEntity { Disposed: true })
 				{
-					Log.Error("Deferred action failed", e2);
+					Log.Debug("Deferred action no longer applicable: " + e.Message);
 				}
 			}
 		}

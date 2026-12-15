@@ -1,10 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using DXVision;
@@ -39,7 +39,7 @@ public static class Driver
 	/// <summary>The engine steps physics every 83.3 ms of game time (12 per second): every 2.5 ticks at 30 a second.</summary>
 	public const double PhysicsMs = 83.33333333333333;
 
-	/// <summary>The tick rate of the next session (clamped to 15..90): pacing, game time and the game's per-tick steps.</summary>
+	/// <summary>The tick rate of the next session (clamped to 12..120): pacing, game time and the game's per-tick steps.</summary>
 	public static void SetTickRate(int rate)
 	{
 		rate = Config.ClampTickRate(rate);
@@ -66,6 +66,49 @@ public static class Driver
 	private static double _accumulatorStart = -1.0;
 
 	private static long _ticksSinceAnchor;
+
+	/// <summary>0.25.18: the tick clock still has this much to move later (ms; <see cref="Slew"/>), and the wall time
+	/// the move was last applied.</summary>
+	private static double _slewMs;
+
+	private static double _slewAt;
+
+	/// <summary>While the tick clock moves later its ticks come this much further apart: 5%, too little to see.</summary>
+	private const double SlewRate = 0.05;
+
+	/// <summary>
+	/// 0.25.18: moves this PC's tick clock <paramref name="ms"/> later, gradually (<see cref="SlewRate"/>): the ticks
+	/// after it are due that much later than they were (<see cref="ClockSync"/>). Returns how long the move takes (ms).
+	/// </summary>
+	public static double Slew(double ms)
+	{
+		if (ms <= 0.0)
+		{
+			return 0.0;
+		}
+		if (_slewMs <= 0.0)
+		{
+			_slewAt = _wall.Elapsed.TotalMilliseconds;
+		}
+		_slewMs += ms;
+		return _slewMs / SlewRate;
+	}
+
+	/// <summary>Stop the tick clock. Only a fresh anchor on resume starts the margin settling period.</summary>
+	internal static void ResetPacing()
+	{
+		SetPacingAnchor(-1.0, double.PositiveInfinity);
+	}
+
+	private static void SetPacingAnchor(double start, double sampleFrom)
+	{
+		_accumulatorStart = start;
+		_ticksSinceAnchor = 0L;
+		_slewMs = 0.0;
+		_slewAt = 0.0;
+		ClockSync.ResetWindow(sampleFrom);
+		ClientSim.ResetTiming();
+	}
 
 	/// <summary>Wall time on the pacing clock (ms).</summary>
 	public static double WallMs => _wall.Elapsed.TotalMilliseconds;
@@ -114,10 +157,10 @@ public static class Driver
 
 	public static double PhaseChecksumMs;
 
-	/// <summary>The inline physics wait in <see cref="PhysicsBefore"/> (the native step joined instead of overlapping the frame).</summary>
+	/// <summary>Time spent running the final native step inline instead of overlapping the frame.</summary>
 	public static double PhasePhysicsWaitMs;
 
-	/// <summary>The rest of the tick's parts, for the performance panel: an async physics step's end, the trace block,
+	/// <summary>The rest of the tick's parts, for the performance panel: the final physics step's end, the trace block,
 	/// and each after-tick hook (<see cref="PhaseAfterMs"/> is their sum).</summary>
 	public static double PhasePhysicsEndMs;
 
@@ -206,8 +249,11 @@ public static class Driver
 
 	private static volatile bool _detail;
 
-	/// <summary>Trace hashes computed in the tick task, handed to the session on the main thread.</summary>
-	private static readonly ConcurrentQueue<(long, ulong)> _traceOut = new ConcurrentQueue<(long, ulong)>();
+	/// <summary>Our own handle survives the engine's wait and clearing of TaskLogic. Only the main thread publishes a result.</summary>
+	private static volatile Task<(List<NetCommand> Commands, ulong? Hash, Exception Error)> _tickTask;
+
+	/// <summary>A failed tick cannot be retried: its commands or part of its state may already have been applied.</summary>
+	private static volatile Exception _failure;
 
 	/// <summary>This tick's shared units (ZXEntity, not private): the ones whose updates must be deterministic.</summary>
 	private static readonly List<DXEntity> _shared = new List<DXEntity>();
@@ -284,13 +330,6 @@ public static class Driver
 		try
 		{
 			Engine.EntityUpdate(e);
-		}
-		catch (Exception e2)
-		{
-			if (TicksRun % 300 == 0L)
-			{
-				Log.Error("Entity update " + e.GetType().Name, e2);
-			}
 		}
 		finally
 		{
@@ -440,11 +479,12 @@ public static class Driver
 	{
 		Engine.WaitForGameLogic.Invoke(g, null);
 		PhysicsStep.Reset();
+		_failure = null;
+		DeferredRanFor = -1L;
 		ClientSim.Reset();
 		// A native fault disables the canonical rebuild only for the session it happened in.
 		PhysicsRebuild.Faulted = false;
 		_physicsDoneFor = -1L;
-		_pendingPhysicsTick = -1L;
 		InitBehaviourType();
 		LogBehaviourNodes();
 		_baseGameTime = g.GameTime;
@@ -459,7 +499,8 @@ public static class Driver
 		Log.Info(TickRate == Config.DefaultTickRate
 			? "Tick rate: 30 a second (the game's own)"
 			: $"Tick rate: {TickRate} a second ({TickMs:0.##} ms of game time per tick; the game's per-tick steps and every-N-ticks work keep its own pace)");
-		_accumulatorStart = -1.0;
+		ClockSync.Reset();
+		ResetPacing();
 		TicksRun = 0L;
 		RegisterSharedRandoms();
 		Canonical.Apply(g);
@@ -484,10 +525,6 @@ public static class Driver
 			}
 			list.Sort(_byId);
 			FieldTrace.Record(-1L, list);
-		}
-		(long, ulong) result;
-		while (_traceOut.TryDequeue(out result))
-		{
 		}
 		Log.Info($"Driver begin at GameTime {g.GameTime:0.###}");
 		LevelStats.Begin();
@@ -613,18 +650,56 @@ public static class Driver
 	/// 30 a second, and as many more as a higher tick rate needs to keep up at the same frame rates.</summary>
 	private static int MaxTicksPerFrame => Math.Max(4, (4 * TickRate + 29) / 30);
 
-	/// <summary>Paced games: the tick work one frame may take before its extra ticks wait for the next frame. The first
-	/// due tick always runs; this bounds only the extras. 50 ms keeps a frame at 20 fps or better, so a PC whose tick
-	/// costs 42 ms runs one tick a frame (~21 fps, as 0.24.15) instead of four (~6 fps), while one at 20 fps with 21 ms
-	/// ticks still runs the two a frame that 30 ticks/s needs.</summary>
-	private const double TickBudgetMs = 50.0;
+	/// <summary>Keep up to 200 ms of recoverable wall-clock debt. Never advance the input or game tick to pay it.</summary>
+	private const double MaxDebtMs = 200.0;
 
-	/// <summary>This frame's tick is not the last one due: the physics step runs inline, so the next tick can run this frame too.</summary>
-	private static bool _catchingUp;
+	private static double NextDueMs => _accumulatorStart + _ticksSinceAnchor * TickMs;
 
-	/// <summary>Wall time this frame's tick loop began (<see cref="OnFrame"/>): the tick budget, and whether the inline
-	/// physics wait would leave time for the next tick.</summary>
-	private static double _tickLoopStartMs;
+	/// <summary>One admission horizon per frame, even if the driver waits for several tasks during this frame.</summary>
+	private static double _frameStartMs;
+
+	private static double _framePeriodMs;
+	private static double _frameWorkMs;
+
+	/// <summary>Advance the wall clock once, not while catching up. Return this frame's deadline for extra ticks.</summary>
+	private static double BeginPacedFrame()
+	{
+		double now = WallMs;
+		double interval = now - _frameStartMs;
+		_frameStartMs = now;
+		if (_accumulatorStart < 0.0)
+		{
+			_framePeriodMs = 0.0;
+		}
+		else
+		{
+			// Learn the drawing cadence. Don't let a costly catch-up batch teach us to make every batch longer.
+			if (_framePeriodMs == 0.0 || interval < _framePeriodMs || _frameWorkMs < 0.8 * interval)
+			{
+				double sample = Math.Min(interval, 100.0);
+				_framePeriodMs += (_framePeriodMs == 0.0 ? 1.0 : 0.125) * (sample - _framePeriodMs);
+			}
+			if (_slewMs > 0.0)
+			{
+				double take = Math.Min(_slewMs, SlewRate * Math.Max(0.0, Math.Min(100.0, now - _slewAt)));
+				_slewAt = now;
+				_slewMs -= take;
+				_accumulatorStart += take;
+			}
+			double excess = now - NextDueMs - MaxDebtMs;
+			if (excess > 0.0)
+			{
+				// Trim only the excess after a long hitch. The current slew and the client's interpolation
+				// history survive sustained overload; old commit margins no longer describe this clock.
+				_accumulatorStart += excess;
+				ClockSync.ResetWindow(now);
+			}
+		}
+		_frameWorkMs = 0.0;
+		// A slow display can need a fractional number of ticks per frame. Allow rounding up by one tick
+		// (at most 25 ms), not an ever-growing batch. A single due tick is never rejected for its cost.
+		return now + Math.Min(100.0, Math.Max(50.0, _framePeriodMs + Math.Min(TickMs, 25.0)));
+	}
 
 	/// <summary>Test (--fps-cap): when the next frame may start (wall ms; -1 = not yet).</summary>
 	private static double _nextFrameMs = -1.0;
@@ -666,22 +741,44 @@ public static class Driver
 		// 0.17.0: a native physics step started last frame is joined first. 0.17.1: its end (the new positions into the
 		// units) runs at the start of the tick task, under the logic lock, so a frame never draws the un-interpolated
 		// post-step positions (that showed as moving units jittering).
-		long t = Perf.T;
-		PhysicsStep.Join();
-		Perf.Add(Perf.F.PhysicsJoin, t);
-		if (PhysicsStep.Pending && (!Session.LockstepRunning || Session.Instance?.Lock == null))
-		{
-			PhysicsStep.Reset();
-		}
 		Session instance = Session.Instance;
+		long t = Perf.T;
+		try
+		{
+			if (_physicsBeforeStage != 0)
+			{
+				RecoverAbandonedPhysicsBefore(TicksRun);
+			}
+			CheckFailure();
+			JoinTick();
+			PhysicsStep.Join();
+			if (PhysicsStep.Pending && !Session.LockstepRunning)
+			{
+				PhysicsStep.Reset();
+			}
+		}
+		catch (Exception error)
+		{
+			Fail(instance, error);
+			return;
+		}
+		Perf.Add(Perf.F.PhysicsJoin, t);
 		t = Perf.T;
 		instance.Pump();
 		Perf.Add(Perf.F.Pump, t);
 		instance.LateUpdate();
+		if (_failure != null && Session.LockstepRunning)
+		{
+			Fail(instance, _failure);
+			return;
+		}
 		ILockstep @lock = instance.Lock;
 		if (!Session.LockstepRunning || @lock == null)
 		{
-			_accumulatorStart = -1.0;
+			if (_accumulatorStart >= 0.0)
+			{
+				ResetPacing();
+			}
 		}
 		else
 		{
@@ -702,42 +799,53 @@ public static class Driver
 			// The simulation keeps its own clock, not the frame rate: a paced game runs every tick that is due this
 			// frame (up to MaxTicksPerFrame), so a PC drawing 20 frames a second still runs 30 ticks - before, one tick per
 			// frame held it (and, through the lockstep, every player) to its frame rate.
-			int num = ((!instance.Unpaced) ? MaxTicksPerFrame : Math.Max(1, Config.Current.TicksPerFrame));
+			bool paced = !instance.Unpaced;
+			int limit = paced ? MaxTicksPerFrame : Math.Max(1, Config.Current.TicksPerFrame);
+			bool serialize = Config.Current.SerializeTicks;
 			bool ran = false;
-			// Paced: the first due tick always runs; each further one only if this frame can still afford it. A PC whose
-			// tick costs more than the budget runs one tick a frame instead of four (4 x 42 ms = 6 fps); a faster one
-			// still catches up. Unpaced replays run their TicksPerFrame as before.
-			_tickLoopStartMs = _wall.Elapsed.TotalMilliseconds;
 			t = Perf.T;
-			for (int i = 0; i < num; i++)
+			try
 			{
-				if (i > 0)
+				double deadline = paced ? BeginPacedFrame() : 0.0;
+				for (int i = 0; i < limit; i++)
 				{
-					// 0.25.14: a paced frame waits for the tick it just started only when the next one is already due.
-					// Before, it always waited (then found no tick due), so the frame never drew while a tick ran.
-					if (!instance.Unpaced && !TickDue())
+					// Read cost only between workers. A slow first tick shouldn't get a second just because
+					// the moving average started at zero.
+					double cost = paced ? Math.Max(LastTickMs, AvgTickMs) : 0.0;
+					if (!Step(g, instance, @lock))
 					{
+						break;
+					}
+					ran = true;
+					bool more = i + 1 < limit && (!paced || (_accumulatorStart >= 0.0 && NextDueMs < _frameStartMs));
+					// If a second tick won't fit, draw over this one instead of waiting for it just to find out.
+					if (!serialize && (!more || (paced && WallMs + 2.0 * cost > deadline)))
+					{
+						if (paced)
+						{
+							_frameWorkMs = cost; // the one task left to overlap the frame
+						}
 						break;
 					}
 					long tw = Perf.T;
 					Engine.WaitForGameLogic.Invoke(g, null);
+					JoinTick();
 					Perf.Add(Perf.F.TickWait, tw);
-					if (!Session.LockstepRunning || instance.Lock == null)
-					{
-						break;
-					}
-					// _catchingUp is about ticks due, not this budget; PhysicsBefore makes this same budget check (and
-					// whether the next tick can run) before it joins the native physics step inline.
-					if (!instance.Unpaced && _wall.Elapsed.TotalMilliseconds - _tickLoopStartMs + AvgTickMs > TickBudgetMs)
+					if (!more || !Session.LockstepRunning || instance.Lock != @lock
+						|| (paced && WallMs + Math.Max(LastTickMs, AvgTickMs) > deadline))
 					{
 						break;
 					}
 				}
-				if (!Step(g, instance, @lock))
+				if (paced && ran)
 				{
-					break;
+					_frameWorkMs += WallMs - _frameStartMs;
 				}
-				ran = true;
+			}
+			catch (Exception error)
+			{
+				Fail(instance, error);
+				return;
 			}
 			Perf.Add(Perf.F.Ticks, t);
 			// The network sends at the tick rate: what this tick committed (and everything held since the last tick)
@@ -749,12 +857,6 @@ public static class Driver
 				Perf.Add(Perf.F.Flush, t);
 			}
 		}
-	}
-
-	/// <summary>Paced: the next tick is due by the clock (<see cref="Step"/>'s pacing test, which also runs it).</summary>
-	private static bool TickDue()
-	{
-		return _accumulatorStart < 0.0 || (double)_ticksSinceAnchor < (_wall.Elapsed.TotalMilliseconds - _accumulatorStart) / TickMs;
 	}
 
 	/// <summary>The entities the field dump covers this tick: the player's own, plus (--fields-active) every unit that moved.</summary>
@@ -800,66 +902,64 @@ public static class Driver
 	/// </summary>
 	private static bool Step(DXGame g, Session s, ILockstep ls)
 	{
-		(long, ulong) result;
-		while (_traceOut.TryDequeue(out result))
-		{
-			s.OnTraceHash(result.Item1, result.Item2);
-		}
 		long i = ls.NextTick;
 		// 0.24.2: the game is over (on every PC after the same tick): no tick after it runs
 		if (EndGame.Stops(i))
 		{
-			_accumulatorStart = -1.0;
+			if (_accumulatorStart >= 0.0)
+			{
+				ResetPacing();
+			}
 			Stalled = false;
 			return false;
 		}
-		// 0.17.1: a physics step started last frame for tick i is finished by tick i's task (RunTickBody), not here.
-		long since = (Profiler.On ? Profiler.T : 0);
-		long tb = Perf.T;
-		s.BetweenTicks(i, 1);
-		if (Profiler.On)
+		// Publish the boundary only after the previous checksum and all work due at i have run. A pause, a
+		// repair hold or an async physics step can leave us at this same boundary for several frames.
+		long since;
+		if (DeferredRanFor != i)
 		{
-			Profiler.Add(17, since);
-			since = Profiler.T;
+			SimContext.Tick = i;
+			since = (Profiler.On ? Profiler.T : 0);
+			long tb = Perf.T;
+			s.BetweenTicks(i, 1);
+			if (Profiler.On)
+			{
+				Profiler.Add(17, since);
+				since = Profiler.T;
+			}
+			Deferred.RunDue(i);
+			if (!Session.LockstepRunning || s.Lock != ls)
+			{
+				return false;
+			}
+			DeferredRanFor = i;
+			if (Profiler.On)
+			{
+				Profiler.Add(16, since);
+			}
+			Perf.Add(Perf.F.TickBetween, tb);
 		}
-		Deferred.RunDue(i);
-		if (Profiler.On)
+		if (g.Paused || (ls is Lockstep held && i >= held.HoldAt))
 		{
-			Profiler.Add(16, since);
-		}
-		Perf.Add(Perf.F.TickBetween, tb);
-		DeferredRanFor = i;
-		if (g.Paused)
-		{
-			_accumulatorStart = -1.0;
+			if (_accumulatorStart >= 0.0)
+			{
+				ResetPacing();
+			}
 			Stalled = false;
 			return false;
 		}
 		if (!s.Unpaced)
 		{
-			double totalMilliseconds = _wall.Elapsed.TotalMilliseconds;
 			if (_accumulatorStart < 0.0)
 			{
-				_accumulatorStart = totalMilliseconds;
-				_ticksSinceAnchor = 0L;
+				double now = WallMs;
+				SetPacingAnchor(now, now);
+				return false;
 			}
-			double num = (totalMilliseconds - _accumulatorStart) / TickMs;
-			if ((double)_ticksSinceAnchor >= num)
+			if (NextDueMs >= _frameStartMs)
 			{
 				return false;
 			}
-			// More than 200 ms behind (6 ticks at 30 a second: a hitch, a breakpoint): don't run them all at once, restart
-			// pacing from now.
-			if (num - (double)_ticksSinceAnchor > 6.0 * TickRate / 30.0)
-			{
-				_accumulatorStart = totalMilliseconds - TickMs;
-				_ticksSinceAnchor = 0L;
-			}
-			_catchingUp = num - (double)_ticksSinceAnchor >= 2.0;
-		}
-		else
-		{
-			_catchingUp = false;
 		}
 		if (!ls.CanRun(i))
 		{
@@ -880,7 +980,7 @@ public static class Driver
 		if (_physicsDoneFor != i)
 		{
 			long tp = Perf.T;
-			bool later = PhysicsBefore(g, s, ls, i);
+			bool later = PhysicsBefore(g, s, i);
 			Perf.Add(Perf.F.TickPhysics, tp);
 			if (later)
 			{
@@ -914,7 +1014,6 @@ public static class Driver
 		HashSet<ulong> hashSet = ((current.Verbose && current.FieldsPlayer && (flag || current.FieldsActive)) ? PlayerScope(g) : null);
 		Trace.PlayerScope = ((flag && current.FieldsPlayer) ? hashSet : null);
 		RenderCheck.BeforeTick(i);
-		SimContext.Tick = i;
 		Trace.BeginTick(i);
 		double num2 = _baseGameTime + (double)i * TickMs;
 		g.GameTime = num2;
@@ -922,7 +1021,7 @@ public static class Driver
 		since = (Profiler.On ? Profiler.T : 0);
 		long tcmd = Perf.T;
 		List<NetCommand> list = ls.Take(i);
-		s.OnTickCommands(i, list);
+		Volatile.Write(ref NetLog.Tick, i);
 		// This player's commands for tick i + delay are final now: send them to the others.
 		(long, List<NetCommand>) tuple = ls.CommitFor(i);
 		if (tuple.Item1 >= 0)
@@ -935,14 +1034,7 @@ public static class Driver
 			{
 				// Each command's random stream: key 0xC0DE0000 + sequence, player.
 				SimContext.Reseed(3235774464uL + (ulong)item.Seq, item.Player);
-				try
-				{
-					Replay.Execute(item, s.Me);
-				}
-				catch (Exception e)
-				{
-					Log.Error("Command execution failed", e);
-				}
+				Replay.Execute(item, s.Me);
 			}
 			Deferred.RunDue(i);
 		}
@@ -951,18 +1043,23 @@ public static class Driver
 			Profiler.Add(14, since);
 		}
 		Perf.Add(Perf.F.TickCommands, tcmd);
-		_ticksSinceAnchor++;
-		// The tick runs as the engine's logic task, so the frame's drawing can overlap it (the engine waits for it before it reads state).
-		Task task = Task.Factory.StartNew(delegate
+		// 0.25.18: how long before this tick was due the other player's commit for it came in (the tick clocks' margin)
+		if (!s.Unpaced && _accumulatorStart >= 0.0 && ls is Lockstep two && !two.Solo && two.RemoteArrival(i, out double arrived))
 		{
-			RunTick(g, i);
-		});
-		Engine.TaskLogic(g) = task;
-		if (Config.Current.SerializeTicks)
-		{
-			Engine.WaitForGameLogic.Invoke(g, null);
+			ClockSync.OnTick(NextDueMs, arrived, WallMs);
 		}
+		_ticksSinceAnchor++;
+		StartTick(g, i, list);
 		return true;
+	}
+
+	// Keep a real engine logic task even for serialized and intermediate ticks. Save callbacks observe that
+	// handle, and logic has its own thread-local simulation context and CPU accounting. Isolate the capture
+	// here so frames waiting on the clock or commands don't allocate a closure.
+	private static void StartTick(DXGame g, long i, List<NetCommand> list)
+	{
+		_tickTask = Task.Run(() => RunTick(g, i, list));
+		Engine.TaskLogic(g) = _tickTask;
 	}
 
 	private static void InterpolatePositions(List<DXEntity> shared)
@@ -976,19 +1073,13 @@ public static class Driver
 	/// <summary>A moving unit's position from its physics body at the end of the tick (the engine did this per frame).</summary>
 	private static void InterpolateOne(DXEntity e)
 	{
-		try
+		if (!e.Disposed && e.PhysicalType == DXBodyType.Dynamic)
 		{
-			if (!e.Disposed && e.PhysicalType == DXBodyType.Dynamic)
+			DXPhysicBody body = e.Body;
+			if (body != null && body.Handle != IntPtr.Zero)
 			{
-				DXPhysicBody body = e.Body;
-				if (body != null && !(body.Handle == IntPtr.Zero))
-				{
-					e.Position = body.InterpolatedPosition;
-				}
+				e.Position = body.InterpolatedPosition;
 			}
-		}
-		catch
-		{
 		}
 	}
 
@@ -1005,7 +1096,7 @@ public static class Driver
 		return value;
 	}
 
-	/// <summary>One entity's update; an exception is logged (now and then) and doesn't stop the tick.</summary>
+	/// <summary>Only local scenery and effects may fail independently of the shared tick.</summary>
 	private static void Update(DXEntity e, bool shared = false)
 	{
 		bool own = Ownership.On;
@@ -1027,11 +1118,11 @@ public static class Driver
 				}
 			}
 		}
-		catch (Exception e2)
+		catch (Exception e2) when (!shared)
 		{
 			if (TicksRun % 300 == 0L)
 			{
-				Log.Error("Entity update " + e.GetType().Name, e2);
+				Log.Error("Local entity update " + e.GetType().Name, e2);
 			}
 		}
 		finally
@@ -1367,36 +1458,199 @@ public static class Driver
 	/// <summary>The tick whose physics has run (rebuild and steps); -1 for none.</summary>
 	private static long _physicsDoneFor = -1L;
 
-	/// <summary>The tick whose async physics step is still to be finished (when <see cref="PhysicsStep.Pending"/>).</summary>
-	private static long _pendingPhysicsTick = -1L;
-
-	/// <summary>
-	/// 0.17.1: finishes a pending async physics step now, on the main thread, before something outside the tick reads or
-	/// saves the game (a resync save, the end of the game, a host save). No-op inside the tick or when nothing is pending.
-	/// </summary>
-	public static void SettlePhysics()
+	/// <summary>Repair must read a completed boundary, not the gap between a native step and its Post.</summary>
+	internal static bool AtBoundary(long tick)
 	{
-		if (InTick)
+		return _failure == null && _tickTask == null && !InTick && !PhysicsStep.Pending && _physicsBeforeStage == 0
+			&& TicksRun == tick && DeferredRanFor == tick && _physicsDoneFor != tick;
+	}
+
+	private static void Fail(Session session, Exception error)
+	{
+		_failure ??= error;
+		session.SimulationFailed(TicksRun, _failure);
+	}
+
+	/// <summary>Join before any session pump, subsequent tick or save. Take advances the input cursor, not the
+	/// completed tick count. Only a successful worker result can reach the recording or the next boundary.</summary>
+	private static void JoinTick(bool observeOnly = false)
+	{
+		var task = _tickTask;
+		if (task == null)
 		{
 			return;
 		}
-		if (!PhysicsStep.Pending || DXGame.Current == null)
+		if (observeOnly && !task.IsCompleted)
 		{
-			return;
+			throw new InvalidOperationException("Game logic is still running");
 		}
-		// A running tick task finishes it itself: wait for that first.
+		(List<NetCommand> Commands, ulong? Hash, Exception Error) result;
 		try
 		{
-			Engine.WaitForGameLogic.Invoke(DXGame.Current, null);
+			result = task.GetAwaiter().GetResult();
+			if (result.Error != null)
+			{
+				ExceptionDispatchInfo.Capture(result.Error).Throw();
+			}
 		}
-		catch
+		catch (Exception error)
 		{
+			_failure ??= error;
+			throw;
 		}
-		PhysicsStep.Join();
-		if (PhysicsStep.Pending)
+		finally
 		{
-			FinishPhysicsBefore(DXGame.Current, _pendingPhysicsTick);
+			if (!observeOnly && task.IsCompleted)
+			{
+				_tickTask = null;
+			}
 		}
+		if (observeOnly || _failure != null)
+		{
+			return;
+		}
+		long n = TicksRun;
+		Session.Instance.OnTickCommands(n, result.Commands);
+		if (result.Hash.HasValue)
+		{
+			PublishChecksum(n, result.Hash.Value);
+			ChecksumsTaken++;
+		}
+		TicksRun++;
+		if (Trace.Enabled && _detail)
+		{
+			try
+			{
+				Trace.TickTrace trace = Trace.Get(n);
+				if (trace != null)
+				{
+					Session.Instance.OnTraceHash(n, trace.Hash);
+				}
+			}
+			catch (Exception error)
+			{
+				Log.Error("Recording trace hash for tick " + n, error);
+			}
+		}
+	}
+
+	private static void PublishChecksum(long tick, ulong hash)
+	{
+		Deferred.Add(() => Session.Instance.OnChecksum(tick, hash), tick + 1);
+	}
+
+	private static void CheckFailure()
+	{
+		Exception error = _failure;
+		if (error == null)
+		{
+			return;
+		}
+		if (Session.LockstepRunning)
+		{
+			ExceptionDispatchInfo.Capture(error).Throw();
+		}
+		_failure = null;
+	}
+
+	/// <summary>Observe worker failures before reading the world, without moving Post ahead of the tick's commands.</summary>
+	internal static void WaitForSimulation()
+	{
+		CheckFailure();
+		// A save can be invoked from inside the engine. Never block a thread or lock needed by the
+		// worker, and never let a callback thread publish commands or consume a fault meant for OnFrame.
+		if (_physicsBeforeStage != 0 || (InTick && SimContext.InSim))
+		{
+			throw new InvalidOperationException("Cannot save from inside a simulation update");
+		}
+		bool otherThread = Diag.MainThread != null && Thread.CurrentThread != Diag.MainThread;
+		if (otherThread || ((_tickTask != null || PhysicsStep.Pending)
+			&& (Monitor.IsEntered(DXGame.SyncLogic) || Monitor.IsEntered(DXPhysicWorld.Sync))))
+		{
+			JoinTick(observeOnly: true);
+			PhysicsStep.ObserveCompleted();
+			if (otherThread)
+			{
+				return;
+			}
+		}
+		try
+		{
+			JoinTick();
+			PhysicsStep.Join();
+		}
+		catch (Exception error)
+		{
+			_failure = error;
+			throw;
+		}
+	}
+
+	/// <summary>When leaving or replacing the world, also publish the final positions for the save.</summary>
+	public static void SettlePhysics()
+	{
+		WaitForSimulation();
+		try
+		{
+			if (PhysicsStep.Pending && DXGame.Current != null)
+			{
+				FinishPhysicsBefore(DXGame.Current, _physicsDoneFor);
+			}
+		}
+		catch (Exception error)
+		{
+			_failure ??= error;
+			throw;
+		}
+	}
+
+	/// <summary>Drain work before the session closes its writers or replaces the world. Process exit must not
+	/// block on a tick waiting for the engine's logic lock. No worker writes to a session writer.</summary>
+	internal static Exception StopSimulation(bool closing)
+	{
+		if (closing && _tickTask != null && !_tickTask.IsCompleted)
+		{
+			return _failure;
+		}
+		try
+		{
+			try
+			{
+				if (!closing && _failure == null)
+				{
+					SettlePhysics();
+				}
+				else
+				{
+					JoinTick();
+				}
+			}
+			finally
+			{
+				PhysicsStep.Reset();
+			}
+		}
+		catch (Exception error)
+		{
+			_failure ??= error;
+		}
+		if (_failure != null)
+		{
+			// The failed pass may not have reached the normal release of entity and captured-write references.
+			Perf.SampleTick = false;
+			_classifyList = null;
+			_shared.Clear();
+			Array.Clear(_chunkLocal, 0, _chunkLocal.Length);
+			Array.Clear(_chunkShared, 0, _chunkShared.Length);
+			Array.Clear(_tileEnts, 0, _tileEnts.Length);
+			_tilesEnts = 0;
+			for (int i = 0; i < _allCount; i++)
+			{
+				_allTiles[i].Ops.Clear();
+			}
+			Deferred.Clear();
+		}
+		return _failure;
 	}
 
 	/// <summary>The game time of tick <paramref name="i"/>.</summary>
@@ -1408,10 +1662,10 @@ public static class Driver
 	/// <summary>
 	/// 0.17.0: tick <paramref name="i"/>'s physics, before the tick: the canonical rebuild (tick 0, or after a repair),
 	/// then the physics steps that fall in the tick (every 83.3 ms of game time; the tiny margin absorbs floating-point
-	/// error in the sum), each with its own reseed (0x5150000). The last step's native part runs on a worker thread when
-	/// async physics is on (paced games); then this returns true and the tick waits for the next frame.
+	/// error in the sum), each with its own reseed (0x5150000). Only earlier steps publish here. The final native step
+	/// can overlap the frame (return true) or finish now; either way its Post waits for the tick task.
 	/// </summary>
-	private static bool PhysicsBefore(DXGame g, Session s, ILockstep ls, long i)
+	private static bool PhysicsBefore(DXGame g, Session s, long i)
 	{
 		bool on = Profiler.On;
 		long since = (on ? Profiler.T : 0);
@@ -1421,10 +1675,6 @@ public static class Driver
 		g.GameTime = tickTime;
 		DXGame.LastGameTimeIAUpdate = tickTime;
 		bool async = false;
-		if (_physicsBeforeStage != 0)
-		{
-			RecoverAbandonedPhysicsBefore(i);
-		}
 		lock (DXGame.SyncLogic)
 		{
 			_physicsBeforeStage = 1;
@@ -1451,21 +1701,26 @@ public static class Driver
 							Profiler.Physics_Steps++;
 						}
 						bool last = tickTime - DXPhysicWorld.LastGameTimeUpdatePhysics < 83.33323333333333;
-						if (last && Config.Current.AsyncPhysics && !s.Unpaced && !Config.Current.SerializeTicks)
+						if (last)
 						{
 							PhysicsStep.Pre(g);
-							PhysicsStep.StartNative();
-							async = true;
+							// Overlap only if we can spare a draw before this tick. At 25 fps and 30 TPS
+							// a dedicated draw for each 12 Hz step would cap even a ready client at ~18 TPS.
+							// This depends on the current deadline, not on a future tick's commands.
+							bool spareFrame = Config.Current.AsyncPhysics && !s.Unpaced && !Config.Current.SerializeTicks
+								&& WallMs + Math.Max(_framePeriodMs, AvgTickMs) < NextDueMs + TickMs;
+							long start = spareFrame ? 0L : Stopwatch.GetTimestamp();
+							async = PhysicsStep.StartNative(spareFrame);
+							if (!spareFrame)
+							{
+								PhasePhysicsWaitMs += Since(start);
+							}
 						}
 						else
 						{
 							PhysicsStep.Whole(g);
 						}
 					}
-				}
-				catch (Exception e)
-				{
-					Log.Error("Physics before tick " + i, e);
 				}
 				finally
 				{
@@ -1485,22 +1740,6 @@ public static class Driver
 		_physicsDoneFor = i;
 		if (async)
 		{
-			_pendingPhysicsTick = i;
-			// More ticks are due now (a slow frame rate): wait for the native step here and run the tick this frame. Its
-			// end (Post: the new positions into the units) still runs at the start of the tick task, after the tick's
-			// commands, exactly as when the tick waits for the next frame - every PC must run the same order whether it
-			// is catching up or not (Whole puts Post before the commands: a move order then read other positions).
-			// Wait only when this frame will really run another tick: 2+ ticks are due, the tick budget leaves room for
-			// this one and the next (OnFrame's check after each tick is elapsed + AvgTickMs, and this tick hasn't run
-			// yet), and the lockstep can run the next tick now. Otherwise the async path lets the native step overlap
-			// the frame's drawing and the tick starts next frame (a PC that is always behind then pays no inline wait).
-			if (_catchingUp && _wall.Elapsed.TotalMilliseconds - _tickLoopStartMs + 2.0 * AvgTickMs <= TickBudgetMs && ls.CanRun(i + 1))
-			{
-				long t1 = Stopwatch.GetTimestamp();
-				PhysicsStep.Join();
-				PhasePhysicsWaitMs += Since(t1);
-				return false;
-			}
 			// 0.17.2: the frame drawn while the native step runs still belongs to the previous tick. The engine
 			// interpolates the units it draws from the game time (DXPhysicBody.InterpolatedPosition), and with the game
 			// time already at tick i but the step's positions not in yet it extrapolated them ahead (up to 1.5 steps);
@@ -1521,17 +1760,20 @@ public static class Driver
 	/// <summary>
 	/// 0.19.8: the last <see cref="PhysicsBefore"/> was abandoned half way (no exception, no finally blocks: a native
 	/// fault under Wine/Proton). Undoes what it left behind - one level of each lock it held, the simulation scope, the
-	/// "updating game logic" flag - logs where it stopped, and turns the physics rebuild off so the game can go on
-	/// (before 0.19.8 it retried every frame and the game never left tick 0).
+	/// "updating game logic" flag. Only a fault while inspecting or preparing a replacement space is recoverable.
 	/// </summary>
 	private static void RecoverAbandonedPhysicsBefore(long i)
 	{
 		int stage = _physicsBeforeStage;
 		_physicsBeforeStage = 0;
 		string doing = PhysicsRebuild.Doing;
-		Log.Warn($"Physics before tick {i}: the last attempt stopped without an error (a native fault .NET couldn't catch; stage {stage}, rebuild {doing ?? "not running"}" + ((doing == "listing bodies") ? (", reading " + PhysicsRebuild.ReadingText()) : "") + "). Undoing what it left behind; the physics rebuild is off from now on.");
+		Log.Warn($"Physics before tick {i}: the last attempt stopped without an error (a native fault .NET couldn't catch; stage {stage}, rebuild {doing ?? "not running"}" + ((doing == "listing bodies") ? (", reading " + PhysicsRebuild.ReadingText()) : "") + "). Undoing what it left behind.");
 		try
 		{
+			if (doing == "recreating bodies")
+			{
+				PhysicsRebuild.RestoreHandles();
+			}
 			if (PhysicsRebuild.HoldsSync)
 			{
 				PhysicsRebuild.HoldsSync = false;
@@ -1550,19 +1792,19 @@ public static class Driver
 				Monitor.Exit(DXGame.SyncLogic);
 			}
 		}
-		catch (Exception e)
+		finally
 		{
-			Log.Error("Physics before: undoing the abandoned attempt", e);
+			PhysicsRebuild.Doing = null;
 		}
-		PhysicsRebuild.Doing = null;
-		if (doing != null)
+		if (doing != "listing bodies" && doing != "learning sizes" && doing != "sorting" && doing != "creating space" && doing != "recreating bodies")
 		{
-			PhysicsRebuild.Faulted = true;
-			Session.Instance?.DiagNotice("Physics: a native fault stopped the physics rebuild at tick " + i + "; continuing without it (a desync may follow)");
+			throw new InvalidOperationException("A native fault interrupted physics before tick " + i);
 		}
+		PhysicsRebuild.Faulted = true;
+		Session.Instance?.DiagNotice("Physics: a native fault stopped the physics rebuild at tick " + i + "; continuing without it (a desync may follow)");
 	}
 
-	/// <summary>Finishes the async physics step started for tick <paramref name="i"/> (joins it, then the new positions into the units).</summary>
+	/// <summary>Finishes the pending physics step for tick <paramref name="i"/> outside the normal tick task.</summary>
 	private static void FinishPhysicsBefore(DXGame g, long i)
 	{
 		bool on = Profiler.On;
@@ -1583,10 +1825,6 @@ public static class Driver
 					SimContext.Reseed(85262336uL, 1uL);
 					PhysicsStep.Finish(g);
 				}
-				catch (Exception e)
-				{
-					Log.Error("Physics step end before tick " + i, e);
-				}
 				finally
 				{
 					Engine.SetUpdatingGameLogic(v: false);
@@ -1600,20 +1838,26 @@ public static class Driver
 		_physicsDoneFor = i;
 	}
 
-	/// <summary>The tick task's entry point.</summary>
-	private static void RunTick(DXGame g, long n)
+	/// <summary>Return failures to our join, not the engine's unrelated waits during drawing and shutdown.</summary>
+	private static (List<NetCommand> Commands, ulong? Hash, Exception Error) RunTick(DXGame g, long n, List<NetCommand> commands)
 	{
-		// the tick's own CPU time (it runs on a pool thread, which also runs other work between ticks)
-		long cpu = Perf.ThreadCpu();
-		InTick = true;
 		try
 		{
-			RunTickBody(g, n);
+			long cpu = Perf.ThreadCpu();
+			InTick = true;
+			try
+			{
+				return (commands, RunTickBody(g, n), null);
+			}
+			finally
+			{
+				InTick = false;
+				Perf.TickCpu += Perf.ThreadCpu() - cpu;
+			}
 		}
-		finally
+		catch (Exception error)
 		{
-			InTick = false;
-			Perf.TickCpu += Perf.ThreadCpu() - cpu;
+			return (null, null, error);
 		}
 	}
 
@@ -1622,8 +1866,9 @@ public static class Driver
 	/// stream with its own key (physics 0x5150000, system i start 0x5A500000 + i / finish 0x5A510000 + i, the global
 	/// update event 0xE7E70000; entities by id), then the checksum is taken and handed to the session.
 	/// </summary>
-	private static void RunTickBody(DXGame g, long n)
+	private static ulong? RunTickBody(DXGame g, long n)
 	{
+		ulong? hash = null;
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		bool on = Profiler.On;
 		Profiler.BeginTick(n);
@@ -1645,23 +1890,15 @@ public static class Driver
 				Engine.SetUpdatingGameLogic(v: true);
 				try
 				{
-					// 0.17.0: the physics rebuild and steps run before the tick (Step / PhysicsBefore), not here.
-					// 0.17.1: an async step's end runs here, first, inside the task and its lock: the frame never sees the
-					// post-step positions before InterpolatePositions has run.
+					// Publish the final step here in every mode, after commands and under the logic lock. The frame
+					// never sees the post-step positions before InterpolatePositions has run.
 					if (PhysicsStep.Pending)
 					{
 						long since0 = (on ? Profiler.T : 0);
 						long tp = Stopwatch.GetTimestamp();
-						try
-						{
-							SimContext.Tick = n;
-							SimContext.Reseed(85262336uL, 1uL);
-							PhysicsStep.Finish(g);
-						}
-						catch (Exception e0)
-						{
-							Log.Error("Physics step end in tick " + n, e0);
-						}
+						SimContext.Tick = n;
+						SimContext.Reseed(85262336uL, 1uL);
+						PhysicsStep.Finish(g);
 						if (on)
 						{
 							Profiler.Add(0, since0);
@@ -1677,14 +1914,7 @@ public static class Driver
 						{
 							SimContext.Reseed(1515192320uL + (ulong)i, 0uL);
 							long since2 = ((on || perSystem) ? Profiler.T : 0);
-							try
-							{
-								dXSystem.OnStartUpdate();
-							}
-							catch (Exception e)
-							{
-								Log.Error("System.OnStartUpdate " + dXSystem.GetType().Name, e);
-							}
+							dXSystem.OnStartUpdate();
 							if (on)
 							{
 								Profiler.System(SysName(dXSystem), start: true, since2);
@@ -1721,11 +1951,17 @@ public static class Driver
 					}
 					else
 					{
+						bool skipScenery = Engine.Fast && !Profiler.Sample && !Perf.SampleTick;
 						for (int j = 0; j < num2 && j < list2.Count; j++)
 						{
 							DXEntity dXEntity = list2[j];
 							if (dXEntity != null && !dXEntity.Disposed && !Engine.FreeingToPool(dXEntity))
 							{
+								if (skipScenery && Engine.TryUpdateScenery(dXEntity))
+								{
+									localTicked++;
+									continue;
+								}
 								if (Engine.IsUnit(dXEntity) && !SimContext.IsPrivate(dXEntity.ID))
 								{
 									_shared.Add(dXEntity);
@@ -1833,14 +2069,7 @@ public static class Driver
 					}
 					t0 = Stopwatch.GetTimestamp();
 					SimContext.Reseed(3890675712uL, 0uL);
-					try
-					{
-						Engine.RaiseOnUpdate(g);
-					}
-					catch (Exception e2)
-					{
-						Log.Error("EventOnUpdate", e2);
-					}
+					Engine.RaiseOnUpdate(g);
 					PhaseEventMs += Since(t0);
 					if (on)
 					{
@@ -1855,14 +2084,7 @@ public static class Driver
 						{
 							SimContext.Reseed(1515257856uL + (ulong)l, 0uL);
 							long since3 = ((on || perSystem) ? Profiler.T : 0);
-							try
-							{
-								dXSystem2.OnFinishUpdate();
-							}
-							catch (Exception e3)
-							{
-								Log.Error("System.OnFinishUpdate " + dXSystem2.GetType().Name, e3);
-							}
+							dXSystem2.OnFinishUpdate();
 							if (on)
 							{
 								Profiler.System(SysName(dXSystem2), start: false, since3);
@@ -1958,7 +2180,6 @@ public static class Driver
 				}
 			}
 			t0 = Stopwatch.GetTimestamp();
-			TicksRun++;
 			long ta = t0;
 			Ownership.AfterTick(n);
 			ta = Lap(ref PhaseOwnersMs, ta);
@@ -1973,14 +2194,6 @@ public static class Driver
 			TeamHud.AfterTick(n);
 			Lap(ref PhaseTeamMs, ta);
 			PhaseAfterMs += Since(t0);
-			if (Trace.Enabled && _detail)
-			{
-				Trace.TickTrace tickTrace = Trace.Get(n);
-				if (tickTrace != null)
-				{
-					_traceOut.Enqueue((n, tickTrace.Hash));
-				}
-			}
 			int checksumInterval = Config.Current.ChecksumInterval;
 			if (n % checksumInterval == 0L)
 			{
@@ -1993,17 +2206,11 @@ public static class Driver
 				Checksum.Snapshot snapshot = Checksum.Take(n);
 				ChecksumMsSum += stopwatch.Elapsed.TotalMilliseconds - totalMilliseconds;
 				PhaseChecksumMs += Since(t1);
-				ChecksumsTaken++;
 				if (on)
 				{
 					Profiler.Add(12, since);
 				}
-				ulong h = snapshot.Hash;
-				// Handed to the session at the start of the next tick, on the main thread.
-				Deferred.Add(delegate
-				{
-					Session.Instance?.OnChecksum(n, h);
-				}, n + 1);
+				hash = snapshot.Hash;
 			}
 			if (Perf.SampleTick)
 			{
@@ -2038,5 +2245,6 @@ public static class Driver
 		TickMsSum += LastTickMs;
 		TicksTimed++;
 		Engine.TotalTimeInLogic(g) += LastTickMs;
+		return hash;
 	}
 }

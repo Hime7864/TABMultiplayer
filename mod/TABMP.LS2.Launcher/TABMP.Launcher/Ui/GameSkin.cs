@@ -165,7 +165,7 @@ internal static class GameSkin
 	}
 
 	/// <summary>
-	/// The resource panel's frame (see TABMP.MP.HudArt.PanelFrame) for <see cref="PanelArt"/>: 661 x 240, its top band
+	/// The launcher's resource panel frame for <see cref="PanelArt"/>: 661 x 240, its top band
 	/// the bottom one flipped, the screen inside cut out (transparent: each card paints its own under the pipes).
 	/// </summary>
 	private static BitmapSource PanelFrame(SD.Bitmap bar)

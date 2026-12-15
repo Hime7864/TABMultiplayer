@@ -49,9 +49,6 @@ public static class Mayors
 	/// <summary>True from the window opening until the result is applied.</summary>
 	private static bool _roundOpen;
 
-	/// <summary>The tick until which pause changes aren't sent to the other player (the window's own unpause).</summary>
-	private static long _suppressPauseUntil = -1L;
-
 	/// <summary>The round this player last voted in (one vote per round).</summary>
 	private static int _myVoteRound;
 
@@ -69,32 +66,6 @@ public static class Mayors
 
 	/// <summary>Votes needed to decide a round.</summary>
 	public static int Players => Session.Instance?.PlayerCount ?? 2;
-
-	/// <summary>
-	/// True while the mayor window's own pause and unpause shouldn't be sent to the other player: each PC pauses for its
-	/// own window, so sending those would pause or unpause the partner.
-	/// </summary>
-	public static bool SuppressPauseBroadcast
-	{
-		get
-		{
-			Session instance = Session.Instance;
-			if (instance == null || !instance.Coop)
-			{
-				return false;
-			}
-			if (_roundOpen)
-			{
-				return true;
-			}
-			long num = instance.Lock?.NextTick ?? (-1);
-			if (num >= 0)
-			{
-				return num <= _suppressPauseUntil;
-			}
-			return false;
-		}
-	}
 
 	/// <summary>A mayor's display name, or the id if unknown.</summary>
 	private static string NameOf(string id)
@@ -278,7 +249,7 @@ public static class Mayors
 		}
 		if (_myVoteRound == _round)
 		{
-			instance.ShowNotice("You voted for " + NameOf(_votes[_round][instance.Me]) + " - waiting for the other player", 4000);
+			instance.ShowNotice("You voted for " + NameOf(_votes[_round][instance.Me]) + " - waiting for the result", 4000);
 			return;
 		}
 		string text = Id(mayor);
@@ -288,7 +259,7 @@ public static class Mayors
 		Log.Info($"Mayor vote round {_round}: this player ({instance.Me}) votes {text}");
 		instance.CoopSendMayorVote(_round, instance.Me, text, _names[text]);
 		bool flag = _votes[_round].Count >= Players;
-		instance.ShowNotice("You voted for " + NameOf(text) + (flag ? "" : " - waiting for the other player's vote"));
+		instance.ShowNotice("You voted for " + NameOf(text) + (flag ? "" : " - waiting for the other votes"));
 		if (instance.HostMode)
 		{
 			TryDecide();
@@ -327,6 +298,15 @@ public static class Mayors
 			{
 				TryDecide();
 			}
+		}
+	}
+
+	/// <summary>Do not count a departed player's ballot toward the smaller quorum.</summary>
+	internal static void PlayerLeft(int slot)
+	{
+		foreach (var round in _votes)
+		{
+			if (!_decided.Contains(round.Key)) round.Value.Remove(slot);
 		}
 	}
 
@@ -389,7 +369,14 @@ public static class Mayors
 		if (instance != null && instance.Coop)
 		{
 			Dictionary<int, string> value;
-			string text = ((!_votes.TryGetValue(_round, out value) || value.Count <= 0) ? (NameOf(chosen) + " was chosen") : ((value.Values.Distinct().ToList().Count == 1) ? ("both players voted for " + NameOf(chosen)) : ((value.Values.Count((string x) => x == chosen) * 2 > value.Count) ? (NameOf(chosen) + " won the vote") : ("the vote was tied - the coin flip chose " + NameOf(chosen)))));
+			string text = NameOf(chosen) + " was chosen";
+			if (_votes.TryGetValue(_round, out value) && value.Count > 1)
+			{
+				int votes = value.Values.Count(x => x == chosen);
+				if (votes == value.Count) text = "everyone voted for " + NameOf(chosen);
+				else if (votes * 2 > value.Count) text = NameOf(chosen) + " won the vote";
+				else if (votes * 2 == value.Count) text = "the vote was tied - the coin flip chose " + NameOf(chosen);
+			}
 			instance.ShowNotice("New mayor: " + text, 8000);
 			instance.CoopNote($"Mayor round {_round}: {text}");
 		}
@@ -738,8 +725,6 @@ public static class Mayors
 		}
 		_latest = null;
 		_roundOpen = false;
-		// The window's unpause comes right after this; don't send it to the other player.
-		_suppressPauseUntil = Session.Instance?.Lock?.NextTick ?? (-1);
 		object obj = ((data[0] == 0) ? _male.GetValue(latest) : _female.GetValue(latest));
 		// Older commands carry only the index; newer ones also carry the ids, which are preferred.
 		if (data.Length > 1)
@@ -843,7 +828,6 @@ public static class Mayors
 		_latest = null;
 		_round = 0;
 		_roundOpen = false;
-		_suppressPauseUntil = -1L;
 		_myVoteRound = 0;
 		_votes.Clear();
 		_decided.Clear();

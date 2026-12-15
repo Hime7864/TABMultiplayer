@@ -96,8 +96,7 @@ public static class Queue
 	}
 
 	/// <summary>
-	/// Queues a CancelOrder command (entity id, index, identity) and skips the game's cancel. Returns true (let the game
-	/// cancel locally) if the command couldn't be built.
+	/// Queues a CancelOrder (entity id, index, identity). A failed capture must not change just this PC's queue.
 	/// </summary>
 	private static bool Queue_(object commandable, int index, string what)
 	{
@@ -106,7 +105,8 @@ public static class Queue
 			DXEntity dXEntity = (commandable as DXComponent)?.Entity;
 			if (dXEntity == null)
 			{
-				return true;
+				Log.Warn("CancelOrder skipped: no entity for the order");
+				return false;
 			}
 			using (MemoryStream memoryStream = new MemoryStream())
 			{
@@ -121,8 +121,7 @@ public static class Queue
 		}
 		catch (Exception e)
 		{
-			Log.Error("CancelOrder capture failed", e);
-			return true;
+			Log.Error("CancelOrder capture failed; order not cancelled", e);
 		}
 		return false;
 	}

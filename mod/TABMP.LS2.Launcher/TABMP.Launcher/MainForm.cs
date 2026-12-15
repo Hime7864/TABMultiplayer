@@ -219,6 +219,8 @@ internal sealed class MainForm : Form
 	private float _k = 1f;
 
 	// ---- Options page
+	private DarkCheck _dx11;
+
 	private DarkCheck _oMove;
 
 	private DarkCheck _oBuild;
@@ -752,9 +754,14 @@ internal sealed class MainForm : Form
 		if (_hostGameSummary != null)
 		{
 			string text = ((_s.HostGame == "new") ? ("New survival: " + ThemeLabel(_s.NewTheme) + ", " + SeedBook.DurationText(SeedBook.Durations[_s.NewDur]) + ", " + SeedBook.PopulationNames[_s.NewPop] + ((_s.MapScale > 1.0) ? (", map x" + _s.MapScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " (zombies: " + new string[3] { "fewer far", "normal total", "normal density" }[Math.Max(0, Math.Min(2, _s.ZombieSpread))] + ((_s.ZombieTypes == 0) ? ", types stretched" : ", normal type distances") + ((_s.ZombieExtras == 0) ? ", more villages/giants" : "") + ")") : "") + (_s.DirectColonyCount() > 1 ? (", " + _s.ColoniesText(_s.DirectColonyCount()) + " (zombies between: " + _gBandText() + (_s.EvenStarts ? ", even starts" : "") + (_s.ColonyExtras ? "" : ", no villages/giants") + ")") : "") + ", " + ((_s.SeedRandom || _s.NewSeed == "") ? "random seed" : ("seed " + _s.NewSeed))) : (string.IsNullOrEmpty(_s.HostSave) ? "Load a save - none picked yet" : ("Load the save \"" + _s.HostSave + "\"")));
+			if (_s.HostGame == "custom")
+			{
+				// picked on the launcher window's Game setup page (this window has no list of them)
+				text = string.IsNullOrEmpty(_s.CustomLevel) ? "Custom level - none picked yet" : ("Custom level: " + _s.CustomLevel);
+			}
 			_hostGameSummary.Text = text;
 			Theme.Tip.SetToolTip(_hostGameSummary, text);
-			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) ? Theme.Warn : Theme.Text);
+			_hostGameSummary.ForeColor = ((_s.HostGame == "load" && string.IsNullOrEmpty(_s.HostSave)) || (_s.HostGame == "custom" && !File.Exists(_s.CustomLevel ?? "")) ? Theme.Warn : Theme.Text);
 		}
 	}
 
@@ -1751,7 +1758,10 @@ internal sealed class MainForm : Form
 		panel6.Controls.Add(Theme.L("Monitor", 282, 46, Theme.Small, Theme.Sub));
 		_monitor = Theme.Num(_s.Monitor, 0, 8, 282, 64, 70);
 		panel6.Controls.Add(_monitor);
-		panel6.Controls.Add(Theme.L("0 = the main monitor", 360, 62, Theme.Small, Theme.Sub, 90));
+		_dx11 = Theme.Check("DX11", _s.Dx11, 368, 65, 86);
+		Theme.Tip.SetToolTip(_dx11, "Experimental Direct3D 11 renderer on this PC. Uncheck for the game's Direct3D 9 renderer.");
+		panel6.Controls.Add(_dx11);
+		Theme.Tip.SetToolTip(_monitor, "0 = the main monitor");
 		panel.Controls.Add(panel6);
 		_launch = Theme.Btn("HOST GAME", 500, 534, 240, 52, primary: true);
 		_launch.Click += delegate
@@ -2097,6 +2107,7 @@ internal sealed class MainForm : Form
 		_s.JoinAddress = _joinAddr.Text.Trim();
 		_s.Window = (new string[4] { "", "1280x720", "1600x900", "1920x1080" })[Math.Max(0, _window.SelectedIndex)];
 		_s.Monitor = (int)_monitor.Value;
+		_s.Dx11 = _dx11.Checked;
 		_s.ShowMoveMarkers = _oMove.Checked;
 		_s.ShowBuildMarkers = _oBuild.Checked;
 		_s.ShowGhosts = _oGhosts.Checked;
@@ -2152,6 +2163,7 @@ internal sealed class MainForm : Form
 		c.OrderMarkers = true;
 		c.Window = _s.Window;
 		c.Monitor = _s.Monitor;
+		c.Dx11 = _s.Dx11;
 		c.WindowPos = "";
 		c.Engine = _s.Engine;
 		c.Instance = "";
@@ -2179,6 +2191,12 @@ internal sealed class MainForm : Form
 		{
 			Show("game");
 			MessageBox.Show(this, "Pick the save to load first (Game setup).", "TABMP");
+			return;
+		}
+		if (_s.Hosting && _s.HostGame == "custom" && !File.Exists(_s.CustomLevel ?? ""))
+		{
+			Show("game");
+			MessageBox.Show(this, "The custom level to host isn't picked, or its file is gone: pick one on the launcher window's Game setup page, or choose a new game or a save here.", "TABMP");
 			return;
 		}
 		if (!_s.Hosting)
@@ -2225,6 +2243,7 @@ internal sealed class MainForm : Form
 		c.NewTheme = _s.NewTheme;
 		c.NewSeed = (_s.SeedRandom ? "" : _s.NewSeed);
 		c.HostSave = _s.HostSave;
+		c.CustomLevel = _s.CustomLevel;
 		c.NewDuration = SeedBook.Durations[_s.NewDur];
 		c.NewPopulation = SeedBook.Populations[_s.NewPop];
 		c.MapScale = _s.MapScale;

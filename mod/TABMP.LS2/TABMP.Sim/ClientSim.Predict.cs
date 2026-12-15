@@ -30,11 +30,16 @@ namespace TABMP.Sim;
 /// with its own walk animation.</item>
 /// <item>Once the order is in the simulation, the route is the real unit's own (its target and path, read every
 /// frame), from where the real unit is drawn, and the drawn unit is a distance ahead along it: that lead grows while
-/// the real unit has yet to set off and stays put once it walks at the same pace, so the drawn unit is the real one
-/// shifted earlier in time by the latency, never sped up or pulled back. It is capped at the learned latency's worth
-/// of walking and a margin, easing to a stop before the cap: a real unit held up is waited for, slowing down. Both
-/// routes end where the game will stop the unit (<see cref="StopShort"/>): the drawn unit stops there, the real one
-/// walks into it, and the prediction hands back to the drawing between ticks.</item>
+/// the real unit has yet to set off. It is capped at the learned latency's worth of walking and a margin, easing to a
+/// stop before the cap: a real unit held up is waited for, slowing down. Both routes end where the game will stop the
+/// unit (<see cref="StopShort"/>): the drawn unit stops there, the real one walks into it, and the prediction hands
+/// back to the drawing between ticks.</item>
+/// <item>0.25.18: the lead is a head start, not a place to stay. Up to 0.25.17 the drawn unit kept its lead for the
+/// whole walk: it could be drawn far enough ahead that a unit running from zombies looked clear
+/// of them while the real one was being hit, then died and jumped back to where it died. Now, once the real unit
+/// walks, the drawn one walks a little slower (<see cref="ConvergePace"/>) until the real one has caught up, and the
+/// prediction ends there, mid-walk. A unit that is being hurt (its life fell in the last <see cref="CombatMs"/>) is
+/// drawn at <see cref="CombatPace"/> while it leads to close the gap sooner.</item>
 /// <item>Whatever moves the drawn point beyond the drawn unit's own walk (another slot, a detour, a push, another stop)
 /// is taken as an offset that fades over 0.1 to 0.35 s (exponential), so a correction is a short glide, never a jump.
 /// The facing never snaps either: it turns at the game's rate. The animation follows the drawn motion: the unit's walk
@@ -49,6 +54,8 @@ public static partial class ClientSim
 	/// <summary>A right click captured on the input thread; the next frame turns it into predictions.</summary>
 	private sealed class OrderIn
 	{
+		public uint Seq;
+
 		public ulong[] Selection;
 
 		public PointF Click;
@@ -57,9 +64,12 @@ public static partial class ClientSim
 
 		public double Wall;
 
-		public long RunTick;
+		/// <summary>Shared by every predicted unit. Only replay sets the actual execution tick.</summary>
+		public long RanTick = -1L;
 
-		public double DelayMs;
+		public bool Predicted;
+
+		public bool CanLearn;
 	}
 
 	/// <summary>A polyline with the length up to each of its points.</summary>
@@ -202,19 +212,15 @@ public static partial class ClientSim
 	/// <summary>One unit's prediction: its order, its drawn state, and where it stands with the real unit.</summary>
 	private sealed class Pred
 	{
-		/// <summary>The order's click (matches the order when it runs) and this unit's predicted destination.</summary>
-		public PointF Click;
+		public OrderIn Order;
 
 		public PointF Target;
 
-		public double ClickWall;
+		/// <summary>This unit survived the selection cut at execution, or another order overtook it.</summary>
+		public bool Accepted, Superseded;
 
-		/// <summary>The tick the order is expected to run at, and when it ran (<see cref="Ran"/>).</summary>
-		public long RunTick;
-
-		public bool Ran;
-
-		public long RanTick;
+		/// <summary>Execution or the last real step since then. A blocked unit must not stay drawn ahead.</summary>
+		public long LastProgress;
 
 		/// <summary>Following the real unit's own route (the order is in the simulation).</summary>
 		public bool Real;
@@ -232,13 +238,12 @@ public static partial class ClientSim
 
 		public uint Mask;
 
-		/// <summary>Drawn speed (cells a second), the game's for the unit at the click (1.3 x CMovable.method_16) and the
-		/// latency the lead may cover (ms).</summary>
+		/// <summary>Drawn and nominal speeds (cells a second), and the total room for prediction (cells).</summary>
 		public float Speed;
 
 		public float Nominal;
 
-		public double LatencyMs;
+		public float MaxLead;
 
 		/// <summary>Before <see cref="Real"/>: how far along its route the drawn unit is; after: how far ahead of the real one.</summary>
 		public float D;
@@ -330,12 +335,25 @@ public static partial class ClientSim
 
 	private const int PathNodes = 30000;
 
-	/// <summary>An order that hasn't run this many ticks after its expected tick was dropped (the prediction walks back).</summary>
-	private const long RunTimeoutTicks = 12L;
+	/// <summary>Even on a very slow connection, stay within this much walking of the buffered simulation.</summary>
+	private const double MaxLeadMs = 650.0;
+
+	/// <summary>0.25.18: the drawn unit's pace (a share of its own) while it leads a real unit that walks: the real one
+	/// closes 15% of its pace, a second's lead in a few seconds. 1 keeps the lead for the whole walk, as up to 0.25.17.</summary>
+	private const float ConvergePace = 0.85f;
+
+	/// <summary>0.25.18: a unit whose life fell in the last <see cref="CombatMs"/> of game time is in a fight: its drawn
+	/// self leads at this pace only, from the click on (half the head start, gone in half the time).</summary>
+	private const float CombatPace = 0.5f;
+
+	private const double CombatMs = 2000.0;
 
 	private static readonly object _ordersLock = new object();
 
-	private static readonly List<OrderIn> _orders = new List<OrderIn>();
+	/// <summary>Only local, unmodified right clicks. Replay retires each sequence, even if no frame drew it.</summary>
+	private static readonly Dictionary<uint, OrderIn> _pending = new Dictionary<uint, OrderIn>();
+
+	private static List<OrderIn> _orders = new List<OrderIn>(), _batch = new List<OrderIn>();
 
 	private static readonly Dictionary<Type, Kind> _kinds = new Dictionary<Type, Kind>();
 
@@ -349,6 +367,12 @@ public static partial class ClientSim
 
 	/// <summary>The learned latency from a click to its unit seen walking (ms; 0 = not yet).</summary>
 	private static double _latencyMs;
+
+	private static long _latencySamples, _ranOrders, _earlyOrders, _earlyRejected, _supersededUnits, _rejectedUnits;
+
+	private static long _errorSamples, _limited;
+
+	private static double _errorSum, _errorMax;
 
 	private static long _tickN;
 
@@ -401,8 +425,9 @@ public static partial class ClientSim
 
 	private static PropertyInfo _pCanTravel, _pAniRun, _pAniWalk, _pAniNormal, _pReverseNormal;
 
-	/// <summary>For the session report.</summary>
-	public static long PredOrders, PredUnits, PredMerged, PredDropped, PredCorrections, PredPaths, PredPathsDeferred;
+	/// <summary>For the session report (<see cref="PredCaught"/>: of the handed back, the real unit caught up mid-walk;
+	/// <see cref="PredFaded"/>: predictions that ended away from the real unit and faded onto it).</summary>
+	public static long PredOrders, PredUnits, PredMerged, PredDropped, PredCorrections, PredPaths, PredPathsDeferred, PredCaught, PredFaded;
 
 	public static double PredCorrectionSum, PredLeadSum;
 
@@ -416,9 +441,13 @@ public static partial class ClientSim
 			{
 				return "off" + _predictOffReason;
 			}
-			string lead = (PredLeadSamples > 0) ? $"{PredLeadSum / PredLeadSamples:0.00} cells ahead when the orders ran" : "no order ran yet";
+			string lead = (PredLeadSamples > 0) ? $"{PredLeadSum / PredLeadSamples:0.00} cells of route lead at reconciliation" : "no route lead measured";
 			string corr = (PredCorrections > 0) ? $", {PredCorrections} corrections of {PredCorrectionSum / PredCorrections:0.00} cells on average" : ", no correction";
-			return $"on: {PredOrders} orders, {PredUnits} units predicted ({PredPaths} paths searched, {PredPathsDeferred} a frame later); {lead}; latency learned {_latencyMs:0} ms" + corr + $"; {PredMerged} handed back, {PredDropped} orders that never ran";
+			return $"on: {PredOrders} orders, {PredUnits} units predicted ({PredPaths} paths searched, {PredPathsDeferred} a frame later)"
+				+ $"; {_ranOrders} orders ran, {PredDropped} rejected, {PredOrders - _ranOrders - PredDropped} pending; {_earlyOrders} right clicks resolved before drawing ({_earlyRejected} rejected)"
+				+ $"; {lead}; latency learned {_latencyMs:0} ms from {_latencySamples} orders" + corr
+				+ $"; draw error {_errorSum / Math.Max(1L, _errorSamples):0.00} cells on average, {_errorMax:0.00} peak, {_limited} limited"
+				+ $"; {PredMerged} units handed back ({PredCaught} caught up mid-walk), {PredFaded} faded onto the real unit, {_supersededUnits} superseded, {_rejectedUnits} rejected";
 		}
 	}
 
@@ -492,7 +521,12 @@ public static partial class ClientSim
 		lock (_ordersLock)
 		{
 			_orders.Clear();
+			_batch.Clear();
+			_pending.Clear();
 		}
+		_latencySamples = _ranOrders = _earlyOrders = _earlyRejected = _supersededUnits = _rejectedUnits = 0L;
+		_errorSamples = _limited = 0L;
+		_errorSum = _errorMax = 0.0;
 		_finders.Clear();
 		_typeMoveAnim.Clear();
 		// another session, another connection: the latency is learned again (unit types keep their pace)
@@ -505,6 +539,8 @@ public static partial class ClientSim
 		PredCorrections = 0L;
 		PredPaths = 0L;
 		PredPathsDeferred = 0L;
+		PredCaught = 0L;
+		PredFaded = 0L;
 		PredCorrectionSum = 0.0;
 		PredLeadSum = 0.0;
 		PredLeadSamples = 0L;
@@ -513,96 +549,122 @@ public static partial class ClientSim
 		Log.Info(_predictOn ? "Move prediction: this player's move orders are drawn at the click" : ("Move prediction: off" + _predictOffReason));
 	}
 
-	/// <summary>
-	/// This player's right click became a lockstep command (input thread; a tick may be running): kept for the next
-	/// frame, which predicts it. Shift-queued orders are left alone (they run after the unit's current one).
-	/// </summary>
-	public static void Order(HudSnapshot s)
+	/// <summary>Queue input and publish the assigned sequence under the same lock replay takes. A fast commit
+	/// cannot deliver its result between the two. The snapshot's selection is private to this click.</summary>
+	internal static bool QueueRightClick(Session session, HudSnapshot s)
 	{
-		try
+		byte[] data = s.Serialize();
+		lock (_ordersLock)
 		{
-			if (!_predictOn || !_on || s == null || s.Selection == null || s.Selection.Length == 0 || (s.Extra & 7) != 0)
+			uint? seq = session.QueueCommand(CmdKind.HudRightClick, data);
+			if (!seq.HasValue)
 			{
-				return;
+				return false;
 			}
-			Session session = Session.Instance;
-			ILockstep lockstep = session?.Lock;
-			if (lockstep == null || session.Replaying || !Session.LockstepRunning)
+			if (_on && _predictOn && (s.Extra & 7) == 0 && s.Selection.Length != 0)
 			{
-				return;
-			}
-			OrderIn order = new OrderIn
-			{
-				Selection = (ulong[])s.Selection.Clone(),
-				Click = s.MousePoint,
-				MouseEntity = s.MouseEntity,
-				Wall = Driver.WallMs,
-				RunTick = lockstep.NextTick + lockstep.Delay,
-				DelayMs = lockstep.Delay * Driver.TickMs
-			};
-			lock (_ordersLock)
-			{
+				OrderIn order = new OrderIn
+				{
+					Seq = seq.Value,
+					Selection = s.Selection,
+					Click = s.MousePoint,
+					MouseEntity = s.MouseEntity,
+					Wall = Driver.WallMs,
+					CanLearn = !Driver.Stalled && !session.RepairHolding && DXGame.Current?.Paused == false
+				};
+				_pending.Add(order.Seq, order);
 				_orders.Add(order);
 			}
-		}
-		catch (Exception ex)
-		{
-			Log.Debug("Move prediction: order: " + ex.Message);
+			return true;
 		}
 	}
 
-	/// <summary>
-	/// This player's right click ran (the frame's commands, before the tick): its units' predictions follow the real
-	/// units from now on.
-	/// </summary>
-	public static void OrderRan(HudSnapshot s, long tick)
+	/// <summary>Local right click only. Replay and drawing are serialized by the engine's logic lock; input is not.
+	/// Only the units actually passed to the game may follow the real route. An earlier result at the same point
+	/// must never confirm or cancel a newer click.</summary>
+	internal static void OrderRan(uint seq, long tick, List<DXEntity> executed)
 	{
-		if (!_predictOn || s?.Selection == null)
+		OrderIn order;
+		lock (_ordersLock)
 		{
+			if (!_pending.TryGetValue(seq, out order))
+			{
+				return;
+			}
+			_pending.Remove(seq);
+			if (_orders.Remove(order))
+			{
+				// Catch-up ticks beat the first draw: nothing speculative to start or count.
+				_earlyOrders++;
+				if (executed == null)
+				{
+					_earlyRejected++;
+				}
+			}
+		}
+		order.RanTick = tick;
+		if (executed == null)
+		{
+			if (order.Predicted)
+			{
+				PredDropped++;
+			}
 			return;
 		}
-		for (int i = 0; i < _tracks.Count; i++)
+		if (order.Predicted)
 		{
-			Pred p = _tracks[i].P;
-			if (p == null || p.Ran || p.Click != s.MousePoint || Array.IndexOf(s.Selection, _tracks[i].Id) < 0)
+			_ranOrders++;
+		}
+		foreach (DXEntity e in executed)
+		{
+			if (!_map.TryGetValue(e, out Track tr) || tr.Id != e.ID || tr.P == null)
 			{
 				continue;
 			}
-			p.Ran = true;
-			p.RanTick = tick;
+			Pred p = tr.P;
+			if (p.Order == order)
+			{
+				p.Accepted = true;
+				p.LastProgress = tick;
+			}
+			else if (unchecked((int)(seq - p.Order.Seq)) > 0)
+			{
+				// For example, an attack or a move that ran before its first drawing frame.
+				p.Superseded = true;
+			}
 		}
 	}
 
 	/// <summary>The frame's predictions: new orders become predictions, every prediction walks on and checks itself against its real unit.</summary>
-	private static void PredictFrame(DXGame g, double now, double dt)
+	private static void PredictFrame(DXGame g, double now, double dt, bool disturbed)
 	{
 		if (!_predictOn)
 		{
 			return;
 		}
-		List<OrderIn> orders = null;
-		lock (_ordersLock)
+		bool expired = _stallSince >= 0.0 && now - _stallSince >= MaxLeadMs;
+		if (!expired)
 		{
-			if (_orders.Count > 0)
+			lock (_ordersLock)
 			{
-				orders = new List<OrderIn>(_orders);
-				_orders.Clear();
+				(_orders, _batch) = (_batch, _orders);
 			}
 		}
-		if (orders != null)
+		// Newest first: two clicks between frames never start two predictions for the same unit.
+		for (int i = _batch.Count - 1; i >= 0; i--)
 		{
-			for (int i = 0; i < orders.Count; i++)
+			OrderIn order = _batch[i];
+			try
 			{
-				try
-				{
-					Predict(g, orders[i]);
-				}
-				catch (Exception ex)
-				{
-					Log.Debug("Move prediction: " + ex.Message);
-				}
+				Predict(g, order);
 			}
+			catch (Exception ex)
+			{
+				Log.Debug("Move prediction: " + ex.Message);
+			}
+			order.Selection = null;
 		}
+		_batch.Clear();
 		double pathStart = -1.0;
 		try
 		{
@@ -612,6 +674,32 @@ public static partial class ClientSim
 				Pred p = tr.P;
 				if (p == null)
 				{
+					continue;
+				}
+				if (p.Superseded || (p.Order.RanTick >= 0 && !p.Accepted))
+				{
+					if (p.Superseded)
+					{
+						_supersededUnits++;
+					}
+					else
+					{
+						_rejectedUnits++;
+					}
+					HandBack(tr, p);
+					tr.P = null;
+					continue;
+				}
+				if (disturbed)
+				{
+					p.Order.CanLearn = false;
+				}
+				if (expired)
+				{
+					// No ticks can advance LastProgress in a stall. Fade a stale lead away without
+					// declaring the order dropped: only replay can decide its outcome.
+					HandBack(tr, p);
+					tr.P = null;
 					continue;
 				}
 				if (!p.HasRoute && !p.Real)
@@ -629,8 +717,9 @@ public static partial class ClientSim
 						PredPathsDeferred++;
 					}
 				}
-				if (!Step(tr, p, now, dt))
+				if (!Step(tr, p, now, Math.Min(dt, Math.Max(0.0, now - p.Order.Wall)), !disturbed))
 				{
+					HandBack(tr, p);
 					tr.P = null;
 				}
 			}
@@ -639,13 +728,55 @@ public static partial class ClientSim
 		{
 			// a bug here must not take the drawing between ticks with it: the predictions end, the units are drawn as
 			// they are
-			_predictOn = false;
+			lock (_ordersLock)
+			{
+				_predictOn = false;
+				_pending.Clear();
+				_orders.Clear();
+			}
 			_predictOffReason = " (it failed, see the log)";
 			for (int i = 0; i < _tracks.Count; i++)
 			{
 				_tracks[i].P = null;
+				_tracks[i].HasOff = false;
 			}
 			Log.Warn("Move prediction: off for this session after an error: " + ex);
+		}
+	}
+
+	/// <summary>
+	/// 0.25.18: a prediction is over. What is left between where it drew the unit and where the drawing between ticks
+	/// has it (position and facing) becomes the track's offset, which fades out: the unit glides onto its real self
+	/// instead of jumping (a unit that died while it was drawn ahead jumped to where it died). A unit that was really
+	/// moved (<see cref="TeleportCells"/> or more) or is gone is drawn where it is.
+	/// </summary>
+	private static void HandBack(Track tr, Pred p)
+	{
+		tr.HasOff = false;
+		DXEntity e = tr.E;
+		if (e.Disposed || e.ID != tr.Id || tr.Gen != _gen)
+		{
+			return;
+		}
+		PointF real = RealAt(tr);
+		float dx = p.Drawn.X - real.X;
+		float dy = p.Drawn.Y - real.Y;
+		float d2 = dx * dx + dy * dy;
+		if (d2 >= TeleportCells * TeleportCells)
+		{
+			return;
+		}
+		float turn = Turn(RealAngle(tr), p.Angle);
+		if (d2 < 1.6E-05f && Math.Abs(turn) < 0.5f)
+		{
+			return;
+		}
+		tr.Off = Limit(new PointF(dx, dy), p.MaxLead);
+		tr.OffAng = turn;
+		tr.HasOff = true;
+		if (d2 > 0.0025f)
+		{
+			PredFaded++;
 		}
 	}
 
@@ -657,17 +788,17 @@ public static partial class ClientSim
 		{
 			return;
 		}
+		// Match replay's ownership cut without incrementing its command-trimming statistics.
+		int colony = session.MyColony;
 		List<DXEntity> sel = new List<DXEntity>(order.Selection.Length);
 		for (int i = 0; i < order.Selection.Length; i++)
 		{
 			DXEntity e = g.GetEntityByID(order.Selection[i]);
-			if (e != null && !e.Disposed)
+			if (e != null && !e.Disposed && (!Ownership.On || Ownership.Of(e) == colony))
 			{
 				sel.Add(e);
 			}
 		}
-		// the same cut the order gets when it runs: a player moves only their colony's units
-		sel = Ownership.OwnOnly(sel, ColonyMap.ColonyOf(session.Me));
 		if (sel.Count == 0)
 		{
 			return;
@@ -689,55 +820,54 @@ public static partial class ClientSim
 		}
 		// Class54.method_64 / method_62: the selected units that can move, the near-point slots around the click (the
 		// farthest from the group first), each to the nearest remaining unit, then the nearest free position for its size
-		List<DXEntity> units = new List<DXEntity>(sel.Count);
+		int count = 0;
 		for (int i = 0; i < sel.Count; i++)
 		{
 			if (_hasMovable(sel[i]) && _hasCommandable(sel[i]))
 			{
-				units.Add(sel[i]);
+				sel[count++] = sel[i];
 			}
 		}
-		if (units.Count == 0)
+		if (count == 0)
 		{
 			return;
 		}
 		PointF click = order.Click;
-		List<PointF> slots = new List<PointF>(units.Count);
+		sel.RemoveRange(count, sel.Count - count);
+		List<PointF> slots = new List<PointF>(count);
 		foreach (Point near in new Point(0, 0).NearPoints(includeSelf: true))
 		{
-			if (slots.Count >= units.Count)
+			if (slots.Count >= count)
 			{
 				break;
 			}
 			slots.Add(new PointF(click.X + 0.5f * near.X, click.Y + 0.5f * near.Y));
 		}
-		List<DXEntity> group = units;
 		slots = slots.OrderByDescending(delegate(PointF s)
 		{
 			float sum = 0f;
-			for (int j = 0; j < group.Count; j++)
+			for (int j = 0; j < sel.Count; j++)
 			{
-				sum += group[j].Distance2To(s);
+				sum += sel[j].Distance2To(s);
 			}
 			return sum;
 		}).ToList();
-		List<DXEntity> remaining = new List<DXEntity>(units);
-		int predicted = 0;
-		for (int i = 0; i < slots.Count && remaining.Count > 0; i++)
+		for (int i = 0; i < slots.Count && sel.Count > 0; i++)
 		{
 			PointF slot = slots[i];
-			DXEntity unit = remaining[0];
-			float best = DXExtensions_Point.Distance2To(unit.Position, slot);
-			for (int j = 1; j < remaining.Count; j++)
+			int nearest = 0;
+			float best = DXExtensions_Point.Distance2To(sel[0].Position, slot);
+			for (int j = 1; j < sel.Count; j++)
 			{
-				float d2 = DXExtensions_Point.Distance2To(remaining[j].Position, slot);
+				float d2 = DXExtensions_Point.Distance2To(sel[j].Position, slot);
 				if (d2 < best)
 				{
 					best = d2;
-					unit = remaining[j];
+					nearest = j;
 				}
 			}
-			remaining.Remove(unit);
+			DXEntity unit = sel[nearest];
+			sel.RemoveAt(nearest);
 			Kind kind = KindOf(unit);
 			if (kind == null || !kind.CanTravel)
 			{
@@ -745,6 +875,10 @@ public static partial class ClientSim
 			}
 			object movable = _movable(unit);
 			if (movable == null || !_map.TryGetValue(unit, out Track tr) || tr.Gen != _gen || tr.Id != unit.ID)
+			{
+				continue;
+			}
+			if (tr.P != null && unchecked((int)(order.Seq - tr.P.Order.Seq)) <= 0)
 			{
 				continue;
 			}
@@ -756,12 +890,12 @@ public static partial class ClientSim
 				continue;
 			}
 			Start(tr, unit, movable, kind, order, target.Value, cellSize);
-			predicted++;
-		}
-		if (predicted > 0)
-		{
-			PredOrders++;
-			PredUnits += predicted;
+			if (!order.Predicted)
+			{
+				order.Predicted = true;
+				PredOrders++;
+			}
+			PredUnits++;
 		}
 	}
 
@@ -770,23 +904,31 @@ public static partial class ClientSim
 	{
 		Pred old = tr.P;
 		PointF from = (old != null) ? old.Drawn : RealAt(tr);
+		float facing = (old != null) ? old.Angle : RealAngle(tr);
+		if (old == null && tr.HasOff)
+		{
+			// an ended prediction's fade is still on: the new one starts from where the unit is drawn
+			from = new PointF(from.X + tr.Off.X, from.Y + tr.Off.Y);
+			facing = Wrap(facing + tr.OffAng);
+		}
+		float speed = SpeedOf(movable, kind);
+		double latency = _latencyMs > 0.0 ? _latencyMs : MaxLeadMs;
+		float limit = Math.Min(TeleportCells - 0.1f, speed * (float)(Math.Min(MaxLeadMs, latency + LeadMarginMs + LeadEaseMs) / 1000.0));
 		Pred p = new Pred
 		{
-			Click = order.Click,
+			Order = order,
 			Target = target,
-			ClickWall = order.Wall,
-			RunTick = order.RunTick,
 			CellSize = cellSize,
 			Mask = _mask(unit),
 			Q = from,
 			Drawn = from,
-			Angle = (old != null) ? old.Angle : RealAngle(tr),
+			Angle = facing,
 			MoveMs = (old != null) ? old.MoveMs : 0.0,
-			WasStanding = old == null && RealStanding(tr),
+			WasStanding = old == null && !tr.HasOff && RealStanding(tr) && !_waiting(movable) && !_targetPos(movable).HasValue,
 			Kind = kind,
 			Nominal = 1.3f * _speed(movable),
-			Speed = SpeedOf(movable, kind),
-			LatencyMs = (_latencyMs > 0.0) ? _latencyMs : (order.DelayMs + 5.0 * Driver.TickMs + 170.0)
+			Speed = speed,
+			MaxLead = limit
 		};
 		uint[,] grid = GridFor(cellSize);
 		if (grid != null && Clear(grid, p.Mask, from, target))
@@ -796,6 +938,11 @@ public static partial class ClientSim
 			p.Route.TrimEnd(StopShort(p.Nominal));
 			p.HasRoute = true;
 		}
+		if (old != null)
+		{
+			_supersededUnits++;
+		}
+		tr.HasOff = false;
 		tr.P = p;
 	}
 
@@ -849,13 +996,16 @@ public static partial class ClientSim
 
 		/// <summary>The game's pace for it now (cells a second: 1.3 x CMovable.method_16).</summary>
 		public float Nominal;
+
+		/// <summary>Its life fell in the last <see cref="CombatMs"/> of game time.</summary>
+		public bool Hurt;
 	}
 
 	/// <summary>
 	/// One frame of a prediction: what the real unit shows, the drawn state (<see cref="Advance"/>) and its pose. False:
 	/// it's over (handed back to the drawing between ticks).
 	/// </summary>
-	private static bool Step(Track tr, Pred p, double now, double dt)
+	private static bool Step(Track tr, Pred p, double now, double dt, bool learnPace)
 	{
 		DXEntity e = tr.E;
 		if (e.Disposed || e.ID != tr.Id || tr.Gen != _gen)
@@ -875,9 +1025,10 @@ public static partial class ClientSim
 			Target = _targetPos(movable),
 			Path = _path(movable),
 			Waiting = _waiting(movable),
-			Nominal = 1.3f * _speed(movable)
+			Nominal = 1.3f * _speed(movable),
+			Hurt = _tickTime - tr.HurtAt < CombatMs
 		};
-		if (!Advance(p, seen, now, dt))
+		if (!Advance(p, seen, now, dt, learnPace))
 		{
 			return false;
 		}
@@ -905,7 +1056,7 @@ public static partial class ClientSim
 	/// The drawn state's frame. Before the order is in the simulation the drawn unit walks the predicted route; after,
 	/// it is a lead ahead of the real unit along the real unit's own route (see the class summary). False: it's over.
 	/// </summary>
-	private static bool Advance(Pred p, Seen seen, double now, double dt)
+	private static bool Advance(Pred p, Seen seen, double now, double dt, bool learnPace)
 	{
 		if (seen.Action == AnimDie)
 		{
@@ -915,23 +1066,32 @@ public static partial class ClientSim
 		PointF? target = seen.Target;
 		float sec = (float)(dt / 1000.0);
 		float step = p.Speed * sec;
-		if (!p.Ran && _tickN > p.RunTick + RunTimeoutTicks)
+		if (!p.Started && (seen.Waiting || seen.Hurt))
 		{
-			// the order never ran (dropped with its selection, held, failed): follow the real unit back
-			p.Ran = true;
-			p.RanTick = _tickN;
-			PredDropped++;
+			p.WasStanding = false;
 		}
-		if (!p.Real && p.Ran)
+		if (p.Accepted && (_tickN - p.LastProgress) * Driver.TickMs > MaxLeadMs)
+		{
+			// The command ran, but the real unit is stuck. This isn't a dropped order.
+			return false;
+		}
+		bool routeBuilt = false;
+		if (!p.Real && p.Accepted)
 		{
 			bool same = target.HasValue && DXExtensions_Point.Distance2To(target.Value, p.Target) < 2.25f;
-			long since = _tickN - p.RanTick;
+			long since = _tickN - p.Order.RanTick;
 			if ((same && ((seen.Path != null && seen.Path.Count > 0) || !seen.Waiting)) || since >= 6 || (!target.HasValue && since >= 3))
 			{
+				if (!same)
+				{
+					// No matching movement after the game's movement update: don't lead some other route.
+					return false;
+				}
 				// the order is in the simulation: the real route from now on, the drawn unit where it is along it
 				BuildReal(p, real, target, seen.Path, seen.Nominal);
+				routeBuilt = true;
 				float s = p.RealRoute.Project(p.Drawn);
-				p.D = Math.Max(0f, Math.Min(s, Math.Min(MaxLead(p), p.RealRoute.Len)));
+				p.D = Math.Max(0f, Math.Min(s, Math.Min(p.MaxLead, p.RealRoute.Len)));
 				PointF q = p.RealRoute.At(p.D, out _);
 				p.E = new PointF(p.Drawn.X - q.X, p.Drawn.Y - q.Y);
 				p.Q = q;
@@ -945,11 +1105,24 @@ public static partial class ClientSim
 		}
 		PointF dir = PointF.Empty;
 		PointF next;
+		// the drawn unit's pace: its own; slower while it leads a real unit that walks, or one that is being hurt
+		float pace = Ease(p);
+		if (seen.Hurt)
+		{
+			pace = Math.Min(pace, CombatPace);
+		}
+		else if (p.Real && p.Started)
+		{
+			pace = Math.Min(pace, ConvergePace);
+		}
 		// how far the drawn unit walked along its route this frame
 		float progress = 0f;
 		if (p.Real)
 		{
-			BuildReal(p, real, target, seen.Path, seen.Nominal);
+			if (!routeBuilt)
+			{
+				BuildReal(p, real, target, seen.Path, seen.Nominal);
+			}
 			p.RealRoute.At(0f, out PointF dirReal);
 			float advance = 0f;
 			if (p.HasLastReal)
@@ -958,29 +1131,38 @@ public static partial class ClientSim
 			}
 			p.LastReal = real;
 			p.HasLastReal = true;
+			if (sec > 0f && advance > step * 0.3f)
+			{
+				p.LastProgress = _tickN;
+			}
 			if (!p.Started && sec > 0f && advance > step * 0.3f)
 			{
-				// the real unit walks its order: how long that took from the click (learned from units that stood)
 				p.Started = true;
-				if (p.WasStanding)
+				// One clean departure per order, not a vote from every unit. A long wait after execution
+				// measures an obstruction, not input latency.
+				double latency = now - p.Order.Wall;
+				double sinceRun = (_tickN - p.Order.RanTick) * Driver.TickMs;
+				if (p.WasStanding && p.Order.CanLearn && latency > 0.0 && latency <= MaxLeadMs
+					&& sinceRun <= MaxBufferMs + 2.0 * PhysicsMs + 2.0 * Driver.TickMs && advance <= step * 1.5f)
 				{
-					double latency = now - p.ClickWall;
+					p.Order.CanLearn = false;
+					_latencySamples++;
 					_latencyMs = (_latencyMs <= 0.0) ? latency : (_latencyMs * 0.7 + latency * 0.3);
 				}
 			}
-			if (p.Started && sec > 0f)
+			if (learnPace && p.Started && sec > 0f)
 			{
 				Learn(p.Kind, seen.Nominal, advance / sec);
 			}
 			float lead = p.D;
-			p.D = Math.Max(0f, Math.Min(p.D + step * Ease(p) - advance, Math.Min(MaxLead(p), p.RealRoute.Len)));
+			p.D = Math.Max(0f, Math.Min(p.D + step * pace - advance, Math.Min(p.MaxLead, p.RealRoute.Len)));
 			progress = advance + (p.D - lead);
 			next = p.RealRoute.At(p.D, out dir);
 		}
 		else if (p.HasRoute)
 		{
 			float done = p.D;
-			p.D = Math.Min(p.D + step * Ease(p), Math.Min(MaxLead(p), p.Route.Len));
+			p.D = Math.Min(p.D + step * pace, Math.Min(p.MaxLead, p.Route.Len));
 			progress = p.D - done;
 			next = p.Route.At(p.D, out dir);
 		}
@@ -1011,7 +1193,18 @@ public static partial class ClientSim
 			float keep = (float)Math.Exp((0.0 - dt) / (FadeMs + SlowFadeMs * Math.Min(2.0, err)));
 			p.E = (err * keep < 0.002f) ? PointF.Empty : new PointF(p.E.X * keep, p.E.Y * keep);
 		}
-		p.Drawn = new PointF(p.Q.X + p.E.X, p.Q.Y + p.E.Y);
+		// A fresh route starts at the last drawn point, not at zero error. Limit the *sum* of its walk,
+		// any inherited lead and the fading correction against this frame's buffered position.
+		PointF drawn = new PointF(p.Q.X + p.E.X, p.Q.Y + p.E.Y);
+		PointF delta = new PointF(drawn.X - real.X, drawn.Y - real.Y);
+		PointF bounded = Limit(delta, p.MaxLead);
+		if (bounded != delta)
+		{
+			drawn = new PointF(real.X + bounded.X, real.Y + bounded.Y);
+			p.E = new PointF(drawn.X - p.Q.X, drawn.Y - p.Q.Y);
+			progress = Math.Min(progress, (float)Math.Sqrt(DXExtensions_Point.Distance2To(drawn, p.Drawn)));
+		}
+		p.Drawn = drawn;
 		// walking: progress this frame, or a moment ago (a frame without progress never flickers to standing)
 		if (progress > step * 0.25f && step > 0f)
 		{
@@ -1022,9 +1215,10 @@ public static partial class ClientSim
 			p.StopMs += dt;
 		}
 		p.Moving = p.StopMs < 80.0 && (p.MoveMs > 0.0 || progress > 0f);
-		if (p.Moving)
+		if (p.Moving && step > 0f)
 		{
-			p.MoveMs += dt;
+			// Walk cycle follows the ground covered, including the slowdown as the simulation catches up.
+			p.MoveMs += dt * Math.Max(0f, Math.Min(1f, progress / step));
 		}
 		bool locomotion = seen.Action == AnimWalk || seen.Action == AnimWalkFast || seen.Action == AnimRun || seen.Action == AnimWalkCarry;
 		p.Stand = !p.Moving && locomotion;
@@ -1042,17 +1236,24 @@ public static partial class ClientSim
 		{
 			p.Angle = TurnTo(p.Angle, Wrap(DXHelper_Point.AngleToLookAt(p.Q, p.Target)), turn);
 		}
-		// the real unit is busy with something else (an attack, a hit) while the drawn one walks ahead: no lead (the
-		// drawn unit glides back to it)
+		// Hand back the pose too: don't keep drawing a walk over an attack or hit.
 		p.BusyMs = (!locomotion && seen.Action != AnimNormal && seen.Action != AnimNormalCarry && p.Real && target.HasValue) ? (p.BusyMs + dt) : 0.0;
 		if (p.BusyMs > 200.0)
 		{
-			p.D = 0f;
+			return false;
 		}
 		// done: the real unit stands where the drawn one is, facing the same way
-		if (p.Real && !target.HasValue && err < 0.03f && Math.Abs(Turn(p.Angle, seen.Angle)) < 3f && DXExtensions_Point.Distance2To(p.Q, real) < 0.0009f)
+		bool settled = p.E.X * p.E.X + p.E.Y * p.E.Y < 0.03f * 0.03f;
+		if (p.Real && !target.HasValue && settled && Math.Abs(Turn(p.Angle, seen.Angle)) < 3f && DXExtensions_Point.Distance2To(p.Q, real) < 0.0009f)
 		{
 			PredMerged++;
+			return false;
+		}
+		// done mid-walk: the real unit caught up with the drawn one (the hand-back fades what little is left)
+		if (p.Real && p.Started && target.HasValue && p.D < 0.02f && settled)
+		{
+			PredMerged++;
+			PredCaught++;
 			return false;
 		}
 		return true;
@@ -1069,7 +1270,7 @@ public static partial class ClientSim
 		if (target.HasValue)
 		{
 			float off = (p.CellSize % 2 == 0) ? (-0.5f) : 0f;
-			float reach = MaxLead(p) + 3f;
+			float reach = p.MaxLead + 3f;
 			float len = 0f;
 			PointF last = real;
 			for (int i = 0; path != null && i < path.Count && len < reach; i++)
@@ -1094,7 +1295,7 @@ public static partial class ClientSim
 				p.RealRoute.Add(_pts[i]);
 			}
 		}
-		else if (!Pull(p.RealRoute, _pts, grid, p.Mask, MaxLead(p) + 3f))
+		else if (!Pull(p.RealRoute, _pts, grid, p.Mask, p.MaxLead + 3f))
 		{
 			toTarget = false;
 		}
@@ -1117,18 +1318,22 @@ public static partial class ClientSim
 		return (s <= 0.2f) ? (0.48f * s) : (0.2f / s * 0.096f + (1f - 0.2f / s) * 0.19f);
 	}
 
-	/// <summary>How far ahead of the real unit the drawn one may get: the latency's worth of walking, a margin at full
-	/// pace (<see cref="LeadMarginMs"/>) and the easing to a stop (<see cref="LeadEaseMs"/>).</summary>
-	private static float MaxLead(Pred p)
+	private static PointF Limit(PointF delta, float limit)
 	{
-		return p.Speed * (float)((p.LatencyMs + LeadMarginMs + LeadEaseMs) / 1000.0);
+		float d2 = delta.X * delta.X + delta.Y * delta.Y;
+		if (d2 <= limit * limit)
+		{
+			return delta;
+		}
+		_limited++;
+		float scale = limit / (float)Math.Sqrt(d2);
+		return new PointF(delta.X * scale, delta.Y * scale);
 	}
 
-	/// <summary>The drawn unit's own pace (a factor) at its lead: full up to the latency and the margin, then easing to a
-	/// stop at <see cref="MaxLead"/>: a real unit later than that is waited for, slowing down, never with a hard stop.</summary>
+	/// <summary>Ease to a stop over the last <see cref="LeadEaseMs"/> of the allowed lead.</summary>
 	private static float Ease(Pred p)
 	{
-		float room = MaxLead(p) - p.D;
+		float room = p.MaxLead - p.D;
 		float soft = p.Speed * (float)(LeadEaseMs / 1000.0);
 		return (room >= soft) ? 1f : Math.Max(0f, room / soft);
 	}

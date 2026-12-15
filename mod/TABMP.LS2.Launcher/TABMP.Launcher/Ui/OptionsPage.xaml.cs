@@ -35,6 +35,9 @@ internal partial class OptionsPage : UserControl, IPage
 			Tuple.Create("Space", "Pause or unpause the game for everyone."),
 			Tuple.Create("Ctrl + Shift + R", "Resync: the host's game is sent to everyone again."),
 			Tuple.Create("Ctrl + Shift + Enter", "Host, 3+ players: start with the players connected so far."),
+			Tuple.Create("Ctrl + Shift + S", "Show or fold the team ledger: population, army, kills, losses and score."),
+			Tuple.Create("Ctrl + Shift + T", "Trade supplies between colonies."),
+			Tuple.Create("Ctrl + Shift + N", "Show or hide the network panel: ping, input delay and traffic."),
 			Tuple.Create("Ctrl + Shift + L", "Show or hide the performance panel: what each part of the frame and tick costs."),
 			Tuple.Create("Mayor window", "Every player votes; the most votes wins, and a tie is a coin flip.")
 		};
@@ -60,6 +63,7 @@ internal partial class OptionsPage : UserControl, IPage
 			ONetLog.IsChecked = S.NetLog;
 			OWindow.SelectedIndex = Math.Max(0, Array.IndexOf(UiContext.Windows, S.Window));
 			OMonitor.SelectedIndex = Math.Max(0, Math.Min(8, S.Monitor));
+			ODx11.IsChecked = S.Dx11;
 		}
 		finally
 		{
@@ -99,6 +103,7 @@ internal partial class OptionsPage : UserControl, IPage
 		S.NetLog = ONetLog.IsChecked == true;
 		S.Window = UiContext.Windows[Math.Max(0, OWindow.SelectedIndex)];
 		S.Monitor = Math.Max(0, OMonitor.SelectedIndex);
+		S.Dx11 = ODx11.IsChecked == true;
 		Update();
 	}
 

@@ -418,6 +418,12 @@ public static class Supplies
 			bool toggle = Replay.IsRealKeyDown(DXKeys.ControlKey) && Replay.IsRealKeyDown(DXKeys.ShiftKey) && Replay.IsRealKeyDown(DXKeys.T);
 			bool toggled = toggle && !_toggleDown;
 			_toggleDown = toggle;
+			if (DXVision.GUI.DXModalScreen.IsInModal)
+			{
+				// Keys used to confirm or dismiss a dialog must not send a shipment afterwards.
+				if (CoopHud.Current == CoopHud.Page.Trade) Prime();
+				return;
+			}
 			if (toggled)
 			{
 				if (CoopHud.Current == CoopHud.Page.Trade && CoopHud.TradeKeys)
