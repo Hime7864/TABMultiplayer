@@ -501,7 +501,7 @@ internal partial class LauncherWindow : Window
 		Hide();
 		try
 		{
-			using MainForm f = new MainForm(Ctx.Cfg, Ctx.ModDir, Ctx.GameDir);
+			using MainForm f = new MainForm(Ctx.Cfg, Ctx.ModDir, Ctx.GameDir, Ctx.S);
 			if (f.ShowDialog() == System.Windows.Forms.DialogResult.OK && f.Result != null)
 			{
 				result = f.Result;
@@ -523,8 +523,7 @@ internal partial class LauncherWindow : Window
 		}
 		Show();
 		Activate();
-		// The classic launcher saved its own choices: show them here.
-		Ctx.LoadSettings();
+		// Both windows share one session, including the host rules that aren't saved to disk.
 		Ctx.LoadGameInfo();
 		foreach (IPage p in _pages.Values.OfType<IPage>())
 		{

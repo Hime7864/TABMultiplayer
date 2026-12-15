@@ -392,7 +392,6 @@ public static class Patches
 		{
 			_h.Patch(G.M("Class49::OnKeyUp"), Pre("MenuKeyUp_Prefix"));
 		});
-		P("MapGUI: command desk", () => CommandDesk.Install(_h));
 		// LevelSetupDone tells the session when the game has finished setting a level up (it waits for it before loading).
 		P("LevelSetup", delegate
 		{
@@ -504,6 +503,7 @@ public static class Patches
 		{
 			WaveSplit.Patch(_h);
 		});
+		P("Co-op panel clicks", () => CoopHud.Patch(_h));
 		// Co-op team panel: losses counted from the game's entity deaths (counters only, never game state).
 		P("Team panel", delegate
 		{

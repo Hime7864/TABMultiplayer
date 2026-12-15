@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using DXVision;
+using HarmonyLib;
 using TABMP.Game;
 
 namespace TABMP.MP;
@@ -183,7 +185,55 @@ public static class CoopHud
 		return o;
 	}
 
-	internal static bool Contains(Point pixel) => _frame != null && _frame.Visible && _frame.PixelArea.Contains(pixel);
+	private static readonly AccessTools.FieldRef<DXObject, List<DXObject>> DrawnChildren =
+		AccessTools.FieldRefAccess<DXObject, List<DXObject>>("_VisibleChildren");
+	private static readonly AccessTools.FieldRef<DXObject, int> DrawOrder =
+		AccessTools.FieldRefAccess<DXObject, int>("_DrawPosition");
+	private static readonly Comparison<DXObject> FrontFirst = (a, b) => DrawOrder(b).CompareTo(DrawOrder(a));
+
+	internal static void Patch(Harmony harmony)
+	{
+		harmony.Patch(AccessTools.Method(typeof(DXGame), "ProcessMouseDown"),
+			prefix: new HarmonyMethod(typeof(CoopHud), nameof(RefreshPress)));
+	}
+
+	// DXVision dispatches presses using the previous draw's hit list. Only refresh it when a
+	// moving press enters, leaves or changes targets in the co-op drawer. Leave MapGUI alone.
+	private static void RefreshPress(DXGame __instance, Point __1)
+	{
+		DXScene scene = __instance.Scene;
+		if (_frame == null || !_frame.Visible || scene == null || _frame.Scene != scene ||
+			DXVision.GUI.DXModalScreen.IsInModal || LoadScreen.Active) return;
+		Point last = DXMouseState.Last.Position;
+		if (last == __1) return;
+		bool previous = DXScene.UsePreviousFrameForComputing;
+		DXScene.UsePreviousFrameForComputing = true;
+		try
+		{
+			var bounds = _frame.PixelArea;
+			if (!bounds.Contains(last) && !bounds.Contains(__1)) return;
+			var hits = scene.LastObjectsAtMousePixel;
+			hits.Clear();
+			CollectHits(scene.RootObject, __1, hits);
+			hits.Sort(FrontFirst);
+			scene.CurrentObjectAtMouse = scene.VisibleObjectFromMouse(__1, false);
+		}
+		finally
+		{
+			DXScene.UsePreviousFrameForComputing = previous;
+		}
+	}
+
+	// Follow the last draw tree, not the object pool: folded pages still have live buttons.
+	private static void CollectHits(DXObject o, PointF pixel, List<DXObject> hits)
+	{
+		if (o.IsPixelAreaVisible && o.PreComputedVisible && o.BlendMode != DXObject.TBlendMode.GlobalIlumination &&
+			o.PixelVisibilityMode != DXObject.TPixelVisibilityMode.Invisible && o.ContainsPixel(pixel, false, false))
+			hits.Add(o);
+		var visible = DrawnChildren(o);
+		if (visible != null)
+			foreach (var child in visible) CollectHits(child, pixel, hits);
+	}
 
 	internal static DXObject Button(string id, Color color, string hint, Action click)
 	{

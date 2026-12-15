@@ -30,15 +30,17 @@ itself.
 
 All the details are in [CHANGES.md](CHANGES.md). In short:
 
-### Rendering and multiplayer pacing (0.26.2)
-- **In-game HUD:** stock and service buttons are at the left, orders are beside the clock, and the
-  minimap is on the right. The team and trade drawer opens from the upper right. Hold the backtick key for the roster,
+### In-game HUD, rendering and multiplayer pacing (0.26.3)
+- **In-game HUD:** the game keeps its original controls, minimap and tooltips. In co-op, the Telegraph
+  stays at the upper left and the team and trade drawer at the upper right. Hold the backtick key for the roster,
   press **Ctrl+Shift+S** for the team ledger, **Ctrl+Shift+T** to trade between colonies,
   **Ctrl+Shift+N** for the network panel or **Ctrl+Shift+L** for performance details.
 - **Options > Display > Use Direct3D 11** enables the experimental renderer on this PC. The default is the
   game's Direct3D 9 renderer. Players can mix both in a session. Direct3D 11 needs a feature level 11.0 GPU and
   the [DirectX June 2010 runtime](https://www.microsoft.com/en-us/download/details.aspx?id=8109).
-- The simulation keeps its own tick rate. Slow PCs can catch up without skipping simulation steps or rendering
+- The launcher starts at **30 ticks/s** with **Client simulation off** every time it opens. Hosts can
+  change both for the current session. The renderer choice is remembered separately.
+- Slow PCs can catch up without skipping simulation steps or rendering
   an extra frame just to wait for physics.
 
 ### Steam integration and a new launcher (0.21)

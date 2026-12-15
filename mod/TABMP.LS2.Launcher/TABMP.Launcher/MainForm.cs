@@ -1244,18 +1244,17 @@ internal sealed class MainForm : Form
 	}
 
 	/// <summary>
-	/// Builds the window: loads the settings, registers the tabmp:// link type, removes files left by an update, builds
+	/// Builds the window: uses the open launcher's settings, registers the tabmp:// link type, removes files left by an update, builds
 	/// the pages, then (when shown) applies a pending invite, checks for updates and cleans old runs.
 	/// </summary>
-	public MainForm(Config cfg, string modDir, string gameDir)
+	public MainForm(Config cfg, string modDir, string gameDir, LauncherSettings settings)
 	{
 		_cfg = cfg;
 		_modDir = modDir;
 		_gameDir = gameDir;
 		_exe = Assembly.GetExecutingAssembly().Location;
 		_settingsPath = Path.Combine(modDir, "TABMP_launcher.ini");
-		_s = LauncherSettings.Load(_settingsPath);
-		_s.Engine = "woven";
+		_s = settings;
 		Text = (TABMP.ModInfo.ProductName + " " + TABMP.ModInfo.Version);
 		Invite.RegisterLinkType(_exe);
 		Updater.CleanOld(modDir);
@@ -2164,6 +2163,9 @@ internal sealed class MainForm : Form
 		c.Window = _s.Window;
 		c.Monitor = _s.Monitor;
 		c.Dx11 = _s.Dx11;
+		// Override the last game's config. Joining players take the host's rules from the start header.
+		c.TickRate = _s.TickRate;
+		c.ClientSim = _s.ClientSim;
 		c.WindowPos = "";
 		c.Engine = _s.Engine;
 		c.Instance = "";
@@ -2254,10 +2256,6 @@ internal sealed class MainForm : Form
 		c.Colonies = _s.Hosting && _s.HostGame == "new" ? Math.Max(1, Math.Min(SeedBook.MaxColonies, colonies)) : 1;
 		c.EvenStarts = _s.EvenStarts;
 		c.BandDensity = _s.BandDensity;
-		// 0.25.15: the host's game rule (a joining player's game runs the host's, from the start state's header)
-		c.TickRate = _s.TickRate;
-		// 0.25.16: the host's game rule too (drawing only), from the same header
-		c.ClientSim = _s.ClientSim;
 		c.ColonyExtras = _s.ColonyExtras;
 		c.Diagnostics = _s.CoopDiagnostics;
 		c.DrawTrace = _s.CoopDiagnostics;

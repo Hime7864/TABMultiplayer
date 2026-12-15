@@ -113,10 +113,6 @@ public sealed class Boot : MarshalByRefObject
 			{
 				InstallHarness(game, config);
 			}
-			else if (config.Engine != "original" && config.BenchSeconds == 0 && string.IsNullOrEmpty(config.MapPreview))
-			{
-				CommandDesk.InstallSolo(game);
-			}
 			// --bench: the measurement of the game's logic, in plain or record mode (after the harness, which needs the
 			// name map first; plain mode initialises it itself).
 			Bench.Install(game, config);

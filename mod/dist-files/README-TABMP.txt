@@ -13,6 +13,13 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.26.3 (community build). Every player needs 0.26.3.
+- The original in-game HUD is back, including the minimap, commands, resources and tooltips.
+  The Telegraph stays at the upper left and the team and trade drawer at the upper right.
+  Ctrl+Shift+N toggles the Telegraph, Ctrl+Shift+S the team ledger and Ctrl+Shift+T trade between colonies.
+- Each time you open the launcher, the host settings start at 30 ticks/s with client simulation off.
+  Direct3D 9 is the default. Your choice of renderer is remembered.
+
 TABMP 0.26.2 (community build). Every player needs 0.26.2.
 - Command desk: resources and service keys on the left, commands alongside the clock, map on the right.
   The ledger pulls out at the upper right. Hold the backtick key for the roster. Ctrl+Shift+S

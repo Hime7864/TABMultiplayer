@@ -3,6 +3,13 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.26.3: original in-game HUD and launcher defaults
+
+- Restored the game's original lower bar, minimap, commands, resource meters, alerts and tooltips.
+  The Telegraph at the upper left and team and trade controls at the upper right stay as in 0.26.2.
+- Each time the launcher opens, it starts at 30 ticks/s with client simulation off. You can change both
+  until you close it. Direct3D 9 is the default; choosing Direct3D 11 is remembered.
+
 ## 0.26.2: command desk, Direct3D 11 and multiplayer pacing
 
 - New in-game HUD: stock and service controls on the left, a working astronomical clock, commands beside

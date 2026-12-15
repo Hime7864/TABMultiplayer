@@ -56,7 +56,7 @@ internal sealed class UiContext
 
 	public string GameDir;
 
-	public LauncherSettings S;
+	public readonly LauncherSettings S;
 
 	public GameInfo Info = new GameInfo();
 
@@ -92,14 +92,9 @@ internal sealed class UiContext
 		GameDir = gameDir;
 		Exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
 		SettingsPath = Path.Combine(modDir, "TABMP_launcher.ini");
-		LoadSettings();
-		Info = LoadGameInfo();
-	}
-
-	public void LoadSettings()
-	{
 		S = LauncherSettings.Load(SettingsPath);
 		S.Engine = "woven";
+		Info = LoadGameInfo();
 	}
 
 	public void SaveSettings()
@@ -498,8 +493,8 @@ internal sealed class UiContext
 	}
 
 	/// <summary>
-	/// Single player loads the engine and command desk without a co-op session. The game keeps its own
-	/// menus, campaign and survival. The next co-op start sets its mode again from the settings.
+	/// Single player uses the selected renderer with the game's own HUD, menus, campaign and survival.
+	/// The next co-op start sets its mode again from the settings.
 	/// </summary>
 	public Config SinglePlayerConfig()
 	{

@@ -154,13 +154,9 @@ internal sealed class LauncherSettings
 
 	public double BandDensity = 1.0;
 
-	/// <summary>0.25.15: the host's tick rate, ticks a second (12 to 120; 30 = the game's own): a game rule every player's
-	/// game runs (Config.TickRate).</summary>
+	// Host rules for this launcher session only. Never restore them from a previous game or launcher INI.
 	public int TickRate = Config.DefaultTickRate;
-
-	/// <summary>0.25.16: the host's client simulation (the players' units drawn at the frame rate, move orders at the
-	/// click): a game rule every player's game takes (Config.ClientSim).</summary>
-	public bool ClientSim = true;
+	public bool ClientSim;
 
 	public bool ColonyExtras = true;
 
@@ -372,12 +368,6 @@ internal sealed class LauncherSettings
 					launcherSettings.BandDensity = Math.Max(0.0, Math.Min(4.0, bd));
 					break;
 				}
-				case "tickrate":
-					launcherSettings.TickRate = Config.ClampTickRate(I(Config.DefaultTickRate));
-					break;
-				case "clientsim":
-					launcherSettings.ClientSim = B();
-					break;
 				case "colonyextras":
 					launcherSettings.ColonyExtras = B();
 					break;
@@ -433,7 +423,7 @@ internal sealed class LauncherSettings
 		return launcherSettings;
 	}
 
-	/// <summary>Writes every setting to the file.</summary>
+	/// <summary>Writes the settings kept between launcher sessions.</summary>
 	public void Save(string path)
 	{
 		File.WriteAllLines(path, new string[]
@@ -488,8 +478,6 @@ internal sealed class LauncherSettings
 			"directcolonies=" + DirectColonies,
 			"evenstarts=" + b(EvenStarts),
 			"banddensity=" + BandDensity.ToString(System.Globalization.CultureInfo.InvariantCulture),
-			"tickrate=" + TickRate,
-			"clientsim=" + b(ClientSim),
 			"colonyextras=" + b(ColonyExtras),
 			"hostpassword=" + HostPassword,
 			"joinpassword=" + JoinPassword,

@@ -5,9 +5,8 @@ using System.Drawing.Imaging;
 
 namespace TABMP.MP;
 
-/// <summary>The campaign desk and its detachable instrument plates. Drawn once, not per frame.
-/// Dimensions below use a 1920-wide desk; the engine sizes the desk and its native controls as a unit.</summary>
-internal static partial class HudBrass
+/// <summary>Instrument plates and keycaps for the multiplayer overlays. Drawn once, not per frame.</summary>
+internal static class HudBrass
 {
 	private static readonly Color Iron = Color.FromArgb(12, 13, 11);
 	private static readonly Color Brass = Color.FromArgb(151, 112, 64);
