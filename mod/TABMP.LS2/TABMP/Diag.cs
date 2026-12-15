@@ -11,7 +11,6 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
-using Microsoft.Win32;
 using TABMP.Sim;
 
 namespace TABMP;
@@ -125,22 +124,7 @@ public static class Diag
 	/// <summary>Logs the runtime, OS and core count (core count matters: the multi-core simulation and its tiles).</summary>
 	public static void LogEnvironment()
 	{
-		Log.Info($"CLR {Environment.Version}, .NET Framework {NetFrameworkVersion()}, 64-bit process={Environment.Is64BitProcess}, " + $"OS {Environment.OSVersion}, cores={Environment.ProcessorCount}");
-	}
-
-	private static string NetFrameworkVersion()
-	{
-		try
-		{
-			using RegistryKey registryKey = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full");
-			object arg = registryKey?.GetValue("Release");
-			object arg2 = registryKey?.GetValue("Version");
-			return $"{arg2} (release {arg})";
-		}
-		catch (Exception ex)
-		{
-			return "? (" + ex.Message + ")";
-		}
+		Log.Info($"{RuntimeInfo.Describe()}, 64-bit process={Environment.Is64BitProcess}, OS {Environment.OSVersion}, cores={Environment.ProcessorCount}");
 	}
 
 	/// <summary>Logs every assembly load - shows which engine copy was loaded and from where.</summary>

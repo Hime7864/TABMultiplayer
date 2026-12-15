@@ -476,9 +476,16 @@ public static class SteamParty
 /// <summary>The Steamworks side of <see cref="SteamParty"/> (only called once Steam is available).</summary>
 internal static class SteamPartyNative
 {
-	private static CallResult<LobbyCreated_t> _created;
+	/// <summary>
+	/// The Steamworks-typed fields, apart: Mono (Wine Mono under Proton) lays out a class's fields when it compiles a
+	/// method calling into it, so <see cref="SteamParty"/>'s methods could not be compiled before Steamworks.NET resolves.
+	/// </summary>
+	private static class Calls
+	{
+		internal static CallResult<LobbyCreated_t> Created;
 
-	private static CallResult<LobbyEnter_t> _entered;
+		internal static CallResult<LobbyEnter_t> Entered;
+	}
 
 	internal static int LastRefresh;
 
@@ -503,10 +510,10 @@ internal static class SteamPartyNative
 
 	public static void Install(List<IDisposable> keep)
 	{
-		_created = CallResult<LobbyCreated_t>.Create(OnCreated);
-		_entered = CallResult<LobbyEnter_t>.Create(OnEntered);
-		keep.Add(_created);
-		keep.Add(_entered);
+		Calls.Created = CallResult<LobbyCreated_t>.Create(OnCreated);
+		Calls.Entered = CallResult<LobbyEnter_t>.Create(OnEntered);
+		keep.Add(Calls.Created);
+		keep.Add(Calls.Entered);
 		keep.Add(Callback<LobbyChatUpdate_t>.Create(delegate(LobbyChatUpdate_t p)
 		{
 			ulong lobby = p.m_ulSteamIDLobby;
@@ -540,7 +547,7 @@ internal static class SteamPartyNative
 		LeaveQuiet();
 		SteamParty.Phase = PartyPhase.Creating;
 		SteamParty.RaiseChanged();
-		_created.Set(SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Config.MaxPlayers));
+		Calls.Created.Set(SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Config.MaxPlayers));
 		LauncherLog.Info($"Steam party: creating a lobby for {Config.MaxPlayers}");
 	}
 
@@ -568,7 +575,7 @@ internal static class SteamPartyNative
 		LeaveQuiet();
 		SteamParty.Phase = PartyPhase.Joining;
 		SteamParty.RaiseChanged();
-		_entered.Set(SteamMatchmaking.JoinLobby(new CSteamID(lobbyId)));
+		Calls.Entered.Set(SteamMatchmaking.JoinLobby(new CSteamID(lobbyId)));
 		LauncherLog.Info($"Steam party: joining lobby {lobbyId}");
 	}
 

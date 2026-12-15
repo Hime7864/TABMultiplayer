@@ -1513,7 +1513,18 @@ internal static class Program
 			Boot boot = (Boot)appDomain.CreateInstanceFromAndUnwrap(typeof(Boot).Assembly.Location, typeof(Boot).FullName);
 			step = "running the game (Boot.Run; from here on the game writes its own log in the logs folder)";
 			LauncherLog.Info("Step: " + step);
-			int num = boot.Run(gameDir, modDir, cfg.Serialize());
+			int num;
+			try
+			{
+				num = boot.Run(gameDir, modDir, cfg.Serialize());
+			}
+			finally
+			{
+				if (appDomain.GetData("TABMP.EngineIssue") is string issue)
+				{
+					LauncherLog.Warn(issue);
+				}
+			}
 			LauncherLog.Info("The game ended with exit code " + num);
 			return num;
 		}

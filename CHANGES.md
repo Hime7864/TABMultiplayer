@@ -3,6 +3,15 @@
 These are changes on top of upstream TABMP 0.20.1 ([Tanaille/TABMultiplayer](https://github.com/Tanaille/TABMultiplayer)).
 Every player in a game needs the same version, and each release below refuses players on the one before.
 
+## 0.26.4: startup fixes for Wine Mono and clearer engine errors
+
+- Delays loading Steamworks.NET when opening the launcher and DXVision when starting the game.
+  This targets two crashes reported on Proton. Linux/Proton support is still experimental and unverified.
+- The launcher and game logs now identify Wine Mono. The launcher no longer reports the embedded
+  DXVision.dll as missing.
+- Engine errors now explain what to try next and distinguish a failed build from a cache that couldn't
+  be saved. If you're testing on Proton, extract the zip into a clean folder without copying DLLs.
+
 ## 0.26.3: original in-game HUD and launcher defaults
 
 - Restored the game's original lower bar, minimap, commands, resource meters, alerts and tooltips.

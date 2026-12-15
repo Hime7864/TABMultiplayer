@@ -13,6 +13,12 @@ the game by itself.
 Start "They Are Billions Unofficial Multiplayer Mod.exe". This community build's source, releases and bug reports:
 https://github.com/Hime7864/TABMultiplayer (the original mod by Tanaille: https://github.com/Tanaille/TABMultiplayer)
 
+TABMP 0.26.4 (community build). Every player needs 0.26.4.
+- Delays loading Steamworks.NET and DXVision to address two startup crashes reported on Proton.
+  Linux/Proton support is still experimental and unverified. Test from a clean folder without copying DLLs.
+- The launcher and game logs identify Wine Mono. The launcher no longer reports the embedded DXVision.dll
+  as missing. Engine errors explain what to try next and when a cache problem won't stop the game.
+
 TABMP 0.26.3 (community build). Every player needs 0.26.3.
 - The original in-game HUD is back, including the minimap, commands, resources and tooltips.
   The Telegraph stays at the upper left and the team and trade drawer at the upper right.

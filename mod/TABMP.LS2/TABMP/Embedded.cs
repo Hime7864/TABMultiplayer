@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Mono.Cecil;
 using TABMP.Weaving;
@@ -76,10 +77,24 @@ public static class Embedded
 		return Path.Combine(modDir, "engine", "DXVision.TABMP.dll");
 	}
 
-	/// <summary>
-	/// The woven engine: from the cache if it was made from the same original engine, shim and weaver version (the .txt
-	/// next to it records those and the woven file's md5), otherwise woven now and cached. Null if weaving fails.
-	/// </summary>
+	// The launcher runs in another AppDomain. Give it a short diagnosis even when the CLR
+	// replaces the resolver's exception with a generic assembly load error.
+	private static void EngineIssue(string message, Exception error, bool cacheOnly = false)
+	{
+		if (cacheOnly)
+		{
+			Log.Warn(message + " " + error.Message);
+		}
+		else
+		{
+			Log.Error(message, error);
+		}
+		AppDomain.CurrentDomain.SetData("TABMP.EngineIssue", $"{message} {error.GetBaseException().Message} See {Log.FilePath}");
+	}
+
+	/// <summary>Reuse a matching cache or weave the game's engine. Keep Cecil references inside this
+	/// method so a missing Mono.Cecil.dll is caught by the caller, even at JIT time.</summary>
+	[MethodImpl(MethodImplOptions.NoInlining)]
 	private static byte[] Woven(byte[] original)
 	{
 		byte[] array;
@@ -87,8 +102,7 @@ public static class Embedded
 		{
 			if (stream == null)
 			{
-				Log.Warn("the mod has no TABMP.SimShim.dll resource - can't build the woven engine");
-				return null;
+				throw new InvalidDataException("TABMP.Multiplayer.dll has no embedded TABMP.SimShim.dll.");
 			}
 			array = new byte[stream.Length];
 			int num;
@@ -120,21 +134,11 @@ public static class Embedded
 		}
 		catch (Exception ex)
 		{
-			Log.Warn("Couldn't read the cached woven engine (" + ex.Message + ") - weaving again");
+			Log.Warn($"Couldn't read the cache at {text2} ({ex.Message}). Regenerating it from TheyAreBillions.exe.");
 		}
 		Stopwatch stopwatch = Stopwatch.StartNew();
-		byte[] array4;
-		try
-		{
-			// The shim (TABMP.SimShim.dll, embedded in the mod) defines the hook interface the woven code calls.
-			array4 = Weaver.Weave(original, array, Path.GetDirectoryName(typeof(object).Assembly.Location), out var report);
-			Log.Info("Wove the engine in " + stopwatch.ElapsedMilliseconds + " ms: " + report.Replace("\n", "\n    "));
-		}
-		catch (Exception e)
-		{
-			Log.Error("Weaving the engine failed", e);
-			return null;
-		}
+		byte[] array4 = Weaver.Weave(original, array, Path.GetDirectoryName(typeof(object).Assembly.Location), out var report);
+		Log.Info("Wove the engine in " + stopwatch.ElapsedMilliseconds + " ms: " + report.Replace("\n", "\n    "));
 		try
 		{
 			Directory.CreateDirectory(Path.GetDirectoryName(text2));
@@ -149,7 +153,7 @@ public static class Embedded
 		}
 		catch (Exception ex2)
 		{
-			Log.Warn("Couldn't cache the woven engine (" + ex2.Message + "); it will be woven again next time");
+			EngineIssue($"DXVision was generated in memory but couldn't be cached at {text2}. This run can continue. Check free space and write access to the engine folder.", ex2, cacheOnly: true);
 		}
 		return array4;
 	}
@@ -186,6 +190,10 @@ public static class Embedded
 		byte[] array;
 		using (Stream stream = _game.GetManifestResourceStream(resource))
 		{
+			if (stream == null)
+			{
+				throw new InvalidDataException($"TheyAreBillions.exe has no embedded resource '{resource}' for the {ModInfo.Build.Name} build.");
+			}
 			array = new byte[stream.Length];
 			int num;
 			for (int i = 0; i < array.Length; i += num)
@@ -236,10 +244,10 @@ public static class Embedded
 				{
 					return value;
 				}
+				string text3 = "embedded";
+				byte[] array2 = null;
 				try
 				{
-					string text3 = "embedded";
-					byte[] array2;
 					if (text2 == "DXVISION")
 					{
 						byte[] array = Extract(resource);
@@ -247,15 +255,15 @@ public static class Embedded
 						array2 = array;
 						if (_engine == "woven")
 						{
-							byte[] array3 = Woven(array);
-							if (array3 != null)
+							try
 							{
-								array2 = array3;
+								array2 = Woven(array);
 								text3 = "woven";
 							}
-							else
+							catch (Exception error)
 							{
-								Log.Warn("FALLING BACK to the original engine (no co-op hooks)");
+								EngineIssue("Couldn't generate DXVision.TABMP.dll. Falling back to the original engine without co-op hooks. " +
+									"Extract the complete TABMP release into a clean folder so TABMP.Multiplayer.dll and Mono.Cecil.dll match. Don't copy another player's engine.", error);
 							}
 						}
 						else if (_rebuiltPath != null)
@@ -301,7 +309,23 @@ public static class Embedded
 				}
 				catch (Exception e)
 				{
-					Log.Error("Failed to load " + text2, e);
+					if (text2 != "DXVISION")
+					{
+						Log.Error("Failed to load " + text2, e);
+					}
+					else if (array2 == null)
+					{
+						EngineIssue("Couldn't extract DXVision from TheyAreBillions.exe. Verify the game files in Steam or GOG and check the selected game folder.", e);
+					}
+					else
+					{
+						string advice = text3 == "woven"
+							? $"Close TABMP and delete {WovenPath(_modDir)} to regenerate it on the next start."
+							: text3 == "rebuilt"
+								? "Move DXVision.Rebuilt.dll out of the mod folder and restart to use the woven engine."
+								: "Verify the game files in Steam or GOG.";
+						EngineIssue($"Couldn't load the {text3} DXVision engine. {advice} If it still fails, attach the launcher and game logs to your report.", e);
+					}
 					return null;
 				}
 			}

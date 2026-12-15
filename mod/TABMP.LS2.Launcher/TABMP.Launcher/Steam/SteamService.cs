@@ -46,7 +46,9 @@ public sealed class SteamFriend
 /// Handlers therefore only queue work; <see cref="Pump"/> raises the events on the launcher's UI thread. The P2P session
 /// accept for the tunnel is done right in its handler, so it also works while the game pumps.</para>
 /// <para>This class's public members never touch Steamworks types themselves (<see cref="SteamNative"/> does): a method
-/// that mentions them can't even be compiled when Steamworks.NET isn't available (the GOG build).</para>
+/// that mentions them can't even be compiled when Steamworks.NET isn't available (the GOG build). Under Mono (Wine /
+/// Proton) that includes the field types of the classes a method calls into, so those classes keep no Steamworks-typed
+/// fields (see SteamPartyNative.Calls).</para>
 /// </summary>
 public static class SteamService
 {

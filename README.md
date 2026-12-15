@@ -190,6 +190,11 @@ by hand. Steam parties need neither.
 
 `README-TABMP.txt` in the release has the version history, and `COMMAND-LINE.txt` lists the command-line options.
 
+**Startup problems:** `DXVision.dll` is inside `TheyAreBillions.exe`. TABMP creates `engine\DXVision.TABMP.dll`
+when you start the game, not when you open the launcher. Don't copy it from another installation. If startup
+fails, attach `logs\TABMP_launcher.log` and the latest game log (`logs\TABMP_*.log`, if created). Both logs
+identify Wine Mono when detected.
+
 ## How it works (briefly)
 
 - On each player's PC, the mod takes the engine (`DXVision.dll`) out of that player's own `TheyAreBillions.exe` and

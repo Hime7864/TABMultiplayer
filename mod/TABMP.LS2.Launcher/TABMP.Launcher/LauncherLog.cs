@@ -74,7 +74,7 @@ internal static class LauncherLog
 		Info("Launcher: " + Assembly.GetExecutingAssembly().Location);
 		Info("Mod folder: " + modDir);
 		Info("Windows: " + WindowsName() + " (" + Environment.OSVersion.VersionString + "), " + (Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit") + ", process " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"));
-		Info(".NET: CLR " + Environment.Version + ", " + NetFrameworkName());
+		Info(".NET: " + RuntimeInfo.Describe());
 		Info("Culture: " + System.Globalization.CultureInfo.CurrentCulture.Name + ", user is " + (IsAdmin() ? "an administrator (elevated)" : "not elevated"));
 		CheckWritable(modDir);
 		Unblock(modDir);
@@ -161,8 +161,19 @@ internal static class LauncherLog
 			{
 				if (!File.Exists(text2))
 				{
-					Warn("  " + text + ": MISSING");
+					if (text == "DXVision.dll")
+					{
+						Info("  DXVision.dll: embedded in supported TheyAreBillions.exe builds. TABMP generates engine\\DXVision.TABMP.dll at game startup, not during installation.");
+					}
+					else
+					{
+						Warn("  " + text + ": MISSING");
+					}
 					continue;
+				}
+				if (text == "DXVision.dll")
+				{
+					Warn("  A separate DXVision.dll can override the embedded engine. Move it out of the game folder if startup fails.");
 				}
 				FileInfo fileInfo = new FileInfo(text2);
 				string text3 = "";
@@ -275,26 +286,6 @@ internal static class LauncherLog
 		catch
 		{
 			return "Windows";
-		}
-	}
-
-	private static string NetFrameworkName()
-	{
-		try
-		{
-			using RegistryKey registryKey = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full");
-			object obj = registryKey?.GetValue("Release");
-			if (obj == null)
-			{
-				return ".NET Framework 4.5+ not found in the registry";
-			}
-			int num = Convert.ToInt32(obj);
-			string text = ((num >= 533320) ? "4.8.1" : ((num >= 528040) ? "4.8" : ((num >= 461808) ? "4.7.2" : ((num >= 461308) ? "4.7.1" : ((num >= 460798) ? "4.7" : ((num >= 394802) ? "4.6.2" : "older than 4.6.2"))))));
-			return $".NET Framework {text} (release {num})";
-		}
-		catch
-		{
-			return ".NET Framework version unknown";
 		}
 	}
 

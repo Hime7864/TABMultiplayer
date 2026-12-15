@@ -104,18 +104,7 @@ public sealed class Boot : MarshalByRefObject
 			Assembly game = Assembly.LoadFrom(text2);
 			// Swaps in the chosen DXVision engine (woven or rebuilt) before the game's code first touches it.
 			Embedded.Install(game, config.Engine, modDir);
-			Diag.Start(config, modDir, text);
-			if (config.Affinity != 0L && config.Mode != Mode.Replay)
-			{
-				ApplyAffinity(config.Affinity);
-			}
-			if (config.Mode != 0)
-			{
-				InstallHarness(game, config);
-			}
-			// --bench: the measurement of the game's logic, in plain or record mode (after the harness, which needs the
-			// name map first; plain mode initialises it itself).
-			Bench.Install(game, config);
+			InstallMod(game, config, modDir, text);
 		}
 		catch (Exception ex)
 		{
@@ -155,6 +144,28 @@ public sealed class Boot : MarshalByRefObject
 			Diag.Shutdown("game exited");
 			Log.Info("Game exited");
 		}
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	/// <summary>
+	/// Everything that needs the engine, once <see cref="Embedded"/> serves it. Kept out of <see cref="Run"/>: Mono (Wine
+	/// Mono under Proton) lays out the classes a method calls into, field types included, when it compiles the method, and
+	/// e.g. <see cref="Bench"/>'s fields name DXVision types - Run is compiled before DXVision can be found.
+	/// </summary>
+	private static void InstallMod(Assembly game, Config config, string modDir, string logName)
+	{
+		Diag.Start(config, modDir, logName);
+		if (config.Affinity != 0L && config.Mode != Mode.Replay)
+		{
+			ApplyAffinity(config.Affinity);
+		}
+		if (config.Mode != 0)
+		{
+			InstallHarness(game, config);
+		}
+		// --bench: the measurement of the game's logic, in plain or record mode (after the harness, which needs the
+		// name map first; plain mode initialises it itself).
+		Bench.Install(game, config);
 	}
 
 	[MethodImpl(MethodImplOptions.NoInlining)]
