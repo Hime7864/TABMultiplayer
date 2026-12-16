@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using DXVision;
 using ZX;
 using ZX.Entities;
 using ZX.GameSystems;
@@ -29,7 +31,7 @@ internal static class ZXTerrainPreview
 		finally { image.UnlockBits(data); }
 	}
 
-	internal static unsafe Bitmap Draw(ZXMapDrawer map, RectangleF area)
+	internal static unsafe Bitmap Draw(ZXMapDrawer map, RectangleF area, List<DXEntity> placed)
 	{
 		var image = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
 		var data = image.LockBits(new Rectangle(0, 0, Width, Height), ImageLockMode.WriteOnly, image.PixelFormat);
@@ -38,7 +40,8 @@ internal static class ZXTerrainPreview
 			var scene = new Scene(map, area, (int*)data.Scan0, data.Stride / 4);
 			scene.Ground();
 			scene.Cells(minerals: false);
-			scene.Landmarks();
+			scene.Landmarks(placed);
+			scene.Landmarks(map.ExtraEntities);
 			// Keep every vein visible, even behind a tall tree or under infected.
 			scene.Cells(minerals: true);
 		}
@@ -210,9 +213,9 @@ internal static class ZXTerrainPreview
 			}
 		}
 
-		internal void Landmarks()
+		internal void Landmarks(List<DXEntity> entities)
 		{
-			foreach (var entity in map.ExtraEntities)
+			foreach (var entity in entities)
 			{
 				var p = entity.Position;
 				float x = originX + (p.X - p.Y) * halfWidth;

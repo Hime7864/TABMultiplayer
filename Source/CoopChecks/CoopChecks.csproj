@@ -11,9 +11,12 @@
     <Reference Include="DXVision" Condition="'$(FromInstalled)' == 'true'" HintPath="$(GameDir)\DXVision.dll" />
     <Reference Include="TheyAreBillions" Condition="'$(FromInstalled)' == 'true'" HintPath="$(GameDir)\TheyAreBillions.exe" />
     <Compile Include="..\TheyAreBillions\CoopLockstep.cs" Link="CoopLockstep.cs" />
+    <Compile Include="..\TheyAreBillions\CoopLatency.cs" Link="CoopLatency.cs" />
+    <Compile Include="..\TheyAreBillions\CoopRecovery.cs" Link="CoopRecovery.cs" />
     <Compile Include="..\TheyAreBillions\CoopRelay.cs" Link="CoopRelay.cs" />
     <Compile Include="..\TheyAreBillions\CoopCheckpoint.cs" Link="CoopCheckpoint.cs" />
     <Compile Include="..\TheyAreBillions\CoopSetup.cs" Link="CoopSetup.cs" />
+    <Compile Include="..\TheyAreBillions\CoopPerformance.cs" Link="CoopPerformance.cs" />
     <Compile Include="..\TheyAreBillions\CoopSave.cs" Link="CoopSave.cs" />
     <Compile Include="..\TheyAreBillions\ZX\ZXMapThemeType.cs" Link="ZXMapThemeType.cs" Condition="'$(FromInstalled)' != 'true'" />
   </ItemGroup>

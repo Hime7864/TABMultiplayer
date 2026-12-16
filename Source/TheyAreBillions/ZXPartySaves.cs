@@ -62,16 +62,18 @@ internal static partial class ZXParty
 	// Pace the stream rather than filling Steam's send queue in one menu frame.
 	private static void SendSaveChunk()
 	{
-		if (!IsHost || Resume == null || !Staging || PlayerCount == 1 || transferOffset >= Resume.Data.Length) return;
-		int bytes = Math.Min(Chunk, Resume.Data.Length - transferOffset);
+		if (!IsHost || PlayerCount == 1) return;
+		var source = recovery == Recovery.Transferring ? syncWorld : Staging ? Resume : null;
+		if (source == null || transferOffset >= source.Data.Length) return;
+		int bytes = Math.Min(Chunk, source.Data.Length - transferOffset);
 		if (_outgoing.Length < ChunkHeader + bytes) _outgoing = new byte[ChunkHeader + Chunk];
 		WriteHeader(_outgoing, Message.SaveChunk, 0);
 		for (int i = 0; i < sizeof(int); i++)
 		{
-			_outgoing[HeaderSize + i] = (byte)(_lobbyRevision >> (8 * i));
+			_outgoing[HeaderSize + i] = (byte)((Recovering ? epoch : _lobbyRevision) >> (8 * i));
 			_outgoing[HeaderSize + 4 + i] = (byte)(transferOffset >> (8 * i));
 		}
-		Buffer.BlockCopy(Resume.Data, transferOffset, _outgoing, ChunkHeader, bytes);
+		Buffer.BlockCopy(source.Data, transferOffset, _outgoing, ChunkHeader, bytes);
 		transferOffset += bytes;
 		if (!Dispatch(_outgoing, ChunkHeader + bytes, 0)) Fail("Steam could not transfer the multiplayer save.");
 	}
@@ -80,7 +82,7 @@ internal static partial class ZXParty
 	{
 		int count = size - ChunkHeader;
 		if (incomingSave == null || count <= 0 || count > Chunk || count > incomingSave.Length - transferOffset ||
-			BitConverter.ToInt32(data, HeaderSize) != _lobbyRevision || BitConverter.ToInt32(data, HeaderSize + 4) != transferOffset)
+			BitConverter.ToInt32(data, HeaderSize) != (Recovering ? epoch : _lobbyRevision) || BitConverter.ToInt32(data, HeaderSize + 4) != transferOffset)
 		{
 			Fail("Invalid multiplayer save transfer.");
 			return;
@@ -91,6 +93,12 @@ internal static partial class ZXParty
 		try
 		{
 			var save = CoopSave.Decode(incomingSave, SteamRoster());
+			if (Recovering)
+			{
+				incomingSave = null;
+				AcceptHistory(save);
+				return;
+			}
 			if (!Setup.SameMap(save.Header.Setup) || save.Header.Colors != Colors)
 				throw new InvalidDataException("The save does not match the staged map.");
 			Resume = save;

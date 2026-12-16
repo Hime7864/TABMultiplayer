@@ -61,7 +61,7 @@ internal sealed class CoopJournal
 
 internal sealed class CoopSave
 {
-	private const uint Magic = 0x31534354; // TCS1, little endian
+	private const uint LegacyMagic = 0x31534354, Magic = 0x32534354; // TCS1 / TCS2
 	private const int DigestSize = 32;
 	internal const int MaxBytes = 16 * 1024 * 1024;
 	private const int MaxTurns = 30 * 60 * 60 * 48;
@@ -135,9 +135,13 @@ internal sealed class CoopSave
 
 	private static Info ReadHeader(BinaryReader reader)
 	{
-		if (reader.ReadUInt32() != Magic) throw new InvalidDataException("Unsupported multiplayer save format.");
+		int size = reader.ReadUInt32() switch {
+			Magic => CoopSetup.WireSize,
+			LegacyMagic => CoopSetup.LegacyWireSize,
+			_ => throw new InvalidDataException("Unsupported multiplayer save format.")
+		};
 		var info = new Info {
-			Setup = CoopSetup.Decode(reader.ReadBytes(CoopSetup.WireSize), 0, CoopSetup.WireSize),
+			Setup = CoopSetup.Decode(reader.ReadBytes(size), 0, size),
 			Colors = reader.ReadInt32(), Turns = reader.ReadInt32(), Day = reader.ReadInt32(), Hour = reader.ReadInt32()
 		};
 		long ticks = reader.ReadInt64();

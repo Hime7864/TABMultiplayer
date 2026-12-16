@@ -17,16 +17,17 @@ internal static partial class ZXParty
 	// inputs, not world state. Game frames cannot overtake the start commit.
 	private enum Message : byte
 	{
-		Stage, PickColor, Ready, ReadyMask, Start, Ack, Commit, Heartbeat, Game, Desync, Bundle, SaveChunk
+		Stage, PickColor, Ready, ReadyMask, Start, Ack, Commit, Heartbeat, Game, Desync, Bundle, SaveChunk,
+		Hello, Probe, Echo, Signal, Resync, Hold, Held, History, Stored, Resume, Benchmark
 	}
 
 	private const int Channel = 24;
-	private const int HeaderSize = sizeof(ulong) + 2; // lobby, type, relay seat
+	private const int HeaderSize = sizeof(ulong) + 2 + sizeof(int); // lobby, type, relay seat, epoch
 	private const int MaxPacket = HeaderSize + CoopRelay.MaxPayload;
 	private static CoopRelay _relay;
 	private const int SetupTimeout = 30000;
 	private const string VersionKey = "tab-coop";
-	private static readonly string Version = "6/" + typeof(ZXParty).Module.ModuleVersionId.ToString("N");
+	private static readonly string Version = "8/" + typeof(ZXParty).Module.ModuleVersionId.ToString("N");
 	private static readonly Stopwatch Clock = Stopwatch.StartNew();
  	private static CallResult<LobbyCreated_t> _created;
  	private static CallResult<LobbyEnter_t> _entered;
@@ -38,6 +39,7 @@ internal static partial class ZXParty
 	private static readonly CSteamID[] Members = new CSteamID[CoopSetup.MaxPlayers];
 	private static readonly string[] Names = new string[CoopSetup.MaxPlayers];
 	private static readonly long[] LastReceived = new long[CoopSetup.MaxPlayers];
+	private static readonly int[] Scores = new int[CoopSetup.MaxPlayers];
 	private static int _ready, _acks;
 	private static int GuestMask => (1 << PlayerCount) - 2;
 	private static string _error;
@@ -45,7 +47,6 @@ internal static partial class ZXParty
 	private static long _deadline;
 	private static long _checkMembersAt;
 	private static long _heartbeatAt;
-	private static long _desyncDeadline;
 	private static readonly Random Rolls = new Random();
 	internal static CoopSetup Setup { get; private set; }
 	internal static int RollSeed() => Rolls.Next(1, int.MaxValue);
@@ -73,6 +74,37 @@ internal static partial class ZXParty
 		return Players[Seats.Link(seat)];
 	}
 	private static bool Staging => State == Phase.Hosting || State == Phase.Connected || State == Phase.Ready;
+
+	// Scores follow Steam links, not colors or a loaded save's colony order.
+	internal static int CpuScore(byte colony) => Scores[Seats.Link(colony)];
+
+	internal static (int Size, int Population)? Recommendation(out int tested, out byte lowest)
+	{
+		var pick = CoopPerformance.Recommend(Scores, PlayerCount, out tested, out byte link);
+		lowest = Seats.Colony(link);
+		return pick;
+	}
+
+	internal static void ReportScore(int score)
+	{
+		Scores[LocalLink] = score;
+		RosterRevision++;
+		if (Staging && PlayerCount > 1) SendControl(Message.Benchmark, score);
+	}
+
+	private static void ReceiveScore(byte link, byte tag, int score)
+	{
+		if (!Staging || !CoopPerformance.ValidScore(score)) return;
+		// Only the host may identify another player. Never trust a guest's seat tag.
+		if (IsHost ? tag != 0 : tag >= PlayerCount || tag == LocalLink) return;
+		byte sender = IsHost ? link : tag;
+		if (Scores[sender] == score) return;
+		Scores[sender] = score;
+		RosterRevision++;
+		if (!IsHost || PlayerCount <= 2) return;
+		int length = PreparePacket(Message.Benchmark, null, score, sender);
+		if (!Dispatch(_outgoing, length, link)) Fail("Could not share the party scores.");
+	}
  
 	private static readonly (string Name, Color Ink)[] Palette =
 	{
@@ -163,13 +195,19 @@ internal static partial class ZXParty
 			}),
 			Callback<P2PSessionRequest_t>.Create(request =>
 			{
-				if (Link(request.m_steamIDRemote) >= 0 && !SteamNetworking.AcceptP2PSessionWithUser(request.m_steamIDRemote))
-					_disconnect = "Steam could not accept a party connection.";
+				int link = Link(request.m_steamIDRemote);
+				if (link >= 0 && !SteamNetworking.AcceptP2PSessionWithUser(request.m_steamIDRemote))
+				{
+					if (Playing) lostLinks |= 1 << link;
+					else _disconnect = "Steam could not accept a party connection.";
+				}
 			}),
 			Callback<P2PSessionConnectFail_t>.Create(failure =>
 			{
-				if (Link(failure.m_steamIDRemote) >= 0)
-					_disconnect = "Steam lost a party connection (error " + failure.m_eP2PSessionError + ").";
+				int link = Link(failure.m_steamIDRemote);
+				if (link < 0) return;
+				if (Playing) lostLinks |= 1 << link;
+				else _disconnect = "Steam lost a party connection (error " + failure.m_eP2PSessionError + ").";
 			}),
 			Callback<SteamServersDisconnected_t>.Create(delegate { _disconnect = "Disconnected from Steam."; })
 		};
@@ -296,7 +334,14 @@ internal static partial class ZXParty
 			Fail("Incompatible lobby. All players must use the same co-op version.");
 			return;
 		}
-		BeginParty(SteamUser.GetSteamID(), SteamMatchmaking.GetLobbyOwner(lobby));
+		var self = SteamUser.GetSteamID();
+		string reserved = SteamMatchmaking.GetLobbyData(lobby, ReservedKey);
+		if (!string.IsNullOrEmpty(reserved) && !reserved.Contains("," + self.m_SteamID + ","))
+		{
+			Fail("This match is reserved for its original Steam players.");
+			return;
+		}
+		BeginParty(self, SteamMatchmaking.GetLobbyOwner(lobby));
 	}
 
  	internal static void OpenInviteDialog()
@@ -324,7 +369,7 @@ internal static partial class ZXParty
 		_heartbeatAt = now + 5000;
 		_deadline = now + SetupTimeout;
 		RosterRevision++;
-		if (!IsHost) SendControl(Message.Heartbeat);
+		if (!IsHost) SendControl(Message.Hello);
 	}
 
 	private static void SetMember(int seat, CSteamID id, long now)
@@ -357,8 +402,13 @@ internal static partial class ZXParty
 		_checkMembersAt = 0;
 		if ((update.m_rgfChatMemberStateChange & ~(uint)EChatMemberStateChange.k_EChatMemberStateChangeEntered) == 0) return;
 		var gone = new CSteamID(update.m_ulSteamIDUserChanged);
-		if (gone == _self || gone == Players[0] || Playing && Array.IndexOf(Players, gone) >= 0)
-			_disconnect = "A player left the Steam lobby.";
+		if (gone == _self || gone == Players[0])
+			_disconnect = "You or the host left the Steam lobby.";
+		else if (Playing && IsHost)
+		{
+			int link = Link(gone);
+			if (link > 0) lostLinks |= 1 << link;
+		}
 	}
 
 	private static void CheckMembers(long now)
@@ -366,7 +416,8 @@ internal static partial class ZXParty
 #if COLONY_CHECK
 		if (ZXCoop.CheckRequested)
 		{
-			SyncRoster(CheckCount, now);
+			if (Playing) CheckReturningMembers(CheckCount, now);
+			else SyncRoster(CheckCount, now);
 			return;
 		}
 #endif
@@ -392,16 +443,9 @@ internal static partial class ZXParty
 			Fail("You or the host left the Steam lobby.");
 			return;
 		}
-		if (Playing)
-		{
-			for (int i = 0; i < PlayerCount; i++)
-				if (Array.IndexOf(Members, Players[i], 0, count) < 0)
-				{
-					Fail(Names[i] + " left the match.");
-					return;
-				}
-		}
-		else if (IsHost) SyncRoster(count, now);
+		if (!IsHost) return;
+		if (Playing) CheckReturningMembers(count, now);
+		else SyncRoster(count, now);
 	}
 
 	// Steam's enumeration order isn't a seat assignment. Retain occupied slots
@@ -429,7 +473,9 @@ internal static partial class ZXParty
 				Players[i] = Players[last];
 				Names[i] = Names[last];
 				LastReceived[i] = LastReceived[last];
+				Scores[i] = Scores[last];
 			}
+			Scores[last] = 0;
 			SetMember(last, CSteamID.Nil, now);
 			changed = true;
 		}
@@ -477,15 +523,20 @@ internal static partial class ZXParty
 		writer.Write(Colors);
 		writer.Write(Resume?.Data.Length ?? 0);
 		writer.Write(Setup.Encode());
-		for (int i = 0; i < PlayerCount; i++) writer.Write(Players[i].m_SteamID);
+		for (int i = 0; i < PlayerCount; i++)
+		{
+			writer.Write(Players[i].m_SteamID);
+			writer.Write(Scores[i]);
+		}
 		if (!SendPacket(Message.Stage, stream.ToArray(), 0, colorReply)) Fail("Could not share the party setup.");
 	}
 
 	private static bool ReadStage(byte[] data, int length, byte colorReply)
 	{
 		const int prefix = 3 * sizeof(int) + CoopSetup.WireSize;
-		int count = (length - prefix) / sizeof(ulong);
-		if (count < 2 || count > CoopSetup.MaxPlayers || length != prefix + count * sizeof(ulong) || colorReply >= count) return false;
+		const int member = sizeof(ulong) + sizeof(int);
+		int count = (length - prefix) / member;
+		if (count < 2 || count > CoopSetup.MaxPlayers || length != prefix + count * member || colorReply >= count) return false;
 		int revision = BitConverter.ToInt32(data, HeaderSize);
 		int colors = BitConverter.ToInt32(data, HeaderSize + 4);
 		int saveSize = BitConverter.ToInt32(data, HeaderSize + 8);
@@ -499,7 +550,9 @@ internal static partial class ZXParty
 		}
 		for (int i = 0; i < count; i++)
 		{
-			var id = new CSteamID(BitConverter.ToUInt64(data, HeaderSize + prefix + sizeof(ulong) * i));
+			int offset = HeaderSize + prefix + member * i;
+			var id = new CSteamID(BitConverter.ToUInt64(data, offset));
+			if (!CoopPerformance.ValidScore(BitConverter.ToInt32(data, offset + sizeof(ulong)))) return false;
 			if (!id.IsValid() || !id.BIndividualAccount() || Array.IndexOf(Members, id, 0, i) >= 0) return false;
 			Members[i] = id;
 		}
@@ -510,6 +563,10 @@ internal static partial class ZXParty
 		ResetSave();
 		if (saveSize != 0) incomingSave = new byte[saveSize];
 		for (int i = 1; i < CoopSetup.MaxPlayers; i++) SetMember(i, i < count ? Members[i] : CSteamID.Nil, Clock.ElapsedMilliseconds);
+		// A result can cross a stage change, including a move into a vacated seat.
+		int ownScore = Scores[LocalLink];
+		for (int i = 0; i < count; i++)
+			Scores[i] = BitConverter.ToInt32(data, HeaderSize + prefix + member * i + sizeof(ulong));
 		LocalLink = (byte)seat;
 		PlayerCount = count;
 		Colors = colors;
@@ -518,12 +575,14 @@ internal static partial class ZXParty
 		_ready = 0;
 		RosterRevision++;
 		State = Phase.Connected;
+		if (Scores[seat] != ownScore) ReportScore(ownScore);
 		return true;
 	}
 
 	internal static void Ready()
 	{
-		if (Setup == null || PickingColor || ReceivingSave) return;
+		if (Setup == null || PickingColor || ReceivingSave || Recovering) return;
+		if (!ZXCoopWorkshop.Verify(Setup, out string error)) { Fail(error); return; }
 		if (!IsHost && State == Phase.Connected)
 		{
 			_ready |= 1 << LocalLink;
@@ -571,17 +630,7 @@ internal static partial class ZXParty
 		for (int i = 0; i < sizeof(ulong); i++) packet[i] = (byte)(_lobby.m_SteamID >> (8 * i));
 		packet[8] = (byte)type;
 		packet[9] = tag;
-	}
-
-	internal static bool NotifyingDesync(int turn)
-	{
-		if (!Playing) return false;
-		if (_desyncDeadline == 0)
-		{
-			if (!SendPacket(Message.Desync, null, turn)) return false;
-			_desyncDeadline = Clock.ElapsedMilliseconds + 2000;
-		}
-		return Clock.ElapsedMilliseconds < _desyncDeadline;
+		for (int i = 0; i < sizeof(int); i++) packet[10 + i] = (byte)(epoch >> (i * 8));
 	}
 
 	private static bool SendControl(Message message, int value = 0)
@@ -593,12 +642,30 @@ internal static partial class ZXParty
 
 	private static bool SendPacket(Message type, byte[] payload, int value, byte tag = 0)
 	{
+		int length = PreparePacket(type, payload, value, tag);
+		return Dispatch(_outgoing, length, 0);
+	}
+
+	private static void SendValue(byte link, Message type, int value, byte tag = 0)
+	{
+		int length = PreparePacket(type, null, value, tag);
+		if (!SendTo(link, _outgoing, length)) Fail("Could not send party status.");
+	}
+
+	private static void SendOne(byte link, Message type, byte[] payload, byte tag)
+	{
+		int length = PreparePacket(type, payload, 0, tag);
+		if (!SendTo(link, _outgoing, length)) Fail("Could not send colony status.");
+	}
+
+	private static int PreparePacket(Message type, byte[] payload, int value, byte tag)
+	{
 		int length = HeaderSize + (payload?.Length ?? sizeof(int));
 		if (_outgoing.Length < length) _outgoing = new byte[length];
 		WriteHeader(_outgoing, type, tag);
 		if (payload != null) Buffer.BlockCopy(payload, 0, _outgoing, HeaderSize, payload.Length);
 		else for (int i = 0; i < sizeof(int); i++) _outgoing[HeaderSize + i] = (byte)(value >> (8 * i));
-		return Dispatch(_outgoing, length, 0);
+		return length;
 	}
 
 	private static bool Dispatch(byte[] data, int size, byte except)
@@ -614,7 +681,12 @@ internal static partial class ZXParty
 #if COLONY_CHECK
 		if (ZXCoop.CheckRequested) return SendCheck(seat, data, size);
 #endif
-		return SteamNetworking.SendP2PPacket(Players[seat], data, (uint)size, EP2PSend.k_EP2PSendReliable, Channel);
+		if (SteamNetworking.SendP2PPacket(Players[seat], data, (uint)size, EP2PSend.k_EP2PSendReliable, Channel)) return true;
+		if (!Playing || (Message)data[8] == Message.Resume) return false;
+		// Defer recovery until the entire fixed tick is committed. A failure
+		// inside a send callback must never tear the world down under the AI.
+		lostLinks |= 1 << seat;
+		return true;
 	}
 
 	internal static void Pump()
@@ -635,12 +707,16 @@ internal static partial class ZXParty
 		}
 		long now = Clock.ElapsedMilliseconds;
 		if (_lobby != CSteamID.Nil && now >= _checkMembersAt) CheckMembers(now);
-		if ((State == Phase.Creating || State == Phase.Joining || State == Phase.Connecting || State == Phase.Starting) && now >= _deadline)
+		if (!Recovering && (State == Phase.Creating || State == Phase.Joining || State == Phase.Connecting || State == Phase.Starting) && now >= _deadline)
 		{
 			Fail("Timed out setting up the Steam session.");
 			return;
 		}
 		if (_lobby == CSteamID.Nil || Playing && !ZXCoop.Active) return;
+		if (lostLinks != 0) Interrupted(now);
+		if (State == Phase.Idle) return;
+		PumpRecovery(now);
+		ProbeLinks(now);
 		SendSaveChunk();
 		if (State == Phase.Idle) return;
 		for (int i = 0; i < 128 && SteamNetworking.IsP2PPacketAvailable(out uint length, Channel); i++)
@@ -655,12 +731,15 @@ internal static partial class ZXParty
 			int link = Link(sender);
 			if (link < 0) continue;
 			Receive((byte)link, _incoming, (int)size);
-			if (State == Phase.Idle || Playing && !ZXCoop.Active) return;
+			if (State == Phase.Idle || Playing && (!ZXCoop.Active || ZXCoop.Rebuilding)) return;
 		}
+		if (Playing) ReadSignals();
+		if (Recovering) return;
 		for (int i = IsHost ? 1 : 0; i < (IsHost ? PlayerCount : 1); i++)
 		{
 			if (now - LastReceived[i] <= 90000) continue;
-			Fail("Timed out waiting for " + Names[i] + ".");
+			if (Playing) lostLinks |= 1 << i;
+			else Fail("Timed out waiting for " + Names[i] + ".");
 			return;
 		}
 		if (now >= _heartbeatAt)
@@ -674,10 +753,33 @@ internal static partial class ZXParty
 	{
 		if (size < HeaderSize || BitConverter.ToUInt64(data, 0) != _lobby.m_SteamID) return;
 		long now = Clock.ElapsedMilliseconds;
-		LastReceived[link] = now;
 		var type = (Message)data[8];
 		byte tag = data[9];
 		int length = size - HeaderSize;
+		int stamp = BitConverter.ToInt32(data, 10);
+		if (stamp != epoch && type != Message.Hold && type != Message.Hello) return;
+		LastReceived[link] = now;
+		if (type == Message.Hello && IsHost && length == sizeof(int))
+		{
+			if (Playing && !Recovering) RequestSync(false, true);
+			else if (Playing && recovery == Recovery.Transferring) BeginFreeze(false, true);
+			else if (Recovering) { replies &= ~(1 << link); retryAt = 0; }
+			return;
+		}
+		if (type is >= Message.Hold and <= Message.Resume)
+		{
+			ReceiveRecovery(type, stamp, link, data, length);
+			return;
+		}
+		if (type == Message.SaveChunk && !IsHost && link == 0 && (State == Phase.Connected || recovery == Recovery.Transferring))
+		{
+			ReceiveSaveChunk(data, size);
+			return;
+		}
+		if (Recovering) return;
+#if COLONY_CHECK
+		if (type == Message.Signal) { ReceiveSignal(link, data, size); return; }
+#endif
 		if (Playing && (type == Message.Game || type == Message.Bundle))
 		{
 			bool bundled = !IsHost && PlayerCount > 2;
@@ -693,11 +795,6 @@ internal static partial class ZXParty
 			return;
 		}
 		if (type == Message.Stage && !IsHost && !Playing && ReadStage(data, length, tag)) return;
-		if (type == Message.SaveChunk && !IsHost && link == 0 && State == Phase.Connected)
-		{
-			ReceiveSaveChunk(data, size);
-			return;
-		}
 		if (length == sizeof(int))
 		{
 			int value = BitConverter.ToInt32(data, HeaderSize);
@@ -705,9 +802,26 @@ internal static partial class ZXParty
 			{
 			case Message.Heartbeat:
 				return;
-			case Message.Desync when Playing && ZXCoop.IsCurrentCheckpoint(value):
-				if (IsHost) Dispatch(data, size, link);
-				Fail(CoopLockstep.DesyncReason(value));
+			case Message.Benchmark:
+				ReceiveScore(link, tag, value);
+				return;
+			case Message.Probe when Playing && !IsHost && tag <= PlayerCount:
+				guestPing = (value >> 16) - 1;
+				hostWait = tag - 1;
+				SendValue(0, Message.Echo, value);
+				return;
+			case Message.Echo when Playing && IsHost:
+				latency?.Echo(link, value, now);
+				return;
+			case Message.Desync when Playing && IsHost && ZXCoop.IsCurrentCheckpoint(value):
+				RequestSync(true);
+				return;
+			case Message.Resync when Playing && IsHost:
+				if (now >= nextManual && ZXCoop.CanRecover)
+				{
+					nextManual = now + 10000;
+					RequestSync(false, true);
+				}
 				return;
 			case Message.PickColor when IsHost && (Staging || State == Phase.Starting):
 				if (Resume != null) return; // Stale request predating the save selection.
@@ -729,6 +843,7 @@ internal static partial class ZXParty
 			case Message.Start when !IsHost && PickingColor && value == _lobbyRevision:
 				return; // The pending color change cancels this start.
 			case Message.Start when !IsHost && State == Phase.Ready && value == _lobbyRevision && _ready == GuestMask:
+				if (!ZXCoopWorkshop.Verify(Setup, out string error)) { Fail(error); return; }
 				State = Phase.Starting;
 				_deadline = now + SetupTimeout;
 				SendControl(Message.Ack, value);
@@ -781,7 +896,7 @@ internal static partial class ZXParty
 		if (Playing) reason = ZXCoop.Disconnected(reason);
 		State = Phase.Idle;
 		_relay = null;
-		_desyncDeadline = 0;
+		ResetConnection();
  		if (reason != null)
  		{
  			// ZXCoop.Stop also leaves during the scene change; preserve the failure for the menu.
@@ -796,6 +911,7 @@ internal static partial class ZXParty
 		_self = _lobby = _invitation = CSteamID.Nil;
 		Array.Clear(Players, 0, Players.Length);
 		Array.Clear(Names, 0, Names.Length);
+		Array.Clear(Scores, 0, Scores.Length);
 		LocalLink = 0;
 		ResetSave();
 		PlayerCount = 1;

@@ -7,7 +7,7 @@ using System.IO;
 // never transport arrival order. There are no speculative or timeout inputs.
 internal sealed class CoopLockstep
 {
-	internal enum Kind : byte { Command, Context, Cancel, RepairAll, Pause, Mayor, Trade }
+	internal enum Kind : byte { Command, Context, Cancel, RepairAll, Pause, Mayor, Trade, WorkshopChoice }
 
 	internal sealed class Order
 	{
@@ -21,11 +21,12 @@ internal sealed class CoopLockstep
 		internal ulong[] Actors = Array.Empty<ulong>();
 	}
 
-	private const int Lead = 4, CheckpointInterval = 90, MaxOrders = 128, MaxActors = 4096;
-	private const int Magic = 0x34424154; // TAB4
+	internal const int OpeningLead = 4, MinLead = 2, MaxLead = 12;
+	private const int CheckpointInterval = 90, MaxOrders = 128, MaxActors = 4096;
+	private const int Magic = 0x35424154; // TAB5
 	internal const int HeaderSize = 3 * sizeof(int) + sizeof(ushort);
-	internal const int WindowSize = 2 * Lead;
-	internal const int MaxFrameSize = HeaderSize + CoopCheckpoint.Size + MaxOrders * 41 + MaxActors * 8;
+	internal const int WindowSize = 2 * MaxLead;
+	internal const int MaxFrameSize = HeaderSize + CoopCheckpoint.Size + 1 + MaxOrders * 41 + MaxActors * 8;
 	private readonly byte local;
 	private readonly CoopSeats seats;
 	private readonly CoopJournal journal;
@@ -38,7 +39,21 @@ internal sealed class CoopLockstep
 	private readonly Queue<Order[]>[] inputs;
 	private readonly CoopCheckpoint[] proofs;
 	private readonly List<Order> pending = new List<Order>();
-	private int turn, actors, mismatch;
+	private int turn, actors, mismatch, turnOffset, sampled;
+	private int nextLead = OpeningLead;
+	internal int SuggestedLead { get; set; } = OpeningLead;
+	internal int Lead { get; private set; } = OpeningLead;
+	internal int ElapsedTurns => turnOffset + turn;
+	internal int MissingLink
+	{
+		get
+		{
+			int depth = turn == 0 ? OpeningLead : 1;
+			for (int i = 0; i < inputs.Length; i++)
+				if (i != local && inputs[i].Count < depth) return i;
+			return -1;
+		}
+	}
 	internal int PlayerCount => inputs.Length;
 	internal bool Paused { get; private set; }
 	internal int Turn => turn;
@@ -51,7 +66,7 @@ internal sealed class CoopLockstep
 #endif
 
 	internal bool IsCurrentCheckpoint(int number) => number >= 0 && number % CheckpointInterval == 0 &&
-		Math.Abs((long)number - turn) <= Lead;
+		Math.Abs((long)number - turn) <= MaxLead;
 
 	internal static string DesyncReason(int number) => "Colony states differ at turn " + number + ". All players stopped to prevent further drift.";
 
@@ -77,6 +92,19 @@ internal sealed class CoopLockstep
 		this.capture = capture;
 	}
 
+	// Only a verified freeze can open a second window. Keep the committed
+	// world, pauses and journal position, never carry speculative input over.
+	internal void Reopen()
+	{
+		turnOffset += turn;
+		turn = actors = mismatch = sampled = 0;
+		Lead = nextLead = SuggestedLead = OpeningLead;
+		DesyncTurn = -1;
+		foreach (var queue in inputs) queue.Clear();
+		pending.Clear();
+		Array.Clear(proofs, 0, proofs.Length);
+	}
+
 	// A trade carries the recipient in Target, resource in Slot and gross
 	// amount in Value. There is no sender field. Even the initial uncapped
 	// economy stores at most 200,000 resources or 40 times that much gold.
@@ -91,10 +119,15 @@ internal sealed class CoopLockstep
 		order.Slot is >= 1 and <= 4 && (uint)order.Value <= 1 && order.Target == 0 &&
 		!order.Shift && order.Point.IsEmpty && order.Origin.IsEmpty && order.Size.IsEmpty;
 
+	private static bool ValidWorkshopChoice(Order order) =>
+		order.Value > 0 && order.Target == 0 && !order.Shift &&
+		order.Point.IsEmpty && order.Origin.IsEmpty && order.Size.IsEmpty;
+
 	internal bool Enqueue(Order order)
 	{
 		if (!CanIssueOrders || pending.Count >= MaxOrders || actors + order.Actors.Length > MaxActors) return false;
 		if (order.Action == Kind.Mayor && (order.Actors.Length != 0 || !ValidMayor(order))) return false;
+		if (order.Action == Kind.WorkshopChoice && (order.Actors.Length != 0 || !ValidWorkshopChoice(order))) return false;
 		if (order.Action == Kind.Trade && (order.Actors.Length != 0 || !ValidTrade(seats.Colony(local), order, PlayerCount))) return false;
 		actors += order.Actors.Length;
 		pending.Add(order);
@@ -120,7 +153,10 @@ internal sealed class CoopLockstep
 				CoopCheckpoint proof = null;
 				if (number % CheckpointInterval == 0)
 				{
+					sampled = turn;
 					proof = capture();
+					if (local == 0 && number != 0)
+						nextLead = Math.Max(MinLead, Math.Min(MaxLead, SuggestedLead));
 					CheckAgreement(number, local, proof);
 				}
 				// Send a conflicting proof too, so the other seats can diagnose it.
@@ -140,8 +176,12 @@ internal sealed class CoopLockstep
 			ApplyOrders(seat, orders);
 			// Commit only sealed input. Neither the local pending list nor the
 			// transport's future window belongs to a save at this boundary.
-			journal?.Append(turn, seat, orders);
+			journal?.Append(ElapsedTurns, seat, orders);
 		}
+		// Only change the send horizon AFTER consuming the same authenticated
+		// host checkpoint. Faster senders can fill the new window immediately;
+		// shrinking it drains already sent turns without dropping or retiming them.
+		if (turn % CheckpointInterval == 0) Lead = nextLead;
 		turn++;
 		return !Paused;
 	}
@@ -184,7 +224,6 @@ internal sealed class CoopLockstep
 
 	internal string DesyncReport()
 	{
-		int sampled = Math.Max(0, DesyncTurn - Lead + 1);
 		string title = $"Checkpoint {DesyncTurn}, sampled after {sampled} input turns.\n";
 		int a = Math.Min(local, mismatch), b = Math.Max(local, mismatch);
 		return title + proofs[a].Compare(proofs[b], a, b);
@@ -198,13 +237,15 @@ internal sealed class CoopLockstep
 			for (int i = 0; i < sizeof(int); i++) idle[8 + i] = (byte)(number >> (8 * i));
 			return idle;
 		}
-		int proofSize = proof == null ? 0 : CoopCheckpoint.Size;
+		bool announce = proof != null && local == 0 && number != 0;
+		int proofSize = proof == null ? 0 : CoopCheckpoint.Size + (announce ? 1 : 0);
 		using var stream = new MemoryStream(HeaderSize + proofSize + 41 * orders.Length + 8 * actors);
 		using var writer = new BinaryWriter(stream);
 		writer.Write(Magic);
 		writer.Write(seed);
 		writer.Write(number);
 		proof?.Write(writer);
+		if (announce) writer.Write((byte)nextLead);
 		WriteOrders(writer, orders);
 		return stream.GetBuffer();
 	}
@@ -276,7 +317,8 @@ internal sealed class CoopLockstep
 		var queue = inputs[sender];
 		int received = turn + queue.Count;
 		bool checkpoint = received % CheckpointInterval == 0;
-		int minimum = HeaderSize + (checkpoint ? CoopCheckpoint.Size : 0);
+		bool announce = checkpoint && sender == 0 && received != 0;
+		int minimum = HeaderSize + (checkpoint ? CoopCheckpoint.Size : 0) + (announce ? 1 : 0);
 		if (length < minimum || length > minimum + MaxOrders * 41 + MaxActors * 8 || queue.Count >= WindowSize ||
 			offset < 0 || offset > data.Length - length)
 			throw new InvalidDataException("Invalid input window.");
@@ -291,9 +333,12 @@ internal sealed class CoopLockstep
 		using var stream = new MemoryStream(data, offset + 12, length - 12, false);
 		using var reader = new BinaryReader(stream);
 		var proof = checkpoint ? CoopCheckpoint.Read(reader) : null;
+		int advertised = announce ? reader.ReadByte() : nextLead;
+		if (advertised is < MinLead or > MaxLead) throw new InvalidDataException("Invalid host input delay.");
 		var orders = ReadOrders(reader, seats.Colony(sender), PlayerCount);
-		if (received < Lead && orders.Length != 0) throw new InvalidDataException("Orders before all players are ready.");
+		if (received < OpeningLead && orders.Length != 0) throw new InvalidDataException("Orders before all players are ready.");
 		if (stream.Position != stream.Length) throw new InvalidDataException("Unexpected input data.");
+		if (announce) nextLead = advertised;
 		if (checkpoint) CheckAgreement(received, sender, proof);
 		queue.Enqueue(orders);
 	}
@@ -312,11 +357,12 @@ internal sealed class CoopLockstep
 				Size = new SizeF(Coordinate(reader, 10), Coordinate(reader, 10))
 			};
 			int n = reader.ReadUInt16();
-			if (order.Action > Kind.Trade || n > remaining ||
+			if (order.Action > Kind.WorkshopChoice || n > remaining ||
 				(order.Action == Kind.Cancel && (n != 1 || (uint)order.Value > 4)) ||
 				(order.Action >= Kind.RepairAll && n != 0) ||
 				(order.Action == Kind.Pause && (uint)order.Value > 1) ||
 				(order.Action == Kind.Mayor && !ValidMayor(order)) ||
+				(order.Action == Kind.WorkshopChoice && !ValidWorkshopChoice(order)) ||
 				(order.Action == Kind.Trade && !ValidTrade(sender, order, players)))
 				throw new InvalidDataException("Invalid colony order.");
 			remaining -= n;

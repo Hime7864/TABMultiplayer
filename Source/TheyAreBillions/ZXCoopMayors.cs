@@ -79,12 +79,18 @@ internal static partial class ZXCoop
 		mayorWindow = ZXGame.GetInstance().ShowMayorChoice(pair.First, pair.Second);
 	}
 
-	private static void ResetElections()
+	private static void CloseElectionWindow()
 	{
-		pendingMayors = displayedWait = 0;
-		Array.Clear(elections, 0, elections.Length);
+		displayedWait = 0;
 		if (mayorWindow?.Scene != null) DXModalScreen.RemoveModal(mayorWindow);
 		mayorWindow = null;
+	}
+
+	private static void ResetElections()
+	{
+		pendingMayors = 0;
+		Array.Clear(elections, 0, elections.Length);
+		CloseElectionWindow();
 		var game = ZXGame.GetInstance();
 		foreach (var definition in game.Dictionary11.Values) definition.ColonyParams = null;
 		foreach (var command in game.List3) command.ColonyCommands = null;

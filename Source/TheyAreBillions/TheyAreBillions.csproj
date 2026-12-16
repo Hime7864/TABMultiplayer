@@ -37,6 +37,9 @@
     <Compile Include="..\CoopChecks\ColonyMatch.cs" Link="ColonyMatch.cs" />
     <Compile Include="..\CoopChecks\PartyMatch.cs" Link="PartyMatch.cs" />
     <Compile Include="..\CoopChecks\ProgressionMatch.cs" Link="ProgressionMatch.cs" />
+    <Compile Include="..\CoopChecks\RecoveryMatch.cs" Link="RecoveryMatch.cs" />
+    <Compile Include="..\CoopChecks\BenchmarkMatch.cs" Link="BenchmarkMatch.cs" />
+    <Compile Include="..\CoopChecks\WorkshopMatch.cs" Link="WorkshopMatch.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="CoopArt\*.png">

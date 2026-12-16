@@ -35,6 +35,7 @@ internal static partial class ZXParty
         if (CheckCount < 1 || CheckCount > CoopSetup.MaxPlayers || checkSeat >= CheckCount)
             throw new InvalidDataException("Invalid test roster");
         IsHost = checkSeat == 0;
+        checkPipe = pipe;
         completed = new CountdownEvent(IsHost ? CheckCount - 1 : 1);
         if (IsHost)
         {
@@ -48,7 +49,7 @@ internal static partial class ZXParty
         }
         else
         {
-            var client = new NamedPipeClientStream(".", pipe + checkSeat, PipeDirection.InOut, PipeOptions.Asynchronous);
+            var client = new NamedPipeClientStream(".", pipe + checkSeat + (Returning ? "-return" : ""), PipeDirection.InOut, PipeOptions.Asynchronous);
             client.Connect(60000);
             Listen(0, client);
         }
@@ -77,6 +78,17 @@ internal static partial class ZXParty
                 while (true)
                 {
                     int size = reader.ReadInt32();
+                    if (size == -2 && IsHost)
+                    {
+                        System.Threading.Interlocked.Increment(ref aligned);
+                        continue;
+                    }
+                    if (size == -1 && IsHost)
+                    {
+                        checkedOut = peer;
+                        stream.Dispose();
+                        return;
+                    }
                     if (size == 0)
                     {
                         if (reader.ReadBoolean()) results[peer] = CoopCheckpoint.Read(reader);
@@ -98,6 +110,7 @@ internal static partial class ZXParty
 
     private static bool SendCheck(byte seat, byte[] data, int size)
     {
+        if (seat != 0 && (seat == checkedOut || seat == gone && returnLink != null)) return true;
         var writer = links[seat];
         writer.Write(size);
         writer.Write(data, 0, size);
@@ -109,10 +122,11 @@ internal static partial class ZXParty
     internal static void PumpCheck(CoopLockstep session = null)
     {
         if (pipeError != null) throw new IOException(pipeError);
+        ServiceCheck();
         SendSaveChunk();
         // In batched mode wait on the pipe instead of forcing all clients to
         // draw another frame each time one is a fraction of a tick behind.
-        while ((!Playing || ZXCoop.Active) &&
+        while ((!Playing || ZXCoop.Active && !ZXCoop.Rebuilding) &&
             packets.TryTake(out var packet, session?.WaitingOnFrame == true ? 10 : 0))
         {
             int link = Link(CheckId(packet.Seat));
@@ -125,7 +139,9 @@ internal static partial class ZXParty
     internal static void StageCheck(CoopSetup actual, ZXPartyMenu menu)
     {
         PumpCheck();
-        if (PlayerCount != CheckCount) return;
+        if (State == Phase.Idle) throw new InvalidDataException(TakeError() ?? "Party closed");
+        if (menu?.CheckMapError != null) throw new InvalidDataException(menu.CheckMapError);
+        if (Returning || PlayerCount != CheckCount) return;
         if (LocalSeat != checkSeat) throw new InvalidDataException("Incorrect local seat");
         if (CanStart && menu?.StagePreviewReady == true)
         {

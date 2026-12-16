@@ -1,15 +1,22 @@
 using System.Drawing;
 using DXVision;
 using ZX;
+using ZX.Components;
 using ZX.Entities;
 
 internal static class ZXColonySurvival
 {
+	internal const int GuardRadius = 6, ClearRadius = 8, RepairSeconds = 8;
+	internal const int RepairTicks = RepairSeconds * DXGame.IAUpdatesPerSecond;
+	internal enum Rescue { None, ClearEnemies, SendGuard, ClearSite, Repairing }
+
 	private struct Seat
 	{
 		internal CommandCenter Center;
 		internal Point Cell;
 		internal PointF Redirect;
+		internal Rescue Status;
+		internal int GuardSince, Revivals;
 	}
 
 	private static readonly Seat[] seats = new Seat[CoopSetup.MaxPlayers];
@@ -45,6 +52,18 @@ internal static class ZXColonySurvival
 
 	internal static bool Alive(byte colony) => Center(colony) != null;
 
+	internal static Rescue Status(byte colony) => seats[colony].Status;
+	internal static int Progress(byte colony) => Status(colony) == Rescue.Repairing
+		? DXGame.Current.IAIterationInt - seats[colony].GuardSince : 0;
+
+	// The checkpoint already includes the simulation tick. The elapsed part
+	// is at most RepairTicks; a never-lost seat contributes zero.
+	internal static int RescueState(byte colony) =>
+		(seats[colony].Revivals * 5 + (int)Status(colony)) * (RepairTicks + 1) + Progress(colony);
+
+	internal static void Focus(byte colony) =>
+		DXScene.Current.CameraCenter = DXWorldGrid.ScenePointFromWorldCell(seats[colony].Cell);
+
 	internal static CommandCenter Nearest(Point cell)
 	{
 		CommandCenter nearest = null;
@@ -71,7 +90,7 @@ internal static class ZXColonySurvival
 		return null;
 	}
 
-	// Running waves retain their old destination. Recompute the routes on loss,
+	// Running waves retain their old destination. Recompute on loss or rescue,
 	// not for each infected, including routes that led to a later casualty.
 	internal static PointF Redirect(PointF destination)
 	{
@@ -93,39 +112,101 @@ internal static class ZXColonySurvival
 			if (Alive(colony)) remaining++;
 			else
 			{
-				seats[colony].Center = null;
 				ZXCoop.CancelElection(colony);
 				newlyLost |= 1 << colony;
 			}
 		}
-		if (newlyLost == 0) return;
+		if ((newlyLost | lostMask) == 0) return;
 		if (remaining == 0)
 		{
 			Defeated = true;
 			ZXSystem_GameLevel.GetInstance().DoAction238(arg265: false);
 			return;
 		}
+		// Evaluate every rescue against the same surviving colonies. In
+		// particular a simultaneous final loss always beats a finishing repair.
 		lostMask |= newlyLost;
+		int rescued = 0;
 		for (byte colony = 0; colony < count; colony++)
 		{
-			if ((lostMask & (1 << colony)) == 0) continue;
-			Point cell = seats[colony].Cell;
-			var survivor = Nearest(cell);
-			seats[colony].Redirect = survivor.Cell;
-			if ((newlyLost & (1 << colony)) == 0) continue;
-			NotifyLoss(colony, cell, survivor, remaining);
+			int bit = 1 << colony;
+			if ((lostMask & bit) == 0) continue;
+			if ((newlyLost & bit) != 0) Notify(colony, restored: false);
+			if (Guarded(ref seats[colony])) rescued |= bit;
 		}
+		if ((newlyLost | rescued) == 0) return;
+		lostMask &= ~rescued;
+		if (rescued != 0)
+		{
+			for (byte colony = 0; colony < count; colony++)
+				if ((rescued & (1 << colony)) != 0) Restore(colony);
+			ZXLevelState.GetInstance().DoAction149();
+		}
+		for (byte colony = 0; colony < count; colony++)
+			if ((lostMask & (1 << colony)) != 0)
+				seats[colony].Redirect = Nearest(seats[colony].Cell).Cell;
 	}
 
-	private static void NotifyLoss(byte colony, Point cell, CommandCenter survivor, int remaining)
+	private static bool Guarded(ref Seat seat)
 	{
+		Rescue status = Inspect(seat.Center);
+		// Network turns can keep arriving while paused. Only completed AI
+		// ticks count; leaving or being contested breaks the continuous hold.
+		int now = DXGame.Current.IAIterationInt;
+		if (status != seat.Status)
+		{
+			seat.Status = status;
+			seat.GuardSince = now;
+		}
+		return status == Rescue.Repairing && now - seat.GuardSince >= RepairTicks;
+	}
+
+	private static Rescue Inspect(CommandCenter center)
+	{
+		// Attachment is deferred; do not begin before the infection has
+		// released its occupants into the world.
+		if (!center.Infected || !center.GetComponent<CInfected>().ZombiesRaised ||
+			DXWorldGrid.AnyEntityInCellCircle(center.Cell, ClearRadius, (uint)(ZXBodyMask.Zombie | ZXBodyMask.Scavenger)))
+			return Rescue.ClearEnemies;
+
+		bool guard = false;
+		Rectangle footprint = center.CellArea;
+		foreach (var item in DXWorldGrid.GetEntitiesInCircle(center.Cell, GuardRadius, (uint)ZXBodyMask.Unit))
+		{
+			if (item is not Unit unit || !unit.InScene || unit.Disposed || !unit.GetLife().IsAlive) continue;
+			// Infection removed the static body. Never rebuild around a unit.
+			if (footprint.Contains(unit.Cell)) return Rescue.ClearSite;
+			if (unit is HumanArmyUnit && unit.Team == ZXTeamType.Player &&
+				(lostMask & (1 << unit.Colony)) == 0) guard = true;
+		}
+		return guard ? Rescue.Repairing : Rescue.SendGuard;
+	}
+
+	private static void Restore(byte colony)
+	{
+		using var scope = ZXColonies.Use(colony);
+		ref Seat seat = ref seats[colony];
+		var center = seat.Center;
+		// Keep the original actor, ownership, upgrades and economy. Detaching
+		// infection restores its normal collision body, grid mask and ledger.
+		center.GetLife().RestoreLife();
+		center.RemoveComponent<CInfected>();
+		center.DoAction388();
+		center.GetSelectable().Enabled = true;
+		center.GetComponent<CEnergyTransferer>()?.DoAction147();
+		seat.Status = Rescue.None;
+		seat.Revivals++;
+		Notify(colony, restored: true);
+	}
+
+	private static void Notify(byte colony, bool restored)
+	{
+		if (ZXCoop.Restoring) return;
 		using var presentation = DXSimulationRandom.Presentation();
-		string status = remaining == 1 ? $"{ZXParty.ColorName(survivor.Colony)} is still in play." : $"{remaining} colonies remain.";
-		ZXSystem_GameLevel.GetInstance().DoAction446($"{ZXParty.ColorName(colony)} command center lost. {status}",
-			ZXColonies.ColorFor(survivor.Colony), survivor.GetImage184(), delegate
-			{
-				var target = Nearest(cell);
-				if (target != null) DXScene.Current.CameraCenter = target.SceneObject.Center;
-			});
+		string color = ZXParty.ColorName(colony);
+		string message = restored ? $"{color} Command Center restored." :
+			$"{color} fell. Clear the ruins and guard them with an allied unit for {RepairSeconds}s.";
+		ZXSystem_GameLevel.GetInstance().DoAction446(seats[colony].Cell, message,
+			ZXColonies.ColorFor(colony), seats[colony].Center.GetImage184());
 	}
 }

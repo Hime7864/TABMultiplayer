@@ -14,9 +14,10 @@ using Control = ZXCoopSkin.Control;
 using static System.Drawing.ContentAlignment;
 using Phase = ZXParty.Phase;
 
-internal sealed class ZXPartyMenu
+internal sealed partial class ZXPartyMenu
 {
-    private enum Page { Play, Setup, Friends, Preview, Saves }
+    private enum Page { Play, Setup, Friends, Preview, Saves, Workshop, Benchmark }
+    private readonly BenchmarkPanel benchmark;
     private static readonly string[] Difficulty = { "Very easy", "Easy", "Accessible", "Challenging", "Brutal", "Nightmare" };
     private readonly ZXCoopSkin ui = new ZXCoopSkin();
     private readonly ZXColonyPortraits portraits;
@@ -25,7 +26,13 @@ internal sealed class ZXPartyMenu
     private readonly bool wasPaused;
     private readonly DXObject play, setup, expanded, friendPage, largeMap, highlight, readyMark;
     private readonly Control thumbnail, terrain, primary, back, setupTab, viewMap, previousColor, nextColor, editSeed, roll, previewBack;
-    private readonly Control loadGame;
+    private readonly Control loadGame, workshopPicker, useGenerator, installMap;
+    private readonly DXTextObject mapNotice, setupNotice;
+    private List<ZXFileInfo> workshopMaps;
+    private ZXCoopWorkshop.Install install;
+    private CoopSetup generated;
+    private string previewError, recoveryStatus;
+    private bool recovering;
     private readonly DXTextObject title, status, seats, mapName, setupName, hint, seed, size, days, population, spawn, startInfo;
     private readonly DXTextObject[] details = new DXTextObject[4], summary = new DXTextObject[5];
     private List<CoopSave.Info> saves;
@@ -40,7 +47,7 @@ internal sealed class ZXPartyMenu
     private CoopSetup shownMap;
     private PointF[] starts, generating;
     private long previewAt;
-    private Task<Bitmap> generation;
+    private Task<(Bitmap Image, int Cells, string Blocked)> generation;
     private DXImage previewImage;
     private Phase? shownPhase;
     private int shownColors = -1, shownPlayers, shownRevision = -1, readyGuests;
@@ -48,7 +55,12 @@ internal sealed class ZXPartyMenu
     private string invitation;
     private bool CanEdit => ZXParty.State == Phase.Idle || (ZXParty.IsHost && ZXParty.Resume == null &&
         (ZXParty.State == Phase.Hosting || ZXParty.State == Phase.Connected || ZXParty.State == Phase.Ready));
-    internal bool StagePreviewReady => !ZXParty.ReceivingSave && previewImage != null && shownMap == ZXParty.Setup &&
+    internal bool PreviewIdle => generation == null;
+#if COLONY_CHECK
+    internal PointF[] CheckStarts => starts;
+    internal string CheckMapError => previewError;
+#endif
+    internal bool StagePreviewReady => !ZXParty.Recovering && !ZXParty.ReceivingSave && previewImage != null && previewError == null && shownMap == ZXParty.Setup &&
         shownPlayers == ZXParty.PlayerCount && shownColors == ZXParty.Colors;
 
     private sealed class PlayerRow
@@ -86,12 +98,14 @@ internal sealed class ZXPartyMenu
         nextColor = ui.Button(play, 727, 0, 43, 43, () => PickColor(1), DXKeys.Right, "Right");
         mapName = ui.Label(play, " ", 1124, 175, 427, 64, 29, Bright, true);
         thumbnail = ui.Button(play, 997, 261, 674, 437, InspectMap);
+        mapNotice = ui.Label(play, " ", 1020, 389, 630, 174, 26, Gold);
         details[0] = ui.Label(play, " ", 994, 720, 184, 44, 24, Cream, false, MiddleLeft);
         details[1] = ui.Label(play, " ", 1227, 720, 156, 44, 24, Cream, false, MiddleLeft);
         details[2] = ui.Label(play, " ", 1432, 720, 254, 44, 24, Cream, false, MiddleLeft);
         details[3] = ui.Label(play, " ", 1056, 802, 176, 44, 22, Ivory, false, MiddleLeft);
         startInfo = ui.Label(play, " ", 994, 849, 679, 39, 21, Muted, false, MiddleLeft);
         viewMap = ui.Switch(play, "Enlarge map", 1240, 792, 206, 62, InspectMap, DXKeys.V, "Enlarge");
+        installMap = ui.Switch(play, "Subscribe", 1240, 792, 206, 62, RequestMap);
         setupTab = ui.Switch(play, "Game setup", 1454, 792, 225, 62, () => Show(Page.Setup), DXKeys.G, "Setup");
 
         ui.Picture(setup, "Settings", 205, 350, 1510, 590);
@@ -108,6 +122,9 @@ internal sealed class ZXPartyMenu
         }
         setupName = ui.Label(setup, " ", 380, 360, 431, 62, 28, Bright, true);
         terrain = ui.Button(setup, 260, 443, 659, 428, InspectMap, DXKeys.V);
+        setupNotice = ui.Label(setup, " ", 279, 568, 620, 174, 26, Gold);
+        workshopPicker = ui.Switch(setup, "Workshop maps", 1434, 82, 261, 59, OpenWorkshop, DXKeys.W);
+        useGenerator = ui.Switch(setup, "Generated map", 1307, 779, 351, 65, () => Configure(), DXKeys.R, "Setup");
         size = Stepper(483, d => Configure(sizeDelta: d));
         days = Stepper(557, d => Configure(daysDelta: d));
         population = Stepper(631, d => Configure(populationDelta: d));
@@ -115,7 +132,7 @@ internal sealed class ZXPartyMenu
         seed = ui.Label(setup, " ", 1043, 803, 256, 57, 28, Ivory, true, MiddleLeft);
         editSeed = ui.Switch(setup, "Edit seed", 1307, 779, 165, 65, EditSeed, DXKeys.F);
         roll = ui.Switch(setup, "Reroll", 1482, 779, 176, 65, () => Configure(newSeed: ZXParty.RollSeed()), DXKeys.R, "Setup");
-        hint = ui.Label(setup, " ", 276, 931, 920, 66, 23, Muted, false, MiddleLeft);
+        hint = ui.Label(setup, " ", 276, 926, 920, 34, 22, Muted, false, MiddleLeft);
         var done = ui.Glass(setup, 1441, 964, 412, 65, Back, DXKeys.Escape, "Glass", 27);
         done.Text = "Back to party";
         done.Alternate = DXKeys.P;
@@ -126,6 +143,7 @@ internal sealed class ZXPartyMenu
         AddPins(thumbnail, 19);
         AddPins(terrain, 19);
         AddPins(largeMap, 25);
+        benchmark = new BenchmarkPanel(this);
 
         ui.Picture(friendPage, "Friends", 426, 192, 1068, 672);
         friends = ui.Add(friendPage, new DXListView { ColumnsRowVisible = false, Border = null }, 455, 220, 1010, 616);
@@ -194,9 +212,10 @@ internal sealed class ZXPartyMenu
         page = next;
         play.Visible = next == Page.Play;
         setup.Visible = next == Page.Setup;
-        friendPage.Visible = next == Page.Friends || next == Page.Saves;
+        benchmark.Screen.Visible = next == Page.Benchmark;
+        friendPage.Visible = next == Page.Friends || next == Page.Saves || next == Page.Workshop;
         expanded.Visible = next == Page.Preview;
-        back.Visible = primary.Visible = status.Visible = next == Page.Play || next == Page.Friends || next == Page.Saves;
+        back.Visible = primary.Visible = status.Visible = next != Page.Setup && next != Page.Preview;
         previewBack.Text = previewOrigin == Page.Play ? "Back to party" : "Back to setup";
         shownPhase = null;
         Update();
@@ -205,6 +224,8 @@ internal sealed class ZXPartyMenu
     private void Back()
     {
         if (page == Page.Preview) Show(previewOrigin);
+        else if (page == Page.Benchmark) Show(benchmark.Origin);
+        else if (page == Page.Workshop) Show(Page.Setup);
         else if (page != Page.Play) Show(Page.Play);
         else if (ZXParty.State != Phase.Idle) { ZXParty.Leave(); Show(Page.Play); }
         else { ZXParty.Leave(); Close(); }
@@ -212,6 +233,30 @@ internal sealed class ZXPartyMenu
 
     private void Primary()
     {
+        if (ZXParty.Recovering || !string.IsNullOrEmpty(ZXParty.RecoveryStatus)) return;
+        if (page == Page.Benchmark) { benchmark.Run(); return; }
+        if (page == Page.Workshop)
+        {
+            if (!CanEdit) return;
+            if (workshopMaps.Count == 0) { OpenWorkshop(); return; }
+            if ((uint)friends.SelectedIndex >= workshopMaps.Count) return;
+            var choice = workshopMaps[friends.SelectedIndex];
+            try
+            {
+                var selected = ZXCoopWorkshop.Stage(choice.SteamID, ZXParty.IsHost ? shownMap.Revision + 1 : 1, shownMap.Seed);
+                if (!shownMap.IsWorkshop) generated = shownMap;
+                draft = selected;
+            }
+            catch (Exception ex) when (!DXGame.IsDebuggerAttached)
+            {
+                DXLog.Write("Workshop map selection failed: " + ex);
+                status.Text = "Cannot open this Workshop map. Check Steam or choose another.";
+                return;
+            }
+            if (ZXParty.IsHost) ZXParty.Configure(draft);
+            Show(Page.Setup);
+            return;
+        }
         if (page == Page.Saves)
         {
             if (!ZXParty.CanLoad || (uint)friends.SelectedIndex >= saves.Count) return;
@@ -251,12 +296,13 @@ internal sealed class ZXPartyMenu
     private void Configure(ZXMapThemeType? theme = null, int sizeDelta = 0, int daysDelta = 0, int populationDelta = 0,
         int? newSeed = null, int spawnDelta = 0)
     {
-        if (!CanEdit || shownMap == null || theme == shownMap.Theme || newSeed == shownMap.Seed) return;
+        if (!CanEdit || shownMap == null || !shownMap.IsWorkshop && (theme == shownMap.Theme || newSeed == shownMap.Seed)) return;
+        var basis = shownMap.IsWorkshop ? generated ?? shownMap : shownMap;
         int Cycle(int index, int delta, int length) => (index + length + delta) % length;
-        draft = new CoopSetup(ZXParty.IsHost ? shownMap.Revision + 1 : 1, newSeed ?? shownMap.Seed, theme ?? shownMap.Theme,
-            Cycle(shownMap.SizeIndex, sizeDelta, CoopSetup.Sizes.Length), Cycle(shownMap.DaysIndex, daysDelta, CoopSetup.Days.Length),
-            Cycle(shownMap.PopulationIndex, populationDelta, CoopSetup.Population.Length),
-            (CoopSpawn)Cycle((int)shownMap.Spawn, spawnDelta, (int)CoopSpawn.Random + 1));
+        draft = new CoopSetup(ZXParty.IsHost ? shownMap.Revision + 1 : 1, newSeed ?? basis.Seed, theme ?? basis.Theme,
+            Cycle(basis.SizeIndex, sizeDelta, CoopSetup.Sizes.Length), Cycle(basis.DaysIndex, daysDelta, CoopSetup.Days.Length),
+            Cycle(basis.PopulationIndex, populationDelta, CoopSetup.Population.Length),
+            (CoopSpawn)Cycle((int)basis.Spawn, spawnDelta, (int)CoopSpawn.Clustered + 1));
         if (ZXParty.IsHost) ZXParty.Configure(draft);
         Update();
     }
@@ -274,11 +320,19 @@ internal sealed class ZXPartyMenu
             text => int.TryParse(text, out int value) && value != int.MinValue);
     }
 
+    private void RequestMap()
+    {
+        if (shownMap != ZXParty.Setup && ZXParty.State != Phase.Idle) return;
+        install?.Request();
+        Update();
+    }
+
     private void InspectMap()
     {
-        if (shownMap == null || generation != null || previewAt != 0) return;
+        if (shownMap == null || generation != null || previewAt != 0 || recovering || install?.AvailableLocally == false) return;
         if (previewImage == null)
         {
+            previewError = null;
             previewAt = Stopwatch.GetTimestamp();
             Update();
             return;
@@ -291,14 +345,26 @@ internal sealed class ZXPartyMenu
     {
         if (generation?.IsCompleted == true)
         {
-            if (generation.IsFaulted) DXLog.Write("Map preview failed: " + generation.Exception);
-            else if (generating != starts) generation.Result.Dispose();
-            else previewImage = largeMap.Image = terrain.Image = thumbnail.Image = new DXImageBitmap(generation.Result);
+            if (generation.IsFaulted)
+            {
+                DXLog.Write("Map preview failed: " + generation.Exception);
+                if (generating == starts && shownMap?.IsWorkshop == true)
+                    previewError = generation.Exception.InnerException is System.IO.InvalidDataException reason
+                        ? reason.Message : "Cannot load this Workshop level. Choose another map.";
+            }
+            else if (generating != starts || recovering) generation.Result.Image.Dispose();
+            else
+            {
+                var (image, cells, blocked) = generation.Result;
+                previewError = blocked;
+                previewImage = largeMap.Image = terrain.Image = thumbnail.Image = new DXImageBitmap(image);
+                if (shownMap.IsWorkshop) summary[0].Text = details[0].Text = size.Text = cells + " × " + cells + " cells";
+            }
             generation = null;
             generating = null;
         }
         // Generation uses the global simulation grid. Serialize workers and coalesce rapid edits.
-        if (generation != null || previewAt == 0 || Stopwatch.GetTimestamp() < previewAt) return;
+        if (recovering || generation != null || previewAt == 0 || Stopwatch.GetTimestamp() < previewAt) return;
         previewAt = 0;
         var map = shownMap;
         var points = generating = starts;
@@ -310,7 +376,7 @@ internal sealed class ZXPartyMenu
         foreach (var (map, pin, seat) in pins)
         {
             // Visible includes the active tab. Prepare the hidden views before they are opened.
-            bool occupied = previewImage != null && seat < starts.Length;
+            bool occupied = previewImage != null && previewError == null && seat < starts.Length;
             pin.Visible = occupied;
             if (!occupied) continue;
             var position = starts[seat];
@@ -329,33 +395,42 @@ internal sealed class ZXPartyMenu
     private void BindMap(CoopSetup map, int players)
     {
         ReleasePreview();
-        starts = map == null ? null : new PointF[players];
-        previewAt = map == null ? 0 : Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
+        previewError = null;
+        ulong id = recovering ? 0 : map?.WorkshopId ?? 0;
+        if ((install?.Id ?? 0) != id)
+        {
+            install?.Dispose();
+            install = id == 0 ? null : new ZXCoopWorkshop.Install(id);
+        }
+        starts = map == null || recovering || install?.AvailableLocally == false ? null : new PointF[players];
+        previewAt = starts == null ? 0 : Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
         if (map == null)
         {
             mapName.Text = "Waiting for host";
             foreach (var field in details) field.Text = " ";
             return;
         }
-        foreach (var tile in gallery) tile.Value.Visible = tile.Key == map.Theme;
-        var name = ZXMapTheme.GetDictionary3()[map.Theme].Name;
+        foreach (var tile in gallery) tile.Value.Visible = !map.IsWorkshop && tile.Key == map.Theme;
+        var name = map.WorkshopTitle ?? ZXMapTheme.GetDictionary3()[map.Theme].Name;
         FitName(mapName, name);
         FitName(setupName, name);
         int cells = CoopSetup.Sizes[map.SizeIndex];
-        details[0].Text = size.Text = cells + " × " + cells + " cells";
-        details[1].Text = days.Text = CoopSetup.Days[map.DaysIndex] + " days";
-        details[2].Text = population.Text = Difficulty[map.PopulationIndex] + "   " + CoopSetup.Population[map.PopulationIndex] + "%";
+        details[0].Text = size.Text = map.IsWorkshop ? "Workshop" : cells + " × " + cells + " cells";
+        details[1].Text = days.Text = map.IsWorkshop ? "Custom" : CoopSetup.Days[map.DaysIndex] + " days";
+        details[2].Text = population.Text = map.IsWorkshop ? "Map defined" : Difficulty[map.PopulationIndex] + "   " + CoopSetup.Population[map.PopulationIndex] + "%";
         details[3].Text = seed.Text = map.Seed.ToString();
-        spawn.Text = map.Spawn.ToString();
+        spawn.Text = map.IsWorkshop ? "Independent" : map.Spawn.ToString();
         for (int i = 0; i < details.Length; i++) summary[i].Text = (i == 3 ? "Seed   " : "") + details[i].Text;
-        summary[4].Text = "Spawn   " + map.Spawn;
+        summary[4].Text = "Spawn   " + spawn.Text;
     }
 
     internal void Close()
     {
         DXModalScreen.RemoveModal(window);
         DXGame.Current.Paused = wasPaused;
+        benchmark.Cancel();
         ReleasePreview();
+        install?.Dispose();
         portraits.Dispose();
         DXLog.Write("Window Hide: Multiplayer");
         closed();
@@ -413,19 +488,26 @@ internal sealed class ZXPartyMenu
         var state = ZXParty.State;
         bool host = ZXParty.IsHost, idle = state == Phase.Idle;
         var map = idle ? draft : ZXParty.Setup;
+        benchmark.Poll(generation != null || previewAt != 0);
         int players = ZXParty.PlayerCount;
         bool rosterChanged = shownRevision != ZXParty.RosterRevision || shownPlayers != players;
+        bool recoveryChanged = recovering != ZXParty.Recovering || recoveryStatus != ZXParty.RecoveryStatus;
+        recovering = ZXParty.Recovering;
+        recoveryStatus = ZXParty.RecoveryStatus;
+        bool installationChanged = install?.Poll() == true;
         bool due = generation == null && previewAt != 0 && Stopwatch.GetTimestamp() >= previewAt;
-        if (shownPhase == state && invitation == ZXParty.InvitedBy && !rosterChanged && shownMap == map && shownColors == ZXParty.Colors &&
+        if (!recoveryChanged && !installationChanged && shownPhase == state && invitation == ZXParty.InvitedBy && !rosterChanged && shownMap == map && shownColors == ZXParty.Colors &&
             canInvite == ZXParty.CanInvite && pickingColor == ZXParty.PickingColor && error == null && !due && generation?.IsCompleted != true) return;
         if (page == Page.Friends && !ZXParty.CanInvite || page == Page.Saves && !ZXParty.CanLoad ||
-            (page == Page.Setup || page == Page.Preview) && map == null)
+            page == Page.Workshop && (!CanEdit || map == null) || recovering && page != Page.Play ||
+            (page == Page.Setup || page == Page.Preview || page == Page.Benchmark) && map == null)
         {
             Show(Page.Play);
             if (error != null) status.Text = error;
             return;
         }
-        if (shownPlayers != players || shownMap != map && shownMap?.SameMap(map) != true) BindMap(map, players);
+        if (recoveryChanged || installationChanged || shownPlayers != players || shownMap != map && shownMap?.SameMap(map) != true)
+            BindMap(map, players);
         shownMap = map;
         UpdatePreview();
         BindPins();
@@ -457,12 +539,16 @@ internal sealed class ZXPartyMenu
         previousColor.Visible = nextColor.Visible = resume == null && !ZXParty.ReceivingSave;
         loadGame.Visible = loadGame.Enabled = ZXParty.CanLoad;
         loadGame.Text = resume == null ? "Load game" : "New game";
-        startInfo.Text = map == null ? " " : "Spawn type: " + map.Spawn +
+        bool workshop = map?.IsWorkshop == true;
+        startInfo.Text = map == null ? " " : (workshop ? "Steam Workshop  ·  " + map.WorkshopId : "Spawn type: " + map.Spawn) +
             (resume == null ? "" : "     ·     " + (resume.Automatic ? "Autosave" : "Saved game") + "     ·     " + resume.Time);
-        bool editable = CanEdit;
+        bool editable = CanEdit && !recovering;
         title.Text = page switch {
             Page.Setup => "Game setup", Page.Friends => "Invite a friend", Page.Saves => "Load multiplayer game",
-            Page.Preview => ZXMapTheme.GetDictionary3()[map.Theme].Name, _ => "Multiplayer"
+            Page.Workshop => "Steam Workshop",
+            Page.Benchmark => "PC benchmark",
+            Page.Preview => workshop ? Fit(title.TextRenderer, title.Width, map.WorkshopTitle) : ZXMapTheme.GetDictionary3()[map.Theme].Name,
+            _ => "Multiplayer"
         };
         (string message, string action) = state switch
         {
@@ -483,33 +569,80 @@ internal sealed class ZXPartyMenu
             Phase.Ready => ("You’re ready. Waiting for the host to start.", null),
             _ => ("Synchronizing map settings…", null)
         };
+        string notice = previewError ?? install?.Message;
+        mapNotice.Text = setupNotice.Text = previewImage == null ? notice ?? " " : " ";
         if (page == Page.Friends) (message, action) = ("Select an online friend.", "Send invite");
         else if (page == Page.Saves) (message, action) = ("Only saves for this exact Steam party are listed.", "Load game");
-        else if (map != null && previewImage == null)
-            message = busy ? "Generating a " + players + "-player map…" : "Map preview failed. Retry or choose another seed.";
-        bool allReady = page == Page.Play && ZXParty.CanStart && error == null && StagePreviewReady;
+        else if (page == Page.Workshop) (message, action) = workshopMaps.Count == 0
+            ? ("No installed Workshop levels. Subscribe in Steam first.", "Refresh")
+            : ("Choose an installed survival map.", "Select map");
+        else if (map != null && (previewImage == null || previewError != null))
+            message = notice ?? (busy ? (workshop ? "Checking the installed Workshop map…" : "Generating a " + players + "-player map…")
+                : "Map preview failed. Retry or choose another seed.");
+        bool restoring = recovering || !string.IsNullOrEmpty(recoveryStatus);
+        bool allReady = !restoring && page == Page.Play && ZXParty.CanStart && error == null && StagePreviewReady;
         readyMark.Visible = allReady && players > 1;
-        status.TextRenderer.ColorText = error != null ? Warning : allReady ? Bright : Cream;
-        status.Text = error ?? message;
-        back.Text = page != Page.Play ? "Back to party" : idle ? "Main menu" : "Leave party";
+        status.TextRenderer.ColorText = error != null || previewError != null && page == Page.Play ? Warning : allReady ? Bright : Cream;
+        status.Text = !string.IsNullOrEmpty(recoveryStatus) ? recoveryStatus : error ?? message;
+        back.Text = page == Page.Workshop ? "Back to setup" : page != Page.Play ? "Back to party" : idle ? "Main menu" : "Leave party";
         back.Enabled = generation == null || page != Page.Play;
-        primary.Text = action ?? (host && state == Phase.Connected ? "Start game" : "Waiting");
-        primary.Enabled = action != null && (page != Page.Play || idle || StagePreviewReady && (!host || ZXParty.CanStart));
+        primary.Text = restoring ? "Rejoining…" : action ?? (host && state == Phase.Connected ? "Start game" : "Waiting");
+        primary.Enabled = !restoring && action != null && page is not (Page.Preview or Page.Setup) &&
+            (page != Page.Play || idle || StagePreviewReady && (!host || ZXParty.CanStart));
         primary.Symbol.Visible = page == Page.Play && (idle || host && (ZXParty.CanStart || state == Phase.Connected));
         primary.Symbol.Image = Art(idle ? "Allies" : "Ready");
         primary.Caption.X = (primary.Symbol.Visible ? 72 : 46)*ui.Scale;
-        setupTab.Enabled = map != null;
+        setupTab.Enabled = map != null && !restoring;
         setupTab.Text = editable ? "Game setup" : "Map settings";
-        roll.Enabled = editSeed.Enabled = editable;
-        foreach (var button in editors) button.Enabled = editable;
-        viewMap.Text = previewImage != null ? "Enlarge map" : busy ? "Generating…" : "Retry preview";
-        viewMap.Enabled = terrain.Enabled = thumbnail.Enabled = map != null && !busy;
-        hint.Text = previewImage == null ? message : resume != null ? "Map settings are locked for a saved game." :
+        workshopPicker.Visible = editable;
+        workshopPicker.Enabled = editable && generation == null;
+        useGenerator.Visible = useGenerator.Enabled = workshop && editable;
+        roll.Visible = editSeed.Visible = !workshop;
+        roll.Enabled = editSeed.Enabled = editable && !workshop;
+        foreach (var button in editors)
+        {
+            bool biome = button.Shortcut != DXKeys.None;
+            button.Visible = biome || !workshop;
+            button.Enabled = editable && (biome || !workshop);
+        }
+        bool missing = install?.AvailableLocally == false;
+        installMap.Visible = missing;
+        installMap.Enabled = !restoring && install?.Action != null;
+        installMap.Text = install?.Action ?? "Steam…";
+        viewMap.Visible = !missing;
+        viewMap.Text = previewImage != null ? "Enlarge map" : busy ? (workshop ? "Checking…" : "Generating…") : "Retry preview";
+        viewMap.Enabled = terrain.Enabled = thumbnail.Enabled = !restoring && map != null && !busy && !missing;
+        hint.Text = previewError ?? (previewImage == null ? message : resume != null ? "Map settings are locked for a saved game." :
+            workshop ? "Verified Steam Workshop map. Each player has a separate Command Center." :
             map.Spawn switch {
                 CoopSpawn.Balanced => "Natural clearings with wood and stone in reach of every Command Center.",
                 CoopSpawn.Random => "Natural clearings. Nearby resources depend entirely on the map.",
+                CoopSpawn.Clustered => "Neighboring Command Centers in one clearing, each with wood and stone.",
                 _ => "Evenly spaced clearings with matching starting resources."
-            };
+            });
+        benchmark.Bind(map, players, restoring, resume != null);
+    }
+
+    private void OpenWorkshop()
+    {
+        if (!CanEdit) return;
+        workshopMaps = ZXSteam.GetList29();
+        friends.DeleteAllRows();
+        ids.Clear();
+        var renderer = ZXWindowManager.GetRenderer47();
+        int selection = 0;
+        for (int i = 0; i < workshopMaps.Count; i++)
+        {
+            var info = workshopMaps[i];
+            info.PreviewImage?.Dispose();
+            info.PreviewImage = null;
+            string text = ZXCoopWorkshop.Title(info) + "    ·    " + info.Author + "    ·    " + info.SteamID;
+            friends.AddRow(renderer.CreateObject(Fit(renderer, 955 * ui.Scale, text), MiddleCenter));
+            if (shownMap.WorkshopId == info.SteamID) selection = i;
+        }
+        friends.SelectedIndex = workshopMaps.Count == 0 ? -1 : selection;
+        friends.Update();
+        Show(Page.Workshop);
     }
 
     private void OpenSaves()
@@ -529,9 +662,10 @@ internal sealed class ZXPartyMenu
         foreach (var save in saves)
         {
             var map = save.Setup;
-            string name = ZXMapTheme.GetDictionary3()[map.Theme].Name;
-            string text = $"{save.Utc.ToLocalTime():yyyy-MM-dd  HH:mm}    ·    {save.Time}    ·    {name}    ·    " +
-                $"{CoopSetup.Sizes[map.SizeIndex]}    ·    {map.Spawn}" + (save.Automatic ? "    ·    Autosave" : "");
+            string name = map.IsWorkshop ? $"Workshop  ·  {map.WorkshopTitle}  ·  {map.WorkshopId}" :
+                $"{ZXMapTheme.GetDictionary3()[map.Theme].Name}    ·    {CoopSetup.Sizes[map.SizeIndex]}    ·    {map.Spawn}";
+            string text = $"{save.Utc.ToLocalTime():yyyy-MM-dd  HH:mm}    ·    {save.Time}    ·    {name}" +
+                (save.Automatic ? "    ·    Autosave" : "");
             friends.AddRow(renderer.CreateObject(Fit(renderer, 955 * ui.Scale, text), MiddleCenter));
         }
         friends.SelectedIndex = 0;

@@ -16,6 +16,7 @@ internal static partial class ZXCoop
 	private static void PrepareHistory()
 	{
 		var resume = ZXParty.Resume;
+		turnBase = resume?.Header.Turns ?? 0;
 		journal = ZXParty.IsHost ? new CoopJournal(resume) : null;
 		playback = resume == null ? null : new CoopSave.Playback(resume);
 		replayTurn = 0;
@@ -36,22 +37,32 @@ internal static partial class ZXCoop
 
 	// Called on the drawing thread between fixed ticks. Snapshot before closing
 	// transport links: the departed player's identity still belongs to this world.
+	private static CoopSave.Info DescribeWorld(bool automatic, out CoopCheckpoint proof)
+	{
+		DXSimulationRandom.Enter();
+		try { proof = CaptureState(false); }
+		finally { DXSimulationRandom.Exit(); }
+		var level = ZXLevelState.GetInstance();
+		return new CoopSave.Info {
+			Setup = ZXParty.Setup, Owners = ZXParty.Resume?.Header.Owners ?? ZXParty.SteamRoster(),
+			Colors = ZXParty.Colors, Turns = WorldTurn, Utc = DateTime.UtcNow,
+			Automatic = automatic, Day = level.ColonyDays, Hour = level.ColonyHourOfDay
+		};
+	}
+
+	internal static CoopSave WorldForRecovery()
+	{
+		var info = DescribeWorld(true, out var proof);
+		return CoopSave.Decode(CoopSave.Encode(info, proof, journal), ZXParty.SteamRoster());
+	}
+
 	private static string Save(bool automatic, out bool success)
 	{
 		success = false;
-		if (!CanSave) return "Wait until the match has started to save.";
-		var level = ZXLevelState.GetInstance();
-		var info = new CoopSave.Info {
-			Setup = ZXParty.Setup, Owners = ZXParty.Resume?.Header.Owners ?? ZXParty.SteamRoster(),
-			Colors = ZXParty.Colors, Turns = journal.TotalTurns(session.Turn), Utc = DateTime.UtcNow,
-			Automatic = automatic, Day = level.ColonyDays, Hour = level.ColonyHourOfDay
-		};
+		if (!CanSave || !automatic && (ZXParty.Recovering || rebuildPending)) return "Wait until all colonies are ready to save.";
 		try
 		{
-			CoopCheckpoint proof;
-			DXSimulationRandom.Enter();
-			try { proof = CaptureState(false); }
-			finally { DXSimulationRandom.Exit(); }
+			var info = DescribeWorld(automatic, out var proof);
 			CoopSave.Store(ZXParty.SaveDirectory, info, proof, journal);
 			success = true;
 			DXLog.Write($"Multiplayer {(automatic ? "autosave" : "save")}: {info.Time}, turn {info.Turns}.");
@@ -87,7 +98,11 @@ internal static partial class ZXCoop
 			if (!proof.Matches(save.Proof))
 			{
 				DXLog.Write("Multiplayer save mismatch: " + save.Proof.Compare(proof, 0, 1));
-				throw new InvalidDataException("The saved world could not be reproduced. No new orders were accepted.");
+				// For a confirmed desync the host may itself have been the
+				// outlier. Trust only unanimous proof of a clean replay; never
+				// relax the checkpoint of a user save or a normal reconnection.
+				if (!ZXParty.ReplayingDrift)
+					throw new InvalidDataException("The saved world could not be reproduced. No new orders were accepted.");
 			}
 			playback.Dispose();
 			playback = null;
@@ -95,7 +110,8 @@ internal static partial class ZXCoop
 			DXGame.Current.Paused = true;
 			waiting.Restart();
 			using var presentation = DXSimulationRandom.Presentation();
-			DXLog.Write($"Multiplayer save restored and verified at turn {replayTurn}.");
+			RestoreView();
+			DXLog.Write($"Multiplayer history replayed to turn {replayTurn}. Awaiting peer verification.");
 			ZXSystem_GameLevel.GetInstance().DoAction590("Checking restored colonies…", Color.Gold, 0);
 			return NetworkStepResult.Hold;
 		}
@@ -107,8 +123,7 @@ internal static partial class ZXCoop
 			ZXSystem_GameLevel.GetInstance().DoAction590($"Restoring {save.Header.Time}   ·   {percent}%", Color.Gold, 0);
 		}
 		playback.Apply(replayTurn++, session);
-		ZXColonySurvival.Tick();
-		DXGame.Current.Paused = session.Paused || pendingMayors != 0;
+		FinishTurn();
 		if (ZXColonySurvival.Defeated) throw new InvalidDataException("The saved match ended before its checkpoint.");
 		return DXGame.Current.Paused ? NetworkStepResult.Hold : NetworkStepResult.Advance;
 	}

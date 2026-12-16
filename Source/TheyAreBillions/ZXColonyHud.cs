@@ -4,6 +4,7 @@ using System.Drawing;
 using DXVision;
 using DXVision.GUI;
 using ZX;
+using ZX.GUI;
 using static ZXCoopSkin;
 using static System.Drawing.ContentAlignment;
 using Ledger = ZXColonyLedger;
@@ -13,6 +14,10 @@ internal sealed class ZXColonyHud : IDisposable
     private enum Drawer { Closed, Scores, Trade }
     private readonly ZXCoopSkin ui = new ZXCoopSkin();
     private readonly DXObject root, dock, plate;
+    private readonly ZXCoopTelemetry telemetry;
+    private readonly ZXCoopSignals.Overlay signals;
+    private readonly DXObject rescueLayer;
+    private readonly ZXColonyRescueHud rescue;
     private readonly DXTextObject localScore;
     private readonly byte local = ZXColonies.Local;
     private readonly int players = ZXCoop.PlayerCount;
@@ -28,8 +33,10 @@ internal sealed class ZXColonyHud : IDisposable
     private bool peeking;
     private DXKeys consumed;
 
-    internal ZXColonyHud(DXObject parent)
+    internal ZXColonyHud(DXObject parent, OMiniMap map)
     {
+        telemetry = new ZXCoopTelemetry(ui, parent);
+        signals = new ZXCoopSignals.Overlay(map, ui.Scale);
         root = ui.Box(parent, parent.Width/ui.Scale - 1920, parent.Height/ui.Scale - 1080, 1920, 1080);
         root.Z = 1000000;
         bool solo = players == 1;
@@ -39,15 +46,21 @@ internal sealed class ZXColonyHud : IDisposable
         var scoresTab = ui.Button(dock, 0, 0, 103, 53, () => Toggle(Drawer.Scores));
         if (!solo) ui.Button(dock, 103, 0, 99, 53, () => Toggle(Drawer.Trade));
         localScore = ui.Label(scoresTab, " ", 39, 5, 58, 43, 21, Ivory, true, MiddleRight);
-        if (!solo) Ledger.Transferred += Transferred;
-        Update();
+        if (!solo)
+        {
+            rescueLayer = ui.Box(root, 0, 0, 1920, 1080);
+            rescue = new ZXColonyRescueHud(ui, rescueLayer);
+            Ledger.Transferred += Transferred;
+        }
+        // Construction can run from the intro animation's render callback.
+        // Add scene-level markers and status plates only on the next frame.
     }
 
-    // Keep the full-screen container transparent to world selection. Only the
-    // visible face of a drawer and the two added buttons own pointer input.
+    // Keep all non-interactive overlays transparent to world selection.
     internal bool Contains(PointF point) => dock.PreComputedVisible &&
         (dock.ContainsPixelInObjectArea(point) || current == Drawer.Scores && scores.ContainsPixelInObjectArea(point) ||
-            current == Drawer.Trade && trade.Panel.ContainsPixelInObjectArea(point));
+            current == Drawer.Trade && trade.Panel.ContainsPixelInObjectArea(point) ||
+            current != Drawer.Trade && rescue?.Contains(point) == true);
 
     private void Toggle(Drawer drawer)
     {
@@ -63,6 +76,7 @@ internal sealed class ZXColonyHud : IDisposable
         if (drawer == Drawer.Trade && trade == null) trade = new ZXTradePanel(ui, root, portraits);
         if (scores != null) scores.Visible = drawer == Drawer.Scores;
         if (trade != null) trade.Panel.Visible = drawer == Drawer.Trade;
+        if (rescueLayer != null) rescueLayer.Visible = drawer != Drawer.Trade;
         current = drawer;
         plate.Image = Art(drawer == Drawer.Scores ? "DockScores" : drawer == Drawer.Trade ? "DockTrade" : "Dock");
         refreshAt = 0;
@@ -122,10 +136,14 @@ internal sealed class ZXColonyHud : IDisposable
     // fields here, and only rebuild a text texture if its number changed.
     internal void Update()
     {
-        if (!ZXCoop.Started || !root.Visible) return;
+        if (!ZXCoop.Started) return;
         long now = Stopwatch.GetTimestamp();
+        signals.Update(now);
         if (now < refreshAt) return;
         refreshAt = now + Stopwatch.Frequency/5;
+        telemetry.Update(now);
+        if (!root.Visible) return;
+        if (current != Drawer.Trade) rescue?.Update();
         var ours = Ledger.Stats(local);
         if (ours.Score != lastScore) ui.Number(localScore, lastScore = ours.Score, 21, true);
         if (current == Drawer.Trade) trade.Update();
@@ -149,7 +167,10 @@ internal sealed class ZXColonyHud : IDisposable
 
     internal bool KeyDown(DXKeys key)
     {
-        if (!dock.PreComputedVisible || !ZXCoop.Started) return false;
+        if (!ZXCoop.Started) return false;
+        if (consumed == key && key != DXKeys.None) return true;
+        if (ZXParty.RecoveryKey(key)) { consumed = key; return true; }
+        if (!dock.PreComputedVisible) return false;
         if (key == DXKeys.Oem3)
         {
             if (!peeking)
@@ -160,8 +181,9 @@ internal sealed class ZXColonyHud : IDisposable
             }
             return true;
         }
-        if (consumed == key && key != DXKeys.None) return true;
-        if ((key == DXKeys.S || players > 1 && key == DXKeys.T) && DXInputState.Current.IsKeyPressed(DXKeys.Control) &&
+        if (key == DXKeys.F8) telemetry.Toggle();
+        else if (key == DXKeys.F9) ZXCoopSignals.Jump();
+        else if ((key == DXKeys.S || players > 1 && key == DXKeys.T) && DXInputState.Current.IsKeyPressed(DXKeys.Control) &&
             DXInputState.Current.IsKeyPressed(DXKeys.Shift))
             Toggle(key == DXKeys.S ? Drawer.Scores : Drawer.Trade);
         else if (key == DXKeys.Escape && current != Drawer.Closed) Toggle(current);
@@ -197,6 +219,8 @@ internal sealed class ZXColonyHud : IDisposable
     public void Dispose()
     {
         if (players > 1) Ledger.Transferred -= Transferred;
+        telemetry.Dispose();
+        signals.Dispose();
         root.RemoveFromParent();
         portraits?.Dispose();
     }

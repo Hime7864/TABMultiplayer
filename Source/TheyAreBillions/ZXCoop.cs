@@ -42,13 +42,24 @@ internal static partial class ZXCoop
 		byte local = ZXParty.LocalSeat;
 		int playerCount = ZXParty.PlayerCount;
 		var game = ZXGame.GetInstance();
-		game.ResetNetworkClock();
-		// Warm pooled clones consume a different number of IDs than new ones.
-		DXEntityPool.Clear();
+		bool rebuild = Active;
+		void ResetWorld()
+		{
+			if (rebuild)
+			{
+				game.DoAction192();
+				game.ClearEntities();
+			}
+			game.ResetNetworkClock();
+			// Warm pooled clones consume a different number of IDs than new ones.
+			DXEntityPool.Clear();
+			DXSimulationRandom.Reset(seed);
+		}
+		if (!rebuild) ResetWorld();
+		reported = false;
 		matchInfo = $"Multiplayer: seat {local} of {playerCount} players, seed {seed}, {setup.Theme}, {CoopSetup.Sizes[setup.SizeIndex]} cells, {CoopSetup.Days[setup.DaysIndex]} days, {CoopSetup.Population[setup.PopulationIndex]}% infected, {setup.Spawn} starts.";
 		DXLog.Write(matchInfo);
 		ZXGame.DoAction673(ZXGame.ZXPlayerModeType.Multiplayer);
-		DXSimulationRandom.Reset(seed);
 		ZXColonies.Local = local;
 		bool SendFrame(byte[] data)
 		{
@@ -58,6 +69,7 @@ internal static partial class ZXCoop
 			return sent;
 		}
 		PrepareHistory();
+		workshop = setup.IsWorkshop ? new WorkshopEvents() : null;
 		session = new CoopLockstep(seed, playerCount, ZXParty.LocalLink, SendFrame, Apply, CaptureCheckpoint, ZXParty.Seats, journal);
 		game.InputEnabled = false;
 		game.ResetInput();
@@ -69,6 +81,11 @@ internal static partial class ZXCoop
 			DXSimulationRandom.Enter();
 			try
 			{
+				if (setup.IsWorkshop)
+				{
+					ZXCoopWorkshop.Start(setup, playerCount);
+					return;
+				}
 				var map = MapParameters(setup, playerCount);
 				ZXGameState.SetInstance(new ZXGameState(map.Name) { GameMode = ZXGameModeType.Survival, SurvivalModeParams = map });
 				ZXLevelState.SetInstance(new ZXLevelState());
@@ -93,7 +110,7 @@ internal static partial class ZXCoop
 			DXSimulationRandom.Enter();
 			try { game.CurrentGameSystem.DoAction805(); }
 			finally { DXSimulationRandom.Exit(); }
-		}, tips, arg162: true);
+		}, tips, arg162: true, beforeLoad: rebuild ? ResetWorld : null);
 	}
 
 	internal static void Ready()
@@ -107,6 +124,9 @@ internal static partial class ZXCoop
 		waiting.Restart();
 		foreach (Structure structure in ZXColonies.Entities<Structure>()) ZXColonyLedger.Refresh(structure);
 		foreach (HumanArmyUnit soldier in ZXColonies.Entities<HumanArmyUnit>()) ZXColonyLedger.Refresh(soldier);
+		// The fade ends on the presentation clock. Queue the opening event now;
+		// its first action runs only after the initial state barrier is sealed.
+		workshop?.Enqueue(ZXLevelExtension.GetInstance().ScriptOnGameStart);
 		DXGame.Current.NetworkStep = Step;
 		DXGame.Current.RestoringNetwork = Restoring;
 	}
@@ -126,6 +146,8 @@ internal static partial class ZXCoop
 
 	private static NetworkStepResult Step()
 	{
+		if (!Started || rebuildPending || ZXParty.Recovering || ZXParty.LinkInterrupted || session.Desynced)
+			return NetworkStepResult.Hold;
 		if (leaving || failure != null || ZXLevelState.GetInstance().EndStatus != 0)
 		{
 			if (Restoring)
@@ -141,8 +163,10 @@ internal static partial class ZXCoop
 			int previous = session.Turn;
 #if COLONY_CHECK
 			CheckInputs(previous);
+			if (HoldScenario || ZXParty.Recovering || rebuildPending || session.Desynced) return NetworkStepResult.Hold;
 #endif
-			bool advance = session.Step();
+			if (ZXParty.IsHost) session.SuggestedLead = ZXParty.SuggestedLead;
+			session.Step();
 			if (session.Turn != previous)
 			{
 				if (previous == 0)
@@ -156,8 +180,7 @@ internal static partial class ZXCoop
 					if (PlayerCount > 1 || ZXParty.Resume != null) ZXSystem_GameLevel.GetInstance().DoAction528();
 				}
 				waiting.Restart();
-				ZXColonySurvival.Tick();
-				DXGame.Current.Paused = session.Paused || pendingMayors != 0;
+				FinishTurn();
 #if COLONY_CHECK
 				CheckResult(session.Turn);
 #endif
@@ -166,26 +189,26 @@ internal static partial class ZXCoop
 			{
 				// Slow peers can still be restoring. Lobby heartbeats detect disconnects
 				// until their initial checkpoint arrives.
-				if ((previous != 0 || ZXParty.Resume == null) && waiting.Elapsed.TotalSeconds > (previous == 0 ? 180 : 30))
+				if (previous == 0 && ZXParty.Resume == null && waiting.Elapsed.TotalSeconds > 180)
 					failure = "Timed out waiting for the other player.";
 				return NetworkStepResult.AwaitInput;
 			}
-			return advance && pendingMayors == 0 && !ZXColonySurvival.Defeated ? NetworkStepResult.Advance : NetworkStepResult.Hold;
+			return !DXGame.Current.Paused && !ZXColonySurvival.Defeated ? NetworkStepResult.Advance : NetworkStepResult.Hold;
 		}
 		catch (Exception ex) when (ex is IOException || ex is InvalidDataException)
 		{
 			DXGame.Current.RestoringNetwork = false;
-			if (session.Desynced) RecordDesync();
-			else failure = ex.Message;
+			if (!session.Desynced) failure = ex.Message;
 			return NetworkStepResult.Hold;
 		}
 	}
 
 	internal static bool IsCurrentCheckpoint(int number) => Active && session.IsCurrentCheckpoint(number);
+	internal static int ConflictTurn => session.DesyncTurn;
 
 	private static void RecordDesync()
 	{
-		failure = CoopLockstep.DesyncReason(session.DesyncTurn);
+		reported = true;
 		string report = $"{DateTime.UtcNow:O}  Build {typeof(ZXCoop).Module.ModuleVersionId:N}\n{matchInfo}\n" +
 			session.DesyncReport();
 		DXLog.Write(report);
@@ -200,7 +223,7 @@ internal static partial class ZXCoop
 	{
 		if (Active)
 		{
-			if (session.Desynced && failure == null) RecordDesync();
+			if (session.Desynced && !reported) RecordDesync();
 			string recovery = SaveOnDeparture();
 			if (recovery != null && (failure ?? reason) != null) reason = (failure ?? reason) + " " + recovery;
 			else reason = failure ?? reason;
@@ -213,16 +236,41 @@ internal static partial class ZXCoop
 	internal static void Pump()
 	{
 		if (!Active) return;
+#if COLONY_CHECK
+		if (CheckRequested && Started && !leaving)
+		{
+			try { ZXParty.PumpCheck(); }
+			catch (Exception ex) when (CoopSave.FileError(ex)) { FinishCheck(ex.Message); }
+		}
+#endif
+		if (rebuildPending && !leaving)
+		{
+			RebuildWorld();
+			return;
+		}
+		if (!leaving && failure == null && !ZXParty.Recovering && Started && !Restoring)
+		{
+			if (session.Desynced)
+			{
+				if (!reported) RecordDesync();
+				if (session.Turn == 0) failure = "Initial colony states differ. No orders were accepted.";
+				else ZXParty.RequestSync(true);
+			}
+			else if (session.Turn > 0 && waiting.Elapsed.TotalSeconds > 30) ZXParty.RequestSync(false);
+		}
 		if (failure != null && !leaving)
 		{
 #if COLONY_CHECK
 			if (CheckRequested) FinishCheck(failure);
 #endif
-			if (session.Desynced && ZXParty.NotifyingDesync(session.DesyncTurn)) return;
 			leaving = true;
 			ZXParty.Fail(failure);
 		}
-		if (!leaving && Started && !Restoring && session.CanIssueOrders) PumpMayors();
+		if (!leaving && Started && !Restoring && !ZXParty.Recovering && session.CanIssueOrders)
+		{
+			workshop?.Present();
+			if (workshop?.Waiting != true || mayorWindow != null) PumpMayors();
+		}
 		if (leaving && !ZXGame.GetInstance().Flag15) ZXGame.GetInstance().DoAction717(null, arg123: true);
 	}
 
@@ -232,12 +280,17 @@ internal static partial class ZXCoop
 		SaveOnDeparture();
 		ClearHistory();
 		ResetElections();
+		workshop?.CloseWindow();
+		workshop = null;
 		if (session.Turn == 0) DXGame.Current.InputEnabled = true;
 		session = null;
 		ZXColonyLedger.Reset();
 		ZXColonySurvival.Reset();
 		ZXColonies.Local = 0;
-		leaving = shift = false;
+		leaving = shift = reported = rebuildPending = false;
+		priorGroups = null;
+		priorView = null;
+		turnBase = 0;
 		failure = null;
 		waiting.Reset();
 		ZXParty.Leave();
@@ -248,7 +301,8 @@ internal static partial class ZXCoop
 
 	private static bool Queue(Order order)
 	{
-		if (leaving || failure != null || !session.CanIssueOrders) return false;
+		if (leaving || failure != null || ZXParty.Recovering || rebuildPending || !session.CanIssueOrders) return false;
+		if (workshop?.Waiting == true && order.Action is not (Kind.WorkshopChoice or Kind.Mayor)) return false;
 		if (session.Enqueue(order)) return true;
 		ZXSystem_GameLevel.GetInstance().DoAction590("Too many orders in one turn", Color.Orange, 1500);
 		return false;
@@ -268,7 +322,7 @@ internal static partial class ZXCoop
 
 	internal static void Submit(ZXCommand command, ZXCommandTarget target)
 	{
-		if (!session.CanIssueOrders) return;
+		if (ZXParty.Recovering || !session.CanIssueOrders) return;
 		var ids = CSelectable.ConcurrentHashSet2.ToList().Select(x => x.Entity).OfType<ZXEntity>()
 			.Where(e => e.Team == ZXTeamType.Player && e.Colony == ZXColonies.Local && e.ID != 0)
 			.Select(e => e.ID).OrderBy(id => id).ToArray();
@@ -293,6 +347,14 @@ internal static partial class ZXCoop
 
 	private static void Apply(byte sender, Order order)
 	{
+		if (order.Action == Kind.WorkshopChoice)
+		{
+			workshop?.Choose(sender, order.Value, order.Slot);
+			return;
+		}
+		// A peer may still have in-flight orders from before the prompt. Do not
+		// change a choice's requirements while the displayed options are frozen.
+		if (workshop?.Waiting == true && order.Action != Kind.Mayor) return;
 		if (order.Action == Kind.Trade)
 		{
 			ZXColonyLedger.Apply(sender, (byte)order.Target, (ZXColonyLedger.Resource)order.Slot, order.Value);
@@ -412,6 +474,7 @@ internal static partial class ZXCoop
 			}
 		}
 		void Resource(int value) => proof.Mix(Part.Economy, (uint)value);
+		workshop?.Checkpoint(Resource);
 		for (byte seat = 0; seat < PlayerCount; seat++)
 		{
 			using var scope = ZXColonies.Use(seat);
@@ -423,6 +486,8 @@ internal static partial class ZXCoop
 			Resource(account.Army); Resource(account.ArmyValue); Resource(account.StructureValue);
 			Resource(account.Kills); Resource(account.BuildingsLost); Resource(account.UnitsLost); Resource(account.Penalty);
 			Resource(colony.WorkersReserved); Resource(ZXColonies.Alive(seat) ? 1 : 0);
+			int rescue = ZXColonySurvival.RescueState(seat);
+			if (rescue != 0) Resource(rescue);
 			Resource(colony.GetValue45()); Resource(colony.GetValue1407()); Resource(colony.GetValue211());
 			var offer = elections[seat];
 			if (offer.First != null)
@@ -438,6 +503,9 @@ internal static partial class ZXCoop
 					Resource(DXHelper_HashCode.From(mayor.ID));
 					Resource(mayor.Day);
 				}
+			}
+			if (colony.MayorStates.Count != 0 || workshop != null)
+			{
 				Resource(colony.BonusEntityTemplates.Count);
 				foreach (var reward in colony.BonusEntityTemplates)
 				{

@@ -59,7 +59,30 @@ internal static partial class ZXCoop
         try
         {
             if (checkMap == null) StartCheck();
+            if (scenario == "benchmark" && previewStarts == null)
+            {
+                ZXParty.PumpCheck();
+                if (menu != null && ZXParty.PlayerCount == ZXParty.CheckCount && menu.ExerciseBenchmark(checkMap, SaveScreen, Record))
+                {
+                    checkMap = ZXParty.Setup;
+                    previewStarts = menu.CheckStarts;
+                }
+                return;
+            }
+            if (localLevel != null && previewStarts == null && menu != null && ZXParty.Setup?.Revision == 2)
+            {
+                ZXParty.PumpCheck();
+                if (!menu.ExerciseWorkshopPreview(scenario == "blocked", SaveScreen)) return;
+                previewStarts = menu.CheckStarts;
+                Record($"Workshop: {checkMap.WorkshopTitle}, verified lobby and enlarged terrain, {previewStarts.Length} seats");
+                if (scenario == "blocked") { FinishCheck(null); return; }
+            }
             ZXParty.StageCheck(checkMap, menu);
+            if (localLevel == null && menu?.StagePreviewReady == true && ZXParty.Setup.Revision == 2 && previewStarts == null)
+            {
+                previewStarts = menu.CheckStarts;
+                if (scenario == "hud") SaveScreen("Party");
+            }
             if (!loggedStage && (ZXParty.CanStart || ZXParty.State == ZXParty.Phase.Ready) && ZXParty.Setup?.Revision == 2)
             {
                 Record($"Staged {ZXParty.PlayerCount} players");
@@ -112,7 +135,16 @@ internal static partial class ZXCoop
         checkMap = progression
             ? new CoopSetup(2, seed, theme, size, daysIndex: 0, populationIndex: 0, spawn: spawn)
             : new CoopSetup(2, seed, theme, size, populationIndex: population, spawn: spawn);
+        if (host && localLevel != null && !File.Exists(localLevel)) CreateLevel();
         ZXParty.ConnectCheck(pipe, new CoopSetup(1, 123, theme));
+        if (localLevel != null)
+        {
+            checkMap = ZXCoopWorkshop.StageLocal(localLevel, 7654321987UL, seed).WithRevision(2);
+            var other = checkMap.Encode();
+            other[CoopSetup.LegacyWireSize + sizeof(ulong)] ^= 1;
+            if (ZXCoopWorkshop.Verify(CoopSetup.Decode(other, 0, other.Length), out _))
+                throw new InvalidDataException("Accepted a modified Workshop level");
+        }
     }
 
     private static int Gold(byte seat)
@@ -413,10 +445,23 @@ internal static partial class ZXCoop
         }
     }
 
+    private static bool HoldScenario;
     private static void CheckInputs(int turn)
     {
         if (!CheckRequested) return;
+        HoldScenario = false;
         ZXParty.PumpCheck(DXGame.Current.BatchNetworkChecks ? session : null);
+        DXSimulationRandom.SetSimulationMath();
+        if (ZXParty.Recovering || rebuildPending || session.Desynced || session.Turn != turn)
+        {
+            HoldScenario = true;
+            return;
+        }
+        if (scenario != null)
+        {
+            HoldScenario = !ScenarioInputs();
+            return;
+        }
         if (turn == 0)
         {
             if (DXGame.Current.InputEnabled || session.CanIssueOrders || DXGame.Current.IAIterationInt != 0 || DXPhysicWorld.Iteration != 0)
@@ -583,6 +628,11 @@ internal static partial class ZXCoop
     private static void CheckResult(int turn)
     {
         if (!CheckRequested) return;
+        if (scenario != null)
+        {
+            if (ZXColonySurvival.Defeated) FinishCheck("Unexpected defeat at turn " + WorldTurn);
+            return;
+        }
         if (trade)
         {
             if (ZXColonySurvival.Defeated) FinishCheck("Trade check lost every center");

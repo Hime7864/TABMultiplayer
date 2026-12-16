@@ -8,7 +8,7 @@ using DXVision;
 using Kind = CoopLockstep.Kind;
 using Order = CoopLockstep.Order;
 
-internal static class Program
+internal static partial class Program
 {
 	private static void Require(bool condition, string error)
 	{
@@ -115,25 +115,31 @@ internal static class Program
 			new Order { Action = Kind.Mayor, Slot = 1, Actors = new ulong[] { 3 } },
 			new Order { Action = Kind.Mayor, Slot = 1, Value = 2 },
 			new Order { Action = Kind.Mayor, Slot = 0 },
-			new Order { Action = Kind.Mayor, Slot = 5 }
+			new Order { Action = Kind.Mayor, Slot = 5 },
+			new Order { Action = Kind.WorkshopChoice, Value = 0 },
+			new Order { Action = Kind.WorkshopChoice, Value = -1 },
+			new Order { Action = Kind.WorkshopChoice, Value = 1, Target = 1 },
+			new Order { Action = Kind.WorkshopChoice, Value = 1, Shift = true },
+			new Order { Action = Kind.WorkshopChoice, Value = 1, Actors = new ulong[] { 2 } }
 		})
 		{
-			Require(!host.Game.Enqueue(invalid), "Malformed or targeted mayor selection was accepted locally");
+			Require(!host.Game.Enqueue(invalid), "Malformed or targeted " + invalid.Action + " was accepted locally");
 			using var stream = new MemoryStream();
 			CoopLockstep.WriteOrders(new BinaryWriter(stream), new[] { invalid });
 			stream.Position = 0;
 			Reject(() => CoopLockstep.ReadOrders(new BinaryReader(stream), 0, 2));
 		}
 		Require(guest.Game.Enqueue(new Order { Action = Kind.Mayor, Slot = 1, Value = 1 }), "Guest could not choose their mayor");
+		Require(guest.Game.Enqueue(new Order { Action = Kind.WorkshopChoice, Slot = 255, Value = 37 }), "Guest could not answer a map prompt");
 		for (int i = 1; i <= 4; i++)
 		{
 			Require(host.Game.Step() && guest.Game.Step(), "Initial input window stalled");
 			host.Deliver(guest);
 			guest.Deliver(host);
 		}
-		Require(host.Executed.SequenceEqual(new[] { 17, 23, 1 }) && host.Executed.SequenceEqual(guest.Executed), "Guest election changed playback order");
+		Require(host.Executed.SequenceEqual(new[] { 17, 23, 1, 37 }) && host.Executed.SequenceEqual(guest.Executed), "Guest decisions changed playback order");
 		Require(host.State == guest.State, "Order data differed on the wire");
-		Require(host.Senders.SequenceEqual(new byte[] { 0, 1, 1 }) && host.Senders.SequenceEqual(guest.Senders),
+		Require(host.Senders.SequenceEqual(new byte[] { 0, 1, 1, 1 }) && host.Senders.SequenceEqual(guest.Senders),
 			"Peer-relative order authority switched colony owners");
 		for (int i = 5; i < 600; i++)
 		{
@@ -284,7 +290,7 @@ internal static class Program
 
 	private static void RelayedParty(int count)
 	{
-		const int prefix = 10, turns = 225;
+		const int prefix = 14, turns = 225;
 		var peers = Enumerable.Range(0, count).Select(i => new Peer((byte)i, count)).ToArray();
 		int sent = 0, idle = 0;
 		bool Send(byte target, byte[] packet, int size)
@@ -575,6 +581,38 @@ internal static class Program
 		finally { DXSimulationRandom.Exit(); }
 	}
 
+	private static void PartyPerformance()
+	{
+		int[] scores = { 2000, 1900, 1800, 1700 };
+		for (int count = 1; count <= CoopSetup.MaxPlayers; ++count)
+		{
+			Require(CoopPerformance.Usable(2000, count, true) == 2000 - 160 * (count - 1) &&
+				CoopPerformance.Usable(2000, count, false) == 2000, "Host allowance applied to the wrong PC");
+			var pick = CoopPerformance.Recommend(scores, count, out int tested, out byte limiting);
+			Require(pick.HasValue && tested == count && limiting == 0, "Host overhead did not affect limiting PC");
+		}
+		var hosted = CoopPerformance.Recommend(scores, 4, out _, out _).Value;
+		scores[0] = 3000;
+		var faster = CoopPerformance.Recommend(scores, 4, out _, out byte guest).Value;
+		Require(guest == 3 && CoopPerformance.Demand(hosted.Size, hosted.Population) < CoopPerformance.Demand(faster.Size, faster.Population),
+			"Recommendations ignored a stronger host or a slower guest");
+		foreach (int missing in new[] { 0, CoopPerformance.Testing })
+		{
+			scores[3] = missing;
+			Require(!CoopPerformance.Recommend(scores, 4, out int tested, out _).HasValue && tested == 3 &&
+				CoopPerformance.Recommend(scores, 3, out _, out _).HasValue, "Missing or departed seat counted incorrectly");
+		}
+		for (int size = 0; size < CoopSetup.Sizes.Length; ++size)
+		for (int population = 0; population < CoopSetup.Population.Length; ++population)
+		{
+			int cost = CoopPerformance.Demand(size, population);
+			Require((size == 0 || cost > CoopPerformance.Demand(size - 1, population)) &&
+				(population == 0 || cost > CoopPerformance.Demand(size, population - 1)), "Heavier settings lowered CPU estimate");
+		}
+		Require(CoopPerformance.Load(CoopPerformance.Demand(3, 5)) == "Extreme" &&
+			CoopPerformance.Load(CoopPerformance.Demand(0, 1)) == "Light", "Laptop and extreme settings not distinguished");
+	}
+
 	private static void PlacementPaths()
 	{
 		var cells = new uint[16, 16];
@@ -677,7 +715,14 @@ internal static class Program
 				Reject(() => CoopSetup.Decode(invalid, 0, invalid.Length));
 			}
 		}
-		Console.WriteLine("PASS: staged biomes, spawn types, game settings, signed seed, malformed setups");
+		PartyPerformance();
+		Console.WriteLine("PASS: laptop and 512 × 512 CPU warnings, 24 presets, host reserve, guest bottleneck and partial scores");
+		CoopWorkshopChecks.Run();
+		Console.WriteLine("PASS: staged biomes, spawn types, settings, signed seed, Workshop identity, UTF-8 and malformed setups");
+		DelayChecks();
+		Console.WriteLine("PASS: bounded adaptive 2–4 player delay, relay path, jitter, growth, draining and malformed host delay");
+		RepairChecks();
+		Console.WriteLine("PASS: repair guards, new proof barrier, no speculative orders, preserved pause and legacy/continued saves");
 		ArchiveGames();
 		Console.WriteLine("PASS: 1–4 Steam owners, host changes, exact save filter, corrupt inputs, recovery files and continued orders");
 		CameraEdges();
@@ -692,7 +737,7 @@ internal static class Program
 		Solo();
 		Console.WriteLine("PASS: solo opening, orders, pause/resume, no guest waits, transfers, packets or peer hashes");
 		Pair();
-		Console.WriteLine("PASS: delayed loading, two-way start confirmation, early order rejection and normal input after release");
+		Console.WriteLine("PASS: delayed loading, early order rejection, sealed mayor and Workshop choices, malformed input rejection");
 		TradeFrames();
 		Console.WriteLine("PASS: sealed trade authority, target width, amount, resource and payload rejection");
 		NetworkDeadlines();
