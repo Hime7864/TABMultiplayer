@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DXVision</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>11.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <PropertyGroup>
+    <RootNamespace />
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ColonyCheck)' == 'true'">
+    <DefineConstants>$(DefineConstants);COLONY_CHECK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Data" />
+    <Reference Include="ICSharpCode.SharpZipLib" Condition="Exists('refs\ICSharpCode.SharpZipLib.dll')">
+      <HintPath>refs\ICSharpCode.SharpZipLib.dll</HintPath>
+    </Reference>
+    <PackageReference Include="SharpZipLib" Version="[0.86.0]" Condition="!Exists('refs\ICSharpCode.SharpZipLib.dll')" />
+    <Reference Include="Ionic.Zip">
+      <HintPath>$(GameDir)\Ionic.Zip.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

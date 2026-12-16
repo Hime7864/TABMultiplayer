@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>11.0</LangVersion>
+    <AssemblyName>TAB Co-op Patcher</AssemblyName>
+    <RootNamespace>CoopPatcher</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>TAB Multiplayer</Product>
+    <GameBin Condition="'$(FromInstalled)' != 'true'">..\TheyAreBillions\bin\$(Configuration)\net48</GameBin>
+    <GameBin Condition="'$(FromInstalled)' == 'true'">$(GameDir)</GameBin>
+    <PackageDir>$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\package</PackageDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TheyAreBillions\TheyAreBillions.csproj" ReferenceOutputAssembly="false" Condition="'$(FromInstalled)' != 'true'" />
+    <Compile Remove="CreateDeltas.cs" />
+    <DeltaTarget Include="$(GameBin)\TheyAreBillions.exe;$(GameBin)\DXVision.dll;$(GameBin)\DXPlatform_Desktop.dll" />
+    <RuntimeFile Include="$(GameBin)\TheyAreBillions.exe.config;$(GameBin)\DXPhysicsNative.cfg;$(GameBin)\ICSharpCode.SharpZipLib.dll;$(GameBin)\System.Resources.Extensions.dll;$(GameBin)\Steamworks.NET.dll" />
+    <EmbeddedResource Include="@(RuntimeFile)" WithCulture="false" LogicalName="Payload.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="@(DeltaTarget->'$(PackageDir)\%(Filename)%(Extension).delta')" WithCulture="false" LogicalName="Delta.%(Filename)" />
+    <EmbeddedResource Include="$(PackageDir)\Hashes.txt" WithCulture="false" LogicalName="Hashes.txt" />
+  </ItemGroup>
+  <UsingTask TaskName="CreateDeltas" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="CreateDeltas.cs" />
+    </Task>
+  </UsingTask>
+  <Target Name="PackageDeltas" BeforeTargets="PrepareResources" DependsOnTargets="ResolveProjectReferences">
+    <CreateDeltas Stock="$(StockDir)\TheyAreBillions.exe" Targets="@(DeltaTarget)" RuntimeFiles="@(RuntimeFile)" OutputDirectory="$(PackageDir)" />
+    <ItemGroup>
+      <FileWrites Include="@(DeltaTarget->'$(PackageDir)\%(Filename)%(Extension).delta');$(PackageDir)\Hashes.txt" />
+    </ItemGroup>
+  </Target>
+  <Target Name="PublishPatcher" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)\..\.." SkipUnchangedFiles="true" />
+  </Target>
+</Project>

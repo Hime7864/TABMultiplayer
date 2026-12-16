@@ -1,8 +1,37 @@
-bin/
-obj/
-dist/
-# The game's engine (made from your own copy of the game by build.ps1) - never commit it.
-refs/
-lib/
-# The maintainer's release script stays local.
-release.ps1
+# This working tree can sit on top of a private game source checkout.
+# Publish only the multiplayer code, build definitions and installer/checks.
+/Source/**
+!/Source/**/
+!/Source/Build.ps1
+!/Source/Directory.Build.props
+!/Source/*/*.csproj
+!/Source/CoopChecks/*.cs
+!/Source/CoopChecks/*.ps1
+!/Source/CoopPatcher/*.cs
+!/Source/TheyAreBillions/Coop*.cs
+!/Source/TheyAreBillions/ZXCoop*.cs
+!/Source/TheyAreBillions/ZXColony*.cs
+!/Source/TheyAreBillions/ZXColonies.cs
+!/Source/TheyAreBillions/ZXParty*.cs
+!/Source/TheyAreBillions/ZXTerrainPreview.cs
+!/Source/TheyAreBillions/ZXNaturalStarts.cs
+!/Source/TheyAreBillions/ZXTradePanel.cs
+!/Source/DXVision/DXVision/DXSimulationRandom.cs
+!/Source/DXPlatform_Desktop/DXPlatform_Desktop/DXRender_Images.cs
+!/Source/DXPlatform_Desktop/DXPlatform_Desktop/DXRender_Drawing.cs
+!/Source/DXPlatform_Desktop/DXPlatform_Desktop/DXRender_SlimDX.cs
+!/Source/DXPlatform_Desktop/DXPlatform_Desktop/Sprites.hlsl
+
+**/bin/
+**/obj/
+**/refs/
+.vs/
+*.user
+*.suo
+*.exe
+*.dll
+*.pdb
+*.tabcoop
+*.log
+/dist/
+/TAB-Coop*/

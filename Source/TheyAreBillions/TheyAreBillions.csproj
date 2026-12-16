@@ -1,0 +1,95 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <AssemblyName>TheyAreBillions</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>True</UseWindowsForms>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RunWorkingDirectory>$(GameDir)</RunWorkingDirectory>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>11.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RootNamespace />
+  </PropertyGroup>
+  <!-- Steamworks.NET 10 predates its NuGet package. Use only the managed
+       Windows x64 wrapper; the native Steam libraries come from the game. -->
+  <PropertyGroup Condition="!Exists('refs\Steamworks.NET.dll')">
+    <SteamworksCache>$(BaseIntermediateOutputPath)Steamworks.NET-10.0.0</SteamworksCache>
+  </PropertyGroup>
+  <Target Name="RestoreSteamworksNet" BeforeTargets="ResolveAssemblyReferences" Condition="'$(SteamworksCache)' != ''">
+    <DownloadFile SourceUrl="https://github.com/rlabrecque/Steamworks.NET/releases/download/10.0.0/Steamworks.NET-Standalone_10.0.0.zip"
+                  DestinationFolder="$(SteamworksCache)" DestinationFileName="standalone.zip"
+                  Condition="!Exists('$(SteamworksCache)\standalone.zip')" />
+    <VerifyFileHash File="$(SteamworksCache)\standalone.zip" Hash="61F294E8954152AA3AD1F5648DAC653160B33E27C8441810683608F9DB8EAB8A" />
+    <Unzip SourceFiles="$(SteamworksCache)\standalone.zip" DestinationFolder="$(SteamworksCache)" Include="Windows-x64/Steamworks.NET.dll" />
+  </Target>
+  <PropertyGroup Condition="'$(ColonyCheck)' == 'true'">
+    <DefineConstants>$(DefineConstants);COLONY_CHECK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ColonyCheck)' == 'true'">
+    <Compile Include="..\CoopChecks\ColonyMatch.cs" Link="ColonyMatch.cs" />
+    <Compile Include="..\CoopChecks\PartyMatch.cs" Link="PartyMatch.cs" />
+    <Compile Include="..\CoopChecks\ProgressionMatch.cs" Link="ProgressionMatch.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="CoopArt\*.png">
+      <LogicalName>CoopArt.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <Reference Include="System.Design" />
+    <ProjectReference Include="..\DXVision\DXVision.csproj" />
+    <ProjectReference Include="..\DXPlatform_Desktop\DXPlatform_Desktop.csproj" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Management" />
+    <Reference Include="Steamworks.NET">
+      <HintPath Condition="Exists('refs\Steamworks.NET.dll')">refs\Steamworks.NET.dll</HintPath>
+      <HintPath Condition="!Exists('refs\Steamworks.NET.dll')">$(SteamworksCache)\Windows-x64\Steamworks.NET.dll</HintPath>
+    </Reference>
+    <Reference Include="GalaxyCSharp">
+      <HintPath>$(GameDir)\GalaxyCSharp.dll</HintPath>
+    </Reference>
+    <Reference Include="SmartPropertyGrid">
+      <HintPath>$(GameDir)\SmartPropertyGrid.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Xml" />
+    <Content Include="$(GameDir)\CSteamworks.dll;$(GameDir)\steam_api64.dll;$(GameDir)\bass.dll;$(GameDir)\DXPhysicsNative.dll;$(GameDir)\D3DCompiler_43.dll">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <!-- The native solver reads a build-specific configuration from its working
+       directory at Space_Create. Never reuse the vanilla executable's file. -->
+  <UsingTask TaskName="WritePhysicsConfiguration" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Executable ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        int value = 0;
+        using (var exe = System.IO.File.OpenRead(Executable))
+        {
+            var buffer = new byte[65536];
+            int count;
+            while ((count = exe.Read(buffer, 0, buffer.Length)) != 0)
+                for (int i = 0; i < count; i++)
+                    value = unchecked(value + 2 * buffer[i] + 1);
+        }
+        System.IO.File.WriteAllText(Destination, "Iterations:" + value.ToString(System.Globalization.CultureInfo.InvariantCulture), System.Text.Encoding.ASCII);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="BuildPhysicsConfiguration" AfterTargets="CopyFilesToOutputDirectory"
+          Inputs="$(TargetPath);$(MSBuildProjectFullPath)" Outputs="$(TargetDir)DXPhysicsNative.cfg">
+    <WritePhysicsConfiguration Executable="$(TargetPath)" Destination="$(TargetDir)DXPhysicsNative.cfg" />
+    <ItemGroup>
+      <FileWrites Include="$(TargetDir)DXPhysicsNative.cfg" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+
+// Steam transport link zero is always the *current* host. A colony index is
+// permanent for the life of the world, including when another party hosts it.
+internal sealed class CoopSeats
+{
+	internal static readonly CoopSeats Identity = new CoopSeats();
+	private readonly byte[] colonies = { 0, 1, 2, 3 }, links = { 0, 1, 2, 3 };
+	internal byte Colony(byte link) => colonies[link];
+	internal byte Link(byte colony) => links[colony];
+
+	internal static CoopSeats Match(ulong[] saved, ulong[] current)
+	{
+		if (saved.Length < 1 || saved.Length > CoopSetup.MaxPlayers || saved.Length != current.Length) return null;
+		var result = new CoopSeats();
+		int used = 0;
+		for (byte link = 0; link < current.Length; link++)
+		{
+			int seat = Array.IndexOf(saved, current[link]);
+			if (current[link] == 0 || seat < 0 || (used & (1 << seat)) != 0) return null;
+			used |= 1 << seat;
+			result.colonies[link] = (byte)seat;
+			result.links[seat] = link;
+		}
+		return result;
+	}
+}
+
+// Store one record per non-empty sealed seat, not one snapshot per tick. The
+// host appends only after execution. A second save includes its entire ancestry.
+internal sealed class CoopJournal
+{
+	private readonly MemoryStream stream = new MemoryStream();
+	private readonly BinaryWriter writer;
+	private readonly int previous;
+
+	internal CoopJournal(CoopSave resume = null)
+	{
+		writer = new BinaryWriter(stream);
+		if (resume == null) return;
+		previous = resume.Header.Turns;
+		var history = resume.History;
+		stream.Write(history.Array, history.Offset, history.Count);
+	}
+
+	internal void Append(int turn, byte colony, CoopLockstep.Order[] orders)
+	{
+		if (stream.Length > CoopSave.MaxBytes) return;
+		writer.Write(previous + turn);
+		writer.Write(colony);
+		CoopLockstep.WriteOrders(writer, orders);
+	}
+
+	internal int TotalTurns(int turn) => previous + turn;
+	internal ArraySegment<byte> History => new ArraySegment<byte>(stream.GetBuffer(), 0, (int)stream.Length);
+}
+
+internal sealed class CoopSave
+{
+	private const uint Magic = 0x31534354; // TCS1, little endian
+	private const int DigestSize = 32;
+	internal const int MaxBytes = 16 * 1024 * 1024;
+	private const int MaxTurns = 30 * 60 * 60 * 48;
+	private const string Extension = ".tabcoop";
+	internal sealed class Info
+	{
+		internal string Path;
+		internal CoopSetup Setup;
+		internal ulong[] Owners;
+		internal int Colors, Turns, Day, Hour;
+		internal DateTime Utc;
+		internal bool Automatic;
+		internal string Time => $"Day {Day}, {Hour:D2}:00";
+	}
+
+	internal readonly Info Header;
+	internal readonly CoopCheckpoint Proof;
+	internal readonly CoopSeats Seats;
+	internal readonly byte[] Data;
+	internal readonly ArraySegment<byte> History;
+
+	private CoopSave(byte[] bytes, Info info, CoopSeats seats, CoopCheckpoint proof, int offset)
+	{
+		Header = info;
+		Proof = proof;
+		Seats = seats;
+		Data = bytes;
+		History = new ArraySegment<byte>(bytes, offset, bytes.Length - DigestSize - offset);
+	}
+
+	private static void Validate(Info info)
+	{
+		if (info.Turns <= 0 || info.Turns > MaxTurns || (uint)info.Day > 10000 || (uint)info.Hour >= 24)
+			throw new InvalidDataException("Invalid multiplayer save time.");
+		int used = 0;
+		for (int i = 0; i < CoopSetup.MaxPlayers; ++i)
+		{
+			int index = (info.Colors >> (i * 8)) & 255;
+			if (index >= CoopSetup.ColorCount || (used & (1 << index)) != 0)
+				throw new InvalidDataException("Invalid multiplayer save colors.");
+			used |= 1 << index;
+		}
+	}
+
+	internal static byte[] Encode(Info info, CoopCheckpoint proof, CoopJournal journal)
+	{
+		Validate(info);
+		if (CoopSeats.Match(info.Owners, info.Owners) == null) throw new InvalidDataException("Missing Steam identity.");
+		var history = journal.History;
+		int length = 4 + CoopSetup.WireSize + 4 * sizeof(int) + 8 + 2 + info.Owners.Length * sizeof(ulong) +
+			CoopCheckpoint.Size + history.Count + DigestSize;
+		if (length > MaxBytes) throw new InvalidDataException("This match exceeds the multiplayer save size limit.");
+		var bytes = new byte[length];
+		using var writer = new BinaryWriter(new MemoryStream(bytes));
+		writer.Write(Magic);
+		writer.Write(info.Setup.Encode());
+		writer.Write(info.Colors);
+		writer.Write(info.Turns);
+		writer.Write(info.Day);
+		writer.Write(info.Hour);
+		writer.Write(info.Utc.Ticks);
+		writer.Write(info.Automatic);
+		writer.Write((byte)info.Owners.Length);
+		foreach (ulong owner in info.Owners) writer.Write(owner);
+		proof.Write(writer);
+		writer.Write(history.Array, history.Offset, history.Count);
+		using var hash = SHA256.Create();
+		writer.Write(hash.ComputeHash(bytes, 0, length - DigestSize));
+		return bytes;
+	}
+
+	private static Info ReadHeader(BinaryReader reader)
+	{
+		if (reader.ReadUInt32() != Magic) throw new InvalidDataException("Unsupported multiplayer save format.");
+		var info = new Info {
+			Setup = CoopSetup.Decode(reader.ReadBytes(CoopSetup.WireSize), 0, CoopSetup.WireSize),
+			Colors = reader.ReadInt32(), Turns = reader.ReadInt32(), Day = reader.ReadInt32(), Hour = reader.ReadInt32()
+		};
+		long ticks = reader.ReadInt64();
+		if (ticks < 0 || ticks > DateTime.MaxValue.Ticks) throw new InvalidDataException("Invalid save date.");
+		info.Utc = new DateTime(ticks, DateTimeKind.Utc);
+		info.Automatic = reader.ReadBoolean();
+		int count = reader.ReadByte();
+		if (count < 1 || count > CoopSetup.MaxPlayers) throw new InvalidDataException("Invalid multiplayer save roster.");
+		info.Owners = new ulong[count];
+		for (int i = 0; i < count; i++) info.Owners[i] = reader.ReadUInt64();
+		Validate(info);
+		return info;
+	}
+
+	internal static CoopSave Decode(byte[] bytes, ulong[] roster)
+	{
+		if (bytes.Length <= DigestSize || bytes.Length > MaxBytes) throw new InvalidDataException("Invalid multiplayer save size.");
+		int end = bytes.Length - DigestSize;
+		using var hash = SHA256.Create();
+		byte[] digest = hash.ComputeHash(bytes, 0, end);
+		for (int i = 0; i < digest.Length; i++)
+			if (digest[i] != bytes[end + i]) throw new InvalidDataException("Multiplayer save is damaged or incomplete.");
+		using var reader = new BinaryReader(new MemoryStream(bytes, 0, end, false));
+		var info = ReadHeader(reader);
+		var seats = CoopSeats.Match(info.Owners, roster);
+		if (seats == null) throw new InvalidDataException("All original Steam players, and only those players, must be in the party.");
+		var proof = CoopCheckpoint.Read(reader);
+		if (proof[CoopCheckpoint.Part.Tick] > (ulong)info.Turns) throw new InvalidDataException("Invalid save checkpoint.");
+		var save = new CoopSave(bytes, info, seats, proof, (int)reader.BaseStream.Position);
+		// Validate the complete stream before anyone can ready up or execute a command.
+		using var replay = new Playback(save);
+		while (replay.Next < info.Turns) replay.Apply(replay.Next, null);
+		return save;
+	}
+
+	internal sealed class Playback : IDisposable
+	{
+		private readonly BinaryReader reader;
+		private readonly int players, turns;
+		internal int Next { get; private set; }
+
+		internal Playback(CoopSave save)
+		{
+			players = save.Header.Owners.Length;
+			turns = save.Header.Turns;
+			var data = save.History;
+			reader = new BinaryReader(new MemoryStream(data.Array, data.Offset, data.Count, false));
+			Advance();
+		}
+
+		private void Advance()
+		{
+			if (reader.BaseStream.Position == reader.BaseStream.Length) { Next = turns; return; }
+			int next = reader.ReadInt32();
+			if (next < Next || next >= turns) throw new InvalidDataException("Invalid saved input turn.");
+			Next = next;
+		}
+
+		internal void Apply(int turn, CoopLockstep session)
+		{
+			int last = -1;
+			while (Next == turn && turn < turns)
+			{
+				byte seat = reader.ReadByte();
+				if (seat <= last || seat >= players) throw new InvalidDataException("Invalid saved input seat.");
+				last = seat;
+				var orders = CoopLockstep.ReadOrders(reader, seat, players);
+				if (orders.Length == 0) throw new InvalidDataException("Empty saved command list.");
+				session?.ApplyOrders(seat, orders);
+				Advance();
+			}
+		}
+
+		public void Dispose() => reader.Dispose();
+	}
+
+	internal static List<Info> Find(string directory, ulong[] roster)
+	{
+		var saves = new List<Info>();
+		if (!Directory.Exists(directory)) return saves;
+		foreach (string path in Directory.EnumerateFiles(directory, "*" + Extension))
+		{
+			try
+			{
+				using var reader = new BinaryReader(File.OpenRead(path));
+				if (reader.BaseStream.Length > MaxBytes) continue;
+				var info = ReadHeader(reader);
+				if (CoopSeats.Match(info.Owners, roster) == null) continue;
+				info.Path = path;
+				saves.Add(info);
+			}
+			catch (Exception ex) when (FileError(ex)) { /* A bad entry must not hide other parties' saves. */ }
+		}
+		saves.Sort((a, b) => b.Utc.CompareTo(a.Utc));
+		return saves;
+	}
+
+	internal static CoopSave Open(string path, ulong[] roster)
+	{
+		using var file = new BinaryReader(File.OpenRead(path));
+		if (file.BaseStream.Length > MaxBytes) throw new InvalidDataException("Multiplayer save is too large.");
+		return Decode(file.ReadBytes((int)file.BaseStream.Length), roster);
+	}
+
+	internal static void Store(string directory, Info info, CoopCheckpoint proof, CoopJournal journal)
+	{
+		byte[] data = Encode(info, proof, journal);
+		Directory.CreateDirectory(directory);
+		string name = (info.Automatic ? "Autosave-" : "Colony-") + info.Utc.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
+		string path = Path.Combine(directory, name + Extension);
+		string temp = path + ".tmp";
+		try
+		{
+			using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+			{
+				file.Write(data, 0, data.Length);
+				file.Flush(true);
+			}
+			File.Move(temp, path);
+		}
+		finally { if (File.Exists(temp)) File.Delete(temp); }
+	}
+
+	internal static bool FileError(Exception ex) => ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException;
+}

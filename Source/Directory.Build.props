@@ -1,0 +1,18 @@
+<Project>
+  <!-- Build.ps1 also detects custom Steam libraries. For direct dotnet builds,
+       prefer a containing game install, then the standard Steam library. -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\ZXGame.dxprj')">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..'))</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\They Are Billions</GameDir>
+    <StockDir Condition="'$(StockDir)' == '' and Exists('$(GameDir)\TAB-Coop.backup\TheyAreBillions.exe')">$(GameDir)\TAB-Coop.backup</StockDir>
+    <StockDir Condition="'$(StockDir)' == ''">$(GameDir)</StockDir>
+  </PropertyGroup>
+
+  <!-- Both resource projects need the same net462 assembly, not a DLL from a prior install. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'DXVision' or '$(MSBuildProjectName)' == 'TheyAreBillions'">
+    <Reference Include="System.Resources.Extensions" Condition="Exists('$(MSBuildThisFileDirectory)TheyAreBillions\refs\System.Resources.Extensions.dll')">
+      <HintPath>$(MSBuildThisFileDirectory)TheyAreBillions\refs\System.Resources.Extensions.dll</HintPath>
+    </Reference>
+    <PackageReference Include="System.Resources.Extensions" Version="[8.0.0]" Condition="!Exists('$(MSBuildThisFileDirectory)TheyAreBillions\refs\System.Resources.Extensions.dll')" />
+  </ItemGroup>
+</Project>
