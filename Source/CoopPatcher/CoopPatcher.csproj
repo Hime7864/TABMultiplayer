@@ -7,7 +7,7 @@
     <LangVersion>11.0</LangVersion>
     <AssemblyName>TAB Co-op Patcher</AssemblyName>
     <RootNamespace>CoopPatcher</RootNamespace>
-    <Version>1.1.4</Version>
+    <Version>1.1.5</Version>
     <Product>TAB Multiplayer</Product>
     <GameBin Condition="'$(FromInstalled)' != 'true'">..\TheyAreBillions\bin\$(Configuration)\net48</GameBin>
     <GameBin Condition="'$(FromInstalled)' == 'true'">$(GameDir)</GameBin>
