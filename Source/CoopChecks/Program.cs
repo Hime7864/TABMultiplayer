@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using DXVision;
 using Kind = CoopLockstep.Kind;
 using Order = CoopLockstep.Order;
@@ -173,6 +174,33 @@ internal static partial class Program
 				Require(reordered[link] == original[seat] && copy.Seats.Colony(link) == seat, "Steam reassigned a colony");
 			}
 			Require(copy.Header.Colors == info.Colors && copy.Header.Setup.SameMap(setup.WithRevision(42)), "Lost save settings");
+			if (count == 2)
+			{
+				using var hash = SHA256.Create();
+				void Sign(byte[] bytes) => hash.ComputeHash(bytes, 0, bytes.Length - 32).CopyTo(bytes, bytes.Length - 32);
+				foreach (var (version, size) in new[] { ('1', CoopSetup.LegacyWireSize), ('2', CoopSetup.V2WireSize) })
+				{
+					var old = blank.Take(4 + size).Concat(blank.Skip(4 + CoopSetup.WireSize)).ToArray();
+					old[3] = (byte)version;
+					Sign(old);
+					var legacy = CoopSave.Decode(old, reordered);
+					var map = legacy.Header.Setup;
+					Require(map.LegacyTerrain && map.Distribution == CoopDistribution.Normal && !map.SameMap(setup) &&
+						map.Seed == setup.Seed && map.Spawn == setup.Spawn && map.SizeIndex == setup.SizeIndex &&
+						map.PopulationIndex == setup.PopulationIndex, "Old save used new terrain or lost its map rules");
+					legacy.Header.Setup = map.WithRevision(14);
+					var continued = CoopSave.Encode(legacy.Header, legacy.Proof, new CoopJournal(legacy));
+					Require(continued[3] == '3' && continued[4 + CoopSetup.V2WireSize] == 0x80 &&
+						CoopSave.Decode(continued, original).Header.Setup.SameMap(map), "Resaving changed legacy terrain");
+				}
+				var bad = (byte[])blank.Clone();
+				foreach (byte flags in new byte[] { 3, 4, 0x40, 0x81, 0x82 })
+				{
+					bad[4 + CoopSetup.V2WireSize] = flags;
+					Sign(bad);
+					Reject(() => CoopSave.Decode(bad, reordered));
+				}
+			}
 			Reject(() => CoopSave.Decode(blank, reordered.Skip(1).ToArray()));
 			Reject(() => CoopSave.Decode(blank, reordered.Concat(new ulong[] { 7 }).ToArray()));
 			Reject(() => CoopSave.Decode(blank, reordered.Skip(1).Concat(new ulong[] { 9 }).ToArray()));
@@ -205,7 +233,8 @@ internal static partial class Program
 		Require(host.Executed.SequenceEqual(new[] { 0, 23, 27, 1 }) && host.Senders.SequenceEqual(new byte[] { 0, 0, 1, 1 }) &&
 			guest.State == host.State && host.Game.Paused, "Join order changed simulation authority");
 		var path = Path.Combine(Path.GetTempPath(), "coop-" + Guid.NewGuid().ToString("N"));
-		var save = new CoopSave.Info { Setup = setup, Owners = roster, Colors = 0x03020100, Turns = host.Game.Turn,
+		var large = new CoopSetup(12, -10, sizeIndex: 3, populationIndex: 5, spawn: CoopSpawn.Balanced, distribution: CoopDistribution.Fixed);
+		var save = new CoopSave.Info { Setup = large, Owners = roster, Colors = 0x03020100, Turns = host.Game.Turn,
 			Day = 3, Hour = 4, Utc = new DateTime(2026, 7, 1, 8, 0, 0, DateTimeKind.Utc) };
 		try
 		{
@@ -220,6 +249,7 @@ internal static partial class Program
 			Require(matches.Count == 2 && matches[0].Automatic && !matches[1].Automatic, "Recovery save replaced manual save");
 			var loaded = CoopSave.Open(matches[0].Path, reversed);
 			Require(loaded.Proof.Matches(proof), "Lost saved checkpoint");
+			Require(loaded.Header.Setup.SameMap(large) && !loaded.Header.Setup.SameMap(setup), "Lost saved infected density");
 			var resumed = new CoopJournal(loaded);
 			var other = new Peer(0, seats: loaded.Seats, journal: resumed);
 			using (var replay = new CoopSave.Playback(loaded))
@@ -594,23 +624,32 @@ internal static partial class Program
 		var hosted = CoopPerformance.Recommend(scores, 4, out _, out _).Value;
 		scores[0] = 3000;
 		var faster = CoopPerformance.Recommend(scores, 4, out _, out byte guest).Value;
-		Require(guest == 3 && CoopPerformance.Demand(hosted.Size, hosted.Population) < CoopPerformance.Demand(faster.Size, faster.Population),
+		Require(guest == 3 && CoopPerformance.Demand(hosted.Size, hosted.Population, hosted.Distribution) <
+			CoopPerformance.Demand(faster.Size, faster.Population, faster.Distribution),
 			"Recommendations ignored a stronger host or a slower guest");
+		Require(hosted.Size > 0 && hosted.Distribution == CoopDistribution.Fixed &&
+			faster.Size >= hosted.Size && faster.Distribution == CoopDistribution.Balanced &&
+			CoopSetup.Population[hosted.Population] == 100 && faster.Population == hosted.Population,
+			"Benchmark sacrificed map size or difficulty instead of adjusting density");
 		foreach (int missing in new[] { 0, CoopPerformance.Testing })
 		{
 			scores[3] = missing;
 			Require(!CoopPerformance.Recommend(scores, 4, out int tested, out _).HasValue && tested == 3 &&
 				CoopPerformance.Recommend(scores, 3, out _, out _).HasValue, "Missing or departed seat counted incorrectly");
 		}
+		foreach (CoopDistribution distribution in Enum.GetValues(typeof(CoopDistribution)))
 		for (int size = 0; size < CoopSetup.Sizes.Length; ++size)
 		for (int population = 0; population < CoopSetup.Population.Length; ++population)
 		{
-			int cost = CoopPerformance.Demand(size, population);
-			Require((size == 0 || cost > CoopPerformance.Demand(size - 1, population)) &&
-				(population == 0 || cost > CoopPerformance.Demand(size, population - 1)), "Heavier settings lowered CPU estimate");
+			int cost = CoopPerformance.Demand(size, population, distribution);
+			Require((size == 0 || cost > CoopPerformance.Demand(size - 1, population, distribution)) &&
+				(population == 0 || cost > CoopPerformance.Demand(size, population - 1, distribution)), "Heavier settings lowered CPU estimate");
 		}
-		Require(CoopPerformance.Load(CoopPerformance.Demand(3, 5)) == "Extreme" &&
-			CoopPerformance.Load(CoopPerformance.Demand(0, 1)) == "Light", "Laptop and extreme settings not distinguished");
+		Require(CoopPerformance.Demand(3, 3, CoopDistribution.Normal) == 400 &&
+			CoopPerformance.Demand(3, 3, CoopDistribution.Balanced) == 250 &&
+			CoopPerformance.Demand(3, 3, CoopDistribution.Fixed) == 175, "Density scaled terrain cost or ignored infected count");
+		Require(CoopPerformance.Load(CoopPerformance.Demand(3, 5, CoopDistribution.Normal)) == "Extreme" &&
+			CoopPerformance.Load(CoopPerformance.Demand(0, 1, CoopDistribution.Normal)) == "Light", "Laptop and extreme settings not distinguished");
 	}
 
 	private static void PlacementPaths()
@@ -699,15 +738,23 @@ internal static partial class Program
 	{
 		foreach (ZX.ZXMapThemeType theme in Enum.GetValues(typeof(ZX.ZXMapThemeType)))
 		foreach (CoopSpawn spawn in Enum.GetValues(typeof(CoopSpawn)))
+		foreach (CoopDistribution distribution in Enum.GetValues(typeof(CoopDistribution)))
 		{
 			if (theme == ZX.ZXMapThemeType.None) continue;
-			var setup = new CoopSetup(37, -205584875, theme, 3, 0, 5, spawn);
+			var setup = new CoopSetup(37, -205584875, theme, 3, 0, 5, spawn, distribution: distribution);
 			byte[] wire = setup.Encode();
 			var peer = CoopSetup.Decode(wire, 0, wire.Length);
 			Require(peer.Theme == theme && peer.Spawn == spawn && peer.Seed == -205584875 && peer.Revision == 37 &&
 				CoopSetup.Sizes[peer.SizeIndex] == 512 && CoopSetup.Days[peer.DaysIndex] == 150 &&
-				CoopSetup.Population[peer.PopulationIndex] == 150, "Staged map changed on receipt");
-			Reject(() => CoopSetup.Decode(wire, 0, wire.Length - 1));
+				CoopSetup.Population[peer.PopulationIndex] == 150 && peer.Distribution == distribution &&
+				!peer.LegacyTerrain && peer.SameMap(setup.WithRevision(38)), "Staged map changed on receipt");
+			Reject(() => CoopSetup.Decode(wire, 0, CoopSetup.V2WireSize - 1));
+			if (distribution != CoopDistribution.Normal)
+			{
+				wire[9] = 0;
+				Reject(() => CoopSetup.Decode(wire, 0, wire.Length));
+				continue;
+			}
 			for (int i = 8; i < wire.Length; ++i)
 			{
 				byte[] invalid = (byte[])wire.Clone();
@@ -716,7 +763,7 @@ internal static partial class Program
 			}
 		}
 		PartyPerformance();
-		Console.WriteLine("PASS: laptop and 512 × 512 CPU warnings, 24 presets, host reserve, guest bottleneck and partial scores");
+		Console.WriteLine("PASS: density-aware CPU estimates and suggestions, host reserve, guest bottleneck and partial scores");
 		CoopWorkshopChecks.Run();
 		Console.WriteLine("PASS: staged biomes, spawn types, settings, signed seed, Workshop identity, UTF-8 and malformed setups");
 		DelayChecks();
@@ -724,7 +771,7 @@ internal static partial class Program
 		RepairChecks();
 		Console.WriteLine("PASS: repair guards, new proof barrier, no speculative orders, preserved pause and legacy/continued saves");
 		ArchiveGames();
-		Console.WriteLine("PASS: 1–4 Steam owners, host changes, exact save filter, corrupt inputs, recovery files and continued orders");
+		Console.WriteLine("PASS: 1–4 Steam owners, host changes, TCS1–3 terrain and density, save filter, corrupt inputs and continued orders");
 		CameraEdges();
 		Console.WriteLine("PASS: camera pan, teleport, out-of-map bounds, changing margin and grid resize");
 		WorkerRanges();

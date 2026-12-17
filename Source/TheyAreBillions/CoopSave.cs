@@ -37,6 +37,7 @@ internal sealed class CoopJournal
 	private readonly MemoryStream stream = new MemoryStream();
 	private readonly BinaryWriter writer;
 	private readonly int previous;
+	internal CoopCheckpoint Verified { get; set; }
 
 	internal CoopJournal(CoopSave resume = null)
 	{
@@ -56,12 +57,16 @@ internal sealed class CoopJournal
 	}
 
 	internal int TotalTurns(int turn) => previous + turn;
+
+	// Append never seeks or rewrites bytes. A captured prefix is immutable even
+	// when the stream subsequently grows into a new backing array.
 	internal ArraySegment<byte> History => new ArraySegment<byte>(stream.GetBuffer(), 0, (int)stream.Length);
 }
 
 internal sealed class CoopSave
 {
-	private const uint LegacyMagic = 0x31534354, Magic = 0x32534354; // TCS1 / TCS2
+	private const uint LegacyMagic = 0x31534354, V2Magic = 0x32534354, Magic = 0x33534354; // TCS1 / TCS2 / TCS3
+	internal const int RecoverySlots = 3;
 	private const int DigestSize = 32;
 	internal const int MaxBytes = 16 * 1024 * 1024;
 	private const int MaxTurns = 30 * 60 * 60 * 48;
@@ -106,16 +111,17 @@ internal sealed class CoopSave
 		}
 	}
 
-	internal static byte[] Encode(Info info, CoopCheckpoint proof, CoopJournal journal)
+	private static int HeaderSize(Info info, ArraySegment<byte> history)
 	{
 		Validate(info);
 		if (CoopSeats.Match(info.Owners, info.Owners) == null) throw new InvalidDataException("Missing Steam identity.");
-		var history = journal.History;
-		int length = 4 + CoopSetup.WireSize + 4 * sizeof(int) + 8 + 2 + info.Owners.Length * sizeof(ulong) +
-			CoopCheckpoint.Size + history.Count + DigestSize;
-		if (length > MaxBytes) throw new InvalidDataException("This match exceeds the multiplayer save size limit.");
-		var bytes = new byte[length];
-		using var writer = new BinaryWriter(new MemoryStream(bytes));
+		int size = 4 + CoopSetup.WireSize + 4 * sizeof(int) + 8 + 2 + info.Owners.Length * sizeof(ulong) + CoopCheckpoint.Size;
+		if (size + history.Count + DigestSize > MaxBytes) throw new InvalidDataException("This match exceeds the multiplayer save size limit.");
+		return size;
+	}
+
+	private static void WriteHeader(BinaryWriter writer, Info info, CoopCheckpoint proof)
+	{
 		writer.Write(Magic);
 		writer.Write(info.Setup.Encode());
 		writer.Write(info.Colors);
@@ -127,6 +133,15 @@ internal sealed class CoopSave
 		writer.Write((byte)info.Owners.Length);
 		foreach (ulong owner in info.Owners) writer.Write(owner);
 		proof.Write(writer);
+	}
+
+	internal static byte[] Encode(Info info, CoopCheckpoint proof, CoopJournal journal)
+	{
+		var history = journal.History;
+		int length = HeaderSize(info, history) + history.Count + DigestSize;
+		var bytes = new byte[length];
+		using var writer = new BinaryWriter(new MemoryStream(bytes));
+		WriteHeader(writer, info, proof);
 		writer.Write(history.Array, history.Offset, history.Count);
 		using var hash = SHA256.Create();
 		writer.Write(hash.ComputeHash(bytes, 0, length - DigestSize));
@@ -137,6 +152,7 @@ internal sealed class CoopSave
 	{
 		int size = reader.ReadUInt32() switch {
 			Magic => CoopSetup.WireSize,
+			V2Magic => CoopSetup.V2WireSize,
 			LegacyMagic => CoopSetup.LegacyWireSize,
 			_ => throw new InvalidDataException("Unsupported multiplayer save format.")
 		};
@@ -251,16 +267,63 @@ internal sealed class CoopSave
 		byte[] data = Encode(info, proof, journal);
 		Directory.CreateDirectory(directory);
 		string name = (info.Automatic ? "Autosave-" : "Colony-") + info.Utc.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
-		string path = Path.Combine(directory, name + Extension);
+		Publish(Path.Combine(directory, name + Extension), false, file => file.Write(data, 0, data.Length));
+	}
+
+	// File names identify a party, not a particular host or colony order. Never
+	// rename/delete the other slots: a crash can cost at most the pending write.
+	private static string RecoveryPath(string directory, ulong[] owners, SHA256 hash)
+	{
+		var sorted = (ulong[])owners.Clone();
+		Array.Sort(sorted);
+		var ids = new byte[sorted.Length * sizeof(ulong)];
+		Buffer.BlockCopy(sorted, 0, ids, 0, ids.Length);
+		string key = BitConverter.ToString(hash.ComputeHash(ids), 0, 16).Replace("-", "");
+		string oldest = null;
+		DateTime oldestTime = DateTime.MaxValue;
+		for (int i = 1; i <= RecoverySlots; i++)
+		{
+			string path = Path.Combine(directory, $"Recovery-{key}-{i}{Extension}");
+			if (!File.Exists(path)) return path;
+			DateTime written = File.GetLastWriteTimeUtc(path);
+			if (oldest == null || written < oldestTime) { oldest = path; oldestTime = written; }
+		}
+		return oldest;
+	}
+
+	internal static void StorePeriodic(string directory, Info info, CoopCheckpoint proof, ArraySegment<byte> history)
+	{
+		// Hash and write the frozen prefix in place rather than allocating a
+		// second journal-sized array just to concatenate header, body and digest.
+		var header = new byte[HeaderSize(info, history)];
+		using (var writer = new BinaryWriter(new MemoryStream(header))) WriteHeader(writer, info, proof);
+		Directory.CreateDirectory(directory);
+		using var hash = SHA256.Create();
+		string path = RecoveryPath(directory, info.Owners, hash);
+		hash.TransformBlock(header, 0, header.Length, null, 0);
+		hash.TransformBlock(history.Array, history.Offset, history.Count, null, 0);
+		hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+		byte[] digest = hash.Hash;
+		Publish(path, true, file =>
+		{
+			file.Write(header, 0, header.Length);
+			file.Write(history.Array, history.Offset, history.Count);
+			file.Write(digest, 0, digest.Length);
+		});
+	}
+
+	private static void Publish(string path, bool replace, Action<FileStream> write)
+	{
 		string temp = path + ".tmp";
 		try
 		{
 			using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
 			{
-				file.Write(data, 0, data.Length);
+				write(file);
 				file.Flush(true);
 			}
-			File.Move(temp, path);
+			if (replace && File.Exists(path)) File.Replace(temp, path, null);
+			else File.Move(temp, path);
 		}
 		finally { if (File.Exists(temp)) File.Delete(temp); }
 	}

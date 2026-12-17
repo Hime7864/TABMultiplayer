@@ -59,6 +59,13 @@ internal static partial class ZXCoop
         try
         {
             if (checkMap == null) StartCheck();
+            if (scenario == "preview" && previewStarts == null)
+            {
+                ZXParty.PumpCheck();
+                if (menu != null && ZXParty.PlayerCount == ZXParty.CheckCount && menu.ExercisePreview(checkMap, SaveScreen))
+                    previewStarts = menu.CheckStarts;
+                return;
+            }
             if (scenario == "benchmark" && previewStarts == null)
             {
                 ZXParty.PumpCheck();
@@ -74,7 +81,7 @@ internal static partial class ZXCoop
                 ZXParty.PumpCheck();
                 if (!menu.ExerciseWorkshopPreview(scenario == "blocked", SaveScreen)) return;
                 previewStarts = menu.CheckStarts;
-                Record($"Workshop: {checkMap.WorkshopTitle}, verified lobby and enlarged terrain, {previewStarts.Length} seats");
+                Record($"Workshop: {checkMap.WorkshopTitle}, verified {(scenario == "blocked" ? "hidden invalid start" : "lobby and enlarged terrain")}, {previewStarts.Length} seats");
                 if (scenario == "blocked") { FinishCheck(null); return; }
             }
             ZXParty.StageCheck(checkMap, menu);
@@ -130,11 +137,12 @@ internal static partial class ZXCoop
         // Leave time to exercise research and training before the first swarm.
         // Combat coverage runs on the normal 100% population preset.
         var spawn = (CoopSpawn)Enum.Parse(typeof(CoopSpawn), Environment.GetEnvironmentVariable("TAB_CHECK_SPAWN") ?? "Even");
+        var distribution = (CoopDistribution)Enum.Parse(typeof(CoopDistribution), Environment.GetEnvironmentVariable("TAB_CHECK_DISTRIBUTION") ?? "Normal");
         int size = int.Parse(Environment.GetEnvironmentVariable("TAB_CHECK_SIZE") ?? "0");
         int population = int.Parse(Environment.GetEnvironmentVariable("TAB_CHECK_POPULATION") ?? "3");
         checkMap = progression
-            ? new CoopSetup(2, seed, theme, size, daysIndex: 0, populationIndex: 0, spawn: spawn)
-            : new CoopSetup(2, seed, theme, size, populationIndex: population, spawn: spawn);
+            ? new CoopSetup(2, seed, theme, size, daysIndex: 0, populationIndex: 0, spawn: spawn, distribution: distribution)
+            : new CoopSetup(2, seed, theme, size, populationIndex: population, spawn: spawn, distribution: distribution);
         if (host && localLevel != null && !File.Exists(localLevel)) CreateLevel();
         ZXParty.ConnectCheck(pipe, new CoopSetup(1, 123, theme));
         if (localLevel != null)

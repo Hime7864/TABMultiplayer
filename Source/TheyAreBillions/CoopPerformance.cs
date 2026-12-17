@@ -12,11 +12,17 @@ internal static class CoopPerformance
 
     // Area drives terrain work even on sparse maps. Give it a quarter of the
     // baseline and scale the rest with infected density. 256 × 256 at 100% = 100.
-    internal static int Demand(int size, int population)
+    internal static int Demand(int size, int population, CoopDistribution distribution)
     {
-        int side = CoopSetup.Sizes[size];
+        int side = CoopSetup.Sizes[size], area = side * side;
+        int infectedArea = distribution switch
+        {
+            CoopDistribution.Fixed => 256 * 256,
+            CoopDistribution.Balanced => 256 * side,
+            _ => area
+        };
         const int scale = 4 * 256 * 256;
-        return (side * side * (100 + 3 * CoopSetup.Population[population]) + scale / 2) / scale;
+        return (100 * area + 3 * infectedArea * CoopSetup.Population[population] + scale / 2) / scale;
     }
 
     internal static string Load(int demand) => demand switch
@@ -31,8 +37,13 @@ internal static class CoopPerformance
     // Keep late-game headroom. On the reference PC (~2250 routes/s), 512 at
     // 150% already missed the 30 Hz budget. Do not recommend a 512 map based
     // on a CPU sample alone: this test measures neither graphics nor memory.
-    private static readonly (int Size, int Population)[] Presets = {
-        (0, 0), (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 2), (2, 3)
+    // In increasing demand order. Once 100% fits, buy more space with a
+    // fixed count, then restore density near colonies before filling the map.
+    private static readonly (int Size, int Population, CoopDistribution Distribution)[] Presets = {
+        (0, 0, CoopDistribution.Normal), (0, 1, CoopDistribution.Normal),
+        (0, 2, CoopDistribution.Normal), (0, 3, CoopDistribution.Normal),
+        (1, 3, CoopDistribution.Fixed), (1, 3, CoopDistribution.Balanced), (1, 3, CoopDistribution.Normal),
+        (2, 3, CoopDistribution.Balanced), (2, 3, CoopDistribution.Normal)
     };
 
     // Policy margin, not a measurement of Steam. Only the host services every
@@ -42,7 +53,7 @@ internal static class CoopPerformance
     internal static int Usable(int score, int players, bool host) =>
         !host || score <= 0 ? score : Math.Max(1, score * (100 - HostReserve(players)) / 100);
 
-    internal static (int Size, int Population)? Recommend(int[] scores, int players, out int tested, out byte limitingLink)
+    internal static (int Size, int Population, CoopDistribution Distribution)? Recommend(int[] scores, int players, out int tested, out byte limitingLink)
     {
         tested = 0;
         limitingLink = 0;
@@ -59,7 +70,7 @@ internal static class CoopPerformance
         for (int i = Presets.Length - 1; i > 0; --i)
         {
             var preset = Presets[i];
-            if (Demand(preset.Size, preset.Population) <= budget) return preset;
+            if (Demand(preset.Size, preset.Population, preset.Distribution) <= budget) return preset;
         }
         return Presets[0];
     }

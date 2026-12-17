@@ -34,13 +34,7 @@
     <DefineConstants>$(DefineConstants);COLONY_CHECK</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(ColonyCheck)' == 'true'">
-    <Compile Include="..\CoopChecks\ColonyMatch.cs" Link="ColonyMatch.cs" />
-    <Compile Include="..\CoopChecks\AudioMatch.cs" Link="AudioMatch.cs" />
-    <Compile Include="..\CoopChecks\PartyMatch.cs" Link="PartyMatch.cs" />
-    <Compile Include="..\CoopChecks\ProgressionMatch.cs" Link="ProgressionMatch.cs" />
-    <Compile Include="..\CoopChecks\RecoveryMatch.cs" Link="RecoveryMatch.cs" />
-    <Compile Include="..\CoopChecks\BenchmarkMatch.cs" Link="BenchmarkMatch.cs" />
-    <Compile Include="..\CoopChecks\WorkshopMatch.cs" Link="WorkshopMatch.cs" />
+    <Compile Include="..\CoopChecks\*Match.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="CoopArt\*.png">

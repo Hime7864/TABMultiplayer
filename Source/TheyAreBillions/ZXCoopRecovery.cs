@@ -146,7 +146,7 @@ internal static partial class ZXCoop
 				if (actor != null && !actor.Disposed) ids.Add(actor.ID);
 			priorGroups[i] = ids.ToArray();
 		}
-		ClearHistory();
+		ClearHistory(rebuilding: true);
 		ResetElections();
 		workshop?.CloseWindow();
 		ZXColonySurvival.Reset();

@@ -15,7 +15,8 @@ internal static partial class ZXParty
 	private static int epoch, absent, lostLinks, replies, needsWorld, lastRebuild = -1000;
 	private static bool unlocked, repairingDrift, lastVote;
 	private static long retryAt, recoveryUntil, lastInvite, nextManual;
-	private static byte[] offer;
+	private static byte[] offer, comparison;
+	private static int comparedLinks;
 	private static CoopSave syncWorld;
 	internal static bool Recovering => recovery != Recovery.None;
 	internal static bool ReplayingDrift { get; private set; }
@@ -26,7 +27,8 @@ internal static partial class ZXParty
 	{
 		recovery = Recovery.None;
 		RecoveryStatus = string.Empty;
-		offer = null;
+		offer = comparison = null;
+		comparedLinks = 0;
 		syncWorld = null;
 		absent = lostLinks = replies = needsWorld = 0;
 		retryAt = recoveryUntil = 0;
@@ -133,7 +135,8 @@ internal static partial class ZXParty
 		recovery = Recovery.Comparing;
 		repairingDrift |= drift;
 		offer = full ? null : ZXCoop.RepairOffer();
-		needsWorld = replies = 0;
+		comparison = drift && absent == 0 ? ZXCoop.Diagnostics?.WithOffer(offer) : null;
+		comparedLinks = needsWorld = replies = 0;
 		retryAt = transferOffset = 0;
 		syncWorld = null;
 		DXLog.Write($"Multiplayer: freeze {epoch}, turn {ZXCoop.WorldTurn}, missing mask {absent}, drift {repairingDrift}.");
@@ -213,8 +216,9 @@ internal static partial class ZXParty
 		for (byte link = 1; link < PlayerCount; ++link)
 		{
 			if (((absent | replies) & (1 << link)) != 0) continue;
-			if (offer == null) SendValue(link, Message.Hold, 0);
-			else SendOne(link, Message.Hold, offer, 1);
+			if (comparison != null) SendOne(link, Message.Hold, comparison, 2);
+			else if (offer != null) SendOne(link, Message.Hold, offer, 1);
+			else SendValue(link, Message.Hold, 0);
 		}
 	}
 
@@ -325,12 +329,34 @@ internal static partial class ZXParty
 					recoveryUntil = Clock.ElapsedMilliseconds + RejoinMs;
 					RecoveryStatus = "Paused · Synchronizing with the host…";
 					RosterRevision++;
-					lastVote = tag == 1 && Playing && ZXCoop.RepairInPlace(CoopRecovery.Read(data, HeaderSize, length, PlayerCount));
+					int offset = HeaderSize;
+					comparedLinks = 0;
+					if (tag == 2 && Playing && ZXCoop.Diagnostics != null)
+					{
+						// Reliable order: the offending block arrives before Held,
+						// and its response reaches this client before Resume.
+						byte[] page = ZXCoop.Diagnostics.Answer(data, ref offset, ref length);
+						if (page != null) SendOne(0, Message.ActorSample, page, 0);
+						else comparedLinks = 1;
+					}
+					else comparedLinks = 1;
+					lastVote = Playing && (tag == 1 || tag == 2 && length != 0) &&
+						ZXCoop.RepairInPlace(CoopRecovery.Read(data, offset, length, PlayerCount));
 				}
 				if (recovery == Recovery.Comparing) SendValue(0, Message.Held, lastVote ? 1 : 0);
 				return;
 			}
 			if (stamp != epoch || !Recovering) return;
+			if (type == Message.ActorSample)
+			{
+				if (recovery != Recovery.Comparing || ZXCoop.Diagnostics == null || (comparedLinks & (1 << link)) != 0 ||
+					(IsHost ? comparison == null || link == 0 || (absent & (1 << link)) != 0 : link != 0)) return;
+				comparedLinks |= 1 << link;
+				string detail = ZXCoop.Diagnostics.Compare(data, HeaderSize, length, Seats.Colony(link), out int page);
+				ZXCoop.LogDifference(detail);
+				if (IsHost) SendOne(link, Message.ActorSample, ZXCoop.Diagnostics.Sample(page), 0);
+				return;
+			}
 			if (IsHost && type == Message.Held && value is 0 or 1)
 			{
 				if (recovery != Recovery.Comparing || (absent & (1 << link)) != 0) return;

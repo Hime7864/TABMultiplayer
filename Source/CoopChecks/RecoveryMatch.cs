@@ -116,6 +116,7 @@ internal static partial class ZXCoop
 		var level = DXLevel.Current;
 		var area = level.PlayableArea;
 		var centers = Enumerable.Range(0, PlayerCount).Select(i => Survival.Center((byte)i)).ToArray();
+		if (scenario == "preview") CheckOpeningSight(centers[ZXColonies.Local]);
 		if (centers.Any(c => c == null) || centers.Select(c => c.ID).Distinct().Count() != PlayerCount)
 			throw new InvalidDataException("Missing one of the independent Command Centers");
 		foreach (var center in centers)
@@ -172,6 +173,16 @@ internal static partial class ZXCoop
 		lastChecked = turn;
 		workshop?.CheckTurn(turn);
 		if (turn == 12 && scenario == "audio") CheckAudio();
+		if (turn == 12 && scenario == "alerts") CheckAlerts();
+		if (scenario == "power") CheckPower(turn);
+		if (scenario is "population" or "clearance") CheckPopulation(turn);
+		if (scenario == "safety") CheckSafety(turn);
+		if (scenario == "rolling") CheckRolling(turn);
+		if (scenario == "overlap" && turn % 5 == 2)
+		{
+			using var view = DXSimulationRandom.Presentation();
+			DXScene.Current.SetCameraCenter(DXWorldGrid.ScenePointFromWorldCell(Survival.Center((byte)((turn / 5) % PlayerCount)).Cell), 25f);
+		}
 		if (turn == 12 && scenario == "crash")
 			throw new InvalidOperationException("Check crash during co-op play", new ArgumentException("Check inner exception"));
 		if (turn == 1 || session.Turn == 1)
@@ -199,7 +210,8 @@ internal static partial class ZXCoop
 				// A genuine, unannounced divergence in a non-patchable column.
 				tampered = true;
 				DXRandom.Global.Next();
-				Record("Injected one world RNG divergence");
+				Survival.Center(0).GetLife().Life -= 25;
+				Record("Injected world RNG and Command Center health divergence");
 			}
 		}
 		if (scenario == "rejoin" && turn >= 58 && epoch == 0 && ZXColonies.Local == PlayerCount - 1)
@@ -229,6 +241,22 @@ internal static partial class ZXCoop
 				if (!ZXParty.Returning && !ZXLevelState.GetInstance().GetArray2()[0].Contains(Survival.Center(ZXColonies.Local)))
 					throw new InvalidDataException("Local control group lost during rebuild");
 				if (ZXParty.IsHost && !WorldForRecovery().Proof.Matches(CaptureState(false))) throw new InvalidDataException("Post-recovery save changed committed state");
+			}
+			if (scenario == "recovery" && (ZXParty.IsHost || ZXColonies.Local == PlayerCount - 1))
+			{
+				var report = File.ReadAllText(Path.Combine(ZXGame.GetText542(), "CoopDesync.txt"));
+				var id = $"id={Survival.Center(0).ID:X16}";
+				if (!report.Contains("First differing actor") || !report.Contains("]: Health") ||
+					!report.Contains(id) || !File.ReadAllText(DXLog.MatchFile).Contains(id))
+					throw new InvalidDataException("Did not retain the differing actor and field across the replay");
+				Record("Recovered exact health mismatch for " + id + " in both reports");
+			}
+			if (scenario == "overlap")
+			{
+				bool reference = Environment.GetEnvironmentVariable("TAB_CHECK_REFERENCE") == "1";
+				if ((DXPhysicWorld.OverlappedSteps != 0) != (!reference && Environment.ProcessorCount > 1))
+					throw new InvalidDataException("Incorrect renderer/solver overlap path");
+				Record($"Overlapped {DXPhysicWorld.OverlappedSteps} native steps with scene culling; serial reference: {reference}");
 			}
 			if (scenario == "rescue" && (!Survival.Alive(0) || Survival.RescueState(0) == 0)) throw new InvalidDataException("No successful rescue");
 			if (scenario == "hud" && (!checkedPing || !requestedFrame)) throw new InvalidDataException("No remote ping or HUD frame");

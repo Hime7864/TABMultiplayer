@@ -22,6 +22,7 @@ internal static partial class ZXCoop
 	private static bool leaving, shift;
 	private static string failure;
 	private static string matchInfo;
+	internal static ZXCoopDiagnostics Diagnostics { get; private set; }
 	internal static bool Active => session != null;
 	internal static int PlayerCount => session?.PlayerCount ?? 1;
 	internal static bool Started => waiting.IsRunning;
@@ -30,6 +31,7 @@ internal static partial class ZXCoop
 	internal static ZXRandomLevelParams MapParameters(CoopSetup setup, int playerCount) => new ZXRandomLevelParams
 	{
 		Name = "Steam Co-op", CoopPlayers = playerCount, Spawn = setup.Spawn, Seed = setup.Seed,
+		Distribution = setup.Distribution, LegacyTerrain = setup.LegacyTerrain || setup.IsWorkshop,
 		ThemeType = setup.Theme, NCells = CoopSetup.Sizes[setup.SizeIndex],
 		FactorGameDuration = CoopSetup.Days[setup.DaysIndex] / 100f,
 		FactorZombiePopulation = CoopSetup.Population[setup.PopulationIndex] / 100f,
@@ -55,9 +57,15 @@ internal static partial class ZXCoop
 			DXEntityPool.Clear();
 			DXSimulationRandom.Reset(seed);
 		}
-		if (!rebuild) ResetWorld();
+		if (!rebuild)
+		{
+			ResetWorld();
+			ZXCoopDiagnostics.OpenLog();
+			DXLog.Write($"Co-op build {typeof(ZXCoop).Module.ModuleVersionId:N} · {DateTime.UtcNow:O}");
+		}
+		Diagnostics = playerCount > 1 ? new ZXCoopDiagnostics() : null;
 		reported = false;
-		matchInfo = $"Multiplayer: seat {local} of {playerCount} players, seed {seed}, {setup.Theme}, {CoopSetup.Sizes[setup.SizeIndex]} cells, {CoopSetup.Days[setup.DaysIndex]} days, {CoopSetup.Population[setup.PopulationIndex]}% infected, {setup.Spawn} starts.";
+		matchInfo = $"Multiplayer: seat {local} of {playerCount} players, seed {seed}, {setup.Theme}, {CoopSetup.Sizes[setup.SizeIndex]} cells, {CoopSetup.Days[setup.DaysIndex]} days, {CoopSetup.Population[setup.PopulationIndex]}% infected, {setup.Distribution} density, {setup.Spawn} starts.";
 		DXLog.Write(matchInfo);
 		ZXGame.DoAction673(ZXGame.ZXPlayerModeType.Multiplayer);
 		ZXColonies.Local = local;
@@ -70,7 +78,7 @@ internal static partial class ZXCoop
 		}
 		PrepareHistory();
 		workshop = setup.IsWorkshop ? new WorkshopEvents() : null;
-		session = new CoopLockstep(seed, playerCount, ZXParty.LocalLink, SendFrame, Apply, CaptureCheckpoint, ZXParty.Seats, journal);
+		session = new CoopLockstep(seed, playerCount, ZXParty.LocalLink, SendFrame, Apply, CaptureSaveCheckpoint, ZXParty.Seats, journal);
 		game.InputEnabled = false;
 		game.ResetInput();
 		var column = ZXGame.GetValue1524("LoadingMessages", "Text");
@@ -116,6 +124,7 @@ internal static partial class ZXCoop
 	internal static void Ready()
 	{
 		if (!Active || leaving || waiting.IsRunning) return;
+		ZXLevelState.GetInstance().ApplyCoopMapReveal();
 		ZXColonySurvival.Initialize();
 		DXSimulationRandom.BeginGameplay(session.Seed);
 		DXBehaviour<BData>.GlobalRandom.Initialize(session.Seed);
@@ -219,16 +228,24 @@ internal static partial class ZXCoop
 		if (setup?.IsWorkshop == true) report.WriteLine($"Workshop: {setup.WorkshopId}");
 	}
 
-	private static void RecordDesync()
+	private static void RecordDesync() => LogDifference(session.DesyncReport(), session.Turn == 0);
+
+	internal static void LogDifference(string detail, bool opening = false)
 	{
+		bool append = reported;
 		reported = true;
-		string report = $"{DateTime.UtcNow:O}  Build {typeof(ZXCoop).Module.ModuleVersionId:N}\n{matchInfo}\n" +
-			session.DesyncReport();
+		string report = append ? detail :
+			$"{DateTime.UtcNow:O}  Build {typeof(ZXCoop).Module.ModuleVersionId:N}\n{matchInfo}\n{Diagnostics?.Summary}\n{detail}";
 		DXLog.Write(report);
-		try { File.WriteAllText(Path.Combine(ZXGame.GetText542(), "CoopDesync.txt"), report); }
-		catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+		try
 		{
-			DXLog.Write("Could not write CoopDesync.txt: " + ex.Message);
+			using (var log = new StreamWriter(Path.Combine(ZXGame.GetText542(), "CoopDesync.txt"), append))
+				log.WriteLine(report);
+			if (opening) Diagnostics?.SaveOpening();
+		}
+		catch (Exception ex) when (CoopSave.FileError(ex))
+		{
+			DXLog.Write("Could not save the desync report: " + ex.Message);
 		}
 	}
 
@@ -270,6 +287,7 @@ internal static partial class ZXCoop
 				else ZXParty.RequestSync(true);
 			}
 			else if (session.Turn > 0 && waiting.Elapsed.TotalSeconds > 30) ZXParty.RequestSync(false);
+			else PumpPeriodicSave();
 		}
 		if (failure != null && !leaving)
 		{
@@ -309,6 +327,8 @@ internal static partial class ZXCoop
 		ZXParty.Leave();
 		DXGame.Current.Paused = true;
 		DXGame.Current.NetworkStep = null;
+		Diagnostics = null;
+		DXLog.MatchFile = null;
 		ZXGame.DoAction673(ZXGame.ZXPlayerModeType.Singleplayer);
 	}
 
@@ -466,10 +486,11 @@ internal static partial class ZXCoop
 		}
 	}
 
-	private static CoopCheckpoint CaptureCheckpoint() => CaptureState(session.Turn == 0);
+	private static CoopCheckpoint CaptureCheckpoint() => CaptureState(session.Turn == 0, Diagnostics);
 
-	private static CoopCheckpoint CaptureState(bool opening)
+	private static CoopCheckpoint CaptureState(bool opening, ZXCoopDiagnostics trace = null)
 	{
+		trace?.Begin(WorldTurn, ZXLevelState.GetInstance());
 		var proof = new CoopCheckpoint
 		{
 			[Part.Tick] = (uint)DXGame.Current.IAIterationInt,
@@ -554,8 +575,12 @@ internal static partial class ZXCoop
 			var life = actor.GetLife();
 			proof.Mix(Part.Health, (uint)(life?.Life ?? 0));
 			if (life?.LastAttackerColony is byte killer) proof.Mix(Part.Health, (uint)killer + 1);
-			proof.Mix(Part.Commands, (uint)(actor.GetCommandable()?.IDCommand ?? 0));
+			var command = actor.GetCommandable();
+			int order = command?.IDCommand ?? 0;
+			proof.Mix(Part.Commands, (uint)order);
+			trace?.Add(actor, position, life, command, order, proof);
 		}
+		trace?.Seal(proof);
 		return proof;
 	}
 }

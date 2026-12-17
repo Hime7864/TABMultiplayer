@@ -13,6 +13,39 @@ using Order = CoopLockstep.Order;
 
 internal static partial class ZXCoop
 {
+	private static void CheckAlerts()
+	{
+		var state = ZXGameConfiguration.GetInstance();
+		var events = ZXSystem_MapEvents.GetInstance();
+		var ui = ZXSystem_GameLevel.GetInstance();
+		bool show = state.DisplayAlertsVisibleOnScreen;
+		try
+		{
+			state.DisplayAlertsVisibleOnScreen = true;
+			int before = ui.CheckNoticeCount;
+			for (byte seat = 0; seat < PlayerCount; seat++)
+			{
+				if (seat == ZXColonies.Local) continue;
+				var peer = ZXColonySurvival.Center(seat);
+				if (events.GetFlag107(peer) || events.GetFlag133(peer) || ui.CheckNoticeCount != before)
+					throw new InvalidDataException("An allied attack or infection leaked through the alert filter");
+			}
+			var own = ZXColonySurvival.Center(ZXColonies.Local);
+			if (!(ZXColonies.Local % 2 == 0 ? events.GetFlag107(own) : events.GetFlag133(own)) || ui.CheckNoticeCount != before + 1)
+				throw new InvalidDataException("Own colony alert was suppressed");
+			for (byte seat = 0; seat < PlayerCount; seat++)
+			{
+				var unit = DXGame.Current.EntitiesOfType<Ranger>().Where(r => r.Colony == seat).OrderBy(r => r.ID).First();
+				before = ui.CheckNoticeCount;
+				unit.DoAction589(unit.GetParams().ExperienceNeededToVeteran);
+				if (!unit.IsVeteran || ui.CheckNoticeCount != before + (seat == ZXColonies.Local ? 1 : 0))
+					throw new InvalidDataException("Promotion did not replicate or its notice crossed colonies");
+			}
+			Record("Attack, infection and veteran notices isolated; every promotion simulated");
+		}
+		finally { state.DisplayAlertsVisibleOnScreen = show; }
+	}
+
 	// Use real game assets and the real channel allocator. Listen before the
 	// mixer's duplicate limiter too: a muted ally must not steal a local cue.
 	private static void CheckAudio()

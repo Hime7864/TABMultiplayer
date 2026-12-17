@@ -10,7 +10,7 @@ using ZX.GameSystems;
 
 internal static class ZXTerrainPreview
 {
-	private const int Width = 1080, Height = 700;
+	private const int FogColor = unchecked((int)0xff091210);
 	// Terrain.png: one 128px band per theme, in enum order. Earth, meadow and
 	// water repeat at 256x128. The right side holds 24px trees and cliffs in
 	// four sizes, then the shore palette. Shared sprites occupy the bottom band.
@@ -31,19 +31,24 @@ internal static class ZXTerrainPreview
 		finally { image.UnlockBits(data); }
 	}
 
-	internal static unsafe Bitmap Draw(ZXMapDrawer map, RectangleF area, List<DXEntity> placed)
+	internal static unsafe Bitmap Draw(ZXMapDrawer map, RectangleF area, List<DXEntity> placed, ZXOpeningSight sight)
 	{
-		var image = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-		var data = image.LockBits(new Rectangle(0, 0, Width, Height), ImageLockMode.WriteOnly, image.PixelFormat);
+		// At eight samples per scene unit the native ore, tree and infected art
+		// keeps its scale. A local view never needs a world-sized render target.
+		int width = sight == null ? 1080 : (int)(area.Width * 8);
+		int height = sight == null ? 700 : (int)(area.Height * 8);
+		var image = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+		var data = image.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, image.PixelFormat);
 		try
 		{
-			var scene = new Scene(map, area, (int*)data.Scan0, data.Stride / 4);
+			var scene = new Scene(map, area, (int*)data.Scan0, data.Stride / 4, height, sight);
 			scene.Ground();
 			scene.Cells(minerals: false);
 			scene.Landmarks(placed);
 			scene.Landmarks(map.ExtraEntities);
 			// Keep every vein visible, even behind a tall tree or under infected.
 			scene.Cells(minerals: true);
+			if (sight != null) scene.FogEdges();
 		}
 		finally { image.UnlockBits(data); }
 		return image;
@@ -56,21 +61,23 @@ internal static class ZXTerrainPreview
 
 	// Manhattan distance from the bank, saturated at four tiles. One empty
 	// border lets both sweeps and the sub-cell sampler use adjacent points.
-	private static Cover[] Materials(ZXMapLayerTerrainType[,] terrain, int n)
+	private static Cover[] Materials(ZXMapLayerTerrainType[,] terrain, Rectangle bounds, ZXOpeningSight sight)
 	{
-		int pitch = n + 2;
-		var field = new Cover[pitch * pitch];
-		for (int x = 0; x < n; x++)
+		int pitch = bounds.Height + 2;
+		var field = new Cover[(bounds.Width + 2) * pitch];
+		for (int x = bounds.Left; x < bounds.Right; x++)
 		{
-			int i = (x + 1) * pitch + 1;
-			for (int y = 0; y < n; y++, i++)
+			int i = (x - bounds.Left + 1) * pitch + 1;
+			for (int y = bounds.Top; y < bounds.Bottom; y++, i++)
 			{
+				// Do not let a hidden shore affect bilinear samples on a visible tile.
+				if (sight != null && !sight.Visible(x, y)) continue;
 				if (terrain[x, y] == ZXMapLayerTerrainType.Water)
 					field[i].Depth = (byte)Math.Min(4, 1 + Math.Min(field[i - pitch].Depth, field[i - 1].Depth));
 				else if (terrain[x, y] == ZXMapLayerTerrainType.Grass) field[i].Grass = 1;
 			}
 		}
-		for (int i = pitch * (n + 1) - 2; i > pitch; i--)
+		for (int i = pitch * (bounds.Width + 1) - 2; i > pitch; i--)
 			if (field[i].Depth > 1)
 				field[i].Depth = (byte)Math.Min(field[i].Depth, 1 + Math.Min(field[i + pitch].Depth, field[i + 1].Depth));
 		return field;
@@ -98,14 +105,17 @@ internal static class ZXTerrainPreview
 	{
 		private readonly ZXMapDrawer map;
 		private readonly int* pixels;
-		private readonly int stride, band, scale;
+		private readonly int Width, Height, band, scale;
+		private readonly ZXOpeningSight sight;
 		private readonly float originX, originY, halfWidth, halfHeight;
 
-		internal Scene(ZXMapDrawer map, RectangleF area, int* pixels, int stride)
+		internal Scene(ZXMapDrawer map, RectangleF area, int* pixels, int stride, int height, ZXOpeningSight sight)
 		{
 			this.map = map;
 			this.pixels = pixels;
-			this.stride = stride;
+			this.sight = sight;
+			Width = stride;
+			Height = height;
 			band = ((int)map.ThemeType - 1) * 128;
 			// Same isometric projection as ScenePointFromWorldCell, without using
 			// the live grid. Select art by projected cell size, not padded NCells.
@@ -118,12 +128,13 @@ internal static class ZXTerrainPreview
 
 		internal void Ground()
 		{
-			int pitch = map.NCells + 2, palette = (band + 96) * Pitch + 768;
-			var field = Materials(map.LayerTerrain.Cells, map.NCells);
+			var bounds = sight?.Bounds ?? new Rectangle(0, 0, map.NCells, map.NCells);
+			int pitch = bounds.Height + 2, palette = (band + 96) * Pitch + 768;
+			var field = Materials(map.LayerTerrain.Cells, bounds, sight);
 			float dx = .5f / halfWidth, dy = .5f / halfHeight;
 			for (int y = 0; y < Height; y++)
 			{
-				int* row = pixels + y * stride;
+				int* row = pixels + y * Width;
 				float sum = (y + .5f - originY) * dy - .5f;
 				int pattern = (band + (y & 127)) * Pitch;
 				for (int x = 0; x < Width; x++)
@@ -132,7 +143,13 @@ internal static class ZXTerrainPreview
 					// get a little grain; solid interiors and all cell anchors stay put.
 					float diff = (x + .5f - originX) * dx;
 					float a = sum + diff, b = sum - diff;
-					int i = ((int)a + 1) * pitch + (int)b + 1;
+					if (sight != null && (a < 0 || b < 0 || a >= map.NCells || b >= map.NCells ||
+						!sight.Visible((int)(a + .5f), (int)(b + .5f))))
+					{
+						row[x] = FogColor;
+						continue;
+					}
+					int i = ((int)a - bounds.Left + 1) * pitch + (int)b - bounds.Top + 1;
 					float u = a - (int)a, v = b - (int)b;
 					var nw = field[i];
 					var ne = field[i + pitch];
@@ -165,6 +182,35 @@ internal static class ZXTerrainPreview
 			}
 		}
 
+		// Clip sprite overhang and shade the last visible cell. Outside of sight
+		// every pixel is identical, including anything beyond a world boundary.
+		internal void FogEdges()
+		{
+			for (int y = 0; y < Height; y++)
+			{
+				int* row = pixels + y * Width;
+				float sum = (y + .5f - originY) * (.5f / halfHeight);
+				for (int x = 0; x < Width; x++)
+				{
+					if (row[x] == FogColor) continue;
+					float diff = (x + .5f - originX) * (.5f / halfWidth);
+					float a = sum + diff, b = sum - diff;
+					int u = (int)a, v = (int)b;
+					if (!sight.Visible(u, v))
+					{
+						row[x] = FogColor;
+						continue;
+					}
+					float distance = 1f;
+					if (!sight.Visible(u - 1, v)) distance = a - u;
+					if (!sight.Visible(u + 1, v)) distance = Math.Min(distance, u + 1 - a);
+					if (!sight.Visible(u, v - 1)) distance = Math.Min(distance, b - v);
+					if (!sight.Visible(u, v + 1)) distance = Math.Min(distance, v + 1 - b);
+					if (distance < 1) row[x] = Blend(FogColor, row[x], (int)(distance * 256));
+				}
+			}
+		}
+
 		internal void Cells(bool minerals)
 		{
 			var objects = map.LayerObjects.Cells;
@@ -181,6 +227,7 @@ internal static class ZXTerrainPreview
 				for (int x = left; x <= right; x++)
 				{
 					int y = sum - x;
+					if (sight != null && !sight.Visible(x, y)) continue;
 					var feature = objects[x, y];
 					if (minerals != (feature >= ZXMapLayerObjectType.MineralGold)) continue;
 					if (feature == ZXMapLayerObjectType.None && infected[x, y] == ZXMapLayerZombies.None) continue;
@@ -204,7 +251,8 @@ internal static class ZXTerrainPreview
 					{
 						// Use a single larger crag only over an intact 2x2 footprint.
 						int a = x & ~1, b = y & ~1;
-						bool block = objects[a, b] == ZXMapLayerObjectType.Mountain && objects[a + 1, b] == ZXMapLayerObjectType.Mountain &&
+						bool block = (sight == null || sight.Visible(a, b) && sight.Visible(a+1, b) && sight.Visible(a, b+1) && sight.Visible(a+1, b+1)) &&
+							objects[a, b] == ZXMapLayerObjectType.Mountain && objects[a + 1, b] == ZXMapLayerObjectType.Mountain &&
 							objects[a, b + 1] == ZXMapLayerObjectType.Mountain && objects[a + 1, b + 1] == ZXMapLayerObjectType.Mountain;
 						if (block && (x != a || y != b)) continue;
 						Small(px + jitter * halfWidth, py + (block ? halfHeight : 0), (block ? 12 : 8) + variant % 4, themed: true);
@@ -217,6 +265,8 @@ internal static class ZXTerrainPreview
 		{
 			foreach (var entity in entities)
 			{
+				if (sight != null && (!sight.Visible(entity.CellX, entity.CellY) ||
+					entity is ZXEntity { Team: ZXTeamType.Player } actor && actor.Colony != sight.Colony)) continue;
 				var p = entity.Position;
 				float x = originX + (p.X - p.Y) * halfWidth;
 				float y = originY + (p.X + p.Y) * halfHeight;
@@ -251,7 +301,7 @@ internal static class ZXTerrainPreview
 			int bottom = Math.Min(size, Height - y);
 			for (int j = Math.Max(0, -y); j < bottom; j++)
 			{
-				int* row = pixels + (y + j) * stride + x;
+				int* row = pixels + (y + j) * Width + x;
 				int offset = (sourceY + j) * Pitch + sourceX;
 				for (int i = left; i < right; i++)
 				{

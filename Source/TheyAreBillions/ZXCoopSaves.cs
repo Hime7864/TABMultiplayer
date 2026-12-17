@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Threading.Tasks;
 using DXVision;
 using ZX;
 using NetworkStepResult = DXVision.DXGame.NetworkStepResult;
@@ -11,21 +12,44 @@ internal static partial class ZXCoop
 	private static CoopSave.Playback playback;
 	private static int replayTurn, replayPercent;
 	private static bool recoveryAttempted;
+	private static PeriodicSave pendingSave;
+	private static Task periodicWrite;
+	private static int nextSaveTick, lastSavePoll;
+	private static string periodicDirectory;
 	internal static bool Restoring => playback != null;
+
+	private static int SaveDelay(bool first)
+	{
+#if COLONY_CHECK
+		if (scenario == "rolling") return 60;
+#endif
+		return DXGame.IAUpdatesPerSecond * (first ? 25 : 180);
+	}
 
 	private static void PrepareHistory()
 	{
 		var resume = ZXParty.Resume;
 		turnBase = resume?.Header.Turns ?? 0;
 		journal = ZXParty.IsHost ? new CoopJournal(resume) : null;
+		if (!Active)
+			nextSaveTick = (resume == null ? 0 : (int)resume.Proof[CoopCheckpoint.Part.Tick]) + SaveDelay(true);
+		lastSavePoll = -1;
 		playback = resume == null ? null : new CoopSave.Playback(resume);
 		replayTurn = 0;
 		replayPercent = -1;
 		recoveryAttempted = false;
 	}
 
-	private static void ClearHistory()
+	private static void ClearHistory(bool rebuilding = false)
 	{
+		if (rebuilding) KeepVerifiedSave();
+		else
+		{
+			pendingSave = null;
+			periodicDirectory = null;
+		}
+		// An already published prefix is independent of the world. Keep the
+		// single writer gate across matches instead of waiting on the UI thread.
 		DXGame.Current.RestoringNetwork = false;
 		playback?.Dispose();
 		playback = null;
@@ -42,6 +66,11 @@ internal static partial class ZXCoop
 		DXSimulationRandom.Enter();
 		try { proof = CaptureState(false); }
 		finally { DXSimulationRandom.Exit(); }
+		return DescribeWorld(automatic);
+	}
+
+	private static CoopSave.Info DescribeWorld(bool automatic)
+	{
 		var level = ZXLevelState.GetInstance();
 		return new CoopSave.Info {
 			Setup = ZXParty.Setup, Owners = ZXParty.Resume?.Header.Owners ?? ZXParty.SteamRoster(),
@@ -50,8 +79,91 @@ internal static partial class ZXCoop
 		};
 	}
 
+	// The worker receives only the immutable setup, committed bytes and metadata
+	// from one boundary. It never reads a stream, party or live world.
+	private sealed class PeriodicSave
+	{
+		internal readonly CoopCheckpoint Proof;
+		private readonly CoopSave.Info info;
+		private readonly ArraySegment<byte> history;
+		internal bool Confirmed;
+
+		internal PeriodicSave(CoopSave.Info info, CoopCheckpoint proof)
+		{
+			this.info = info;
+			Proof = proof;
+			history = journal.History;
+		}
+
+		internal Task Store(string directory) =>
+			Task.Run(() => CoopSave.StorePeriodic(directory, info, Proof, history));
+	}
+
+	// Called before another checkpoint can supersede the last proof, and
+	// before a rebuild drops the old journal. A reopened input window must
+	// not certify a pending candidate from its predecessor.
+	private static void KeepVerifiedSave()
+	{
+		if (pendingSave == null || pendingSave.Confirmed) return;
+		if (journal.Verified == pendingSave.Proof) pendingSave.Confirmed = true;
+		else pendingSave = null;
+	}
+
+	private static CoopCheckpoint CaptureSaveCheckpoint()
+	{
+		var proof = CaptureCheckpoint();
+		if (journal == null) return proof;
+		KeepVerifiedSave();
+		// The opening proof additionally hashes the command catalog and cannot
+		// verify a normal replay. Sample *before* this frame's orders commit.
+		if (session.Turn != 0 && pendingSave == null && DXGame.Current.IAIterationInt >= nextSaveTick &&
+			!DXGame.Current.Paused && CanSave)
+			pendingSave = new PeriodicSave(DescribeWorld(true), proof);
+		return proof;
+	}
+
+	private static void PumpPeriodicSave()
+	{
+		if (periodicWrite != null)
+		{
+			if (!periodicWrite.IsCompleted) return;
+			if (periodicWrite.IsFaulted) DXLog.Write("Multiplayer recovery save failed: " + periodicWrite.Exception.GetBaseException());
+			periodicWrite = null;
+		}
+		if (journal == null) return;
+		if (pendingSave == null)
+		{
+			if (PlayerCount != 1 || DXGame.Current.IAIterationInt < nextSaveTick) return;
+		}
+		else if (!pendingSave.Confirmed && journal.Verified != pendingSave.Proof) return;
+		if (lastSavePoll == WorldTurn) return;
+		lastSavePoll = WorldTurn;
+		if (!CanSave || rebuildPending || ZXParty.LinkInterrupted || DXGame.Current.Paused || MissingLink >= 0) return;
+
+		if (pendingSave == null)
+		{
+			// Solo lockstep deliberately has no network proof. Scan once, only
+			// when due, after the preceding tick's AI, physics and finish queue.
+			var info = DescribeWorld(true, out var proof);
+			journal.Verified = proof;
+			pendingSave = new PeriodicSave(info, proof);
+		}
+		nextSaveTick = (int)pendingSave.Proof[CoopCheckpoint.Part.Tick] + SaveDelay(false);
+		try { periodicWrite = pendingSave.Store(periodicDirectory ??= ZXParty.SaveDirectory); }
+		catch (Exception ex) when (CoopSave.FileError(ex)) { DXLog.Write("Multiplayer recovery save failed: " + ex); }
+		pendingSave = null;
+	}
+
 	internal static CoopSave WorldForRecovery()
 	{
+#if COLONY_CHECK
+		if (rollingResume != null)
+		{
+			string path = rollingResume;
+			rollingResume = null;
+			return CoopSave.Open(path, ZXParty.SteamRoster());
+		}
+#endif
 		var info = DescribeWorld(true, out var proof);
 		return CoopSave.Decode(CoopSave.Encode(info, proof, journal), ZXParty.SteamRoster());
 	}

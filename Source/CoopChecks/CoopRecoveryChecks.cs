@@ -120,16 +120,20 @@ internal static partial class Program
 		var info = new CoopSave.Info { Owners = roster, Setup = new CoopSetup(1, -10), Colors = 0x03020100,
 			Turns = host.Game.ElapsedTurns, Utc = DateTime.UtcNow };
 		var archive = CoopSave.Encode(info, new CoopCheckpoint(), journal);
-		// The earlier generated-map format has the same journal without the
-		// Workshop identity extension. Exercise an actual legacy byte layout.
-		int prefix = 4 + CoopSetup.LegacyWireSize;
-		var legacy = archive.Take(prefix).Concat(archive.Skip(4 + CoopSetup.WireSize)).ToArray();
-		legacy[3] = (byte)'1';
-		using var hash = SHA256.Create();
-		hash.ComputeHash(legacy, 0, legacy.Length - 32).CopyTo(legacy, legacy.Length - 32);
-		foreach (var bytes in new[] { archive, legacy })
+		// Exercise the same journal and seat remapping before the Workshop
+		// extension (TCS1) and before population distribution (TCS2).
+		byte[] Legacy(char version, int size)
+		{
+			var bytes = archive.Take(4 + size).Concat(archive.Skip(4 + CoopSetup.WireSize)).ToArray();
+			bytes[3] = (byte)version;
+			using var hash = SHA256.Create();
+			hash.ComputeHash(bytes, 0, bytes.Length - 32).CopyTo(bytes, bytes.Length - 32);
+			return bytes;
+		}
+		foreach (var bytes in new[] { archive, Legacy('1', CoopSetup.LegacyWireSize), Legacy('2', CoopSetup.V2WireSize) })
 		{
 			var saved = CoopSave.Decode(bytes, roster.Reverse().ToArray());
+			Require(saved.Header.Setup.LegacyTerrain == (bytes != archive), "Replay selected the wrong terrain generator");
 			var replay = new Peer(0, seats: saved.Seats);
 			using var tape = new CoopSave.Playback(saved);
 			for (int turn = 0; turn < info.Turns; ++turn)

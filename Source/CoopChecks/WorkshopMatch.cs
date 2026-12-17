@@ -19,7 +19,7 @@ internal sealed partial class ZXPartyMenu
 	{
 		Update();
 		if (generation != null || previewAt != 0 || shownMap != ZXParty.Setup) return false;
-		if (previewImage == null || StagePreviewReady == blocked || blocked != (previewError != null))
+		if ((previewImage == null) != blocked || StagePreviewReady == blocked || blocked != (previewError != null))
 			throw new InvalidDataException(previewError ?? "Workshop preview incorrectly gated play");
 		if (blocked && primary.Enabled) throw new InvalidDataException("Invalid map allowed ready or start");
 		switch (previewStep++)
@@ -28,9 +28,16 @@ internal sealed partial class ZXPartyMenu
 				capture("Party");
 				return false;
 			case 1:
+				if (blocked)
+				{
+					if (viewMap.Enabled || terrain.Enabled || thumbnail.Enabled || largeMap.Image != null ||
+						terrain.Image != null || thumbnail.Image != null || pins.Any(p => p.Pin.Visible))
+						throw new InvalidDataException("Revealed terrain on a map without a usable start");
+					return true;
+				}
 				viewMap.Activate();
 				if (page != Page.Preview || !largeMap.Visible || largeMap.Image != previewImage ||
-					pins.Count(pin => pin.Map == largeMap && pin.Pin.Visible) != (blocked ? 0 : ZXParty.PlayerCount))
+					pins.Single(pin => pin.Map == largeMap && pin.Pin.Visible).Seat != ZXParty.LocalSeat)
 					throw new InvalidDataException("Enlarged Workshop preview or its pins are missing");
 				capture("Map");
 				return false;

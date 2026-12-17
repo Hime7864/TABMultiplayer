@@ -18,7 +18,7 @@ internal static partial class ZXParty
 	private enum Message : byte
 	{
 		Stage, PickColor, Ready, ReadyMask, Start, Ack, Commit, Heartbeat, Game, Desync, Bundle, SaveChunk,
-		Hello, Probe, Echo, Signal, Resync, Hold, Held, History, Stored, Resume, Benchmark
+		Hello, Probe, Echo, Signal, Resync, Hold, ActorSample, Held, History, Stored, Resume, Benchmark
 	}
 
 	private const int Channel = 24;
@@ -27,7 +27,7 @@ internal static partial class ZXParty
 	private static CoopRelay _relay;
 	private const int SetupTimeout = 30000;
 	private const string VersionKey = "tab-coop";
-	private static readonly string Version = "8/" + typeof(ZXParty).Module.ModuleVersionId.ToString("N");
+	private static readonly string Version = "9/" + typeof(ZXParty).Module.ModuleVersionId.ToString("N");
 	private static readonly Stopwatch Clock = Stopwatch.StartNew();
  	private static CallResult<LobbyCreated_t> _created;
  	private static CallResult<LobbyEnter_t> _entered;
@@ -49,6 +49,8 @@ internal static partial class ZXParty
 	private static long _heartbeatAt;
 	private static readonly Random Rolls = new Random();
 	internal static CoopSetup Setup { get; private set; }
+	internal static bool FullPreview { get; private set; }
+	internal static bool CanSetPreview => State == Phase.Idle ? InvitedBy == null : IsHost && Staging && !Recovering;
 	internal static int RollSeed() => Rolls.Next(1, int.MaxValue);
 	private static byte[] _outgoing = new byte[256];
 	private static byte[] _incoming = new byte[256];
@@ -78,7 +80,7 @@ internal static partial class ZXParty
 	// Scores follow Steam links, not colors or a loaded save's colony order.
 	internal static int CpuScore(byte colony) => Scores[Seats.Link(colony)];
 
-	internal static (int Size, int Population)? Recommendation(out int tested, out byte lowest)
+	internal static (int Size, int Population, CoopDistribution Distribution)? Recommendation(out int tested, out byte lowest)
 	{
 		var pick = CoopPerformance.Recommend(Scores, PlayerCount, out tested, out byte link);
 		lowest = Seats.Colony(link);
@@ -270,6 +272,7 @@ internal static partial class ZXParty
 		IsHost = _invitation == CSteamID.Nil;
 		_lobbyRevision = 0;
 		Setup = IsHost ? draft : null;
+		if (!IsHost) FullPreview = false;
 		State = IsHost ? Phase.Creating : Phase.Joining;
 		SteamAPICall_t call = IsHost ? SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypePrivate, CoopSetup.MaxPlayers) : SteamMatchmaking.JoinLobby(_invitation);
 		if (call == SteamAPICall_t.Invalid)
@@ -496,6 +499,15 @@ internal static partial class ZXParty
 		PublishStage();
 	}
 
+	// Lobby presentation only: not a seed input, simulation reveal or save rule.
+	internal static void TogglePreview()
+	{
+		if (!CanSetPreview) return;
+		FullPreview = !FullPreview;
+		if (IsHost) PublishStage();
+		else RosterRevision++;
+	}
+
 	private static bool Joinable(bool enabled)
 	{
 #if COLONY_CHECK
@@ -523,6 +535,7 @@ internal static partial class ZXParty
 		writer.Write(Colors);
 		writer.Write(Resume?.Data.Length ?? 0);
 		writer.Write(Setup.Encode());
+		writer.Write(FullPreview);
 		for (int i = 0; i < PlayerCount; i++)
 		{
 			writer.Write(Players[i].m_SteamID);
@@ -533,14 +546,15 @@ internal static partial class ZXParty
 
 	private static bool ReadStage(byte[] data, int length, byte colorReply)
 	{
-		const int prefix = 3 * sizeof(int) + CoopSetup.WireSize;
+		const int prefix = 3 * sizeof(int) + CoopSetup.WireSize + sizeof(byte);
 		const int member = sizeof(ulong) + sizeof(int);
 		int count = (length - prefix) / member;
 		if (count < 2 || count > CoopSetup.MaxPlayers || length != prefix + count * member || colorReply >= count) return false;
 		int revision = BitConverter.ToInt32(data, HeaderSize);
 		int colors = BitConverter.ToInt32(data, HeaderSize + 4);
 		int saveSize = BitConverter.ToInt32(data, HeaderSize + 8);
-		if (revision <= _lobbyRevision || (uint)saveSize > CoopSave.MaxBytes) return false;
+		byte preview = data[HeaderSize + prefix - 1];
+		if (revision <= _lobbyRevision || (uint)saveSize > CoopSave.MaxBytes || preview > 1) return false;
 		int used = 0;
 		for (int i = 0; i < CoopSetup.MaxPlayers; i++)
 		{
@@ -570,6 +584,7 @@ internal static partial class ZXParty
 		LocalLink = (byte)seat;
 		PlayerCount = count;
 		Colors = colors;
+		FullPreview = preview != 0;
 		if (colorReply == LocalLink || ReceivingSave) PickingColor = false;
 		_lobbyRevision = revision;
 		_ready = 0;
@@ -920,6 +935,7 @@ internal static partial class ZXParty
 		InvitedBy = null;
 		JoinRequested = IsHost = false;
 		Setup = null;
+		FullPreview = false;
 		Colors = DefaultColors;
 		PickingColor = false;
 	}

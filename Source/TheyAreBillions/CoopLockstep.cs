@@ -219,14 +219,16 @@ internal sealed class CoopLockstep
 				return;
 			}
 		}
-		if (complete) Array.Clear(proofs, 0, proofs.Length);
+		if (!complete) return;
+		if (local == 0 && number != 0 && journal != null) journal.Verified = proofs[local];
+		Array.Clear(proofs, 0, proofs.Length);
 	}
 
 	internal string DesyncReport()
 	{
 		string title = $"Checkpoint {DesyncTurn}, sampled after {sampled} input turns.\n";
 		int a = Math.Min(local, mismatch), b = Math.Max(local, mismatch);
-		return title + proofs[a].Compare(proofs[b], a, b);
+		return title + proofs[a].Compare(proofs[b], seats.Colony((byte)a), seats.Colony((byte)b));
 	}
 
 	private byte[] Encode(int number, Order[] orders, CoopCheckpoint proof)
