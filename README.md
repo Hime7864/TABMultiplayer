@@ -2,9 +2,9 @@
 
 **Co-op survival for [They Are Billions](https://store.steampowered.com/app/644930/They_Are_Billions/) on Steam.** Build your own colony, send supplies to a friend, and hold the line together. If your Command Center falls, the others can still win. The team loses only when the last one falls.
 
-**[Download TABMP 1.1.2 for Windows](https://github.com/Hime7864/TABMultiplayer/releases/download/v1.1.2/TABMP-1.1.2.zip)** · [All releases](https://github.com/Hime7864/TABMultiplayer/releases) · [Report a problem](https://github.com/Hime7864/TABMultiplayer/issues)
+**[Download TABMP 1.1.3 for Windows](https://github.com/Hime7864/TABMultiplayer/releases/download/v1.1.3/TABMP-1.1.3.zip)** · [All releases](https://github.com/Hime7864/TABMultiplayer/releases) · [Report a problem](https://github.com/Hime7864/TABMultiplayer/issues)
 
-> **Upgrading from 1.0.0?** Close the game on every PC, extract the new ZIP and choose **Update / repair** in the new patcher. Keep `TAB-Coop.backup` in place. Everyone in the party must update before playing together.
+> **Already playing co-op?** Close the game on every PC, extract the new ZIP and choose **Update / repair** in the new patcher. Keep `TAB-Coop.backup` in place. Everyone in the party must update before playing together.
 
 [![Four ready colonies in a private Steam party, with colors and starting positions on the shared map](docs/images/party.jpg)](docs/images/party.jpg)
 
@@ -12,7 +12,7 @@
 
 Every player needs **64-bit Windows, .NET Framework 4.8, the Steam version of They Are Billions 1.0.14.29, and the same co-op release**. This replaces the old TABMP launcher. Don't run the two together.
 
-1. Close the game. Download **TABMP-1.1.2.zip** from Releases, not GitHub’s *Source code* archive. Extract it outside the game folder.
+1. Close the game. Download **TABMP-1.1.3.zip** from Releases, not GitHub’s *Source code* archive. Extract it outside the game folder.
 2. Open **TAB Co-op Patcher.exe**. Check the detected Steam folder, or use **Browse** and select the main `TheyAreBillions.exe`. Choose **Install for Steam**.
 3. Press **Play** in Steam. Pick **Multiplayer** on the title screen, then **Create party**. No separate launcher is needed after installation.
 4. Invite up to three Steam friends, or choose **Start solo**. Everyone picks a color and can enlarge the preview. Guests choose **Ready**; the host chooses **Start game**. Changing the map resets readiness.
@@ -50,6 +50,8 @@ The recommendation uses the **lowest usable score** after everyone tests. It set
 
 Each player controls their own Command Center, buildings, army, research and stockpiles. Allies can defend the same front without taking orders away from each other. The game uses Direct3D 11, with uncapped rendering and a shared fixed-step simulation. Orders stay locked until everyone has loaded.
 
+**Colony audio (1.1.3):** You'll hear your own unit voices, work, construction and alerts, not your allies' actions. Infected, environmental sounds and shared events remain audible. This changes playback only: noise still attracts infected as before.
+
 **Rescue:** clear infected and scavengers within eight tiles of a fallen Command Center. Keep a surviving ally’s army unit within six tiles for eight uninterrupted simulation seconds. Leave the footprint empty. The original owner gets the center back, not the rescuer. Losing the last center still ends the game immediately.
 
 | Control | In the match |
@@ -85,6 +87,10 @@ The host adapts input delay to measured Steam round trips, including the trip th
 - **Where:** `%LOCALAPPDATA%\They Are Billions Co-op\Multiplayer saves`. The co-op profile is separate from the vanilla profile. Start a fresh world when moving from the old launcher or a shared-mayor build.
 
 If a match reports different colony states, keep the turn number, seed, player count and each player's `CoopDesync.txt` and `ZXLog.txt` from the co-op profile. Check logs for personal information before posting an [issue](https://github.com/Hime7864/TABMultiplayer/issues).
+
+**If the game crashes (1.1.3):** Paste `%LOCALAPPDATA%\They Are Billions Co-op\Crashes` into File Explorer. Keep the newest matching `.dmp` and `.txt` together. The text includes the build ID, exception details, recent log output and, during co-op, the seat, map and turn. If the profile folder was unavailable, check `%TEMP%\They Are Billions Co-op\Crashes`. Forced termination and power loss can't produce a report.
+
+Nothing is uploaded by the mod. Dumps contain stack memory, and logs may include names and local paths. Share the pair privately with a trusted debugger, not in a public issue.
 
 <details>
 <summary>Source, building and verification</summary>

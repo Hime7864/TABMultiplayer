@@ -72,4 +72,17 @@ if ($Check) {
     if ($LASTEXITCODE -ne 0) { throw "CoopChecks failed (exit $LASTEXITCODE)." }
     & "$PSScriptRoot\CoopChecks\CheckPatcher.ps1" -GameDir $GameDir -Stock $StockDir -FromInstalled:$FromInstalled
 }
+if (!$FromInstalled) {
+    # Preserve the exact image/PDB pairs locally for dumps from older builds.
+    # Load from bytes so an interactive PowerShell session won't lock the EXE.
+    $bin = "$PSScriptRoot\TheyAreBillions\bin\Release\net48"
+    $build = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$bin\TheyAreBillions.exe")).ManifestModule.ModuleVersionId.ToString('N')
+    $symbols = "$PSScriptRoot\TheyAreBillions\bin\CrashSymbols\$build"
+    [void][IO.Directory]::CreateDirectory($symbols)
+    foreach ($file in 'TheyAreBillions.exe','DXVision.dll','DXPlatform_Desktop.dll') {
+        $pdb = [IO.Path]::ChangeExtension($file, '.pdb')
+        Copy-Item -LiteralPath "$bin\$file","$bin\$pdb" -Destination $symbols -Force
+    }
+    Write-Host "Private crash symbols: $symbols"
+}
 Write-Host "Patcher: $root\TAB Co-op Patcher.exe"

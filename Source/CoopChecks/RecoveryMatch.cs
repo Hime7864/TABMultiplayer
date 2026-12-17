@@ -171,6 +171,9 @@ internal static partial class ZXCoop
 		if (lastChecked == turn) return true;
 		lastChecked = turn;
 		workshop?.CheckTurn(turn);
+		if (turn == 12 && scenario == "audio") CheckAudio();
+		if (turn == 12 && scenario == "crash")
+			throw new InvalidOperationException("Check crash during co-op play", new ArgumentException("Check inner exception"));
 		if (turn == 1 || session.Turn == 1)
 		{
 			if (!DXGame.Current.InputEnabled || !session.CanIssueOrders) throw new InvalidDataException("Order barrier stayed closed");

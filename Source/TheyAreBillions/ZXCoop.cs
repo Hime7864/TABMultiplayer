@@ -206,6 +206,19 @@ internal static partial class ZXCoop
 	internal static bool IsCurrentCheckpoint(int number) => Active && session.IsCurrentCheckpoint(number);
 	internal static int ConflictTurn => session.DesyncTurn;
 
+	// Read scalar state only. A crash can occur while a world is being replaced
+	// or with a simulation lock held. Do not enumerate entities or call Steam.
+	internal static void WriteCrashContext(TextWriter report)
+	{
+		var current = session;
+		report.WriteLine($"Party: {ZXParty.State} | Tick: {DXGame.Current?.IAIterationInt} | Physics: {DXPhysicWorld.Iteration}");
+		if (current == null) return;
+		report.WriteLine(matchInfo);
+		report.WriteLine($"Role: {(ZXParty.IsHost ? "Host" : "Guest")} | World turn: {WorldTurn} | Session turn: {current.Turn} | Paused: {current.Paused} | Restoring: {Restoring}");
+		var setup = ZXParty.Setup;
+		if (setup?.IsWorkshop == true) report.WriteLine($"Workshop: {setup.WorkshopId}");
+	}
+
 	private static void RecordDesync()
 	{
 		reported = true;

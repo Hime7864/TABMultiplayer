@@ -14,6 +14,13 @@ internal static class ZXColonies
     internal static byte Current => owner ?? (DXSimulationRandom.Active ? (byte)0 : Local);
     internal static bool Owns(ZXEntity entity) => !ZXCoop.Active || entity.Colony == Current;
     internal static bool LocalControl(ZXEntity entity) => !ZXCoop.Active || entity.Team != ZXTeamType.Player || entity.Colony == Local;
+
+    // Presentation only. Current is the simulated actor, which can be remote
+    // even on the host. Workers inherit the producer's colony but not its team.
+    internal static bool CanHear(DXEntity source) =>
+        !ZXCoop.Active || (!ZXCoop.Restoring && (source is not ZXEntity entity ||
+            entity.Colony == Local || (entity.Team != ZXTeamType.Player && entity is not Colonist)));
+
     internal static bool Alive(byte colony) => ZXColonySurvival.Alive(colony);
     internal static Color ColorFor(byte colony) => ZXParty.ColorFor(colony);
     internal static Scope Use(byte colony) => new Scope(colony);
