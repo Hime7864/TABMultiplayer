@@ -151,6 +151,13 @@ internal static class ZXColonyLedger
 			state.TradeStock(from, resource) -= sent;
 			state.TradeStock(to, resource) += delivered;
 		}
+		Settle(from, to, resource, sent, delivered);
+	}
+
+	// Every sealed trade ends here, including one that moved nothing. The
+	// sender's panel stays locked until it does.
+	internal static void Settle(byte from, byte to, Resource resource, int sent, int delivered)
+	{
 		if (ZXCoop.Restoring) return;
 		if (from == ZXColonies.Local) Pending = false;
 		else if (to != ZXColonies.Local || sent == 0) return;

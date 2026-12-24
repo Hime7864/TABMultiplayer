@@ -231,11 +231,13 @@ internal static partial class ZXParty
  		{
  			return;
  		}
- 		if (accepted && State == Phase.Hosting && lobby != _lobby)
- 		{
- 			// A Steam invite can be accepted while waiting alone in an empty lobby.
- 			Leave();
- 		}
+		if (accepted && lobby != _lobby)
+		{
+			// Replace an empty lobby or a join still in progress, never a party with other players.
+			if (State == Phase.Hosting || State == Phase.Creating || !Recovering &&
+				(State == Phase.Connecting || State == Phase.Joining && lobby != _invitation)) Leave();
+			else if (Staging || State == Phase.Starting) _error = "Leave this party before accepting another invitation.";
+		}
  		if (State != Phase.Idle)
  		{
  			return;
@@ -709,7 +711,8 @@ internal static partial class ZXParty
 #if COLONY_CHECK
 		if (ZXCoop.CheckRequested) return; // The check pumps its pipes on the game thread.
 #endif
-		if (Playing && PlayerCount == 1) return;
+		// After the final turn, a player leaving must not close anyone's score screen.
+		if (Playing && (PlayerCount == 1 || ZXCoop.MatchOver)) return;
 		if (State == Phase.Idle)
 		{
 			_disconnect = null;

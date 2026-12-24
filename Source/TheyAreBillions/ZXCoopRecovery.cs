@@ -22,8 +22,9 @@ internal static partial class ZXCoop
 	internal static string RecoveryStatus => ZXParty.RecoveryStatus;
 	internal static int WorldTurn => turnBase + (session?.ElapsedTurns ?? 0);
 	internal static bool Rebuilding => rebuildPending;
-	internal static bool CanRecover => Started && !Restoring && !leaving && failure == null && session.Turn > 0 &&
-		!ZXColonySurvival.Defeated && ZXLevelState.GetInstance().EndStatus == 0;
+	// Every PC stops on the same final turn. Nothing is left to synchronize.
+	internal static bool MatchOver => Started && (ZXColonySurvival.Defeated || ZXLevelState.GetInstance().EndStatus != 0);
+	internal static bool CanRecover => Started && !Restoring && !leaving && failure == null && session.Turn > 0 && !MatchOver;
 
 	internal static void SuspendMatch(bool departure)
 	{

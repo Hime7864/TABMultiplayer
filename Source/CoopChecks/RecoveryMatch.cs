@@ -178,6 +178,7 @@ internal static partial class ZXCoop
 		if (scenario is "population" or "clearance") CheckPopulation(turn);
 		if (scenario == "safety") CheckSafety(turn);
 		if (scenario == "rolling") CheckRolling(turn);
+		if (scenario == "paused") CheckPaused(turn);
 		if (scenario == "overlap" && turn % 5 == 2)
 		{
 			using var view = DXSimulationRandom.Presentation();

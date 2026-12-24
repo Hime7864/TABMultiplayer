@@ -26,11 +26,31 @@ internal static partial class ZXCoop
 	internal static void ScheduleWorkshopAction(ZXAction action, Action done) => workshop.Schedule(action, done);
 	internal static bool ApplyWorkshopAction(ZXAction action, Action done) => workshop.Apply(action, done);
 
+	// Script code names no recipient. A shared script rewards every living
+	// colony, like the editor's Give actions. The colony it reads pays costs.
+	internal static void Reward(int amount, Action<int> give)
+	{
+		if (amount < 0 || !RunningWorkshopAction || WorkshopActor.HasValue)
+		{
+			give(amount);
+			return;
+		}
+		for (byte seat = 0; seat < PlayerCount; seat++)
+		{
+			if (!ZXColonies.Alive(seat)) continue;
+			using var scope = ZXColonies.Use(seat);
+			give(amount);
+		}
+	}
+
+	// Orders still apply, but no tick follows to run deferred work.
+	internal static bool Held => Active && (session.Paused || pendingMayors != 0 || workshop?.Waiting == true);
+
 	private static void FinishTurn()
 	{
 		ZXColonySurvival.Tick();
 		if (!ZXColonySurvival.Defeated) workshop?.Tick();
-		DXGame.Current.Paused = session.Paused || pendingMayors != 0 || workshop?.Waiting == true;
+		DXGame.Current.Paused = Held;
 	}
 
 	private sealed partial class WorkshopEvents
@@ -76,34 +96,55 @@ internal static partial class ZXCoop
 					if (!Waiting)
 					{
 						var job = events.Dequeue();
-						Actor = job.Actor;
-						owner = Actor ?? 0;
-						if (Actor == null) while (owner < PlayerCount && !ZXColonies.Alive(owner)) owner++;
-						if (owner >= PlayerCount || !ZXColonies.Alive(owner)) continue;
+						if (ZXColonies.FirstAlive is not byte first) continue;
+						// A fallen colony's units still set off one-time triggers. Don't lose the script.
+						Actor = job.Actor is byte seat && !ZXColonies.Alive(seat) ? first : job.Actor;
+						owner = Actor ?? first;
 						Schedule(job.Root, null);
 					}
 					using var scope = ZXColonies.Use(owner);
-					if (Waiting)
+					try
 					{
-						var resume = respond;
-						int selection = answer;
-						respond = null;
-						answer = -1;
-						options = null;
-						message = null;
-						resume(selection);
+						if (Waiting)
+						{
+							var resume = respond;
+							int selection = answer;
+							ClearPrompt();
+							resume(selection);
+						}
+						while (next.Action != null)
+						{
+							if (--budget < 0) throw new InvalidDataException("Workshop script exceeded its action limit without waiting for input.");
+							var step = next;
+							next = default;
+							step.Action.Execute(step.Done);
+						}
 					}
-					while (next.Action != null)
-					{
-						if (--budget < 0) throw new InvalidDataException("Workshop script exceeded its action limit without waiting for input.");
-						var step = next;
-						next = default;
-						step.Action.Execute(step.Done);
-					}
+					catch (Exception ex) when (ex is not (InvalidDataException or IOException)) { Abandon(ex); }
 					if (Waiting) return;
 				}
 			}
 			finally { Running = false; }
+		}
+
+		private void ClearPrompt()
+		{
+			respond = null;
+			answer = -1;
+			options = null;
+			message = null;
+		}
+
+		// Every PC hits the same script error on the same turn. Drop the rest of
+		// that script, as single-player does, instead of closing the game.
+		private void Abandon(Exception error)
+		{
+			next = default;
+			ClearPrompt();
+			DXLog.Write("Workshop script error: " + error);
+			if (Restoring) return;
+			using var view = DXSimulationRandom.Presentation();
+			ZXSystem_GameLevel.GetInstance().DoAction590("Map script error: " + error.Message, Color.Orange, 8000);
 		}
 
 		internal bool Apply(ZXAction action, Action done)

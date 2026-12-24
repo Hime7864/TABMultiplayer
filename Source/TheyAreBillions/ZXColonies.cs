@@ -22,6 +22,15 @@ internal static class ZXColonies
             entity.Colony == Local || (entity.Team != ZXTeamType.Player && entity is not Colonist)));
 
     internal static bool Alive(byte colony) => ZXColonySurvival.Alive(colony);
+    internal static byte? FirstAlive
+    {
+        get
+        {
+            for (byte seat = 0; seat < ZXCoop.PlayerCount; seat++)
+                if (Alive(seat)) return seat;
+            return null;
+        }
+    }
     internal static Color ColorFor(byte colony) => ZXParty.ColorFor(colony);
     internal static Scope Use(byte colony) => new Scope(colony);
 

@@ -143,35 +143,53 @@ internal sealed class Installation
         string hash = File.Exists(exe) ? FileHash(exe) : null;
         if ((hash != SteamHash && hash != RebuildHash) || !File.Exists(marker) ||
             File.ReadAllText(marker) != Fingerprint(directory))
-            throw new InvalidDataException("The original files in " + BackupFolder + " are damaged. Restore the backup before continuing.");
+            throw new InvalidDataException("The original files in " + BackupFolder + " are damaged. Verify the game files in Steam, then choose Update / repair or Uninstall here.");
         return hash;
+    }
+
+    private static bool IsLibrary(string name) => name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+
+    // A protected backup must not make the restored game read-only.
+    private static void CopyWritable(string source, string target)
+    {
+        File.Copy(source, target);
+        File.SetAttributes(target, FileAttributes.Normal);
     }
 
     private string StageBackup(string staging, GameBuild build, bool restore)
     {
-        bool migrate = Installed;
-        if (migrate)
+        string source = root;
+        if (Installed)
         {
-            string saved = VerifyBackup(backup);
-            if (saved == SteamHash) return backup;
-            if (build != GameBuild.Steam)
+            string saved = null;
+            try { saved = VerifyBackup(backup); }
+            catch (InvalidDataException) when (build == GameBuild.Steam)
+            {
+                // Steam has already restored the originals. Back those up instead.
+            }
+            if (saved == SteamHash)
+            {
+                if (!Payload.Any(name => IsLibrary(name) && File.Exists(Path.Combine(backup, name)))) return backup;
+                source = backup;
+            }
+            else if (build != GameBuild.Steam)
             {
                 if (restore) return backup;
                 throw NeedsSteam();
             }
-            // Steam verification restores its EXE and configs, but leaves DLLs
-            // added by the patcher in place. Never adopt those as originals.
-            CheckData("DXPhysicsNative.cfg", "9ca59e9fb39702d1c0483f9658580f9d8cbd9d0e738ee97b618ed174cf6a04fa");
         }
+        if (source == root) CheckData("DXPhysicsNative.cfg", "9ca59e9fb39702d1c0483f9658580f9d8cbd9d0e738ee97b618ed174cf6a04fa");
 
-        string Original(string name) => Path.Combine(
-            migrate && name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? backup : root, name);
+        // Steam ships none of these DLLs, and verifying the game leaves the
+        // patcher's copies in place. Restoring one as an original would keep the
+        // original game running on the co-op engine.
+        string Original(string name) => IsLibrary(name) ? null : Path.Combine(source, name);
         string originals = Path.Combine(staging, "originals");
         Directory.CreateDirectory(originals);
         foreach (string name in Payload)
         {
             string path = Original(name);
-            if (File.Exists(path)) File.Copy(path, Path.Combine(originals, name));
+            if (File.Exists(path)) CopyWritable(path, Path.Combine(originals, name));
         }
         File.WriteAllText(Path.Combine(originals, Marker), Fingerprint(Original));
         if (VerifyBackup(originals) != SteamHash) throw NeedsSteam();
@@ -238,8 +256,10 @@ internal sealed class Installation
     internal void VerifyInstalledFiles(GameBuild build)
     {
         string saved = VerifyBackup(backup);
+        if (build == GameBuild.Missing)
+            throw new InvalidDataException(Game + " is missing. Choose Update / repair to reinstall co-op, or Uninstall to restore the original game.");
         if (build == GameBuild.Steam)
-            throw new InvalidDataException("Steam restored the original game. Choose Update / repair to reinstall co-op and keep the Steam original for uninstall.");
+            throw new InvalidDataException("Steam restored the original EXE, but co-op libraries remain. Choose Update / repair to reinstall co-op, or Uninstall to return to the original game.");
         if (saved != SteamHash) throw NeedsSteam();
         VerifyPayload();
     }
@@ -276,7 +296,7 @@ internal sealed class Installation
                 foreach (string name in Payload)
                 {
                     string original = Path.Combine(originals, name);
-                    if (File.Exists(original)) File.Copy(original, Path.Combine(staging, name));
+                    if (File.Exists(original)) CopyWritable(original, Path.Combine(staging, name));
                 }
             }
             else StagePayload(staging, Path.Combine(originals, Game));
@@ -331,12 +351,18 @@ internal sealed class Installation
         finally
         {
             // Keep any remaining recovery files if rollback itself was blocked.
-            if (applied.Count == 0) Directory.Delete(staging, true);
+            if (applied.Count == 0)
+            {
+                foreach (string path in Directory.EnumerateFileSystemEntries(staging, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(path, FileAttributes.Normal);
+                Directory.Delete(staging, true);
+            }
         }
     }
 
+    // The open handle is the lock, not the file. A power cut can leave the file behind.
     private FileStream LockInstallation() => new FileStream(Path.Combine(root, "TAB-Coop.lock"),
-        FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
 
     internal void Install()
     {

@@ -17,7 +17,7 @@ Every player needs **64-bit Windows, .NET Framework 4.8, the Steam version of Th
 3. Press **Play** in Steam. On the original title screen, choose **Multiplayer** between **Continue** and **Options** (or press **P**), then **Create party**. No separate launcher is needed after installation.
 4. Invite up to three Steam friends, or choose **Start solo**. Everyone picks a color and can enlarge the preview. Guests choose **Ready**; the host chooses **Start game**. Changing the map resets readiness.
 
-> **What changes on disk?** The patcher backs up the original executable, configuration and affected libraries to `TAB-Coop.backup` before replacing the main executable. Keep that folder. **Update / repair** reapplies the patch; **Uninstall** restores the originals without removing your co-op saves. If the installer rejects a modified game, verify the files in Steam first.
+> **What changes on disk?** The patcher backs up the original executable, configuration and affected libraries to `TAB-Coop.backup` before replacing the main executable. Keep that folder. **Update / repair** reapplies the patch; **Uninstall** restores the originals without removing your co-op saves. Verifying the game in Steam restores its EXE but leaves the co-op libraries behind, so always finish with **Uninstall** to return to the original game. If the installer rejects a modified game or a damaged backup, verify the files in Steam first.
 
 [![Original title screen with the Multiplayer entry and global infected counter](docs/images/title.jpg)](docs/images/title.jpg)
 

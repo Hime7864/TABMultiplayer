@@ -108,7 +108,8 @@ internal sealed class PatcherWindow : Form
         Row(actions, 5);
         browse.Click += (_, _) =>
         {
-            using var picker = new OpenFileDialog { Title = "Select the main Steam game executable", Filter = "They Are Billions|" + Installation.Game,
+            // Antivirus can quarantine the EXE. The data file still identifies the folder.
+            using var picker = new OpenFileDialog { Title = "Select the main Steam game executable", Filter = "They Are Billions|" + Installation.Game + ";ZXGame.dxprj",
                 InitialDirectory = path.Text, RestoreDirectory = true, CheckFileExists = true };
             if (picker.ShowDialog(this) == DialogResult.OK) SelectFolder(Path.GetDirectoryName(picker.FileName));
         };
@@ -121,7 +122,11 @@ internal sealed class PatcherWindow : Form
         };
         play.Click += (_, _) => Run(game => { game.Play(); Close(); }, null);
         string detected = null;
-        try { detected = SteamFolders().FirstOrDefault(p => File.Exists(Path.Combine(p, Installation.Game)) && File.Exists(Path.Combine(p, "ZXGame.dxprj"))); }
+        try
+        {
+            detected = SteamFolders().FirstOrDefault(p => File.Exists(Path.Combine(p, "ZXGame.dxprj")) &&
+                (File.Exists(Path.Combine(p, Installation.Game)) || Directory.Exists(Path.Combine(p, Installation.BackupFolder))));
+        }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) { /* Manual selection remains available. */ }
         SelectFolder(detected);
     }

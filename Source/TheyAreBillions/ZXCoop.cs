@@ -278,7 +278,7 @@ internal static partial class ZXCoop
 			RebuildWorld();
 			return;
 		}
-		if (!leaving && failure == null && !ZXParty.Recovering && Started && !Restoring)
+		if (!leaving && failure == null && !ZXParty.Recovering && Started && !Restoring && !MatchOver)
 		{
 			if (session.Desynced)
 			{
@@ -286,7 +286,8 @@ internal static partial class ZXCoop
 				if (session.Turn == 0) failure = "Initial colony states differ. No orders were accepted.";
 				else ZXParty.RequestSync(true);
 			}
-			else if (session.Turn > 0 && waiting.Elapsed.TotalSeconds > 30) ZXParty.RequestSync(false);
+			// A solo match has no peer to wait for. Its long stalls are local, such as the PC sleeping.
+			else if (PlayerCount > 1 && session.Turn > 0 && waiting.Elapsed.TotalSeconds > 30) ZXParty.RequestSync(false);
 			else PumpPeriodicSave();
 		}
 		if (failure != null && !leaving)
@@ -375,6 +376,7 @@ internal static partial class ZXCoop
 		ExtractFromUnitHolderSlot slot => (byte)slot.NSlot,
 		EntityBonusCreation bonus => (byte)bonus.NSlot,
 		ContractMercenary contract => (byte)contract.NSlot,
+		DelayActivation fuse => (byte)fuse.Delay,
 		_ => 0
 	};
 
@@ -387,7 +389,12 @@ internal static partial class ZXCoop
 		}
 		// A peer may still have in-flight orders from before the prompt. Do not
 		// change a choice's requirements while the displayed options are frozen.
-		if (workshop?.Waiting == true && order.Action != Kind.Mayor) return;
+		if (workshop?.Waiting == true && order.Action != Kind.Mayor)
+		{
+			if (order.Action == Kind.Trade)
+				ZXColonyLedger.Settle(sender, (byte)order.Target, (ZXColonyLedger.Resource)order.Slot, 0, 0);
+			return;
+		}
 		if (order.Action == Kind.Trade)
 		{
 			ZXColonyLedger.Apply(sender, (byte)order.Target, (ZXColonyLedger.Resource)order.Slot, order.Value);
@@ -402,7 +409,7 @@ internal static partial class ZXCoop
 		var level = ZXSystem_GameLevel.GetInstance();
 		if (order.Action == Kind.RepairAll) { level.RepairAll(); return; }
 		var actors = order.Actors.Select(DXGame.Current.GetEntityByID).OfType<ZXEntity>()
-			.Where(e => e.Team == ZXTeamType.Player && e.Colony == sender && e.GetCommandable() != null && !e.Disposed).ToList();
+			.Where(e => e.Team == ZXTeamType.Player && e.Colony == sender && e.GetCommandable() != null && !e.Disposed && !e.Replaced).ToList();
 		if (actors.Count == 0) return;
 		if (order.Action == Kind.Cancel)
 		{
@@ -475,7 +482,7 @@ internal static partial class ZXCoop
 				for (int y = area.Top; y < area.Bottom; y++)
 					if (!template.GetFlag3(x, y)) return false;
 			foreach (var existing in DXWorldGrid.EntitiesAtCellArea(area, 2048u))
-				if (existing is ZXEntity other && (!other.GetParams().CanBeDestroyed ||
+				if (existing is ZXEntity other && (other.Replaced || !other.GetParams().CanBeDestroyed ||
 					(other.Team == ZXTeamType.Player && !ZXColonies.Owns(other)))) return false;
 			return true;
 		}

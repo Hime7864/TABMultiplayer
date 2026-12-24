@@ -38,7 +38,8 @@ internal sealed partial class ZXPartyMenu
     private List<ZXFileInfo> workshopMaps;
     private ZXCoopWorkshop.Install install;
     private CoopSetup generated;
-    private string previewError, recoveryStatus;
+    private string previewError, recoveryStatus, alert;
+    private Phase alertPhase;
     private bool recovering;
     private readonly DXTextObject title, status, seats, mapName, setupName, hint, seed, size, days, population, spawn, startInfo;
     private readonly DXTextObject[] details = new DXTextObject[4], summary = new DXTextObject[6];
@@ -237,8 +238,23 @@ internal sealed partial class ZXPartyMenu
         Update();
     }
 
+    // Keep a failure readable until the player acts or the party moves on.
+    private void Alert(string text)
+    {
+        alert = text;
+        alertPhase = ZXParty.State;
+    }
+
+    private void ClearAlert()
+    {
+        if (alert == null) return;
+        alert = null;
+        shownPhase = null;
+    }
+
     private void Back()
     {
+        ClearAlert();
         if (page == Page.Preview) Show(previewOrigin);
         else if (page == Page.Benchmark) Show(benchmark.Origin);
         else if (page == Page.Workshop) Show(Page.Setup);
@@ -250,6 +266,7 @@ internal sealed partial class ZXPartyMenu
     private void Primary()
     {
         if (ZXParty.Recovering || !string.IsNullOrEmpty(ZXParty.RecoveryStatus)) return;
+        ClearAlert();
         if (page == Page.Benchmark) { benchmark.Run(); return; }
         if (page == Page.Workshop)
         {
@@ -314,6 +331,7 @@ internal sealed partial class ZXPartyMenu
     {
         if (!CanEdit || shownMap == null || !shownMap.IsWorkshop && (theme == shownMap.Theme || newSeed == shownMap.Seed)) return;
         if (distributionDelta != 0 && (shownMap.IsWorkshop || shownMap.LegacyTerrain)) return;
+        ClearAlert();
         var basis = shownMap.IsWorkshop ? generated ?? shownMap : shownMap;
         int Cycle(int index, int delta, int length) => (index + length + delta) % length;
         int sizeIndex = Cycle(basis.SizeIndex, sizeDelta, CoopSetup.Sizes.Length);
@@ -528,6 +546,8 @@ internal sealed partial class ZXPartyMenu
         if (ZXParty.JoinRequested && generation == null && DXModalScreen.CurrentModalObject == window)
             ZXParty.OpenLobby(draft);
         var state = ZXParty.State;
+        if (error != null) Alert(error);
+        else if (state != alertPhase && state != Phase.Idle) ClearAlert();
         bool host = ZXParty.IsHost, idle = state == Phase.Idle;
         var map = idle ? draft : ZXParty.Setup;
         benchmark.Poll(generation != null || previewAt != 0);
@@ -546,7 +566,6 @@ internal sealed partial class ZXPartyMenu
             (page == Page.Setup || page == Page.Preview || page == Page.Benchmark) && map == null)
         {
             Show(Page.Play);
-            if (error != null) status.Text = error;
             return;
         }
         if (viewChanged || recoveryChanged || installationChanged || shownPlayers != players || shownMap != map && shownMap?.SameMap(map) != true)
@@ -567,14 +586,14 @@ internal sealed partial class ZXPartyMenu
         if (page == Page.Saves && (membershipChanged || saves.Count > 0 &&
             CoopSeats.Match(saves[0].Owners, ZXParty.SteamRoster()) == null))
         {
+            Alert("Party changed. Open Load game again to see matching saves.");
             Show(Page.Play);
-            status.Text = "Party changed. Open Load game again to see matching saves.";
             return;
         }
         if (page == Page.Friends && membershipChanged && !LoadFriends())
         {
             Show(Page.Play);
-            status.Text = error ?? "No other Steam friends are online.";
+            if (alert == null) status.Text = "No other Steam friends are online.";
             return;
         }
         previousColor.Enabled = nextColor.Enabled = ZXParty.CanPickColor;
@@ -624,10 +643,10 @@ internal sealed partial class ZXPartyMenu
             message = notice ?? (busy ? (workshop ? "Checking the installed Workshop map…" : "Generating a " + players + "-player map…")
                 : "Map preview failed. Retry or choose another seed.");
         bool restoring = recovering || !string.IsNullOrEmpty(recoveryStatus);
-        bool allReady = !restoring && page == Page.Play && ZXParty.CanStart && error == null && StagePreviewReady;
+        bool allReady = !restoring && page == Page.Play && ZXParty.CanStart && alert == null && StagePreviewReady;
         readyMark.Visible = allReady && players > 1;
-        status.TextRenderer.ColorText = error != null || previewError != null && page == Page.Play ? Warning : allReady ? Bright : Cream;
-        status.Text = !string.IsNullOrEmpty(recoveryStatus) ? recoveryStatus : error ?? message;
+        status.TextRenderer.ColorText = alert != null || previewError != null && page == Page.Play ? Warning : allReady ? Bright : Cream;
+        status.Text = !string.IsNullOrEmpty(recoveryStatus) ? recoveryStatus : alert ?? message;
         back.Text = page == Page.Workshop ? "Back to setup" : page != Page.Play ? "Back to party" : idle ? "Main menu" : "Leave party";
         back.Enabled = generation == null || page != Page.Play;
         primary.Text = restoring ? "Rejoining…" : action ?? (host && state == Phase.Connected ? "Start game" : "Waiting");
@@ -698,6 +717,7 @@ internal sealed partial class ZXPartyMenu
     private void OpenSaves()
     {
         if (!ZXParty.CanLoad) return;
+        ClearAlert();
         if (ZXParty.Resume != null) { ZXParty.NewGame(); Update(); return; }
         try { saves = CoopSave.Find(ZXParty.SaveDirectory, ZXParty.SteamRoster()); }
         catch (Exception ex) when (CoopSave.FileError(ex)) { status.Text = "Cannot list saves: " + ex.Message; return; }

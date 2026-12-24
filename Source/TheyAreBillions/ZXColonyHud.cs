@@ -210,7 +210,7 @@ internal sealed class ZXColonyHud : IDisposable
     private void Transferred(byte from, byte to, Ledger.Resource resource, int sent, int delivered)
     {
         refreshAt = 0;
-        string message = sent == 0 ? "Trade canceled: stock or storage changed." :
+        string message = sent == 0 ? "Trade canceled. Check stock and storage, then try again." :
             from == local ? $"Sent {sent} {resource} to {ZXColonyPortraits.Name(to)}. {delivered} delivered." :
             $"Received {delivered} {resource} from {ZXColonyPortraits.Name(from)}.";
         ZXSystem_GameLevel.GetInstance().DoAction590(message, sent == 0 ? Warning : Mint, 2400);
