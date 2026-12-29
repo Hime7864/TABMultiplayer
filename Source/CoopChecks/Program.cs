@@ -185,7 +185,7 @@ internal static partial class Program
 					Sign(old);
 					var legacy = CoopSave.Decode(old, reordered);
 					var map = legacy.Header.Setup;
-					Require(map.LegacyTerrain && map.Distribution == CoopDistribution.Normal && !map.SameMap(setup) &&
+					Require(map.LegacyTerrain && map.LegacyRoutes && map.Distribution == CoopDistribution.Normal && !map.SameMap(setup) &&
 						map.Seed == setup.Seed && map.Spawn == setup.Spawn && map.SizeIndex == setup.SizeIndex &&
 						map.PopulationIndex == setup.PopulationIndex, "Old save used new terrain or lost its map rules");
 					legacy.Header.Setup = map.WithRevision(14);
@@ -193,8 +193,19 @@ internal static partial class Program
 					Require(continued[3] == '3' && continued[4 + CoopSetup.V2WireSize] == 0x80 &&
 						CoopSave.Decode(continued, original).Header.Setup.SameMap(map), "Resaving changed legacy terrain");
 				}
+				// 1.1.4 to 1.1.6: current terrain, but one route search per infected.
+				var separate = (byte[])blank.Clone();
+				separate[4 + CoopSetup.V2WireSize] = 0;
+				Sign(separate);
+				var before = CoopSave.Decode(separate, reordered);
+				var rules = before.Header.Setup;
+				Require(!setup.LegacyRoutes && rules.LegacyRoutes && !rules.LegacyTerrain && !rules.SameMap(setup),
+					"Save from 1.1.6 would replay with shared routes");
+				before.Header.Setup = rules.WithRevision(15);
+				Require(CoopSave.Decode(CoopSave.Encode(before.Header, before.Proof, new CoopJournal(before)), original)
+					.Header.Setup.SameMap(rules), "Resaving changed legacy routes");
 				var bad = (byte[])blank.Clone();
-				foreach (byte flags in new byte[] { 3, 4, 0x40, 0x81, 0x82 })
+				foreach (byte flags in new byte[] { 3, 4, 0x20, 0x43, 0x81, 0x82 })
 				{
 					bad[4 + CoopSetup.V2WireSize] = flags;
 					Sign(bad);
@@ -747,7 +758,7 @@ internal static partial class Program
 			Require(peer.Theme == theme && peer.Spawn == spawn && peer.Seed == -205584875 && peer.Revision == 37 &&
 				CoopSetup.Sizes[peer.SizeIndex] == 512 && CoopSetup.Days[peer.DaysIndex] == 150 &&
 				CoopSetup.Population[peer.PopulationIndex] == 150 && peer.Distribution == distribution &&
-				!peer.LegacyTerrain && peer.SameMap(setup.WithRevision(38)), "Staged map changed on receipt");
+				!peer.LegacyTerrain && !peer.LegacyRoutes && peer.SameMap(setup.WithRevision(38)), "Staged map changed on receipt");
 			Reject(() => CoopSetup.Decode(wire, 0, CoopSetup.V2WireSize - 1));
 			if (distribution != CoopDistribution.Normal)
 			{

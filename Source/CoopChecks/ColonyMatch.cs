@@ -7,6 +7,7 @@
 // TAB_CHECK_FAST=1 batches fixed ticks between draws without skipping steps.
 // TAB_CHECK_REFERENCE=1 on just one peer compares full serial component and
 // physics dispatch against optimized peers at every shared checkpoint.
+// TAB_CHECK_LEGACY=1 replays with the routing of saves made before 1.1.7.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -142,7 +143,8 @@ internal static partial class ZXCoop
         int population = int.Parse(Environment.GetEnvironmentVariable("TAB_CHECK_POPULATION") ?? "3");
         checkMap = progression
             ? new CoopSetup(2, seed, theme, size, daysIndex: 0, populationIndex: 0, spawn: spawn, distribution: distribution)
-            : new CoopSetup(2, seed, theme, size, populationIndex: population, spawn: spawn, distribution: distribution);
+            : new CoopSetup(2, seed, theme, size, populationIndex: population, spawn: spawn, distribution: distribution,
+                legacyRoutes: Environment.GetEnvironmentVariable("TAB_CHECK_LEGACY") == "1");
         if (host && localLevel != null && !File.Exists(localLevel)) CreateLevel();
         ZXParty.ConnectCheck(pipe, new CoopSetup(1, 123, theme));
         if (localLevel != null)

@@ -26,6 +26,7 @@ internal static partial class ZXCoop
 	internal static bool Active => session != null;
 	internal static int PlayerCount => session?.PlayerCount ?? 1;
 	internal static bool Started => waiting.IsRunning;
+	internal static bool SharedRoutes { get; private set; }
 	internal static bool Shift => Active ? shift : DXInputState.Current.IsKeyPressed(DXKeys.Shift);
 
 	internal static ZXRandomLevelParams MapParameters(CoopSetup setup, int playerCount) => new ZXRandomLevelParams
@@ -69,6 +70,7 @@ internal static partial class ZXCoop
 		DXLog.Write(matchInfo);
 		ZXGame.DoAction673(ZXGame.ZXPlayerModeType.Multiplayer);
 		ZXColonies.Local = local;
+		SharedRoutes = !setup.LegacyRoutes;
 		bool SendFrame(byte[] data)
 		{
 			bool sent = ZXParty.Send(data);
@@ -319,7 +321,7 @@ internal static partial class ZXCoop
 		ZXColonyLedger.Reset();
 		ZXColonySurvival.Reset();
 		ZXColonies.Local = 0;
-		leaving = shift = reported = rebuildPending = false;
+		leaving = shift = reported = rebuildPending = SharedRoutes = false;
 		priorGroups = null;
 		priorView = null;
 		turnBase = 0;

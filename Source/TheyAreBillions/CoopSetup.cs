@@ -18,7 +18,7 @@ internal sealed class CoopSetup
 	internal const int LegacyWireSize = 13;
 	private const int DigestOffset = LegacyWireSize + sizeof(ulong), TitleOffset = DigestOffset + 32;
 	internal const int TitleBytes = 64, V2WireSize = TitleOffset + TitleBytes, WireSize = V2WireSize + 1;
-	private const byte LegacyTerrainFlag = 0x80;
+	private const byte LegacyTerrainFlag = 0x80, SharedRoutesFlag = 0x40;
 	private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 	internal readonly ulong WorkshopId;
 	internal readonly string WorkshopDigest, WorkshopTitle;
@@ -28,11 +28,14 @@ internal sealed class CoopSetup
 	internal readonly CoopSpawn Spawn;
 	internal readonly CoopDistribution Distribution;
 	internal readonly bool LegacyTerrain;
+	// Saves are replays. Matches begun before 1.1.7 must keep a separate
+	// route search per infected to reproduce the same world.
+	internal readonly bool LegacyRoutes;
 
 	internal CoopSetup(int revision, int seed, ZXMapThemeType theme = ZXMapThemeType.BR,
 		int sizeIndex = 0, int daysIndex = 2, int populationIndex = 3, CoopSpawn spawn = CoopSpawn.Even,
 		ulong workshopId = 0, string workshopDigest = null, string workshopTitle = null,
-		CoopDistribution distribution = CoopDistribution.Normal, bool legacyTerrain = false)
+		CoopDistribution distribution = CoopDistribution.Normal, bool legacyTerrain = false, bool legacyRoutes = false)
 	{
 		if (revision <= 0 || seed == int.MinValue || theme < ZXMapThemeType.BR || theme > ZXMapThemeType.VO ||
 			(uint)sizeIndex >= Sizes.Length || (uint)daysIndex >= Days.Length || (uint)populationIndex >= Population.Length ||
@@ -72,6 +75,7 @@ internal sealed class CoopSetup
 		Spawn = spawn;
 		Distribution = distribution;
 		LegacyTerrain = legacyTerrain;
+		LegacyRoutes = legacyRoutes;
 		SizeIndex = sizeIndex;
 		DaysIndex = daysIndex;
 		PopulationIndex = populationIndex;
@@ -79,12 +83,13 @@ internal sealed class CoopSetup
 
 	internal CoopSetup WithRevision(int revision) =>
 		new CoopSetup(revision, Seed, Theme, SizeIndex, DaysIndex, PopulationIndex, Spawn, WorkshopId, WorkshopDigest,
-			WorkshopTitle, Distribution, LegacyTerrain);
+			WorkshopTitle, Distribution, LegacyTerrain, LegacyRoutes);
 
 	internal bool SameMap(CoopSetup other) => other != null && other.Seed == Seed && other.Theme == Theme &&
 		other.SizeIndex == SizeIndex && other.DaysIndex == DaysIndex && other.PopulationIndex == PopulationIndex &&
 		other.Spawn == Spawn && other.WorkshopId == WorkshopId && other.WorkshopDigest == WorkshopDigest &&
-		other.WorkshopTitle == WorkshopTitle && other.Distribution == Distribution && other.LegacyTerrain == LegacyTerrain;
+		other.WorkshopTitle == WorkshopTitle && other.Distribution == Distribution && other.LegacyTerrain == LegacyTerrain &&
+		other.LegacyRoutes == LegacyRoutes;
 
 	internal byte[] Encode()
 	{
@@ -105,7 +110,7 @@ internal sealed class CoopSetup
 			Convert.FromBase64String(WorkshopDigest).CopyTo(packet, DigestOffset);
 			Utf8.GetBytes(WorkshopTitle, 0, WorkshopTitle.Length, packet, TitleOffset);
 		}
-		packet[V2WireSize] = (byte)((byte)Distribution | (LegacyTerrain ? LegacyTerrainFlag : 0));
+		packet[V2WireSize] = (byte)((byte)Distribution | (LegacyTerrain ? LegacyTerrainFlag : 0) | (LegacyRoutes ? 0 : SharedRoutesFlag));
 		return packet;
 	}
 
@@ -134,6 +139,7 @@ internal sealed class CoopSetup
 		return new CoopSetup(BitConverter.ToInt32(packet, offset), BitConverter.ToInt32(packet, offset + 4),
 			(ZXMapThemeType)packet[offset + 8], packet[offset + 9], packet[offset + 10], packet[offset + 11],
 			(CoopSpawn)packet[offset + 12], id, digest, title,
-			(CoopDistribution)(flags & ~LegacyTerrainFlag), (flags & LegacyTerrainFlag) != 0);
+			(CoopDistribution)(flags & ~(LegacyTerrainFlag | SharedRoutesFlag)), (flags & LegacyTerrainFlag) != 0,
+			(flags & SharedRoutesFlag) == 0);
 	}
 }

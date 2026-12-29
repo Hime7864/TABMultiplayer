@@ -52,6 +52,16 @@ internal static class ZXColonySurvival
 
 	internal static bool Alive(byte colony) => Center(colony) != null;
 
+	internal static Point Cell(byte colony) => seats[colony].Cell;
+
+	// Lost centers count too: their cells stay the target until a wave is redirected.
+	internal static bool IsCenterCell(Point cell)
+	{
+		for (int i = 0; i < count; i++)
+			if (seats[i].Center != null && seats[i].Cell == cell) return true;
+		return false;
+	}
+
 	internal static Rescue Status(byte colony) => seats[colony].Status;
 	internal static int Progress(byte colony) => Status(colony) == Rescue.Repairing
 		? DXGame.Current.IAIterationInt - seats[colony].GuardSince : 0;
@@ -145,6 +155,8 @@ internal static class ZXColonySurvival
 		for (byte colony = 0; colony < count; colony++)
 			if ((lostMask & (1 << colony)) != 0)
 				seats[colony].Redirect = Nearest(seats[colony].Cell).Cell;
+		// Marching infected sleep between watches. They must notice the new goal.
+		foreach (Zombie zombie in DXGame.Current.EntitiesOfType(typeof(Zombie))) zombie.IdleUntil = 0;
 	}
 
 	private static bool Guarded(ref Seat seat)
